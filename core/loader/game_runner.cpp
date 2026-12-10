@@ -36,6 +36,8 @@ const SystemApi kApi = {
     apiMicros, apiRandom,
 };
 
+constexpr UBaseType_t kGamePriority = 3;
+
 struct RunCtx {
   const Module *m;
   int result;
@@ -60,7 +62,11 @@ int run(const Module &m, uint32_t stack_bytes) {
   TaskHandle_t task = nullptr;
   g_exit_requested = false;
   input::clearHome();
-  xTaskCreatePinnedToCore(gameTask, "game", stack_bytes, ctx, 3, &task, 1);
+  // The runner (system) must outrank the game on the shared core, or a game that
+  // never blocks starves it and HOME stops working. It sleeps 20 ms at a time.
+  const UBaseType_t old_prio = uxTaskPriorityGet(nullptr);
+  vTaskPrioritySet(nullptr, kGamePriority + 1);
+  xTaskCreatePinnedToCore(gameTask, "game", stack_bytes, ctx, kGamePriority, &task, 1);
 
   uint32_t exit_since = 0;
   bool killed = false;
@@ -69,14 +75,33 @@ int run(const Module &m, uint32_t stack_bytes) {
 
     // HOME comes from the input sampler, so it works even if the game never polls.
     // Dev aid: 'q' on the serial console acts as HOME.
-    const bool serial_q = Serial.available() && Serial.read() == 'q';
+    // Dev aid: U D L R A B on the serial console press that button for 150 ms.
+    bool serial_q = false;
+    while (Serial.available()) {
+      const int c = Serial.read();
+      if (c == 'q') serial_q = true;
+      const char *keys = "UDLRAB";
+      for (int i = 0; keys[i]; i++)
+        if (c == keys[i]) input::inject(1u << i, 150);
+    }
     if (!g_exit_requested && (input::homeRequested() || serial_q)) {
       g_exit_requested = true;  // ask nicely first: should_exit() turns true
       exit_since = millis();
     }
     if (g_exit_requested && millis() - exit_since > kGraceMs) {
       // The game ignored should_exit() (e.g. stuck in its own loop): stop it below.
-      Serial.println("[loader] game did not exit in time, stopping its task");
+      // Where was it? A few samples of the saved frame of the preempted task
+      // (Xtensa port: [1]=pc, [3]=a0 = return address of the current function).
+      Serial.print("[loader] game did not exit in time, stopping it; pc/caller (text offsets):");
+      const uint32_t text = reinterpret_cast<uint32_t>(m.text);
+      for (int i = 0; i < 6; i++) {
+        vTaskSuspend(task);
+        const uint32_t *f = *reinterpret_cast<uint32_t **>(task);
+        const uint32_t caller = (f[3] & 0x3fffffff) | 0x40000000;
+        Serial.printf(" %x/%x", unsigned(f[1] - text), unsigned(caller - text));
+        if (i < 5) { vTaskResume(task); vTaskDelay(pdMS_TO_TICKS(7)); }
+      }
+      Serial.println();
       ctx->result = -1;
       killed = true;
       break;
@@ -89,6 +114,7 @@ int run(const Module &m, uint32_t stack_bytes) {
   vSemaphoreDelete(ctx->done);
   delete ctx;
   input::clearHome();
+  vTaskPrioritySet(nullptr, old_prio);
   vTaskDelay(1);  // let the idle task reclaim the game task's stack
   return result;
 }

@@ -16,6 +16,9 @@ volatile uint16_t g_debounced = 0;
 uint16_t g_raw_last = 0;
 uint8_t g_stable_ms = 0;
 
+volatile uint16_t g_inject = 0;      // dev aid: buttons pressed over serial
+volatile int64_t g_inject_until = 0;
+
 volatile bool g_home = false;
 uint32_t g_combo_ms = 0;  // how long the HOME combo has been held, in the sampler
 
@@ -29,6 +32,7 @@ void sample(void *) {
   for (uint8_t i = 0; i < g_hw->button_count; i++) {
     if (digitalRead(g_hw->buttons[i].gpio) == LOW) raw |= g_hw->buttons[i].button;
   }
+  if (g_inject && esp_timer_get_time() < g_inject_until) raw |= g_inject;
   if (raw != g_raw_last) {
     g_raw_last = raw;
     g_stable_ms = 0;
@@ -71,6 +75,11 @@ void update() {
   if (g_combo_fired) s = (s & ~combo) | BTN_HOME;
 
   g_now = s;
+}
+
+void inject(uint16_t buttons, uint32_t ms) {
+  g_inject_until = esp_timer_get_time() + int64_t(ms) * 1000;
+  g_inject = buttons;
 }
 
 bool homeRequested() { return g_home; }

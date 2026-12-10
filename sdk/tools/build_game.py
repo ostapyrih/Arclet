@@ -38,7 +38,7 @@ COMMON = [
     "-fno-tree-loop-distribute-patterns",   # no hidden memset/memcpy calls inside mini libc
     "-mtext-section-literals",              # literals live next to code (in text)
     "-ffunction-sections", "-fdata-sections",
-    "-Wall", "-Wno-unused-variable", "-Wno-unused-function",
+    "-Wall", "-Werror=dangling-pointer", "-Werror=return-local-addr", "-Wno-unused-variable", "-Wno-unused-function",
 ]
 C = ["-std=gnu11", "-ffreestanding", "-fno-builtin", "-Werror=implicit-function-declaration"]
 CXX = ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-fno-use-cxa-atexit"]

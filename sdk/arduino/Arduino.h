@@ -51,8 +51,11 @@ typedef uint16_t word;
 
 #ifdef __cplusplus
 // AVR Arduino defines these as macros; templates keep the semantics without double evaluation.
-template <class T, class U> constexpr auto min(T a, U b) -> decltype(a < b ? a : b) { return b < a ? b : a; }
-template <class T, class U> constexpr auto max(T a, U b) -> decltype(a < b ? a : b) { return a < b ? b : a; }
+// Return by value: decltype(a < b ? a : b) would be T& for equal types, a reference
+// to the by-value parameter (dangling). Same result type as the Arduino macro.
+template <class T, class U> using arc_minmax_t = decltype(true ? T() : U());
+template <class T, class U> constexpr arc_minmax_t<T, U> min(T a, U b) { return b < a ? b : a; }
+template <class T, class U> constexpr arc_minmax_t<T, U> max(T a, U b) { return a < b ? b : a; }
 template <class T, class L, class H> constexpr T constrain(T x, L lo, H hi) { return x < lo ? lo : (x > hi ? hi : x); }
 #endif
 // Same as AVR Arduino: a macro, so it works for every numeric type.

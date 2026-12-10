@@ -17,6 +17,9 @@ uint16_t released();   // went up since the previous update()
 // HOME (button or system combo), detected in the 1 kHz sampler itself, so it
 // works even when nobody calls update() -- e.g. a game stuck in its own loop.
 bool homeRequested();
+
+// Dev aid: act as if `buttons` were held for `ms` (serial button presses).
+void inject(uint16_t buttons, uint32_t ms);
 void clearHome();
 
 inline bool isHeld(Button b) { return held() & b; }

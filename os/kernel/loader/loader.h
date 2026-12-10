@@ -42,6 +42,10 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &out);
 // display_modes: ARC_MODE_* of this console.
 Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info);
 
+// A detached signature (an ArcSignature, 72 bytes) over msg by a root key: the project
+// key, or the dev key in developer builds. Used for the firmware manifest.
+Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t sig_len, const char **signer);
+
 struct Module {
   char name[28] = {};
   uint32_t *text = nullptr;  // executable RAM

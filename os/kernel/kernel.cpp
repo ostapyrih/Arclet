@@ -1,5 +1,6 @@
 #include "kernel/kernel.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include <string>
@@ -9,11 +10,13 @@
 #include "engine/api.h"
 #include "engine/mixer.h"
 #include "hal/hal.h"
+#include "hal/ota.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
 #include "kernel/input.h"
 #include "kernel/library.h"
 #include "kernel/loader/loader.h"
+#include "kernel/network.h"
 #include "kernel/runner.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
@@ -124,9 +127,42 @@ class FirmwareHost : public launcher::LauncherHost {
     library::scan();
   }
 
+  launcher::NetInfo net() override {
+    const network::Status st = network::status();
+    launcher::NetInfo n;
+    switch (st.wifi) {
+      case network::Wifi::Off: n.state = launcher::NetInfo::OFF; break;
+      case network::Wifi::Connecting: n.state = launcher::NetInfo::CONNECTING; break;
+      case network::Wifi::Connected: n.state = launcher::NetInfo::CONNECTED; break;
+      case network::Wifi::Failed: n.state = launcher::NetInfo::FAILED; break;
+    }
+    n.ssid = st.ssid;
+    n.ip = st.ip;
+    n.saved = st.saved;
+    n.scanning = st.scanning;
+    for (auto &x : st.networks) n.networks.push_back({x.ssid, x.rssi, x.open});
+    return n;
+  }
+  void netScan() override { network::scan(); }
+  void netJoin(const std::string &ssid, const std::string &pass) override { network::join(ssid, pass); }
+  void netForget() override { network::forget(); }
+  launcher::UpdateInfo update() override {
+    const network::Status st = network::status();
+    launcher::UpdateInfo u;
+    u.state = launcher::UpdateInfo::State(int(st.update));  // same order
+    u.current = network::version();
+    u.version = st.version;
+    u.changes = settings::get().language == ARC_LANG_UK ? st.changes_uk : st.changes_en;
+    u.error = st.error;
+    u.progress = st.progress;
+    return u;
+  }
+  void updateCheck() override { network::checkUpdate(); }
+  void updateInstall() override { network::installUpdate(); }
+
   launcher::SystemInfo info() override {
     launcher::SystemInfo s;
-    s.version = std::string("dev ") + ARCLET_BUILD_ID;
+    s.version = std::string(network::version()) + " (" + ARCLET_BUILD_ID + ")";
     s.board = boardDesc().name;
     s.chip = hal::chipName();
     s.storage_used = uint32_t(hal::fsStorage().usedBytes());
@@ -164,8 +200,24 @@ void verifyAll() {
   }
 }
 
+// Reads the rest of a console line (after a command letter).
+std::string consoleLine() {
+  std::string s;
+  for (uint32_t t0 = hal::millis(); hal::millis() - t0 < 2000;) {
+    const int c = hal::consoleRead();
+    if (c < 0) {
+      hal::delayMs(5);
+      continue;
+    }
+    if (c == '\n' || c == '\r') break;
+    s += char(c);
+  }
+  return s;
+}
+
 // Serial dev console in the launcher. U D L R A B = press for 150 ms; 0-9 start game n;
-// v = verify signatures, l = list saves, m = memory, c = capabilities.
+// v = verify signatures, l = list saves, m = memory, c = capabilities,
+// w = network status, @<url> = where to look for system updates (@ alone = default).
 void devCommand(int c) {
   const char *keys = "UDLRAB";
   for (int i = 0; keys[i]; i++)
@@ -174,6 +226,16 @@ void devCommand(int c) {
   if (c == 'v') verifyAll();
   if (c == 'l') saves::list();
   if (c == 'm') printMemory("now");
+  if (c == 'w') {
+    const network::Status st = network::status();
+    hal::log("[net] wifi %d '%s' %s, %u networks seen; update %d %s %s; url %s\n", int(st.wifi), st.ssid.c_str(),
+             st.ip.c_str(), unsigned(st.networks.size()), int(st.update), st.version.c_str(), st.error.c_str(),
+             network::updateUrl().c_str());
+  }
+  if (c == '@') {
+    network::setUpdateUrl(consoleLine());
+    hal::log("[update] url %s\n", network::updateUrl().c_str());
+  }
   if (c == 'c') {
     const ArcCaps &k = caps::current();
     hal::log("[caps] display %s %ux%u, buttons %04x, axes %u, audio %u, arch %u, ram %u\n",
@@ -190,6 +252,7 @@ void launch(const std::string &id) {
   std::vector<uint8_t> buf;
   size_t size = 0;
   const uint8_t *img = library::image(*g, buf, size);
+  network::pause();  // the radio's RAM goes to the game (spec 4.5)
   printMemory("before load");
   loader::Module m;
   const uint32_t t0 = hal::micros();
@@ -199,6 +262,7 @@ void launch(const std::string &id) {
   if (err != loader::Error::None) {
     hal::log("[loader] %s: %s\n", id.c_str(), loader::errorName(err));
     g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED) + "\n" + loader::errorName(err);
+    network::resume();
     return;
   }
   hal::log("[loader] '%s' %u B image: text %u B @%p, data+bss %u B @%p, loaded in %u us\n", m.name,
@@ -214,8 +278,28 @@ void launch(const std::string &id) {
   loader::unload(m);
   hal::log("[loader] game exited with code %d\n", code);
   printMemory("after unload");
+  network::resume();
   library::scan();  // save sizes changed
   while (input::update(), input::held()) hal::delayMs(10);  // wait until HOME buttons are released
+}
+
+// The self-check of a fresh update: the display works, files are there, a game loads.
+bool healthy() {
+  bool ok = board().display != nullptr && hal::fsStorage().mounted();
+  for (auto &g : library::games()) {
+    if (!g.builtin) continue;
+    std::vector<uint8_t> buf;
+    size_t size = 0;
+    const uint8_t *img = library::image(g, buf, size);
+    loader::Module m;
+    const loader::Error e = img ? loader::load(img, size, m, caps::displayModes()) : loader::Error::Truncated;
+    if (e == loader::Error::None) loader::unload(m);
+    hal::log("[update] self-check: display %s, files %s, '%s' loads: %s\n", board().display ? "ok" : "MISSING",
+             hal::fsStorage().mounted() ? "ok" : "MISSING", g.id.c_str(), loader::errorName(e));
+    ok = ok && e == loader::Error::None;
+    break;
+  }
+  return ok;
 }
 
 }  // namespace
@@ -243,6 +327,19 @@ void setup() {
   library::scan();
   runner::bindEngine();
   hal::log("[library] %u games\n", unsigned(library::games().size()));
+
+  // A fresh system update proves itself before it is kept (spec 8.1).
+  const network::Boot boot = network::afterBoot(hal::ota::pending() ? healthy() : true);
+  const int lang = settings::get().language;
+  if (boot == network::Boot::Updated) {
+    char b[120];
+    snprintf(b, sizeof b, launcher::uiText(lang, launcher::S_UPDATED), network::version());
+    g_message = b;
+  } else if (boot == network::Boot::RolledBack) {
+    g_message = launcher::uiText(lang, launcher::S_ROLLED_BACK);
+  }
+  hal::log("Arclet %s, %s\n", network::version(), hal::ota::runningSlot());
+  network::begin();
   printMemory("boot");
 }
 
@@ -250,7 +347,7 @@ void loop() {
   if (!input::anyInput()) {  // "buttons: none" and no gamepad yet (spec 6.3)
     static bool told = false;
     if (!told) {
-      hal::log("[input] this board has no buttons: connect a gamepad (Bluetooth pairing arrives in Phase 4)\n");
+      hal::log("[input] this board has no buttons: connect a gamepad (Bluetooth pairing arrives in Phase 6)\n");
       told = true;
     }
     engine::beginGame();

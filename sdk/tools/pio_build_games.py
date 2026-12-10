@@ -29,6 +29,14 @@ except OSError:
     rev = ""
 env.Append(CPPDEFINES=[("ARCLET_BUILD_ID", env.StringifyMacro(rev or "dev"))])  # noqa: F821
 
+# System version and what an update must match (spec 8.1): the board (this env) and
+# the flash layout (the partition table's file name).
+version = open(os.path.join(root, "os", "version.txt")).read().strip()
+parts = os.path.splitext(os.path.basename(env.GetProjectOption("board_build.partitions")))[0]  # noqa: F821
+env.Append(CPPDEFINES=[("ARCLET_VERSION", env.StringifyMacro(version)),  # noqa: F821
+                       ("ARCLET_BOARD_ID", env.StringifyMacro(env["PIOENV"])),  # noqa: F821
+                       ("ARCLET_PARTITIONS", env.StringifyMacro(parts))])  # noqa: F821
+
 entries = []
 for gid in sorted(os.listdir(games_dir)):
     gdir = os.path.join(games_dir, gid)

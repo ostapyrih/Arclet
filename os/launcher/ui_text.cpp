@@ -19,6 +19,14 @@ const char *const kEn[S_COUNT] = {
     "Games", "Store", "Arclet Network", "Coming soon",
     "Find and install new games over Wi-Fi.", "Wi-Fi, gamepads and playing together.",
     "game", "games", "games", "Erase saves",
+    "Wi-Fi", "System update", "Not connected", "Connecting to", "Connected to", "Could not connect to",
+    "Search again", "Forget network", "Forget this network?", "Searching for networks...",
+    "No networks found.",
+    "Check again", "Checking for updates...", "The system is up to date.", "Version %s is available.", "Install",
+    "Downloading", "Restarting...",
+    "Update failed", "Connect to Wi-Fi first.", "Updated to version %s.",
+    "The update did not start.\nThe previous version is back.", "Do not turn the console off.", "Update available",
+    "Password", "Check the password and try again.",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -33,6 +41,14 @@ const char *const kUk[S_COUNT] = {
     "Ігри", "Магазин", "Arclet Network", "Скоро",
     "Нові ігри по Wi-Fi: знайти і встановити.", "Wi-Fi, геймпади і гра разом.",
     "гра", "гри", "ігор", "Стерти прогрес",
+    "Wi-Fi", "Оновлення системи", "Не підключено", "Підключаюсь до", "Підключено до", "Не вдалося підключитися до",
+    "Шукати знову", "Забути мережу", "Забути цю мережу?", "Шукаю мережі...",
+    "Мереж не знайдено.",
+    "Перевірити ще раз", "Шукаю оновлення...", "Система оновлена.", "Доступна версія %s.", "Встановити",
+    "Завантажую", "Перезапуск...",
+    "Оновлення не вдалося", "Спершу підключись до Wi-Fi.", "Систему оновлено до версії %s.",
+    "Оновлення не запустилося.\nПовернуто попередню версію.", "Не вимикай консоль.", "Є оновлення",
+    "Пароль", "Перевір пароль і спробуй ще раз.",
 };
 }  // namespace
 

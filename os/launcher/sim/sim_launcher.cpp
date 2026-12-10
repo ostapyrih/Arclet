@@ -31,6 +31,9 @@ class SimHost : public LauncherHost {
     const char *dir = getenv("ARCLET_SIM_GAMES") ? getenv("ARCLET_SIM_GAMES") : "build/games";
     if (const char *l = getenv("ARCLET_SIM_LANG")) s["lang"] = atoi(l), s["lang_set"] = 1;
     if (const char *l = getenv("ARCLET_SIM_LAST")) last = l;
+    u.current = "0.1.0";
+    if (!getenv("ARCLET_SIM_WIFI") || strcmp(getenv("ARCLET_SIM_WIFI"), "off"))
+      n.state = NetInfo::CONNECTED, n.ssid = "Home", n.ip = "192.168.1.42", n.saved = true;
     std::vector<std::string> names;
     if (DIR *d = opendir(dir)) {
       while (dirent *e = readdir(d))
@@ -53,7 +56,70 @@ class SimHost : public LauncherHost {
       games.push_back({m, uint32_t(b.size())});
     }
   }
-  uint32_t navigation() override { return g_sys->buttons_pressed(); }
+  // Pretend network: ARCLET_SIM_WIFI=off starts disconnected; ARCLET_SIM_UPDATE=none
+  // finds no update. Things change over frames, as on the console.
+  uint32_t frame = 0, net_at = 0, upd_at = 0;
+  NetInfo n;
+  UpdateInfo u;
+  std::string join_pass;
+  bool has_update = !getenv("ARCLET_SIM_UPDATE") || strcmp(getenv("ARCLET_SIM_UPDATE"), "none");
+
+  uint32_t navigation() override {
+    frame++;
+    tick();
+    return g_sys->buttons_pressed();
+  }
+  void tick() {
+    const uint32_t t = frame - net_at;
+    if (n.scanning && t > 45) {
+      n.scanning = false;
+      n.networks = {{"Home", -48, false}, {"Cafe Lviv", -63, true}, {"TP-Link_5G", -71, false}, {"Neighbours", -84, false}};
+    }
+    if (n.state == NetInfo::CONNECTING && t > 40) {
+      if (join_pass == "wrong") n.state = NetInfo::FAILED;
+      else n.state = NetInfo::CONNECTED, n.ip = "192.168.1.42", n.saved = true;
+    }
+    const uint32_t k = frame - upd_at;
+    if (u.state == UpdateInfo::CHECKING && k > 40) {
+      u.state = has_update ? UpdateInfo::AVAILABLE : UpdateInfo::UP_TO_DATE;
+      u.version = "0.2.0";
+      u.changes = s["lang"] == ARC_LANG_UK ? "Нові ігри у сітці, швидше меню." : "New game grid, faster menus.";
+    }
+    if (u.state == UpdateInfo::DOWNLOADING) {
+      u.progress = int(k);
+      if (k >= 100) u.state = UpdateInfo::RESTARTING, upd_at = frame;
+    }
+    if (u.state == UpdateInfo::RESTARTING && k == 40) printf("[launcher] restart into 0.2.0\n");
+  }
+  NetInfo net() override { return n; }
+  void netScan() override {
+    n.scanning = true;
+    net_at = frame;
+    printf("[launcher] wifi scan\n");
+  }
+  void netJoin(const std::string &ssid, const std::string &pass) override {
+    n.state = NetInfo::CONNECTING;
+    n.ssid = ssid;
+    join_pass = pass;
+    net_at = frame;
+    printf("[launcher] wifi join '%s' password '%s'\n", ssid.c_str(), pass.c_str());
+  }
+  void netForget() override {
+    n = NetInfo{};
+    printf("[launcher] wifi forget\n");
+  }
+  UpdateInfo update() override { return u; }
+  void updateCheck() override {
+    u.state = UpdateInfo::CHECKING;
+    upd_at = frame;
+    printf("[launcher] update check\n");
+  }
+  void updateInstall() override {
+    u.state = UpdateInfo::DOWNLOADING;
+    u.progress = 0;
+    upd_at = frame;
+    printf("[launcher] update install %s\n", u.version.c_str());
+  }
   int gameCount() override { return int(games.size()); }
   GameEntry game(int i) override {
     const ArcManifest &m = games[size_t(i)].first;
@@ -98,7 +164,7 @@ class SimHost : public LauncherHost {
   }
   SystemInfo info() override {
     SystemInfo i;
-    i.version = "simulator";
+    i.version = "0.1.0 (simulator)";
     i.board = "Desktop simulator";
     i.chip = "host";
     i.storage_used = 12 * 1024, i.storage_total = 192 * 1024;

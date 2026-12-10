@@ -53,6 +53,18 @@ const TrustedKey *rootKey(uint32_t id) {
 bool in(size_t off, size_t len, size_t size) { return off <= size && len <= size - off; }
 }  // namespace
 
+Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig_bytes, size_t sig_len, const char **signer) {
+  ArcSignature sig;
+  if (sig_len != sizeof(sig)) return Error::Unsigned;
+  memcpy(&sig, sig_bytes, sizeof(sig));
+  if (sig.magic != ARC_SIG_MAGIC) return Error::Unsigned;
+  const TrustedKey *key = rootKey(sig.key_id);
+  if (!key) return Error::UntrustedKey;
+  if (!ed25519::verify(key->pub, msg, len, sig.sig, sha512parts)) return Error::BadSignature;
+  if (signer) *signer = key->name;
+  return Error::None;
+}
+
 bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
   ArcHeader h;
   if (size < sizeof(h)) return false;

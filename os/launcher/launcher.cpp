@@ -711,9 +711,272 @@ void comingSoon(const Card &c, const char *what) {
 
 void about();
 
+std::string fmt(Str s, const std::string &arg) {
+  char b[160];
+  snprintf(b, sizeof b, T(s), arg.c_str());
+  return b;
+}
+
+std::string netLine(const NetInfo &n) {
+  switch (n.state) {
+    case NetInfo::CONNECTED: return std::string(T(S_CONNECTED_TO)) + " " + n.ssid + "\n" + n.ip;
+    case NetInfo::CONNECTING: return std::string(T(S_CONNECTING)) + " " + n.ssid + "...";
+    case NetInfo::FAILED: return std::string(T(S_CONNECT_FAILED)) + " " + n.ssid;
+    default: return T(S_NOT_CONNECTED);
+  }
+}
+
+// On-screen keyboard (gamepad: d-pad moves, A types, B deletes; B on an empty
+// field cancels). Three pages: abc, ABC, symbols. Returns false if cancelled.
+bool keyboard(const std::string &title, const std::string &prompt, std::string &out) {
+  static const char *const kPages[3][4] = {
+      {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-_."},
+      {"1234567890", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM-_."},
+      {"!@#$%^&*()", "-_+=[]{}\\|", ";:,.<>/?'\"", "~`        "},
+  };
+  enum { K_SHIFT, K_SYM, K_SPACE, K_DEL, K_OK };
+  static const char *const kActions[5] = {"aA", "#+=", "___", "<x", "OK"};
+  int page = 0, cx = 0, cy = 1;
+  std::string text_;
+  for (;;) {
+    S->next_frame();
+    g_frame++;
+    if (!H->launchRequest().empty()) return false;
+    const uint32_t nav = H->navigation();
+    if (nav & ARC_BTN_LEFT) cx = cy == 4 ? (cx + 4) % 5 : (cx + 9) % 10;
+    if (nav & ARC_BTN_RIGHT) cx = cy == 4 ? (cx + 1) % 5 : (cx + 1) % 10;
+    if (nav & ARC_BTN_DOWN) {
+      if (cy == 3) cx /= 2;
+      if (cy == 4) cx *= 2;
+      cy = (cy + 1) % 5;
+    }
+    if (nav & ARC_BTN_UP) {
+      if (cy == 4) cx *= 2;
+      if (cy == 0) cx /= 2;
+      cy = (cy + 4) % 5;
+    }
+    if (nav & ARC_BTN_B) {
+      if (text_.empty()) return false;
+      text_.pop_back();
+    }
+    if (nav & ARC_BTN_A) {
+      if (cy < 4) {
+        const char ch = kPages[page][cy][cx];
+        if (ch != ' ' && text_.size() < 63) text_ += ch;
+      } else {
+        switch (cx) {
+          case K_SHIFT: page = page == 0 ? 1 : 0; break;
+          case K_SYM: page = page == 2 ? 0 : 2; break;
+          case K_SPACE: if (text_.size() < 63) text_ += ' '; break;
+          case K_DEL: if (!text_.empty()) text_.pop_back(); break;
+          case K_OK: out = text_; return true;
+        }
+      }
+    }
+
+    S->gfx_clear(L.bg);
+    statusBar(title);
+    const ArcFont *kf = L.font;  // the small font has no lowercase: passwords need it
+    // the field: prompt, then the end of the text with a blinking cursor
+    const int fy = L.bar_h + (L.mono ? -1 : 3), fh = L.font->h + (L.mono ? 0 : 5);
+    if (!L.mono) rbox(2, fy, L.w - 4, fh, 4, 1);
+    S->text_font(L.small);
+    const int pw = S->text_width(prompt.c_str()) + 4;
+    S->text_draw(prompt.c_str(), 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
+    S->text_font(L.font);
+    std::string shown = text_;
+    const int room = L.w - 10 - pw - 6;
+    while (!shown.empty() && S->text_width(shown.c_str()) > room) shown.erase(0, 1);
+    const int tx = 5 + pw;
+    const int tw = S->text_draw(shown.c_str(), tx, fy + (L.mono ? 0 : 3), 7, ARC_ALIGN_LEFT);
+    if ((g_frame / 12) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.mono ? 1 : 3), 1, L.font->h - 1, 7);
+    if (L.mono) S->gfx_fill_rect(0, fy + fh, L.w, 1, 7);
+    // the keys
+    S->text_font(kf);
+    const int ky = fy + fh + (L.mono ? 1 : 4), kw = (L.w - 4) / 10, kh = L.mono ? 9 : 13;
+    const int kx = (L.w - kw * 10) / 2;
+    for (int r = 0; r < 5; r++) {
+      const int n = r == 4 ? 5 : 10;
+      const int w = r == 4 ? kw * 2 : kw;
+      for (int i = 0; i < n; i++) {
+        const int x = kx + i * w, y = ky + r * kh;
+        const bool on = r == cy && i == cx;
+        char label[4] = {0};
+        const char *lab = label;
+        if (r < 4) label[0] = kPages[page][r][i];
+        else lab = kActions[i];
+        if (r < 4 && label[0] == ' ') continue;
+        if (on) rbox(x, y, w - 1, kh - 1, L.mono ? 1 : 3, L.mono ? 7 : 12);
+        else if (!L.mono) rbox(x, y, w - 1, kh - 1, 3, r == 4 ? 5 : 1);
+        S->text_draw(lab, x + (w - 1) / 2, y + (kh - 1 - kf->h) / 2 + 1, on && L.mono ? 0 : 7,
+                     ARC_ALIGN_CENTER);
+      }
+    }
+    S->text_font(L.font);
+    S->gfx_end_frame();
+  }
+}
+
+// After a network was chosen: wait for the result, then say how it went.
+void joinScreen(const std::string &ssid) {
+  Enter enter;
+  for (int frames = 0;; frames++) {
+    S->next_frame();
+    g_frame++;
+    if (!H->launchRequest().empty()) return;
+    H->navigation();
+    const NetInfo n = H->net();
+    if (frames > 20 && n.state == NetInfo::CONNECTED) return notice(T(S_WIFI), netLine(n));
+    if (frames > 20 && (n.state == NetInfo::FAILED || n.state == NetInfo::OFF))
+      return notice(T(S_WIFI), std::string(T(S_CONNECT_FAILED)) + " " + ssid + ".\n" + T(S_WRONG_PASSWORD));
+    S->gfx_clear(L.bg);
+    statusBar(T(S_WIFI));
+    enter.step();
+    const int cy = L.mono ? 26 : 46, bob = L.mono ? 0 : int(sinf(g_frame * 0.15f) * 2.0f);
+    if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, 22, 3);
+    icon(I_NETWORK, L.w / 2, cy + bob, L.mono ? 18 : 28, 7, L.mono ? 0 : 3);
+    S->text_font(L.font);
+    S->text_box((std::string(T(S_CONNECTING)) + " " + ssid + "...").c_str(), 4 + OX, (L.mono ? 40 : 76) + OY, L.w - 8, 7,
+                ARC_ALIGN_CENTER);
+    OY = 0;
+    S->gfx_end_frame();
+  }
+}
+
+std::string bars(int rssi) {
+  const int n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
+  return std::string(size_t(n), '|') + std::string(size_t(4 - n), '.');
+}
+
+void wifiScreen() {
+  int sel = 0;
+  enum { SEARCH = 1000, FORGET, BACK };
+  std::vector<int> tags;
+  std::vector<WifiNet> nets;
+  H->netScan();
+  for (;;) {
+    const int r = list(
+        [] { return std::string(T(S_WIFI)); },
+        [&](std::vector<Item> &v) {
+          tags.clear();
+          const NetInfo n = H->net();
+          nets = n.networks;
+          if (!n.scanning)
+            for (size_t i = 0; i < nets.size() && i < 12; i++) {
+              const bool current = n.state == NetInfo::CONNECTED && nets[i].ssid == n.ssid;
+              v.push_back(Item{(current ? "> " : "") + nets[i].ssid, (nets[i].open ? "" : "* ") + bars(nets[i].rssi)});
+              tags.push_back(int(i));
+            }
+          auto add = [&](Str label, int tag) {
+            v.push_back(Item{T(label), ""});
+            tags.push_back(tag);
+          };
+          if (!n.scanning) add(S_SEARCH_AGAIN, SEARCH);
+          if (n.saved) add(S_FORGET, FORGET);
+          add(S_BACK, BACK);
+        },
+        sel, nullptr,
+        [] {
+          const NetInfo n = H->net();
+          std::string m = netLine(n);
+          if (n.scanning) m += std::string("\n") + T(S_SEARCHING);
+          else if (n.networks.empty()) m += std::string("\n") + T(S_NO_NETWORKS);
+          return m;
+        });
+    if (r < 0 || tags[r] == BACK) return;
+    if (tags[r] == SEARCH) H->netScan();
+    if (tags[r] == FORGET && confirm(T(S_WIFI), S_CONFIRM_FORGET)) H->netForget();
+    if (tags[r] < SEARCH && size_t(tags[r]) < nets.size()) {
+      const WifiNet w = nets[size_t(tags[r])];
+      std::string pass;
+      if (!w.open && !keyboard(w.ssid, T(S_PASSWORD), pass)) continue;
+      H->netJoin(w.ssid, pass);
+      pass.assign(pass.size(), '\0');
+      joinScreen(w.ssid);
+      sel = 0;
+    }
+  }
+}
+
+// Downloading: a progress bar until the console restarts (or the download fails).
+void installScreen() {
+  H->updateInstall();
+  for (;;) {
+    S->next_frame();
+    H->navigation();  // keeps the dev console alive; nothing to choose here
+    const UpdateInfo u = H->update();
+    if (u.state == UpdateInfo::FAILED) {
+      notice(T(S_UPDATE_FAILED), u.error);
+      return;
+    }
+    S->gfx_clear(L.bg);
+    statusBar(T(S_SYSTEM_UPDATE));
+    S->text_font(L.font);
+    const bool restarting = u.state == UpdateInfo::RESTARTING;
+    const int cy = L.h / 2 - (L.mono ? 6 : 10);
+    S->text_draw(restarting ? T(S_RESTARTING) : (std::string(T(S_DOWNLOADING)) + " " + u.version).c_str(), L.w / 2,
+                 cy - L.font->h - 4, L.fg, ARC_ALIGN_CENTER);
+    const int bw = L.w - (L.mono ? 16 : 30), bx = (L.w - bw) / 2, bh = L.mono ? 7 : 10;
+    const int pct = restarting ? 100 : u.progress;
+    if (L.mono) rframe(bx, cy, bw, bh, 3, 1, 7, 0);
+    else rbox(bx, cy, bw, bh, 5, 5);
+    if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 11);
+    char b[8];
+    snprintf(b, sizeof b, "%d%%", pct);
+    S->text_font(L.small);
+    S->text_draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    S->text_box(T(S_DONT_POWER_OFF), 4, cy + bh + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    S->text_font(L.font);
+    S->gfx_end_frame();
+  }
+}
+
+void updateScreen() {
+  int sel = 0;
+  enum { CHECK, INSTALL, WIFI, BACK };
+  std::vector<int> tags;
+  const UpdateInfo first = H->update();
+  if (first.state != UpdateInfo::AVAILABLE && first.state != UpdateInfo::CHECKING && H->net().state == NetInfo::CONNECTED)
+    H->updateCheck();
+  for (;;) {
+    const int r = list(
+        [] { return std::string(T(S_SYSTEM_UPDATE)); },
+        [&](std::vector<Item> &v) {
+          tags.clear();
+          auto add = [&](Str label, int tag) {
+            v.push_back(Item{T(label), ""});
+            tags.push_back(tag);
+          };
+          const UpdateInfo u = H->update();
+          if (H->net().state != NetInfo::CONNECTED) add(S_WIFI, WIFI);
+          else if (u.state == UpdateInfo::AVAILABLE) add(S_INSTALL, INSTALL);
+          else if (u.state != UpdateInfo::CHECKING) add(S_CHECK_AGAIN, CHECK);
+          add(S_BACK, BACK);
+        },
+        sel, nullptr,
+        [] {
+          const UpdateInfo u = H->update();
+          std::string m = std::string(T(S_VERSION)) + " " + u.current + "\n";
+          if (H->net().state != NetInfo::CONNECTED && u.state != UpdateInfo::AVAILABLE) return m + T(S_NEED_WIFI);
+          switch (u.state) {
+            case UpdateInfo::CHECKING: return m + T(S_CHECKING);
+            case UpdateInfo::UP_TO_DATE: return m + T(S_UP_TO_DATE);
+            case UpdateInfo::AVAILABLE:  // the mono screen has no room for the changes and the buttons
+              return m + fmt(S_UPDATE_AVAILABLE, u.version) + (u.changes.empty() || L.mono ? "" : "\n" + u.changes);
+            case UpdateInfo::FAILED: return m + T(S_UPDATE_FAILED) + ": " + u.error;
+            default: return m;
+          }
+        });
+    if (r < 0 || tags[r] == BACK) return;
+    if (tags[r] == CHECK) H->updateCheck();
+    if (tags[r] == WIFI) wifiScreen();
+    if (tags[r] == INSTALL) installScreen();
+  }
+}
+
 void settings() {
   int sel = 0;
-  enum { LANG, VOL, BRIGHT, THEME, ABOUT, RESET, BACK };
+  enum { LANG, VOL, BRIGHT, THEME, WIFI, UPDATE, ABOUT, RESET, BACK };
   std::vector<int> tags;
   for (;;) {
     const int r = list(
@@ -730,6 +993,9 @@ void settings() {
           add(S_VOLUME, std::to_string(H->setting("volume")), VOL, true);
           add(S_BRIGHTNESS, std::to_string(H->setting("bright")), BRIGHT, true);
           if (H->info().color && H->themeCount() > 1) add(S_THEME, H->themeName(H->setting("theme")), THEME, true);
+          const NetInfo n = H->net();
+          add(S_WIFI, n.state == NetInfo::CONNECTED ? n.ssid : n.state == NetInfo::CONNECTING ? "..." : "-", WIFI, false);
+          add(S_SYSTEM_UPDATE, H->update().state == UpdateInfo::AVAILABLE ? "!" : "", UPDATE, false);
           add(S_ABOUT, "", ABOUT, false);
           add(S_RESET, "", RESET, false);
           add(S_BACK, "", BACK, false);
@@ -751,6 +1017,8 @@ void settings() {
         });
     if (r < 0 || tags[r] == BACK) return;
     if (tags[r] == ABOUT) about();
+    if (tags[r] == WIFI) wifiScreen();
+    if (tags[r] == UPDATE) updateScreen();
     if (tags[r] == RESET && confirm(T(S_SETTINGS), S_CONFIRM_RESET)) {
       H->factoryReset();
       firstRun();
@@ -811,7 +1079,8 @@ std::string home() {
           add(GAMES, S_GAMES, I_GAMES, 12, countText(H->gameCount()));
           add(STORE, S_STORE, I_STORE, 9, T(S_SOON));
           add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
-          add(SETTINGS, S_SETTINGS, I_SETTINGS, 13, "");
+          add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
+              H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
           for (size_t i = 0; want >= 0 && i < tags.size(); i++)
             if (tags[i] == want) sel = int(i);
           want = -1;

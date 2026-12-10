@@ -49,8 +49,32 @@ Games say what they need; the launcher marks those this console cannot play.
 The system is controlled like a gamepad: d-pad, A, B and HOME. A board without them (no buttons,
 or only a boot button) asks for a Bluetooth gamepad instead (Phase 6).
 
+## Wi-Fi and system updates (spec 7.3, 8.1)
+
+Settings → Wi-Fi searches for networks; the player picks one and types the password on the
+on-screen keyboard (d-pad moves, A types, B deletes). The console remembers it and connects on its
+own. A network service task on the system core keeps Wi-Fi, SNTP time and update checks going, and
+turns the radio off while a game runs.
+
+System updates come from GitHub Releases: `firmware.json` (version, changelog in EN/UK, one image
+per board with size, SHA-512 and partition layout) plus `firmware.json.sig`, signed with the
+project root key. The console accepts only a newer version, for its own board and partition
+layout, signed by a trusted key. The image is streamed into the other system slot and checked
+against the hash. After the reboot the new system checks itself (display, storage, the first
+built-in game) and confirms the slot; if it fails or crashes, the bootloader goes back to the old
+one and the launcher says so.
+
+A release is made with `sdk/tools/arcrelease.py` from the built images; `os/version.txt` holds
+the version. Dev builds also accept the dev key; to test an update from your computer:
+
+```
+python3 sdk/tools/arcrelease.py --out dist --key keys/dev.key breadboard-mono
+cd dist && python3 -m http.server 8000      # then on the console's serial: @http://<ip>:8000/firmware.json
+```
+
 ## Developer serial commands (115200 baud)
 
 In the launcher: `U D L R A B` press a button;
 `0`–`9` start a game by its library position; `v` verify signatures; `l` list saves; `m` memory;
-`c` capabilities. In a game: `U D L R A B` press a button, `q` = HOME.
+`c` capabilities; `w` network and update status; `@<url>` set the update manifest URL (`@` alone
+resets it). In a game: `U D L R A B` press a button, `q` = HOME.

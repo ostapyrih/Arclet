@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
 
 #include <arclet/system_api.h>
 
@@ -24,6 +25,28 @@ struct SystemInfo {
   uint32_t games_used = 0, games_total = 0;
   uint32_t ram_free = 0;
   bool color = false;  // colour display: theme setting is shown
+};
+
+struct WifiNet {
+  std::string ssid;
+  int rssi = 0;  // dBm
+  bool open = false;
+};
+
+struct NetInfo {
+  enum State { OFF, CONNECTING, CONNECTED, FAILED } state = OFF;
+  std::string ssid, ip;
+  bool saved = false;     // a network is remembered
+  bool scanning = false;
+  std::vector<WifiNet> networks;  // the last search, strongest first
+};
+
+struct UpdateInfo {
+  enum State { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, RESTARTING, FAILED } state = IDLE;
+  std::string current;          // this system's version
+  std::string version, changes;  // the release found; changes in the UI language
+  std::string error;
+  int progress = 0;  // DOWNLOADING: 0..100
 };
 
 class LauncherHost {
@@ -49,6 +72,16 @@ class LauncherHost {
   virtual const char *themeName(int i) = 0;
   virtual std::string lastGame() = 0;
   virtual void factoryReset() = 0;
+
+  // Wi-Fi and system updates (spec 7.3, 8.1). Work happens in the background; the
+  // launcher reads the state every frame.
+  virtual NetInfo net() { return {}; }
+  virtual void netScan() {}
+  virtual void netJoin(const std::string &ssid, const std::string &pass) { (void)ssid, (void)pass; }
+  virtual void netForget() {}
+  virtual UpdateInfo update() { return {}; }
+  virtual void updateCheck() {}
+  virtual void updateInstall() {}  // the console restarts when it is done
 
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown

@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 #define ARCLET_ABI_MAJOR 0
-#define ARCLET_ABI_MINOR 3
+#define ARCLET_ABI_MINOR 4
 
 /* Virtual buttons (same bits as the system Input Manager). */
 enum {
@@ -28,6 +28,11 @@ enum {
   ARC_BTN_A = 1 << 4,
   ARC_BTN_B = 1 << 5,
 };
+
+/* Tones */
+#define ARC_TONES_END 0x8000
+#define ARC_TONES_REPEAT 0x8001
+#define ARC_TONE_HIGH_VOLUME 0x8000 /* bit 15 of a frequency */
 
 /* Saves */
 #define ARC_SAVE_SLOTS 4
@@ -74,6 +79,15 @@ typedef struct SystemApi {
   /* key: 1..32 chars, must not start with '#' */
   int32_t (*kv_get)(const char *key, void *buf, uint32_t size);
   int32_t (*kv_set)(const char *key, const void *buf, uint32_t size);
+
+  /* --- ABI 0.4: tones (one square-wave voice; the mixer comes later) --- */
+  /* play hz for ms milliseconds (ms 0 = until stopped); hz 0 = silence */
+  void (*tone)(uint32_t hz, uint32_t ms);
+  /* play a sequence {hz, ms}, ..., ARC_TONES_END or ARC_TONES_REPEAT
+     (ArduboyTones format). Read while playing: keep it valid until it ends. */
+  void (*tone_sequence)(const uint16_t *seq);
+  void (*tone_stop)(void);
+  int (*tone_playing)(void);
 } SystemApi;
 
 /* Every module exports exactly this entry point. Return value is the exit code. */

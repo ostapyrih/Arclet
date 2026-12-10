@@ -6,6 +6,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include "audio/tone.h"
 #include "display/mono_display.h"
 #include "input/input.h"
 #include "storage/saves.h"
@@ -55,6 +56,11 @@ int32_t apiKvSet(const char *key, const void *buf, uint32_t size) {
   return (key && key[0] != '#') ? saves::set(key, buf, size) : ARC_SAVE_EBADNAME;
 }
 
+void apiTone(uint32_t hz, uint32_t ms) { audio::tone(hz, ms); }
+void apiToneSequence(const uint16_t *seq) { audio::play(seq); }
+void apiToneStop() { audio::stop(); }
+int apiTonePlaying() { return audio::playing() ? 1 : 0; }
+
 const SystemApi kApi = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
     apiMillis, apiDelay,
@@ -64,6 +70,7 @@ const SystemApi kApi = {
     apiLog,
     apiMicros, apiRandom,
     apiSaveLoad, apiSaveStore, apiSaveErase, apiKvGet, apiKvSet,
+    apiTone, apiToneSequence, apiToneStop, apiTonePlaying,
 };
 
 constexpr UBaseType_t kGamePriority = 3;
@@ -141,6 +148,7 @@ int run(const Module &m, uint32_t stack_bytes) {
   }
   // Either way the task is still alive (suspended after returning, or stuck): delete it.
   vTaskDelete(task);
+  audio::stop();  // a sequence may point into the game's memory, which goes next
   if (killed) display::recoverAfterKill();  // it may have died inside present()
   saves::close();  // a stopped game keeps everything it stored before HOME
   const int result = ctx->result;

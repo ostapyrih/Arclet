@@ -16,7 +16,7 @@ static const HardwareProfile kProfile = {
   21, 22, 1000000, 0x3C,  // 1 MHz: ~81 FPS full frames (400 kHz gives only ~37)
   kButtons, sizeof(kButtons) / sizeof(kButtons[0]),
   BTN_UP | BTN_DOWN | BTN_A | BTN_B, 1500,  // no HOME button: system combo from spec 6.2
-  -1,
+  {AudioKind::NONE, -1},  // no speaker yet; a piezo would be {AudioKind::PIEZO_LEDC, 5}
 };
 
 const HardwareProfile &profile() { return kProfile; }

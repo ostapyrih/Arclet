@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include "audio/tone.h"
 #include "display/mono_canvas.h"
 #include "display/mono_display.h"
 #include "hal/profile.h"
@@ -63,6 +64,7 @@ void setup() {
   input::begin(hw);
   if (!display::begin(hw)) Serial.println("[display] no answer on I2C");
   saves::begin();
+  audio::begin(hw);
 
   input::update();
   delay(20);
@@ -122,6 +124,13 @@ void loop() {
     const int c = Serial.read();
     if (c == 'a') serial_start = true;
     if (c == 'l') saves::list();
+    if (c == 't') {  // dev aid: play a test melody and time it (no speaker needed)
+      static const uint16_t kTest[] = {262, 200, 330, 200, 392, 200, 0, 100, 523, 300, audio::kSeqEnd};
+      const uint32_t t0 = millis();
+      audio::play(kTest);
+      while (audio::playing()) delay(1);
+      Serial.printf("[audio] test melody: %u ms (expected 1000)\n", unsigned(millis() - t0));
+    }
     if (c >= '0' && c <= '9' && size_t(c - '0') < kEmbeddedGameCount) selected = c - '0';
   }
   if ((p & BTN_A) || serial_start) {

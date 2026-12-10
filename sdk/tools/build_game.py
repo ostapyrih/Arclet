@@ -105,12 +105,14 @@ def main():
 
     if kind == "arduboy":
         lib = prepare_arduboy2()
-        incs += ["-I" + os.path.join(ROOT, "sdk", "arduino"), "-I" + lib]
+        incs += ["-I" + os.path.join(ROOT, "sdk", "arduino"), "-I" + lib,
+                 "-I" + os.path.join(ROOT, "sdk", "arduboytones")]
         inos = sorted(glob.glob(os.path.join(src_dir, "*.ino")))
         if inos:
             sources.append(ino_to_cpp(inos, obj_dir))
         sources += sorted(glob.glob(os.path.join(lib, "*.cpp")))
         sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "arduino", "src", "*.c*")))
+        sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "arduboytones", "*.cpp")))
     elif kind != "native":
         sys.exit(f"build_game: unknown game type {kind!r}")
 

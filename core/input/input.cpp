@@ -16,6 +16,9 @@ volatile uint16_t g_debounced = 0;
 uint16_t g_raw_last = 0;
 uint8_t g_stable_ms = 0;
 
+volatile bool g_home = false;
+uint32_t g_combo_ms = 0;  // how long the HOME combo has been held, in the sampler
+
 uint16_t g_prev = 0, g_now = 0;
 uint32_t g_combo_since = 0;
 bool g_combo_fired = false;
@@ -31,6 +34,12 @@ void sample(void *) {
     g_stable_ms = 0;
   } else if (g_stable_ms < kDebounceMs) {
     if (++g_stable_ms == kDebounceMs) g_debounced = raw;
+  }
+  const uint16_t combo = g_hw->home_combo;
+  if (combo && (g_debounced & combo) == combo) {
+    if (++g_combo_ms == g_hw->home_combo_ms) g_home = true;
+  } else {
+    g_combo_ms = 0;
   }
 }
 }  // namespace
@@ -63,6 +72,9 @@ void update() {
 
   g_now = s;
 }
+
+bool homeRequested() { return g_home; }
+void clearHome() { g_home = false; }
 
 uint16_t held() { return g_now; }
 uint16_t pressed() { return g_now & ~g_prev; }

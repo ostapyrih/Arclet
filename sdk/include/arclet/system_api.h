@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 #define ARCLET_ABI_MAJOR 0
-#define ARCLET_ABI_MINOR 1
+#define ARCLET_ABI_MINOR 2
 
 /* Virtual buttons (same bits as the system Input Manager). */
 enum {
@@ -51,6 +51,10 @@ typedef struct SystemApi {
 
   /* debug log to the serial console */
   void (*log)(const char *msg);
+
+  /* --- ABI 0.2 --- */
+  uint32_t (*micros)(void);
+  uint32_t (*random32)(void);  /* hardware RNG */
 } SystemApi;
 
 /* Every module exports exactly this entry point. Return value is the exit code. */

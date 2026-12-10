@@ -58,7 +58,7 @@ unsigned bounces;                     // bss
 
 }  // namespace
 
-extern "C" int game_main(const SystemApi *s) {
+extern "C" int game_main(const SystemApi *s) {  // called by __arc_entry (sdk/runtime/crt.cpp)
   sys = s;
   sys->log("bounce: hello from IRAM");
   sys->log(kModes[0].name);

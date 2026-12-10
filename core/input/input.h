@@ -14,6 +14,11 @@ uint16_t held();       // buttons down now (HOME combo buttons are masked while 
 uint16_t pressed();    // went down since the previous update()
 uint16_t released();   // went up since the previous update()
 
+// HOME (button or system combo), detected in the 1 kHz sampler itself, so it
+// works even when nobody calls update() -- e.g. a game stuck in its own loop.
+bool homeRequested();
+void clearHome();
+
 inline bool isHeld(Button b) { return held() & b; }
 inline bool justPressed(Button b) { return pressed() & b; }
 

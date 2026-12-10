@@ -89,9 +89,9 @@ def main():
             return "data"
         return None
 
-    entry = next((v for n, v, _ in elf.symbols() if n == "game_main"), None)
+    entry = next((v for n, v, _ in elf.symbols() if n == "__arc_entry"), None)
     if entry is None or segment_of(entry) != "text":
-        die("game_main not found in text")
+        die("__arc_entry not found in text (link sdk/runtime/crt.cpp)")
 
     syms = list(elf.symbols())
     relocs = []

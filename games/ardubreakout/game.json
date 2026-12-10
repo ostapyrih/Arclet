@@ -1,0 +1,2 @@
+{"id": "ardubreakout", "name": {"uk": "ArduBreakout", "en": "ArduBreakout"}, "type": "arduboy",
+ "source": {"vendored": "third_party/arduboy2/examples/ArduBreakout"}, "license": "LGPL-2.1"}

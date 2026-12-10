@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
-"""Build one game directory (games/<id>/) into build/<id>.arc.
+"""Build one game directory (games/<id>/) into build/games/<id>.arc.
 
 Usage: build_game.py games/<id>
-Uses the Xtensa toolchain that PlatformIO installs.
+
+games/<id>/game.json:
+  {"id": "...", "name": {"uk": "...", "en": "..."}, "type": "native" | "arduboy",
+   "source": {"vendored": "third_party/..."}   # optional: sources live elsewhere in the repo
+   "license": "..."}
+
+native  - C/C++ sources with game_main(const SystemApi*), see sdk/include/arclet/system_api.h
+arduboy - an unmodified Arduboy sketch (.ino + .h/.cpp), built against the Arduboy2
+          library from third_party/ with sdk/arduboy2 patches and overlays applied.
 """
 import glob
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+BUILD = os.path.join(ROOT, "build")
+
 # Same compiler as the firmware: ESP-IDF 5+/6 toolchain first, the old IDF 4.4 one as fallback.
 _PKGS = os.path.expanduser("~/.platformio/packages")
 TOOLCHAIN = next(
@@ -21,41 +34,100 @@ if TOOLCHAIN is None:
     sys.exit("build_game: Xtensa toolchain not found; run `pio run` once to install it")
 
 COMMON = [
-    "-Os", "-g0", "-ffreestanding", "-fno-common", "-fno-builtin",
-    "-fno-tree-loop-distribute-patterns",   # no hidden memset/memcpy calls
+    "-Os", "-g0", "-fno-common",
+    "-fno-tree-loop-distribute-patterns",   # no hidden memset/memcpy calls inside mini libc
     "-mtext-section-literals",              # literals live next to code (in text)
-    "-Wall",
-    "-I" + os.path.join(ROOT, "sdk", "include"),
+    "-ffunction-sections", "-fdata-sections",
+    "-Wall", "-Wno-unused-variable", "-Wno-unused-function",
 ]
-C = ["-std=gnu11", "-Werror=implicit-function-declaration"]
+C = ["-std=gnu11", "-ffreestanding", "-fno-builtin", "-Werror=implicit-function-declaration"]
 CXX = ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-fno-use-cxa-atexit"]
 
 
-def run(cmd):
-    subprocess.run(cmd, check=True)
+def run(cmd, **kw):
+    r = subprocess.run(cmd, **kw)
+    if r.returncode:
+        sys.exit(f"build_game: failed: {' '.join(cmd[:3])} ...")
+
+
+def prepare_arduboy2():
+    """Upstream Arduboy2 + our patches + our hardware overlay -> build/arduboy2/src."""
+    dst = os.path.join(BUILD, "arduboy2")
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "third_party", "arduboy2", "src"), os.path.join(dst, "src"))
+    for patch in sorted(glob.glob(os.path.join(ROOT, "sdk", "arduboy2", "patches", "*.patch"))):
+        run(["patch", "-s", "-p1", "-d", dst, "-i", patch])
+    for f in glob.glob(os.path.join(ROOT, "sdk", "arduboy2", "overlay", "*")):
+        shutil.copy(f, os.path.join(dst, "src"))
+    return os.path.join(dst, "src")
+
+
+PROTO_RE = re.compile(
+    r"^(?!static\b|inline\b|template\b|if\b|else\b|for\b|while\b|switch\b|return\b)"
+    r"([A-Za-z_][\w:<>,\s\*&]*?[\s\*&])([A-Za-z_]\w*)\s*\(([^;{}()]*)\)\s*(?:const\s*)?\{",
+    re.M)
+
+
+def ino_to_cpp(ino_files, out_dir):
+    """What the Arduino IDE does: concatenate .ino files, add Arduino.h and prototypes."""
+    body = "".join(open(f, encoding="utf-8", errors="replace").read() + "\n" for f in ino_files)
+    protos = []
+    for m in PROTO_RE.finditer(body):
+        ret, name = m.group(1).strip(), m.group(2)
+        if name in ("setup", "loop") or ret in ("else", "return", "new", "delete"):
+            continue
+        args = re.sub(r"\s*=\s*[^,]+", "", m.group(3))  # drop default arguments
+        protos.append(f"{ret} {name}({args});")
+    # Prototypes go after the last #include so user types are known.
+    includes = list(re.finditer(r"^\s*#include.*$", body, re.M))
+    at = includes[-1].end() if includes else 0
+    src = "#include <Arduino.h>\n" + body[:at] + "\n" + "\n".join(protos) + "\n#line 1\n" + body[at:]
+    out = os.path.join(out_dir, "sketch.ino.cpp")
+    open(out, "w").write(src)
+    return out
 
 
 def main():
     game_dir = os.path.abspath(sys.argv[1])
-    game_id = os.path.basename(game_dir.rstrip("/"))
-    out_dir = os.path.join(ROOT, "build", "games")
-    os.makedirs(out_dir, exist_ok=True)
+    meta_path = os.path.join(game_dir, "game.json")
+    meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+    game_id = meta.get("id", os.path.basename(game_dir.rstrip("/")))
+    kind = meta.get("type", "native")
+    src_dir = os.path.join(ROOT, meta["source"]["vendored"]) if "source" in meta else game_dir
+
+    obj_dir = os.path.join(BUILD, "games", game_id)
+    shutil.rmtree(obj_dir, ignore_errors=True)
+    os.makedirs(obj_dir)
+
+    incs = ["-I" + os.path.join(ROOT, "sdk", "include"), "-I" + src_dir]
+    sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
+    sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "runtime", "*.c*")))
+
+    if kind == "arduboy":
+        lib = prepare_arduboy2()
+        incs += ["-I" + os.path.join(ROOT, "sdk", "arduino"), "-I" + lib]
+        inos = sorted(glob.glob(os.path.join(src_dir, "*.ino")))
+        if inos:
+            sources.append(ino_to_cpp(inos, obj_dir))
+        sources += sorted(glob.glob(os.path.join(lib, "*.cpp")))
+        sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "arduino", "src", "*.c*")))
+    elif kind != "native":
+        sys.exit(f"build_game: unknown game type {kind!r}")
 
     objs = []
-    for src in sorted(glob.glob(os.path.join(game_dir, "*.c")) + glob.glob(os.path.join(game_dir, "*.cpp"))):
-        obj = os.path.join(out_dir, f"{game_id}_{os.path.basename(src)}.o")
-        cc = TOOLCHAIN + ("g++" if src.endswith(".cpp") else "gcc")
-        run([cc, *COMMON, *(CXX if src.endswith(".cpp") else C), "-c", src, "-o", obj])
+    for i, src in enumerate(sources):
+        obj = os.path.join(obj_dir, f"{i:02d}_{os.path.basename(src)}.o")
+        is_c = src.endswith(".c")
+        cc = TOOLCHAIN + ("gcc" if is_c else "g++")
+        run([cc, *COMMON, *(C if is_c else CXX), *incs, "-c", src, "-o", obj])
         objs.append(obj)
-    if not objs:
-        sys.exit(f"no sources in {game_dir}")
 
-    elf = os.path.join(out_dir, f"{game_id}.elf")
+    elf = os.path.join(BUILD, "games", f"{game_id}.elf")
     run([TOOLCHAIN + "gcc", "-nostdlib", "-T", os.path.join(ROOT, "sdk", "ld", "arc_module.ld"),
          "-Wl,--emit-relocs", "-Wl,--no-relax", "-Wl,--gc-sections", "-Wl,--no-undefined",
          *objs, "-lgcc", "-o", elf])
     run([sys.executable, os.path.join(ROOT, "sdk", "tools", "arcpack.py"), elf,
-         os.path.join(out_dir, f"{game_id}.arc"), game_id])
+         os.path.join(BUILD, "games", f"{game_id}.arc"), game_id])
 
 
 if __name__ == "__main__":

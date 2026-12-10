@@ -16,6 +16,10 @@ bool begin(const HardwareProfile &hw);
 // frame has not been picked up yet: that is the natural frame-rate limit.
 void present(const uint8_t *frame);
 
+// After a game task was killed it may have been inside present(): make the
+// frame slot usable again.
+void recoverAfterKill();
+
 // Applied by the display task before the next frame.
 void setBusClock(uint32_t hz);
 

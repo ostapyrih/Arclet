@@ -1,0 +1,85 @@
+--- a/src/Arduboy2.cpp	2026-12-10 15:59:48
++++ b/src/Arduboy2.cpp	2026-12-10 15:59:48
+@@ -302,6 +302,7 @@
+   uint16_t row_offset;
+   uint8_t bit;
+ 
++#ifdef __AVR__
+   asm volatile
+   (
+     // bit = 1 << (y & 7)
+@@ -328,6 +329,11 @@
+       [x]            "r"   ((uint8_t)x)
+     :
+   );
++#else
++  // Arclet: portable C++ (same as the reference version below)
++  bit = 1 << (y & 7);
++  row_offset = (y & 0xF8) * WIDTH / 8 + x;
++#endif
+   uint8_t data = sBuffer[row_offset] | bit;
+   if (!(color & _BV(0))) data ^= bit;
+   sBuffer[row_offset] = data;
+@@ -635,6 +641,7 @@
+ 
+   // local variable for screen buffer pointer,
+   // which can be declared a read-write operand
++#ifdef __AVR__
+   uint8_t* bPtr = sBuffer;
+ 
+   asm volatile
+@@ -661,6 +668,10 @@
+     :
+     :
+   );
++#else
++  // Arclet: portable C++
++  memset(sBuffer, color == BLACK ? 0x00 : 0xFF, WIDTH * HEIGHT / 8);
++#endif
+ }
+ 
+ void Arduboy2Base::drawRoundRect
+--- a/src/Sprites.cpp	2026-12-10 15:59:48
++++ b/src/Sprites.cpp	2026-12-10 15:59:48
+@@ -248,6 +248,7 @@
+       // *2 because we use double the bits (mask + bitmap)
+       bofs = (uint8_t *)(bitmap + ((start_h * w) + xOffset) * 2);
+ 
++#ifdef __AVR__
+       uint8_t xi = rendered_width; // counter for x loop below
+ 
+       asm volatile(
+@@ -359,6 +360,33 @@
+         // lower registers (l) or simple (r16-r23) upper registers (a).
+         : // pushes/clobbers/pops r28 and r29 (y)
+       );
++#else
++      // Arclet: portable C++ version of the SPRITE_PLUS_MASK loop above.
++      for (uint8_t a = 0; a < loop_h; a++) {
++        for (uint8_t iCol = 0; iCol < rendered_width; iCol++) {
++          bitmap_data = pgm_read_byte(bofs) * mul_amt;
++          mask_data = ~(pgm_read_byte(bofs + 1) * mul_amt);
++          if (sRow >= 0) {
++            data = Arduboy2Base::sBuffer[ofs];
++            data &= (uint8_t)(mask_data);
++            data |= (uint8_t)(bitmap_data);
++            Arduboy2Base::sBuffer[ofs] = data;
++          }
++          if (yOffset != 0 && sRow < 7) {
++            const size_t index = static_cast<uint16_t>(ofs + WIDTH);
++            data = Arduboy2Base::sBuffer[index];
++            data &= (uint8_t)(mask_data >> 8);
++            data |= (uint8_t)(bitmap_data >> 8);
++            Arduboy2Base::sBuffer[index] = data;
++          }
++          ofs++;
++          bofs += 2;
++        }
++        sRow++;
++        bofs += (w - rendered_width) * 2;
++        ofs += WIDTH - rendered_width;
++      }
++#endif
+       break;
+   }
+ }

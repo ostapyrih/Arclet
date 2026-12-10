@@ -2,7 +2,7 @@
  * Two segments with separate link bases so the packer can tell, for every pointer,
  * which segment it points into. Text (code + literals) goes to IRAM, everything
  * byte-addressed (rodata, data, bss) to DRAM: IRAM on ESP32 allows only 32-bit access. */
-ENTRY(game_main)
+ENTRY(__arc_entry)
 
 SECTIONS
 {
@@ -17,6 +17,11 @@ SECTIONS
   {
     *(.rodata .rodata.* .data .data.* .sdata .sdata.* .dram1 .dram1.*)
     . = ALIGN(4);
+    /* C++ global constructors, run by __arc_entry (sdk/runtime/crt.cpp). */
+    __init_array_start = .;
+    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) SORT_BY_INIT_PRIORITY(.ctors.*)))
+    KEEP(*(.init_array .ctors))
+    __init_array_end = .;
   }
 
   .bss (NOLOAD) : ALIGN(4)
@@ -28,6 +33,6 @@ SECTIONS
   /* No constructors, exceptions or unwinding in modules (yet). */
   /DISCARD/ :
   {
-    *(.comment) *(.note.*) *(.xtensa.info) *(.eh_frame) *(.init_array*) *(.fini_array*) *(.ctors*) *(.dtors*)
+    *(.comment) *(.note.*) *(.xtensa.info) *(.eh_frame) *(.fini_array*) *(.dtors*)
   }
 }

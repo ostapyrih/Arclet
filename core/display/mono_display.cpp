@@ -119,6 +119,10 @@ void present(const uint8_t *frame) {
   xTaskNotifyGive(g_task);
 }
 
+void recoverAfterKill() {
+  if (g_slot_free) xSemaphoreGive(g_slot_free);  // no-op if it is already free
+}
+
 void setBusClock(uint32_t hz) { g_clock_request = hz; }
 
 Stats stats() { return {g_stats.frames_sent, g_stats.last_send_us}; }

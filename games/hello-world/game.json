@@ -1,0 +1,2 @@
+{"id": "hello-world", "name": {"uk": "Привіт, світ", "en": "Hello World"}, "type": "arduboy",
+ "source": {"vendored": "third_party/arduboy2/examples/HelloWorld"}, "license": "public domain (Arduboy2 example)"}

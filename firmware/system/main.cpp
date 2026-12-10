@@ -10,9 +10,8 @@
 #include "loader/game_runner.h"
 #include "loader/loader.h"
 
-// Phase 0: the test module is embedded in the firmware. Later it comes from the games partition.
-extern const uint8_t bounce_arc_start[] asm("_binary_build_games_bounce_arc_start");
-extern const uint8_t bounce_arc_end[] asm("_binary_build_games_bounce_arc_end");
+// Phase 0: games are embedded in the firmware. Later they come from the games partition.
+#include "embedded_games.h"
 
 using namespace arclet;
 
@@ -83,12 +82,12 @@ static void printMemory(const char *when) {
                 heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
 }
 
-static void launchBounce() {
-  const size_t size = bounce_arc_end - bounce_arc_start;
+static void launchGame(const EmbeddedGame &g) {
+  const size_t size = g.size;
   printMemory("before load");
   const int64_t t0 = esp_timer_get_time();
   loader::Module m;
-  const loader::Error err = loader::load(bounce_arc_start, size, m);
+  const loader::Error err = loader::load(g.image, size, m);
   const int64_t t1 = esp_timer_get_time();
   if (err != loader::Error::None) {
     Serial.printf("[loader] %s\n", loader::errorName(err));
@@ -105,19 +104,38 @@ static void launchBounce() {
   while (input::update(), input::held()) delay(10);  // wait until HOME buttons are released
 }
 
-// Launcher placeholder: A starts the embedded test game.
+// Launcher placeholder: LEFT/RIGHT pick a game (one box per game), A starts it.
 void loop() {
   static uint32_t tick = 0;
+  static size_t selected = 0;
   input::update();
-  const bool serial_start = Serial.available() && Serial.read() == 'a';  // dev aid: 'a' = press A
-  if ((input::pressed() & BTN_A) || serial_start) {
-    launchBounce();
+  const uint16_t p = input::pressed();
+  if (p & BTN_RIGHT) selected = (selected + 1) % kEmbeddedGameCount;
+  if (p & BTN_LEFT) selected = (selected + kEmbeddedGameCount - 1) % kEmbeddedGameCount;
+  if (p & (BTN_LEFT | BTN_RIGHT)) Serial.printf("[launcher] %s\n", kEmbeddedGames[selected].name);
+
+  // Dev aid over serial: 'a' starts the selected game, '0'..'9' pick one.
+  bool serial_start = false;
+  while (Serial.available()) {
+    const int c = Serial.read();
+    if (c == 'a') serial_start = true;
+    if (c >= '0' && c <= '9' && size_t(c - '0') < kEmbeddedGameCount) selected = c - '0';
+  }
+  if ((p & BTN_A) || serial_start) {
+    Serial.printf("[launcher] start %s\n", kEmbeddedGames[selected].name);
+    launchGame(kEmbeddedGames[selected]);
     return;
   }
+
   canvas.clear();
   canvas.rect(0, 0, display::kWidth, display::kHeight);
-  canvas.rect(44, 20, 40, 24);                          // "game card"
-  canvas.fillRect(58, 26 + (tick / 8) % 4, 12, 12);     // breathing block: press A
+  const int n = int(kEmbeddedGameCount), box = 20, gap = 6;
+  const int x0 = (display::kWidth - (n * box + (n - 1) * gap)) / 2;
+  for (int i = 0; i < n; i++) {
+    const int x = x0 + i * (box + gap);
+    if (size_t(i) == selected) canvas.fillRect(x, 22 + (tick / 8) % 3, box, box);
+    else canvas.rect(x, 22, box, box);
+  }
   tick++;
   display::present(canvas.buf);
 }

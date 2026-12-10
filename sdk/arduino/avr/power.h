@@ -1,0 +1,9 @@
+#pragma once
+#define power_timer0_disable()
+#define power_timer0_enable()
+#define power_adc_disable()
+#define power_adc_enable()
+#define power_usart0_disable()
+#define power_twi_disable()
+#define power_usb_disable()
+#define power_usb_enable()

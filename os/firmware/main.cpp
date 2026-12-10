@@ -117,6 +117,16 @@ static void launchGame(const EmbeddedGame &g) {
   while (input::update(), input::held()) delay(10);  // wait until HOME buttons are released
 }
 
+// "Connect a gamepad" placeholder (no text renderer here yet): a gamepad outline and a
+// blinking pairing dot. The launcher (Phase 3) and Bluetooth (Phase 4) replace it.
+static void drawGamepadPrompt(uint32_t tick) {
+  canvas.clear();
+  canvas.rect(34, 20, 60, 26);                                         // body
+  canvas.fillRect(42, 31, 12, 4); canvas.fillRect(46, 27, 4, 12);      // d-pad
+  canvas.fillRect(76, 28, 4, 4); canvas.fillRect(83, 34, 4, 4);        // A, B
+  if ((tick / 20) % 2) canvas.fillRect(62, 10, 4, 4);                  // pairing
+}
+
 // Launcher placeholder: LEFT/RIGHT pick a game (one box per game), A starts it.
 void loop() {
   static uint32_t tick = 0;
@@ -162,6 +172,17 @@ void loop() {
   if ((p & BTN_A) || serial_start) {
     Serial.printf("[launcher] start %s\n", kEmbeddedGames[selected].name);
     launchGame(kEmbeddedGames[selected]);
+    return;
+  }
+
+  if (!input::anyInput()) {  // "buttons: none" and no gamepad yet (spec 6.3)
+    static bool told = false;
+    if (!told) {
+      Serial.println("[input] this board has no buttons: connect a gamepad (Bluetooth pairing arrives in Phase 4)");
+      told = true;
+    }
+    drawGamepadPrompt(tick++);
+    display::presentMono(canvas.buf);
     return;
   }
 

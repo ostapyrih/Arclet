@@ -4,8 +4,6 @@
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
 #include <esp_lcd_panel_io.h>
-#include <esp_lcd_panel_ops.h>
-#include <esp_lcd_panel_st7789.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -18,7 +16,7 @@ constexpr int kBandRows = 4;  // rows per DMA transfer (2 buffers of w*4*2 bytes
 constexpr int kMaxBands = 128;
 
 const HardwareProfile *g_hw = nullptr;
-esp_lcd_panel_handle_t g_panel = nullptr;
+esp_lcd_panel_io_handle_t g_io = nullptr;
 int g_w = 0, g_h = 0;
 uint16_t *g_line[2] = {nullptr, nullptr};
 SemaphoreHandle_t g_dma_done = nullptr;  // counting: free line buffers
@@ -40,6 +38,49 @@ bool IRAM_ATTR onTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_dat
   BaseType_t woken = pdFALSE;
   xSemaphoreGiveFromISR(g_dma_done, &woken);
   return woken == pdTRUE;
+}
+
+// Plain MIPI DCS, understood by ST7789, ILI9341 and ST7735 alike: no panel-specific driver.
+enum : uint8_t { SWRESET = 0x01, SLPOUT = 0x11, INVOFF = 0x20, INVON = 0x21, DISPON = 0x29,
+                 CASET = 0x2A, RASET = 0x2B, RAMWR = 0x2C, MADCTL = 0x36, COLMOD = 0x3A };
+
+void cmd(uint8_t c, const uint8_t *data = nullptr, size_t n = 0) { esp_lcd_panel_io_tx_param(g_io, c, data, n); }
+
+// Window + pixels. The pixels go by DMA; onTransDone frees the buffer.
+void sendRect(int x, int y, int w, int h, const void *px, size_t bytes) {
+  const int x0 = x + g_hw->spi.x_gap, x1 = x0 + w - 1, y0 = y + g_hw->spi.y_gap, y1 = y0 + h - 1;
+  const uint8_t ca[] = {uint8_t(x0 >> 8), uint8_t(x0), uint8_t(x1 >> 8), uint8_t(x1)};
+  const uint8_t ra[] = {uint8_t(y0 >> 8), uint8_t(y0), uint8_t(y1 >> 8), uint8_t(y1)};
+  cmd(CASET, ca, 4);
+  cmd(RASET, ra, 4);
+  esp_lcd_panel_io_tx_color(g_io, RAMWR, px, bytes);
+}
+
+void initPanel(const HardwareProfile &hw) {
+  const SpiDisplay &d = hw.spi;
+  if (d.rst >= 0) {
+    pinMode(d.rst, OUTPUT);
+    digitalWrite(d.rst, LOW);
+    delay(10);
+    digitalWrite(d.rst, HIGH);
+  } else {
+    cmd(SWRESET);
+  }
+  delay(120);
+  cmd(SLPOUT);
+  delay(120);
+  const uint8_t colmod = hw.display == DisplayKind::ST7735_SPI ? 0x05 : 0x55;  // 16 bpp RGB565
+  cmd(COLMOD, &colmod, 1);
+  const uint8_t madctl = uint8_t((d.mirror_y ? 0x80 : 0) | (d.mirror_x ? 0x40 : 0) | (d.swap_xy ? 0x20 : 0) |
+                                 (d.bgr ? 0x08 : 0));
+  cmd(MADCTL, &madctl, 1);
+  cmd(d.invert_colors ? INVON : INVOFF);
+  cmd(DISPON);
+  delay(20);
+}
+
+const char *panelName(DisplayKind k) {
+  return k == DisplayKind::ILI9341_SPI ? "ILI9341" : k == DisplayKind::ST7735_SPI ? "ST7735" : "ST7789";
 }
 
 uint32_t hashBand(const uint16_t *p, int n) {  // FNV-1a over the band's pixels
@@ -73,7 +114,7 @@ void renderJob(const Job &j) {
       continue;
     }
     if (band < kMaxBands) g_band_hash[band] = h;
-    esp_lcd_panel_draw_bitmap(g_panel, 0, y0, g_w, y0 + rows, dst);
+    sendRect(0, y0, g_w, rows, dst, rows * g_w * 2);
     buf ^= 1;
   }
   g_hash_valid = true;
@@ -112,7 +153,6 @@ bool begin(const HardwareProfile &hw) {
   if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return false;
 
   g_dma_done = xSemaphoreCreateCounting(2, 2);
-  esp_lcd_panel_io_handle_t io = nullptr;
   esp_lcd_panel_io_spi_config_t io_cfg = {};
   io_cfg.dc_gpio_num = gpio_num_t(d.dc);
   io_cfg.cs_gpio_num = gpio_num_t(d.cs);
@@ -122,19 +162,8 @@ bool begin(const HardwareProfile &hw) {
   io_cfg.spi_mode = 0;
   io_cfg.trans_queue_depth = 2;
   io_cfg.on_color_trans_done = onTransDone;
-  if (esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &io) != ESP_OK) return false;
-
-  esp_lcd_panel_dev_config_t panel_cfg = {};
-  panel_cfg.reset_gpio_num = gpio_num_t(d.rst);
-  panel_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
-  panel_cfg.bits_per_pixel = 16;
-  if (esp_lcd_new_panel_st7789(io, &panel_cfg, &g_panel) != ESP_OK) return false;
-  esp_lcd_panel_reset(g_panel);
-  esp_lcd_panel_init(g_panel);
-  esp_lcd_panel_invert_color(g_panel, d.invert_colors);
-  esp_lcd_panel_swap_xy(g_panel, d.swap_xy);
-  esp_lcd_panel_mirror(g_panel, d.mirror_x, d.mirror_y);
-  esp_lcd_panel_disp_on_off(g_panel, true);
+  if (esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &g_io) != ESP_OK) return false;
+  initPanel(hw);
   if (d.backlight >= 0) { pinMode(d.backlight, OUTPUT); digitalWrite(d.backlight, HIGH); }
 
   for (auto &b : g_line) {
@@ -144,7 +173,7 @@ bool begin(const HardwareProfile &hw) {
   g_slot_free = xSemaphoreCreateBinary();
   xSemaphoreGive(g_slot_free);
   xTaskCreatePinnedToCore(displayTask, "display", 4096, nullptr, 5, &g_task, 0);
-  Serial.printf("[display] ST7789 %dx%d, SPI %u MHz\n", g_w, g_h, unsigned(d.hz / 1000000));
+  Serial.printf("[display] %s %dx%d, SPI %u MHz\n", panelName(hw.display), g_w, g_h, unsigned(d.hz / 1000000));
   return true;
 }
 

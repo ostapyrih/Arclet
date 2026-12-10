@@ -10,7 +10,7 @@ bool g_color = false;
 }
 
 bool begin(const HardwareProfile &hw) {
-  g_color = hw.display == DisplayKind::ST7789_SPI;
+  g_color = isSpiColor(hw.display);
   return g_color ? color::begin(hw) : arclet::display::beginMono(hw);
 }
 

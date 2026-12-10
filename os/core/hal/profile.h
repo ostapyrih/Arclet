@@ -8,14 +8,22 @@ enum class DisplayKind : uint8_t {
   SH1106_I2C,   // 128x64 mono
   SSD1306_I2C,  // 128x64 mono
   ST7789_SPI,   // colour, e.g. 320x240 (spec: the main colour display)
+  ILI9341_SPI,  // colour 320x240; most modules want bgr = true
+  ST7735_SPI,   // colour 160x128 / 160x80; small modules need x_gap / y_gap
 };
 
-// SPI colour display wiring (DisplayKind::ST7789_SPI).
+inline bool isSpiColor(DisplayKind k) {
+  return k == DisplayKind::ST7789_SPI || k == DisplayKind::ILI9341_SPI || k == DisplayKind::ST7735_SPI;
+}
+
+// SPI colour display wiring (ST7789, ILI9341, ST7735: one MIPI DCS driver).
 struct SpiDisplay {
   int8_t sclk, mosi, cs, dc, rst, backlight;  // -1 = not connected
   uint16_t width, height;                     // after rotation
   uint32_t hz;                                // SPI clock, e.g. 40 or 80 MHz
   bool swap_xy, mirror_x, mirror_y, invert_colors;
+  uint8_t x_gap, y_gap;  // where the visible area starts in controller RAM (ST7735 0.96": 26, 1)
+  bool bgr;              // panel wired blue-first (typical for ILI9341 and ST7735)
 };
 
 // Virtual buttons as seen by the system and by games.
@@ -53,7 +61,7 @@ struct ButtonPin {
 struct HardwareProfile {
   const char *name;
   DisplayKind display;
-  SpiDisplay spi;  // used when display is ST7789_SPI
+  SpiDisplay spi;  // used when isSpiColor(display)
   int8_t i2c_sda;
   int8_t i2c_scl;
   uint32_t i2c_hz;

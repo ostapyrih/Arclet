@@ -7,6 +7,12 @@
 #include "display/mono_display.h"
 #include "hal/profile.h"
 #include "input/input.h"
+#include "loader/game_runner.h"
+#include "loader/loader.h"
+
+// Phase 0: the test module is embedded in the firmware. Later it comes from the games partition.
+extern const uint8_t bounce_arc_start[] asm("_binary_build_games_bounce_arc_start");
+extern const uint8_t bounce_arc_end[] asm("_binary_build_games_bounce_arc_end");
 
 using namespace arclet;
 
@@ -57,20 +63,61 @@ void setup() {
   input::begin(hw);
   if (!display::begin(hw)) Serial.println("[display] no answer on I2C");
 
-  measureBus(400000);
-  measureBus(1000000);
-  display::setBusClock(hw.i2c_hz);
+  input::update();
+  delay(20);
+  input::update();
+  if (input::held() & BTN_B) {  // hold B at boot: Phase 0 bus measurement
+    measureBus(400000);
+    measureBus(1000000);
+    display::setBusClock(hw.i2c_hz);
+  }
 
   Serial.printf("[memory] heap free %u, largest block %u, exec (IRAM) free %u, internal free %u\n",
                 heap_caps_get_free_size(MALLOC_CAP_8BIT), heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
                 heap_caps_get_free_size(MALLOC_CAP_EXEC), heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
+static void printMemory(const char *when) {
+  Serial.printf("[memory] %s: IRAM(exec) free %u, DRAM free %u, largest DRAM block %u\n", when,
+                heap_caps_get_free_size(MALLOC_CAP_EXEC), heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+}
+
+static void launchBounce() {
+  const size_t size = bounce_arc_end - bounce_arc_start;
+  printMemory("before load");
+  const int64_t t0 = esp_timer_get_time();
+  loader::Module m;
+  const loader::Error err = loader::load(bounce_arc_start, size, m);
+  const int64_t t1 = esp_timer_get_time();
+  if (err != loader::Error::None) {
+    Serial.printf("[loader] %s\n", loader::errorName(err));
+    return;
+  }
+  Serial.printf("[loader] '%s' %u B image: text %u B @%p, data+bss %u B @%p, loaded in %lld us\n", m.name,
+                unsigned(size), unsigned(m.text_size), m.text, unsigned(m.data_size + m.bss_size), m.data,
+                t1 - t0);
+  printMemory("game loaded");
+  const int code = loader::run(m);
+  loader::unload(m);
+  Serial.printf("[loader] game exited with code %d\n", code);
+  printMemory("after unload");
+  while (input::update(), input::held()) delay(10);  // wait until HOME buttons are released
+}
+
+// Launcher placeholder: A starts the embedded test game.
 void loop() {
   static uint32_t tick = 0;
   input::update();
-  const uint16_t p = input::pressed(), r = input::released();
-  if (p | r) Serial.printf("[input] pressed %02x released %02x held %02x\n", p, r, input::held());
-  drawFrame(tick++);
+  const bool serial_start = Serial.available() && Serial.read() == 'a';  // dev aid: 'a' = press A
+  if ((input::pressed() & BTN_A) || serial_start) {
+    launchBounce();
+    return;
+  }
+  canvas.clear();
+  canvas.rect(0, 0, display::kWidth, display::kHeight);
+  canvas.rect(44, 20, 40, 24);                          // "game card"
+  canvas.fillRect(58, 26 + (tick / 8) % 4, 12, 12);     // breathing block: press A
+  tick++;
   display::present(canvas.buf);
 }

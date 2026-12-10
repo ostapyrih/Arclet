@@ -45,7 +45,10 @@ def main():
     sources += sorted(glob.glob(os.path.join(ROOT, "engine", "*.cpp")))
     sources += sorted(glob.glob(os.path.join(ROOT, "studio", "simulator", "*.cpp")))
 
-    flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function", "-Werror=return-stack-address"]
+    flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function"]
+    # Returning a local's address is a hard error; clang (macOS) and GCC (Linux) name it differently.
+    is_clang = "clang" in subprocess.check_output(["c++", "--version"], text=True)
+    flags.append("-Werror=return-stack-address" if is_clang else "-Werror=return-local-addr")
     if kind == "arduboy":  # upstream sketches: their style warnings are not ours to fix
         flags += ["-Wno-deprecated-declarations", "-Wno-unknown-warning-option", "-Wno-unary-op-written-as-compound-assignment"]
     libs = ["-lz"]

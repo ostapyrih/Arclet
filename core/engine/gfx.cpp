@@ -35,7 +35,10 @@ const uint16_t kBase16[16] = {
 uint8_t lumaLevel(uint16_t c) {
   const int r = (c >> 11) << 3, gg = ((c >> 5) & 63) << 2, b = (c & 31) << 3;
   const int y = (77 * r + 150 * gg + 29 * b) >> 8;  // 0..255
-  return uint8_t((y * 16 + 127) / 255);
+  // Five clean steps (black, 25%, 50%, 75%, white) instead of 17: near-white
+  // colours stay solid (text keeps every pixel) and greys become regular
+  // patterns rather than noisy ones on a 1-bit screen.
+  return uint8_t((y * 4 + 127) / 255 * 4);
 }
 
 void refreshMono() {

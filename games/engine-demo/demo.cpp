@@ -42,6 +42,12 @@ extern "C" int game_main(const SystemApi *sys) {
   const bool mono = sys->display_class() == ARC_DISPLAY_MONO;
   if (sys->gfx_begin(mono ? ARC_GFX_MONO : ARC_GFX_COLOR16) != 0) return -1;
   for (int i = 0; i < 40; i++) { kMap[i] = 0; kMap[40 + i] = 1; }
+  if (mono) {
+    // Mono look chosen by hand (0 black .. 16 white) instead of luminance:
+    // bricks solid with black mortar, grass half-tone, red ball solid.
+    static const uint8_t kMono[16] = {0, 0, 8, 4, 16, 0, 16, 16, 16, 16, 16, 8, 8, 8, 16, 16};
+    sys->gfx_mono_map(kMono);
+  }
   const int W = arc::width(), H = arc::height();
   arc::frameRate(30);
   sys->set_repeat(300, 80);
@@ -68,7 +74,8 @@ extern "C" int game_main(const SystemApi *sys) {
 
     arc::clear(mono ? 0 : 1);  // dark blue dithers into noise on mono: use black there
     // dither test: 16 bars, one per palette colour
-    for (int i = 0; i < 16; i++) arc::fillRect(i * W / 16, 0, W / 16 + 1, 6, i);
+    if (!mono)  // palette test strip: meaningless on a 1-bit screen
+      for (int i = 0; i < 16; i++) arc::fillRect(i * W / 16, 0, W / 16 + 1, 6, i);
     arc::font(ARC_FONT_MAIN);
     arc::text(arc::tr(kStrings, 0), W / 2, 9, 7, ARC_ALIGN_CENTER);
     arc::font(ARC_FONT_SMALL);

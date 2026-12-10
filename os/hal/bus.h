@@ -1,0 +1,40 @@
+// Buses the drivers are written against. A driver for an SSD1306 or an ST7789
+// never touches chip registers: it gets one of these from the port.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+namespace arclet::hal {
+
+void gpioInput(int pin, bool pullup);
+void gpioOutput(int pin, bool level);
+bool gpioRead(int pin);
+void gpioWrite(int pin, bool level);
+
+class I2cBus {
+ public:
+  virtual ~I2cBus() = default;
+  virtual bool probe(uint8_t addr) = 0;
+  // One transaction: prefix bytes then data bytes (e.g. a control byte + payload).
+  virtual bool write(uint8_t addr, const uint8_t *prefix, size_t prefix_len, const uint8_t *data, size_t len) = 0;
+  virtual void setClock(uint32_t hz) = 0;
+};
+I2cBus *i2cOpen(int port, int sda, int scl, uint32_t hz);
+
+// SPI link to a MIPI DCS panel (command/data line, DMA for pixels).
+struct SpiPanelPins {
+  int8_t sclk, mosi, cs, dc;
+  uint32_t hz;
+  size_t max_transfer;  // largest pixel transfer in bytes
+};
+class SpiPanelBus {
+ public:
+  virtual ~SpiPanelBus() = default;
+  virtual void command(uint8_t cmd, const uint8_t *data, size_t len) = 0;  // blocking
+  // Queues pixels by DMA; `px` must stay valid until on_done (given at open) fires.
+  virtual void pixels(uint8_t cmd, const void *px, size_t bytes) = 0;
+};
+using DoneFn = void (*)(void *arg);  // called from an ISR
+SpiPanelBus *spiPanelOpen(const SpiPanelPins &pins, DoneFn on_done, void *arg);
+
+}  // namespace arclet::hal

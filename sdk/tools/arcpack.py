@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Pack a linked Arclet module ELF into a .arc file (format v1, see engine/include/arclet/arc_format.h).
+"""Pack linked Arclet module ELFs into a .arc file (see engine/include/arclet/arc_format.h).
 
-    arcpack.py <module.elf> <out.arc> <id> [--meta game.json] [--key signing.key] [--ram N]
+    arcpack.py <out.arc> <id> --elf esp32=a.elf --elf esp32s3=b.elf [--meta game.json]
+               [--key signing.key [--cert publisher.cert]] [--ram N]
 
+One code segment per architecture; the console loads only its own.
 
 The ELF must be linked with sdk/ld/arc_module.ld and -Wl,--emit-relocs,--no-relax.
 Every R_XTENSA_32 word becomes a loader reloc; PC-relative relocs must stay inside text.
@@ -13,7 +15,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-ARC_MAGIC = 0x30435241
 DATA_BASE = 0x20000000
 IN_DATA = 1 << 31
 TO_DATA = 1 << 30
@@ -71,24 +72,17 @@ class Elf:
                     yield self.names[s[7]], off, info & 0xFF, info >> 8, s[6]
 
 
-def main():
-    import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("elf")
-    ap.add_argument("out")
-    ap.add_argument("name")
-    ap.add_argument("--meta", help="game.json")
-    ap.add_argument("--key", help="Ed25519 signing key (sdk/tools/arckeys.py)")
-    ap.add_argument("--ram", type=int, default=0, help="extra DRAM the game needs at run time")
-    args = ap.parse_args()
-    elf_path, out_path, name = args.elf, args.out, args.name
-    elf = Elf(open(elf_path, "rb").read())
+ARCHES = {"esp32": 1, "esp32s3": 2, "riscv32": 3}
 
+
+def pack_segment(elf_path):
+    """One code segment from a linked module ELF: (text, data, bss_size, entry, relocs)."""
+    elf = Elf(open(elf_path, "rb").read())
     _, text = elf.section(".text")
     _, data = elf.section(".data")
     _, bss = elf.section(".bss")
     if text is None:
-        die("no .text section")
+        die(f"{elf_path}: no .text section")
     text_bytes = bytearray(elf.data(text))
     data_bytes = bytearray(elf.data(data)) if data and data[5] else bytearray()
     bss_size = bss[5] if bss else 0
@@ -135,27 +129,76 @@ def main():
             pass
         else:
             die(f"unsupported relocation type {rtype} at {off:#x} in {sec_name}")
-
     relocs.sort()
-    hdr = struct.pack("<IHHIIIII28s", ARC_MAGIC, *read_abi(), len(text_bytes), len(data_bytes),
-                      bss_size, entry, len(relocs), name.encode()[:27])
-    blob = hdr + bytes(text_bytes) + bytes(data_bytes) + struct.pack(f"<{len(relocs)}I", *relocs)
-    blob += pack_meta(name, args.meta, args.ram)
+    while len(text_bytes) % 4:
+        text_bytes.append(0)
+    return bytes(text_bytes), bytes(data_bytes), bss_size, entry, relocs
+
+
+HEADER_FMT = "<IHHIIIII"                 # ArcHeader
+SEGMENT_FMT = "<B3xHHIIIIII"             # ArcSegment
+ARC_MAGIC, ARC_FORMAT, ARC_CERT_MAGIC = 0x304C4341, 0, 0x43435241
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="Pack module ELFs (one per architecture) into a .arc file.")
+    ap.add_argument("out")
+    ap.add_argument("name")
+    ap.add_argument("--elf", action="append", required=True, metavar="ARCH=ELF",
+                    help=f"code for one architecture ({', '.join(ARCHES)}); repeat for each")
+    ap.add_argument("--meta", help="game.json")
+    ap.add_argument("--key", help="Ed25519 signing key (sdk/tools/arckeys.py)")
+    ap.add_argument("--cert", help="publisher certificate (arckeys.py cert); --key is then the publisher key")
+    ap.add_argument("--ram", type=int, default=0, help="extra DRAM the game needs at run time")
+    args = ap.parse_args()
+
+    segs = []
+    for spec in args.elf:
+        arch, _, path = spec.partition("=")
+        if arch not in ARCHES or not path:
+            die(f"--elf {spec!r}: expected ARCH=path with ARCH one of {', '.join(ARCHES)}")
+        segs.append((ARCHES[arch], arch) + pack_segment(path))
+
+    manifest = pack_manifest(args.name, args.meta, args.ram)
+    hsize = struct.calcsize(HEADER_FMT)
+    seg_off = hsize + len(manifest)
+    body_off = seg_off + len(segs) * struct.calcsize(SEGMENT_FMT)
+    table, bodies = b"", b""
+    major, minor = read_abi()
+    for arch_id, _, text, data, bss, entry, relocs in segs:
+        table += struct.pack(SEGMENT_FMT, arch_id, major, minor, body_off + len(bodies), len(text), len(data), bss,
+                             entry, len(relocs))
+        bodies += text + data + struct.pack(f"<{len(relocs)}I", *relocs)
+        while len(bodies) % 4:
+            bodies += b"\0"
+    header = struct.pack(HEADER_FMT, ARC_MAGIC, ARC_FORMAT, hsize, hsize, len(manifest), seg_off, len(segs), 0)
+    blob = header + manifest + table + bodies
     signed = ""
     if args.key:
         import arckeys
         import ed25519
         seed, pub = arckeys.load(args.key)
+        if args.cert:
+            cert = open(args.cert, "rb").read()
+            if len(cert) != 128 or struct.unpack_from("<I", cert)[0] != ARC_CERT_MAGIC or cert[8:40] != pub:
+                die(f"{args.cert}: not a certificate for {args.key}")
+            blob += cert
         blob += struct.pack("<II", ARC_SIG_MAGIC, struct.unpack_from("<I", pub)[0]) + ed25519.sign(seed, blob)
-        signed = f", signed with {os.path.basename(args.key)}"
-    with open(out_path, "wb") as f:
+        signed = f", signed with {os.path.basename(args.key)}" + (" + certificate" if args.cert else "")
+    with open(args.out, "wb") as f:
         f.write(blob)
-    print(f"arcpack: {out_path}: text {len(text_bytes)} B, data {len(data_bytes)} B, "
-          f"bss {bss_size} B, {len(relocs)} relocs, entry {entry:#x}{signed}")
+    parts = ", ".join(f"{name}: text {len(t)} B, data {len(d)} B, bss {b} B, {len(r)} relocs"
+                      for _, name, t, d, b, _, r in segs)
+    print(f"arcpack: {args.out}: {len(blob)} B ({parts}){signed}")
 
 
-ARC_META_MAGIC, ARC_SIG_MAGIC, ARC_FORMAT_VERSION = 0x4D435241, 0x47535241, 1
+ARC_MANIFEST_MAGIC, ARC_SIG_MAGIC = 0x4D435241, 0x47535241
 API_TYPES = {"native": 1, "arduboy": 2}
+BUTTONS = {"up": 1, "down": 2, "left": 4, "right": 8, "a": 16, "b": 32, "x": 64, "y": 128, "l1": 256, "r1": 512,
+           "l2": 1024, "r2": 2048, "start": 4096, "select": 8192, "l3": 16384, "r3": 32768,
+           "dpad": 15, "core": 63}
+FEATURES = {"audio": 1, "net": 2, "sd": 4, "rumble": 8}
 
 
 def utf8_field(text, size):
@@ -165,19 +208,38 @@ def utf8_field(text, size):
     return b
 
 
-def pack_meta(name, meta_path, ram):
+def bits(names, table, what):
+    v = 0
+    for n in names:
+        if n not in table:
+            die(f"unknown {what} {n!r} in game.json (one of {', '.join(table)})")
+        v |= table[n]
+    return v
+
+
+def pack_manifest(name, meta_path, ram):
     import json
     meta = json.load(open(meta_path)) if meta_path else {}
     kind = meta.get("type", "native")
     ver = [int(x) for x in str(meta.get("version", "0.0.0")).split(".")] + [0, 0]
     modes = meta.get("display", ["mono"] if kind == "arduboy" else ["mono", "color"])
     mode_bits = (1 if "mono" in modes else 0) | (2 if "color" in modes else 0)
+    # Arduboy sketches assume the six Arduboy buttons; native games say what they need.
+    req = meta.get("requires", {"buttons": ["core"]})
+    uses = meta.get("uses", {})
+    b_req = bits(req.get("buttons", []), BUTTONS, "button")
+    b_use = bits(uses.get("buttons", []), BUTTONS, "button") | b_req
+    f_req = bits(req.get("features", []), FEATURES, "feature")
+    f_use = bits(uses.get("features", []), FEATURES, "feature") | f_req
+    a_req = int(req.get("axes", 0))
+    a_use = max(int(uses.get("axes", 0)), a_req)
     titles = meta.get("name", {})
-    fmt = "<IHHIBBHIHH28s32s48s32s"
+    fmt = "<IHHIBBBBIIIIIIHHI28s32s48s32s"
     size = struct.calcsize(fmt)
-    return struct.pack(fmt, ARC_META_MAGIC, ARC_FORMAT_VERSION, size,
-                       ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind], mode_bits, 0,
-                       int(meta.get("ram", ram)), 0, 0, utf8_field(name, 28),
+    ram_min = int(meta.get("ram", ram))
+    return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
+                       mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
+                       int(meta.get("ram_wanted", ram_min)), 0, 0, 0, utf8_field(name, 28),
                        utf8_field(titles.get("en", name), 32), utf8_field(titles.get("uk", titles.get("en", name)), 48),
                        utf8_field(meta.get("author", ""), 32))
 

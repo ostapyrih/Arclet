@@ -1,0 +1,197 @@
+#include "kernel/loader/loader.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "arc_keys.h"  // generated from keys/*.pub by sdk/tools/arckeys.py
+#include "hal/hal.h"
+#include "kernel/loader/ed25519_verify.h"
+#include "kernel/loader/sha512.h"
+
+#ifndef ARCLET_DEV_MODE
+#define ARCLET_DEV_MODE 0  // release: only project-signed modules
+#endif
+
+namespace arclet::loader {
+
+const char *errorName(Error e) {
+  switch (e) {
+    case Error::None: return "ok";
+    case Error::BadHeader: return "bad header";
+    case Error::AbiMismatch: return "ABI version mismatch";
+    case Error::Truncated: return "truncated image";
+    case Error::NoExecMemory: return "not enough executable RAM for code";
+    case Error::NoDataMemory: return "not enough DRAM for data";
+    case Error::BadReloc: return "bad relocation";
+    case Error::Unsigned: return "unsigned module (allowed only in developer mode)";
+    case Error::BadSignature: return "signature does not match (damaged or modified)";
+    case Error::UntrustedKey: return "signed with an unknown key";
+    case Error::BadCert: return "publisher certificate is not valid";
+    case Error::WrongDisplay: return "the game does not support this display";
+    case Error::NoRamBudget: return "not enough memory for this game";
+    case Error::WrongArch: return "no code for this chip in the module";
+  }
+  return "?";
+}
+
+namespace {
+void sha512parts(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const uint8_t *c, size_t cn,
+                 uint8_t out[64]) {
+  Sha512 x;
+  x.init(); x.update(a, an); x.update(b, bn); x.update(c, cn); x.final(out);
+}
+
+const TrustedKey *rootKey(uint32_t id) {
+  for (int i = 0; i < kTrustedKeyCount; i++) {
+    uint32_t k;
+    memcpy(&k, kTrustedKeys[i].pub, 4);
+    if (k == id && (ARCLET_DEV_MODE || !kTrustedKeys[i].dev_only)) return &kTrustedKeys[i];
+  }
+  return nullptr;
+}
+
+bool in(size_t off, size_t len, size_t size) { return off <= size && len <= size - off; }
+}  // namespace
+
+bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
+  ArcHeader h;
+  if (size < sizeof(h)) return false;
+  memcpy(&h, image, sizeof(h));
+  if (h.magic != ARC_MAGIC || h.format_version != ARC_FORMAT_VERSION || !in(h.manifest_offset, sizeof(m), size))
+    return false;
+  memcpy(&m, image + h.manifest_offset, sizeof(m));
+  if (m.magic != ARC_MANIFEST_MAGIC) return false;
+  m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = 0;
+  m.title_uk[sizeof m.title_uk - 1] = m.author[sizeof m.author - 1] = 0;
+  return true;
+}
+
+Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info) {
+  info = Info{};
+  ArcHeader h;
+  if (size < sizeof(h)) return Error::Truncated;
+  memcpy(&h, image, sizeof(h));
+  if (h.magic != ARC_MAGIC || h.format_version != ARC_FORMAT_VERSION) return Error::BadHeader;
+
+  // ---- signature (and an optional publisher certificate right before it)
+  size_t signed_len = size;
+  ArcSignature sig;
+  if (size >= sizeof(h) + sizeof(sig)) memcpy(&sig, image + size - sizeof(sig), sizeof(sig));
+  if (size >= sizeof(h) + sizeof(sig) && sig.magic == ARC_SIG_MAGIC) {
+    signed_len = size - sizeof(sig);
+    ArcCert cert;
+    const bool has_cert = signed_len >= sizeof(cert) &&
+                          (memcpy(&cert, image + signed_len - sizeof(cert), sizeof(cert)), cert.magic == ARC_CERT_MAGIC);
+    if (has_cert) {
+      const TrustedKey *root = rootKey(cert.root_key_id);
+      if (!root) return Error::UntrustedKey;
+      if (!ed25519::verify(root->pub, reinterpret_cast<const uint8_t *>(&cert), 64, cert.sig, sha512parts))
+        return Error::BadCert;
+      uint32_t pid;
+      memcpy(&pid, cert.pub, 4);
+      if (pid != sig.key_id) return Error::UntrustedKey;
+      if (!ed25519::verify(cert.pub, image, signed_len, sig.sig, sha512parts)) return Error::BadSignature;
+      cert.name[sizeof cert.name - 1] = 0;
+      snprintf(info.signer_buf, sizeof info.signer_buf, "%s (via %s)", cert.name, root->name);
+      info.signer = info.signer_buf;
+      signed_len -= sizeof(cert);
+    } else {
+      const TrustedKey *key = rootKey(sig.key_id);
+      if (!key) return Error::UntrustedKey;
+      if (!ed25519::verify(key->pub, image, signed_len, sig.sig, sha512parts)) return Error::BadSignature;
+      info.signer = key->name;
+    }
+  }
+  if (!info.signer && !ARCLET_DEV_MODE) return Error::Unsigned;
+
+  // ---- manifest
+  ArcManifest &m = info.manifest;
+  if (!in(h.manifest_offset, sizeof(ArcManifest), signed_len) || h.manifest_size < sizeof(ArcManifest))
+    return Error::Truncated;
+  memcpy(&m, image + h.manifest_offset, sizeof(m));
+  if (m.magic != ARC_MANIFEST_MAGIC) return Error::BadHeader;
+  m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = 0;
+  m.title_uk[sizeof m.title_uk - 1] = m.author[sizeof m.author - 1] = 0;
+
+  // ---- the code segment for this chip
+  if (h.segment_count > 8 || !in(h.segment_offset, h.segment_count * sizeof(ArcSegment), signed_len))
+    return Error::Truncated;
+  for (uint32_t i = 0; i < h.segment_count; i++) {
+    ArcSegment s;
+    memcpy(&s, image + h.segment_offset + i * sizeof(s), sizeof(s));
+    if (s.arch == hal::arch()) info.segment = s;
+  }
+  const ArcSegment &s = info.segment;
+  if (!s.arch) return Error::WrongArch;
+  const size_t body = size_t(s.text_size) + s.data_size + size_t(s.reloc_count) * 4;
+  if (!in(s.offset, body, signed_len)) return Error::Truncated;
+
+  if (!(m.display_modes & display_modes)) return Error::WrongDisplay;
+  const size_t need = size_t(s.data_size) + s.bss_size + m.ram_min;
+  if (hal::memInfo().data_largest < need) return Error::NoRamBudget;
+  return Error::None;
+}
+
+Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes) {
+  m = Module{};
+  if (const Error e = verify(image, size, display_modes, m.info); e != Error::None) return e;
+  const ArcSegment &s = m.info.segment;
+  // Pre-release: only modules built against exactly this ABI (rules start at 1.0).
+  if (s.abi_major != ARCLET_ABI_MAJOR || s.abi_minor != ARCLET_ABI_MINOR) return Error::AbiMismatch;
+  if ((s.text_size & 3) || s.entry >= s.text_size) return Error::BadHeader;
+
+  const uint8_t *src_text = image + s.offset;
+  const uint8_t *src_data = src_text + s.text_size;
+  const uint8_t *src_rel = src_data + s.data_size;
+
+  m.text = static_cast<uint32_t *>(hal::allocExec(s.text_size));
+  if (!m.text) return Error::NoExecMemory;
+  m.data = static_cast<uint8_t *>(hal::allocData(s.data_size + s.bss_size + 4));
+  if (!m.data) { unload(m); return Error::NoDataMemory; }
+  m.text_size = s.text_size;
+  m.data_size = s.data_size;
+  m.bss_size = s.bss_size;
+  memcpy(m.name, m.info.manifest.id, sizeof(m.name));
+  m.name[sizeof(m.name) - 1] = 0;
+
+  memcpy(m.data, src_data, s.data_size);
+  memset(m.data + s.data_size, 0, s.bss_size);
+
+  // Relocate text in a scratch copy (plain RAM), then write it to executable RAM in one go.
+  uint32_t *text = static_cast<uint32_t *>(hal::allocData(s.text_size));
+  if (!text) { unload(m); return Error::NoDataMemory; }
+  memcpy(text, src_text, s.text_size);
+  const uint32_t text_base = reinterpret_cast<uintptr_t>(m.text);
+  const uint32_t data_base = reinterpret_cast<uintptr_t>(m.data);
+  Error err = Error::None;
+  for (uint32_t i = 0; i < s.reloc_count && err == Error::None; i++) {
+    uint32_t r;
+    memcpy(&r, src_rel + i * 4, 4);
+    const uint32_t off = r & ARC_RELOC_OFFSET_MASK;
+    const uint32_t base = (r & ARC_RELOC_TO_DATA) ? data_base : text_base;
+    if (r & ARC_RELOC_IN_DATA) {
+      if (off + 4 > s.data_size) { err = Error::BadReloc; break; }
+      uint32_t v;
+      memcpy(&v, m.data + off, 4);
+      v += base;
+      memcpy(m.data + off, &v, 4);
+    } else {
+      if ((off & 3) || off + 4 > s.text_size) { err = Error::BadReloc; break; }
+      text[off / 4] += base;
+    }
+  }
+  if (err == Error::None) hal::writeExec(m.text, text, s.text_size);
+  hal::freeMem(text);
+  if (err != Error::None) { unload(m); return err; }
+
+  m.entry = reinterpret_cast<GameMainFn>(text_base + s.entry);
+  return Error::None;
+}
+
+void unload(Module &m) {
+  if (m.text) hal::freeExec(m.text);
+  if (m.data) hal::freeMem(m.data);
+  m = Module{};
+}
+
+}  // namespace arclet::loader

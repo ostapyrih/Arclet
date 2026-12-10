@@ -15,7 +15,7 @@ volatile int g_event = ARC_EVENT_NONE;
 // ---- input state (spec 4.4 "Введення")
 struct Input {
   uint16_t now = 0, prev = 0;
-  uint16_t frames[6] = {};
+  uint16_t frames[16] = {};
   uint16_t repeat = 0;
   uint32_t rep_delay = 0, rep_rate = 0;
   uint32_t rep_next[6] = {};
@@ -23,10 +23,10 @@ struct Input {
 
 void inputUpdate() {
   in.prev = in.now;
-  in.now = P.buttons() & 0x3F;
+  in.now = P.buttons();
   in.repeat = 0;
   const uint32_t t = P.millis();
-  for (int b = 0; b < 6; b++) {
+  for (int b = 0; b < 16; b++) {
     const uint16_t bit = uint16_t(1 << b);
     if (!(in.now & bit)) { in.frames[b] = 0; continue; }
     if (in.frames[b] < 0xFFFF) in.frames[b]++;
@@ -117,7 +117,7 @@ uint32_t aFrameCount() { return g_frames; }
 
 uint16_t aReleased() { return in.prev & ~in.now; }
 uint16_t aButtonFrames(uint32_t button) {
-  for (int b = 0; b < 6; b++) if (button == (1u << b)) return in.frames[b];
+  for (int b = 0; b < 16; b++) if (button == (1u << b)) return in.frames[b];
   return 0;
 }
 void aSetRepeat(uint32_t d, uint32_t r) { in.rep_delay = d; in.rep_rate = r; }
@@ -155,6 +155,14 @@ void aSndStop(uint32_t ch) { mixer::stop(ch); }
 void aMusicPlay(const ArcSong *s) { mixer::musicPlay(s); }
 void aMusicStop() { mixer::musicStop(); }
 int aMusicPlaying() { return mixer::musicPlaying() ? 1 : 0; }
+const ArcCaps *aCaps() {
+  static ArcCaps fallback;  // a platform without caps: the Arduboy-class minimum
+  if (P.caps) return P.caps();
+  fallback.size = sizeof(ArcCaps);
+  fallback.display_class = uint8_t(P.display_class);
+  fallback.buttons = ARC_BTN_CORE;
+  return &fallback;
+}
 
 SystemApi g_api = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
@@ -170,6 +178,7 @@ SystemApi g_api = {
     gfxTilemap, aEndFrame,
     fontBuiltin, textFont, textDraw, textWidth, textBox, aTr,
     aSndNote, aSndSample, aSndStop, aMusicPlay, aMusicStop, aMusicPlaying,
+    aCaps,
 };
 }  // namespace
 

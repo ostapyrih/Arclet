@@ -7,10 +7,21 @@
                      (project.key) lives offline with the maintainers, never in the repo.
   keys/*.pub         every public key here is compiled into the firmware as trusted.
 
-  arckeys.py dev             make keys/dev.key (+ .pub) if missing
-  arckeys.py new <name>      make keys/<name>.key + keys/<name>.pub
-  arckeys.py header <out.h>  write the trusted public keys as a C header
+  keys/publishers/   keys of game publishers: NOT trusted by themselves. A root
+                     (project or dev) vouches for each one with a certificate that
+                     travels inside every .arc the publisher signs.
+
+  arckeys.py dev                              make keys/dev.key (+ .pub) if missing
+  arckeys.py new <name>                       make keys/<name>.key + keys/<name>.pub (a root!)
+  arckeys.py publisher <name>                 make keys/publishers/<name>.key + .pub
+  arckeys.py cert <root.key> <publisher.pub> <name> <out.cert>
+                                              root signs the publisher key (128-byte ArcCert)
+  arckeys.py header <out.h>                   write the trusted root keys as a C header
+
+Signing a game as a publisher: ARCLET_SIGN_KEY=keys/publishers/<name>.key
+ARCLET_SIGN_CERT=<name>.cert ./arclet build games/<id>
 """
+import struct
 import os
 import sys
 
@@ -43,6 +54,32 @@ def new(name):
     return key
 
 
+def publisher(name):
+    d = os.path.join(KEYS, "publishers")
+    os.makedirs(d, exist_ok=True)
+    key, pub = os.path.join(d, name + ".key"), os.path.join(d, name + ".pub")
+    if not os.path.exists(key):
+        seed = os.urandom(32)
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(seed.hex() + "\n# Ed25519 seed. Secret: do not commit or share.\n")
+        open(pub, "w").write(ed25519.public_key(seed).hex() + "\n")
+        print(f"arckeys: new publisher key {key}")
+    return key
+
+
+def cert(root_key, publisher_pub, name, out):
+    """ArcCert: magic, root key id, publisher key, name[24], root's signature over those 64 bytes."""
+    seed, root_pub = load(root_key)
+    pub = bytes.fromhex(open(publisher_pub).read().split()[0])
+    nb = name.encode()
+    if len(pub) != 32 or len(nb) > 23:
+        sys.exit("arckeys: bad publisher key or name longer than 23 bytes")
+    body = struct.pack("<II", 0x43435241, struct.unpack_from("<I", root_pub)[0]) + pub + nb.ljust(24, b"\0")
+    open(out, "wb").write(body + ed25519.sign(seed, body))
+    print(f"arckeys: {out}: {name} vouched for by {os.path.basename(root_key)}")
+
+
 def dev_key():
     return new("dev")
 
@@ -69,6 +106,10 @@ if __name__ == "__main__":
         dev_key()
     elif cmd == "new" and len(sys.argv) == 3:
         new(sys.argv[2])
+    elif cmd == "publisher" and len(sys.argv) == 3:
+        publisher(sys.argv[2])
+    elif cmd == "cert" and len(sys.argv) == 6:
+        cert(*sys.argv[2:6])
     elif cmd == "header" and len(sys.argv) == 3:
         header(sys.argv[2])
     else:

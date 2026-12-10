@@ -7,7 +7,7 @@ present a frame, saves), and `engine::bind()` turns them into the `SystemApi` ta
 
 | File | What |
 | --- | --- |
-| `include/arclet/system_api.h` | **the contract**: the `SystemApi` function table, data types, ABI version (0.5) |
+| `include/arclet/system_api.h` | **the contract**: the `SystemApi` function table, data types, capabilities (`caps()`) |
 | `include/arclet/arc_format.h` | the `.arc` module format (header, metadata, signature) |
 | `api.h`, `api.cpp` | builds `SystemApi` from the engine and the platform hooks; frame loop, input state, saves |
 | `gfx.h`, `gfx.cpp` | canvas 160×120 (4/8 bpp) or 128×64 mono, palette, sprites, tilemaps, camera, clip, text, conversion to the screen (scaling, mono dithering) |

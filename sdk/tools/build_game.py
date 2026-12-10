@@ -25,13 +25,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BUILD = os.path.join(ROOT, "build")
 
-# Same compiler as the firmware: ESP-IDF 5+/6 toolchain first, the old IDF 4.4 one as fallback.
+# Same compilers as the firmware (ESP-IDF 5+/6 toolchain). Every game is built once per
+# architecture; arcpack puts all segments into one .arc (spec 3.5).
 _PKGS = os.path.expanduser("~/.platformio/packages")
-TOOLCHAIN = next(
-    (p for p in (os.path.join(_PKGS, "toolchain-xtensa-esp-elf/bin/xtensa-esp32-elf-"),
-                 os.path.join(_PKGS, "toolchain-xtensa-esp32/bin/xtensa-esp32-elf-"))
-     if os.path.exists(p + "gcc")),
-    None)
+ARCH_TOOLCHAINS = {
+    "esp32": os.path.join(_PKGS, "toolchain-xtensa-esp-elf/bin/xtensa-esp32-elf-"),
+    "esp32s3": os.path.join(_PKGS, "toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-"),
+}
+TOOLCHAIN = ARCH_TOOLCHAINS["esp32"] if os.path.exists(ARCH_TOOLCHAINS["esp32"] + "gcc") else None
 
 COMMON = [
     "-Os", "-g0", "-fno-common",
@@ -93,7 +94,8 @@ def load_meta(game_dir):
 
 
 def main():
-    if TOOLCHAIN is None:  # checked here: the simulator imports this module without it
+    arches = {a: t for a, t in ARCH_TOOLCHAINS.items() if os.path.exists(t + "gcc")}
+    if not arches:  # checked here: the simulator imports this module without it
         sys.exit("build_game: Xtensa toolchain not found; run `pio run` once to install it")
     game_dir = os.path.abspath(sys.argv[1])
     meta_path = os.path.join(game_dir, "game.json")
@@ -128,23 +130,28 @@ def main():
     elif kind != "native":
         sys.exit(f"build_game: unknown game type {kind!r}")
 
-    objs = []
-    for i, src in enumerate(sources):
-        obj = os.path.join(obj_dir, f"{i:02d}_{os.path.basename(src)}.o")
-        is_c = src.endswith(".c")
-        cc = TOOLCHAIN + ("gcc" if is_c else "g++")
-        run([cc, *COMMON, *(C if is_c else CXX), *incs, "-c", src, "-o", obj])
-        objs.append(obj)
-
-    elf = os.path.join(BUILD, "games", f"{game_id}.elf")
-    run([TOOLCHAIN + "gcc", "-nostdlib", "-T", os.path.join(ROOT, "sdk", "ld", "arc_module.ld"),
-         "-Wl,--emit-relocs", "-Wl,--no-relax", "-Wl,--gc-sections", "-Wl,--no-undefined",
-         *objs, "-lgcc", "-o", elf])
+    elfs = []
+    for arch, tc in arches.items():
+        arch_dir = os.path.join(obj_dir, arch)
+        os.makedirs(arch_dir, exist_ok=True)
+        objs = []
+        for i, src in enumerate(sources):
+            obj = os.path.join(arch_dir, f"{i:02d}_{os.path.basename(src)}.o")
+            is_c = src.endswith(".c")
+            run([tc + ("gcc" if is_c else "g++"), *COMMON, *(C if is_c else CXX), *incs, "-c", src, "-o", obj])
+            objs.append(obj)
+        elf = os.path.join(BUILD, "games", f"{game_id}.{arch}.elf")
+        run([tc + "gcc", "-nostdlib", "-T", os.path.join(ROOT, "sdk", "ld", "arc_module.ld"),
+             "-Wl,--emit-relocs", "-Wl,--no-relax", "-Wl,--gc-sections", "-Wl,--no-undefined",
+             *objs, "-lgcc", "-o", elf])
+        elfs += ["--elf", f"{arch}={elf}"]
     sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
     import arckeys
     key = os.environ.get("ARCLET_SIGN_KEY") or arckeys.dev_key()  # release builds pass the project key
-    pack = [sys.executable, os.path.join(ROOT, "sdk", "tools", "arcpack.py"), elf,
-            os.path.join(BUILD, "games", f"{game_id}.arc"), game_id, "--key", key]
+    pack = [sys.executable, os.path.join(ROOT, "sdk", "tools", "arcpack.py"),
+            os.path.join(BUILD, "games", f"{game_id}.arc"), game_id, *elfs, "--key", key]
+    if os.environ.get("ARCLET_SIGN_CERT"):
+        pack += ["--cert", os.environ["ARCLET_SIGN_CERT"]]
     if os.path.exists(meta_path):
         pack += ["--meta", meta_path]
     run(pack)

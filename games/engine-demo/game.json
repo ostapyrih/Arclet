@@ -1,2 +1,30 @@
-{"id": "engine-demo", "name": {"uk": "Демо рушія", "en": "Engine demo"}, "type": "native",
- "version": "0.1.0", "author": "Arclet", "display": ["color", "mono"], "license": "MIT"}
+{
+ "id": "engine-demo",
+ "name": {
+  "uk": "Демо рушія",
+  "en": "Engine demo"
+ },
+ "type": "native",
+ "version": "0.1.0",
+ "author": "Arclet",
+ "display": [
+  "color",
+  "mono"
+ ],
+ "license": "MIT",
+ "requires": {
+  "buttons": [
+   "left",
+   "right"
+  ]
+ },
+ "uses": {
+  "buttons": [
+   "a",
+   "b"
+  ],
+  "features": [
+   "audio"
+  ]
+ }
+}

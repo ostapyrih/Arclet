@@ -1,0 +1,145 @@
+#include "drivers/mipi_dcs.h"
+
+#include <string.h>
+
+namespace arclet::drivers {
+
+namespace {
+// Plain MIPI DCS, understood by ST7789, ILI9341 and ST7735 alike.
+enum : uint8_t { SWRESET = 0x01, SLPOUT = 0x11, INVOFF = 0x20, INVON = 0x21, DISPON = 0x29,
+                 CASET = 0x2A, RASET = 0x2B, RAMWR = 0x2C, MADCTL = 0x36, COLMOD = 0x3A };
+
+uint32_t hashBand(const uint16_t *p, int n) {  // FNV-1a over the band's pixels
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+  return h;
+}
+}  // namespace
+
+void MipiDcs::onDmaDone(void *self) { hal::semGiveFromIsr(static_cast<MipiDcs *>(self)->dma_free_); }
+
+void MipiDcs::sendRect(int x, int y, int w, int h, const void *px, size_t bytes) {
+  const int x0 = x + cfg_.x_gap, x1 = x0 + w - 1, y0 = y + cfg_.y_gap, y1 = y0 + h - 1;
+  const uint8_t ca[] = {uint8_t(x0 >> 8), uint8_t(x0), uint8_t(x1 >> 8), uint8_t(x1)};
+  const uint8_t ra[] = {uint8_t(y0 >> 8), uint8_t(y0), uint8_t(y1 >> 8), uint8_t(y1)};
+  cmd(CASET, ca, 4);
+  cmd(RASET, ra, 4);
+  bus_->pixels(RAMWR, px, bytes);
+}
+
+void MipiDcs::initPanel() {
+  if (cfg_.rst >= 0) {
+    hal::gpioOutput(cfg_.rst, false);
+    hal::delayMs(10);
+    hal::gpioWrite(cfg_.rst, true);
+  } else {
+    cmd(SWRESET);
+  }
+  hal::delayMs(120);
+  cmd(SLPOUT);
+  hal::delayMs(120);
+  const uint8_t colmod = cfg_.st7735 ? 0x05 : 0x55;  // 16 bpp RGB565
+  cmd(COLMOD, &colmod, 1);
+  const uint8_t madctl = uint8_t((cfg_.mirror_y ? 0x80 : 0) | (cfg_.mirror_x ? 0x40 : 0) |
+                                 (cfg_.swap_xy ? 0x20 : 0) | (cfg_.bgr ? 0x08 : 0));
+  cmd(MADCTL, &madctl, 1);
+  cmd(cfg_.invert_colors ? INVON : INVOFF);
+  cmd(DISPON);
+  hal::delayMs(20);
+}
+
+bool MipiDcs::begin(hal::SpiPanelBus *bus) {
+  bus_ = bus;
+  if (!bus_) return false;
+  dma_free_ = hal::semCounting(2, 2);
+  initPanel();
+  if (cfg_.backlight >= 0) hal::gpioOutput(cfg_.backlight, true);
+  for (auto &b : line_) {
+    b = static_cast<uint16_t *>(hal::allocDma(size_t(cfg_.width) * kBandRows * 2));
+    if (!b) return false;
+  }
+  slot_free_ = hal::semBinary(true);
+  ready_ = hal::semBinary(false);
+  task_ = hal::taskSpawn("display", taskEntry, this, 4096, hal::kPrioDisplay, hal::kCoreSystem);
+  return task_ != nullptr;
+}
+
+void MipiDcs::render(const Job &j) {
+  const int w = cfg_.width, h = cfg_.height;
+  int buf = 0;
+  for (int band = 0; band * kBandRows < h; band++) {
+    const int y0 = band * kBandRows, rows = (h - y0) < kBandRows ? h - y0 : kBandRows;
+    hal::semTake(dma_free_, hal::kForever);  // a free line buffer
+    uint16_t *dst = line_[buf];
+    for (int r = 0; r < rows; r++) {
+      uint16_t *row = dst + r * w;
+      if (j.mono) {
+        const int s = engine::fitScale(128, 64, w, h);
+        engine::monoRowRgb565(j.mono_frame, y0 + r, w, h, s, fg_, bg_, border_, row);
+      } else {
+        const int s = engine::fitScale(j.frame.w, j.frame.h, w, h);
+        engine::frameRowRgb565(j.frame, y0 + r, w, h, s, border_, row);
+      }
+      for (int x = 0; x < w; x++) row[x] = uint16_t((row[x] >> 8) | (row[x] << 8));  // panel wants big-endian
+    }
+    const uint32_t hh = hashBand(dst, rows * w);
+    if (hash_valid_ && band < kMaxBands && band_hash_[band] == hh) {
+      hal::semGive(dma_free_);  // unchanged: nothing to send
+      continue;
+    }
+    if (band < kMaxBands) band_hash_[band] = hh;
+    sendRect(0, y0, w, rows, dst, size_t(rows) * w * 2);
+    buf ^= 1;
+  }
+  hash_valid_ = true;
+}
+
+void MipiDcs::taskEntry(void *self) { static_cast<MipiDcs *>(self)->loop(); }
+
+void MipiDcs::loop() {
+  for (;;) {
+    hal::semTake(ready_, hal::kForever);
+    render(work_);
+    hal::semGive(slot_free_);
+  }
+}
+
+void MipiDcs::submit(const Job &j) {
+  if (!task_) return;
+  hal::semTake(slot_free_, hal::kForever);  // the previous frame has been sent
+  // Canvas frames are read in place: the engine keeps them until the next present.
+  work_.mono = j.mono;
+  if (j.mono) memcpy(work_.mono_frame, j.mono_frame, hal::kMonoBytes);
+  else work_.frame = j.frame;
+  hal::semGive(ready_);
+}
+
+void MipiDcs::presentMono(const uint8_t *frame) {
+  static Job j;
+  j.mono = true;
+  memcpy(j.mono_frame, frame, hal::kMonoBytes);
+  submit(j);
+}
+
+void MipiDcs::presentFrame(const engine::FrameRef &f) {
+  static Job j;
+  j.mono = false;
+  j.frame = f;
+  submit(j);
+}
+
+void MipiDcs::recoverAfterKill() {
+  if (slot_free_) hal::semGive(slot_free_);
+}
+
+void MipiDcs::setTheme(uint16_t fg, uint16_t bg) {
+  fg_ = fg;
+  bg_ = bg;
+  hash_valid_ = false;
+}
+
+void MipiDcs::setBrightness(uint8_t level) {
+  if (cfg_.backlight >= 0) hal::gpioWrite(cfg_.backlight, level > 0);  // PWM dimming: later (H1 has a MOSFET)
+}
+
+}  // namespace arclet::drivers

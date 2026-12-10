@@ -13,7 +13,7 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 [Українською](README.uk.md)
 
 > **Status:** early development. Phases 0–2 are done (loader, Arduboy layer, saves, engine,
-> SDK, simulator); Phase 3 (launcher) is next. Nothing is stable yet: the game API is at 0.5.
+> SDK, simulator); the platform layers (HAL, capabilities, multi-chip `.arc`) and Phase 3 (launcher) are done; Phase 4 (connectivity) is next. Nothing is stable yet: until 1.0 the game API and `.arc` format may change and games are rebuilt with the system.
 
 ## The five parts
 
@@ -79,7 +79,7 @@ Breadboard prototype: ESP32-WROOM DevKit, 6 buttons to GND (internal pull-ups).
 | B / A | 19 / 23 |
 | HOME | hold UP+DOWN+A+B for 1.5 s |
 
-A new board is one file in [`os/profiles/`](os/profiles/): display, buttons and audio output.
+A new board is one file in [`os/boards/`](os/boards/): display, buttons and audio output. A new chip family is a port in [`os/port/`](os/port/); the kernel and launcher stay the same.
 Drivers and games never hard-code pins.
 
 ## Licence

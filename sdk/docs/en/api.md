@@ -1,6 +1,6 @@
 # API reference
 
-Headers: `<arclet/system_api.h>` (the `SystemApi` function table, C) and `<arclet/arclet.h>` (the same plus short `arc::` C++ wrappers and the global `arc_sys`). ABI version: `ARCLET_ABI_MAJOR.MINOR` (now 0.5). Functions are only ever appended to the table. A module built for an older MINOR runs on a newer system. A module built for a newer MINOR is refused by an older system.
+Headers: `<arclet/system_api.h>` (the `SystemApi` function table, C) and `<arclet/arclet.h>` (the same plus short `arc::` C++ wrappers and the global `arc_sys`). Pre-release: the ABI is not frozen. Until Arclet 1.0 the table may change in any way, games are rebuilt together with the system, and the loader accepts only modules built against exactly its ABI. Compatibility rules start with 1.0. What the device can do (buttons, axes, display, sound, memory) is in `caps()`.
 
 ## System
 

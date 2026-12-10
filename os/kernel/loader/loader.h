@@ -1,0 +1,58 @@
+// Game Loader (spec 2.4, 5.1): .arc modules. Picks the code segment of this
+// chip's architecture, relocates code into executable RAM and data into DRAM.
+// Portable: memory comes from the HAL.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include <arclet/arc_format.h>
+#include <arclet/system_api.h>
+
+namespace arclet::loader {
+
+enum class Error {
+  None,
+  BadHeader,
+  AbiMismatch,
+  Truncated,
+  NoExecMemory,
+  NoDataMemory,
+  BadReloc,
+  Unsigned,       // no signature, and this is not a developer build
+  BadSignature,   // signature does not match the contents
+  UntrustedKey,   // signed with a key this firmware does not trust
+  BadCert,        // publisher certificate not signed by a trusted root
+  WrongDisplay,   // the game does not support this display type
+  NoRamBudget,    // not enough free DRAM for what the game says it needs
+  WrongArch,      // no code for this chip in the module
+};
+const char *errorName(Error e);
+
+struct Info {
+  ArcManifest manifest = {};
+  ArcSegment segment = {};       // the one for this architecture (arch 0 = none)
+  const char *signer = nullptr;  // "project", "dev", or the publisher's name; nullptr = unsigned
+  char signer_buf[40] = {};
+};
+
+// Reads the manifest only (no signature check): for the library list.
+bool peek(const uint8_t *image, size_t size, ArcManifest &out);
+
+// Checks signature, certificate and manifest without loading anything.
+// display_modes: ARC_MODE_* of this console.
+Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info);
+
+struct Module {
+  char name[28] = {};
+  uint32_t *text = nullptr;  // executable RAM
+  uint8_t *data = nullptr;   // DRAM: data followed by bss
+  uint32_t text_size = 0, data_size = 0, bss_size = 0;
+  GameMainFn entry = nullptr;
+  Info info;
+};
+
+// Verifies, copies and relocates a module image. On success the module is ready to call.
+Error load(const uint8_t *image, size_t size, Module &out, uint32_t display_modes);
+void unload(Module &m);
+
+}  // namespace arclet::loader

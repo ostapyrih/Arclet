@@ -1,0 +1,63 @@
+#include "kernel/settings.h"
+
+#include "boards/board.h"
+#include "engine/mixer.h"
+#include "hal/storage.h"
+
+namespace arclet::settings {
+
+namespace {
+Values g_values;
+const Theme kThemes[] = {
+    {"White on black", 0xFFFF, 0x0000},
+    {"Amber", 0xFD20, 0x1000},
+    {"Green phosphor", 0x47E8, 0x0080},
+    {"Paper", 0x2104, 0xEF5B},
+    {"Ice", 0xAFFF, 0x0010},
+};
+}  // namespace
+
+Values &get() { return g_values; }
+
+void load() {
+  using namespace hal::kv;
+  g_values.language = getInt("lang", 0);
+  g_values.language_chosen = getInt("lang_set", 0) != 0;
+  g_values.volume = getInt("volume", 7);
+  g_values.brightness = getInt("bright", 3);
+  g_values.theme = getInt("theme", 0);
+  g_values.last_game = getStr("last", "");
+  g_values.hidden = getStr("hidden", "");
+}
+
+void save() {
+  using namespace hal::kv;
+  setInt("lang", g_values.language);
+  setInt("lang_set", g_values.language_chosen ? 1 : 0);
+  setInt("volume", g_values.volume);
+  setInt("bright", g_values.brightness);
+  setInt("theme", g_values.theme);
+  setStr("last", g_values.last_game.c_str());
+  setStr("hidden", g_values.hidden.c_str());
+}
+
+void apply() {
+  engine::mixer::setVolume(uint8_t(g_values.volume * 15 / 10));
+  if (hal::DisplayDevice *d = board().display) {
+    static const uint8_t kLevels[] = {16, 64, 160, 255};
+    d->setBrightness(kLevels[(g_values.brightness < 1 ? 1 : g_values.brightness > 4 ? 4 : g_values.brightness) - 1]);
+    const Theme &t = theme(g_values.theme);
+    d->setTheme(t.fg, t.bg);
+  }
+}
+
+void factoryReset() {
+  hal::kv::clearAll();
+  g_values = Values{};
+  apply();
+}
+
+int themeCount() { return int(sizeof kThemes / sizeof kThemes[0]); }
+const Theme &theme(int i) { return kThemes[(i < 0 || i >= themeCount()) ? 0 : i]; }
+
+}  // namespace arclet::settings

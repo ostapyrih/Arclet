@@ -1,9 +1,9 @@
 /* SystemApi: the only way a game module talks to Arclet OS.
  *
- * ABI rules (spec 4.2): version is MAJOR.MINOR. New functions are only ever
- * appended to the end of the struct (MINOR++). Anything else is MAJOR++.
- * A game declares the version it was built against; the loader refuses a
- * module whose MAJOR differs or whose MINOR is newer than the system's.
+ * Pre-release: the ABI is not frozen. Until Arclet 1.0 any change may break
+ * games, which are rebuilt together with the system; the loader only accepts
+ * modules built against exactly this ABI. Compatibility rules (functions only
+ * appended, MAJOR/MINOR checks) start with 1.0.
  *
  * Plain C so that games can be written in C or C++.
  */
@@ -17,9 +17,10 @@ extern "C" {
 #endif
 
 #define ARCLET_ABI_MAJOR 0
-#define ARCLET_ABI_MINOR 5
+#define ARCLET_ABI_MINOR 0 /* pre-release */
 
-/* Virtual buttons (same bits as the system Input Manager). */
+/* Virtual buttons (same bits as the system Input Manager). Which ones exist
+   depends on the device and connected gamepads: see caps() */
 enum {
   ARC_BTN_UP = 1 << 0,
   ARC_BTN_DOWN = 1 << 1,
@@ -27,14 +28,27 @@ enum {
   ARC_BTN_RIGHT = 1 << 3,
   ARC_BTN_A = 1 << 4,
   ARC_BTN_B = 1 << 5,
+  /* the full set (Arclet H1, gamepads) */
+  ARC_BTN_X = 1 << 6,
+  ARC_BTN_Y = 1 << 7,
+  ARC_BTN_L1 = 1 << 8,
+  ARC_BTN_R1 = 1 << 9,
+  ARC_BTN_L2 = 1 << 10,
+  ARC_BTN_R2 = 1 << 11,
+  ARC_BTN_START = 1 << 12,
+  ARC_BTN_SELECT = 1 << 13,
+  ARC_BTN_L3 = 1 << 14, /* stick presses */
+  ARC_BTN_R3 = 1 << 15,
 };
+#define ARC_BTN_DPAD (ARC_BTN_UP | ARC_BTN_DOWN | ARC_BTN_LEFT | ARC_BTN_RIGHT)
+#define ARC_BTN_CORE (ARC_BTN_DPAD | ARC_BTN_A | ARC_BTN_B) /* Arduboy-class devices */
 
 /* Tones */
 #define ARC_TONES_END 0x8000
 #define ARC_TONES_REPEAT 0x8001
 #define ARC_TONE_HIGH_VOLUME 0x8000 /* bit 15 of a frequency */
 
-/* ---------------- Engine API data (ABI 0.5) ----------------
+/* ---------------- Engine API data ----------------
    All structs below may live in the game's constant data (the converter in
    sdk/tools/arcasset.py generates them). Colours are palette indexes. */
 
@@ -117,6 +131,22 @@ enum { ARC_INPUT_BUTTONS = 1, ARC_INPUT_GAMEPAD = 2 }; /* input_sources() bits *
 #define ARC_SAVE_QUOTA 4096
 enum { ARC_SAVE_ENOGAME = -1, ARC_SAVE_EBADNAME = -2, ARC_SAVE_EQUOTA = -3 };
 
+/* What this device can do right now. Buttons and axes include
+   connected gamepads, so they can change while the game runs. */
+enum { ARC_CAP_NET = 1 << 0, ARC_CAP_SD = 1 << 1, ARC_CAP_BLE = 1 << 2, ARC_CAP_PSRAM = 1 << 3, ARC_CAP_RUMBLE = 1 << 4 };
+typedef struct ArcCaps {
+  uint16_t size;           /* sizeof(ArcCaps): size of this struct */
+  uint8_t display_class;   /* ARC_DISPLAY_* */
+  uint8_t audio;           /* 0 none, 1 one square voice (piezo), 4 = full mixer */
+  uint16_t display_w, display_h;
+  uint32_t buttons;        /* ARC_BTN_* that can be pressed */
+  uint8_t axes;            /* analog axes: 0, 2 or 4 */
+  uint8_t arch;            /* ARC_ARCH_* */
+  uint16_t flags;          /* ARC_CAP_* */
+  uint32_t ram_free;       /* largest free block of internal RAM */
+  uint32_t psram_free;
+} ArcCaps;
+
 typedef struct SystemApi {
   uint16_t abi_major;
   uint16_t abi_minor;
@@ -140,11 +170,10 @@ typedef struct SystemApi {
   /* debug log to the serial console */
   void (*log)(const char *msg);
 
-  /* --- ABI 0.2 --- */
   uint32_t (*micros)(void);
   uint32_t (*random32)(void);  /* hardware RNG */
 
-  /* --- ABI 0.3: saves (spec 7.2) ---
+  /* --- saves (spec 7.2) ---
      Each game has its own storage: ARC_SAVE_SLOTS slots plus key-value entries,
      ARC_SAVE_QUOTA bytes in total. Writes land in RAM at once and reach flash
      atomically a moment later (and when the game exits), so a power loss costs
@@ -157,7 +186,7 @@ typedef struct SystemApi {
   int32_t (*kv_get)(const char *key, void *buf, uint32_t size);
   int32_t (*kv_set)(const char *key, const void *buf, uint32_t size);
 
-  /* --- ABI 0.4: tones (one square-wave voice; the mixer comes later) --- */
+  /* --- tones: one square-wave voice on mixer channel 0 (Arduboy style) --- */
   /* play hz for ms milliseconds (ms 0 = until stopped); hz 0 = silence */
   void (*tone)(uint32_t hz, uint32_t ms);
   /* play a sequence {hz, ms}, ..., ARC_TONES_END or ARC_TONES_REPEAT
@@ -166,7 +195,7 @@ typedef struct SystemApi {
   void (*tone_stop)(void);
   int (*tone_playing)(void);
 
-  /* ===== ABI 0.5: Engine API (spec 4.4) ===== */
+  /* ===== Engine API (spec 4.4) ===== */
   /* --- system --- */
   const char *(*system_version)(void);
   uint32_t (*display_class)(void);       /* ARC_DISPLAY_* */
@@ -226,6 +255,9 @@ typedef struct SystemApi {
   void (*music_play)(const ArcSong *song);
   void (*music_stop)(void);
   int (*music_playing)(void);
+
+  /* --- capabilities (spec 3.5) --- */
+  const ArcCaps *(*caps)(void);
 } SystemApi;
 
 /* Every module exports exactly this entry point. Return value is the exit code. */

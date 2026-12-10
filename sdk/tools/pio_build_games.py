@@ -22,6 +22,13 @@ import arckeys  # noqa: E402
 arckeys.dev_key()
 arckeys.header(os.path.join(out_dir, "arc_keys.h"))
 
+# Build id shown in About: the git commit (+ "-dirty" with local changes).
+try:
+    rev = subprocess.run(["git", "-C", root, "describe", "--always", "--dirty"], capture_output=True, text=True).stdout.strip()
+except OSError:
+    rev = ""
+env.Append(CPPDEFINES=[("ARCLET_BUILD_ID", env.StringifyMacro(rev or "dev"))])  # noqa: F821
+
 entries = []
 for gid in sorted(os.listdir(games_dir)):
     gdir = os.path.join(games_dir, gid)

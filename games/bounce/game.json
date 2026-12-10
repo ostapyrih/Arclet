@@ -1,1 +1,19 @@
-{"id": "bounce", "name": {"uk": "Відскок", "en": "Bounce"}, "type": "native", "license": "MIT"}
+{
+ "id": "bounce",
+ "name": {
+  "uk": "Відскок",
+  "en": "Bounce"
+ },
+ "type": "native",
+ "license": "MIT",
+ "requires": {
+  "buttons": [
+   "dpad"
+  ]
+ },
+ "uses": {
+  "buttons": [
+   "a"
+  ]
+ }
+}

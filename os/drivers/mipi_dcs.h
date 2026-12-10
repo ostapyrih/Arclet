@@ -1,0 +1,65 @@
+// SPI colour panels that speak MIPI DCS: ST7789, ILI9341, ST7735 (one driver).
+// A task on the system core converts frames band by band (palette -> RGB565,
+// integer scale) into two DMA buffers; bands that did not change are not sent.
+// Portable: only hal/ is used.
+#pragma once
+#include "hal/bus.h"
+#include "hal/devices.h"
+#include "hal/hal.h"
+
+namespace arclet::drivers {
+
+struct DcsConfig {
+  const char *name;   // "ST7789", ...
+  int8_t rst, backlight;
+  uint16_t width, height;
+  bool swap_xy, mirror_x, mirror_y, invert_colors, bgr;
+  uint8_t x_gap, y_gap;
+  bool st7735;        // 16 bpp is COLMOD 0x05 there
+};
+
+class MipiDcs : public hal::DisplayDevice {
+ public:
+  static constexpr int kBandRows = 4;
+  explicit MipiDcs(const DcsConfig &c) : cfg_(c) {}
+  // The bus must be opened with on_done = MipiDcs::onDmaDone and arg = this.
+  bool begin(hal::SpiPanelBus *bus);
+  static void onDmaDone(void *self);
+
+  const char *name() const override { return cfg_.name; }
+  bool color() const override { return true; }
+  int width() const override { return cfg_.width; }
+  int height() const override { return cfg_.height; }
+  void presentMono(const uint8_t *frame) override;
+  void presentFrame(const engine::FrameRef &f) override;
+  void recoverAfterKill() override;
+  void setTheme(uint16_t fg, uint16_t bg) override;
+  void setBrightness(uint8_t level) override;
+
+ private:
+  struct Job {
+    bool mono;
+    uint8_t mono_frame[hal::kMonoBytes];
+    engine::FrameRef frame;
+  };
+  static constexpr int kMaxBands = 128;
+  static void taskEntry(void *self);
+  void loop();
+  void render(const Job &j);
+  void submit(const Job &j);
+  void cmd(uint8_t c, const uint8_t *d = nullptr, size_t n = 0) { bus_->command(c, d, n); }
+  void sendRect(int x, int y, int w, int h, const void *px, size_t bytes);
+  void initPanel();
+
+  DcsConfig cfg_;
+  hal::SpiPanelBus *bus_ = nullptr;
+  uint16_t *line_[2] = {nullptr, nullptr};
+  hal::Sem *dma_free_ = nullptr, *slot_free_ = nullptr, *ready_ = nullptr;
+  hal::Task *task_ = nullptr;
+  uint16_t fg_ = 0xFFFF, bg_ = 0x0000, border_ = 0x0000;
+  Job work_;
+  uint32_t band_hash_[kMaxBands];
+  bool hash_valid_ = false;
+};
+
+}  // namespace arclet::drivers

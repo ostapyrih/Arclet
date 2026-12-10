@@ -1,0 +1,98 @@
+// Arclet HAL: what the kernel needs from a chip, and nothing else (spec 3.5).
+// The kernel, the drivers and the launcher only include os/hal/*.h; each port
+// (os/port/<chip>/) implements these functions. Today: esp32 (ESP32 and ESP32-S3).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+namespace arclet::hal {
+
+// ---- time, randomness, console
+uint32_t millis();
+uint32_t micros();
+uint64_t micros64();
+void delayMs(uint32_t ms);
+uint32_t random32();
+void log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));  // serial console, no newline added
+int consoleRead();  // next byte from the console, -1 if none
+
+// ---- chip
+enum Arch : uint8_t {  // must match ARC_ARCH_* in arc_format.h
+  kArchXtensaEsp32 = 1,
+  kArchXtensaEsp32s3 = 2,
+  kArchRiscv32 = 3,
+  kArchHost = 0x7F,
+};
+Arch arch();
+const char *chipName();
+uint32_t flashSize();
+void reboot();
+
+// ---- memory
+// Game code: executable RAM. Writes go through writeExec (some chips only take
+// 32-bit stores there, some need a data-bus alias).
+void *allocExec(size_t bytes);
+void writeExec(void *dst, const void *src, size_t bytes);  // bytes % 4 == 0
+uint32_t readExecWord(const void *at);
+void freeExec(void *p);
+void *allocData(size_t bytes);  // internal RAM, byte-addressable
+void *allocDma(size_t bytes);   // reachable by peripheral DMA
+void freeMem(void *p);
+struct MemInfo {
+  uint32_t exec_free, data_free, data_largest, psram_free;
+};
+MemInfo memInfo();
+
+// ---- tasks and synchronisation (an RTOS underneath, one or two cores)
+constexpr int kCoreSystem = 0;  // display, audio, input, network
+constexpr int kCoreGame = 1;    // the game and the runner; single-core ports map both to 0
+constexpr int kPrioGame = 3, kPrioDisplay = 5, kPrioAudio = 7;
+struct Task;
+using TaskFn = void (*)(void *);
+Task *taskSpawn(const char *name, TaskFn fn, void *arg, uint32_t stack_bytes, int prio, int core);
+void taskSuspend(Task *t);
+void taskResume(Task *t);
+void taskDelete(Task *t);  // a suspended or running task; never the caller
+void taskSuspendSelf();
+int taskSelfPriority();
+void taskSetSelfPriority(int prio);
+uint32_t taskPc(Task *t);  // where a suspended task stopped (debugging); 0 if unknown
+
+struct Sem;
+Sem *semBinary(bool given);
+Sem *semCounting(uint32_t max, uint32_t initial);
+Sem *mutexNew();
+constexpr uint32_t kForever = 0xFFFFFFFFu;
+bool semTake(Sem *s, uint32_t timeout_ms);
+void semGive(Sem *s);
+void semGiveFromIsr(Sem *s);
+void semDelete(Sem *s);
+
+// Periodic callback in a system context (not an ISR), e.g. the 1 kHz input sampler.
+void timerPeriodic(const char *name, uint32_t period_us, void (*fn)(void *), void *arg);
+
+// ---- crash record: survives a panic / watchdog reset, not a power cycle (spec 5.3)
+void crashSet(const char *game_id);
+void crashClear();
+const char *crashTake();  // at boot: the game that crashed the last run, or nullptr
+
+// ---- sound output (the mixer is portable: engine/mixer)
+enum class AudioKind : uint8_t {
+  NONE,          // no speaker: tones are still timed
+  PIEZO,         // square wave on one pin (channel 0 only)
+  DAC_INTERNAL,  // on-chip DAC into an amplifier
+  I2S,           // I2S amplifier such as MAX98357A
+};
+struct AudioOutput {
+  AudioKind kind;
+  int8_t pin;   // PIEZO: output; DAC: 25/26; I2S: data out
+  int8_t bclk;  // I2S only
+  int8_t ws;    // I2S only
+};
+bool audioBegin(const AudioOutput &o);  // also starts the 1 kHz mixer control timer
+const char *audioName();
+
+// ---- power
+int batteryPercent();  // -1 = unknown
+
+}  // namespace arclet::hal

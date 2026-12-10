@@ -1,0 +1,42 @@
+// Files and settings. Two file volumes: "storage" (saves, system files) and
+// "games" (installed .arc modules). Settings are small typed values (NVS on ESP32).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+namespace arclet::hal {
+
+class Fs {
+ public:
+  virtual ~Fs() = default;
+  virtual bool mounted() = 0;
+  virtual bool exists(const char *path) = 0;
+  virtual bool read(const char *path, std::vector<uint8_t> &out) = 0;
+  // tmp file + rename: after a power loss the old or the new content is there, never half.
+  virtual bool writeAtomic(const char *path, const void *data, size_t len) = 0;
+  virtual bool remove(const char *path) = 0;
+  virtual void mkdir(const char *path) = 0;
+  struct Entry {
+    std::string name;  // without the directory
+    uint32_t size;
+  };
+  virtual std::vector<Entry> list(const char *dir) = 0;
+  virtual uint32_t usedBytes() = 0;
+  virtual uint32_t totalBytes() = 0;
+};
+Fs &fsStorage();
+Fs &fsGames();
+bool fsBegin();  // mounts both; formats an empty or broken volume
+
+namespace kv {  // persistent settings
+int32_t getInt(const char *key, int32_t fallback);
+void setInt(const char *key, int32_t v);
+std::string getStr(const char *key, const char *fallback);
+void setStr(const char *key, const char *v);
+void clearAll();
+}  // namespace kv
+
+}  // namespace arclet::hal

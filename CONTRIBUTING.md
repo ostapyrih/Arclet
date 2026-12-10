@@ -1,6 +1,6 @@
 # Contributing to Arclet
 
-Thanks for helping. Arclet is early: the game API (0.5) still changes, so open an issue
+Thanks for helping. Arclet is early: the game API and `.arc` format still change (no compatibility promises before 1.0), so open an issue
 before large work and say what you want to build.
 
 - **Build and test** before a pull request: `./arclet test` (signatures and every game in the

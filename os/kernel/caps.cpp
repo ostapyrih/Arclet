@@ -1,0 +1,47 @@
+#include "kernel/caps.h"
+
+#include "boards/board.h"
+#include "hal/hal.h"
+#include "kernel/input.h"
+
+namespace arclet::caps {
+
+const ArcCaps &current() {
+  static ArcCaps c;
+  const BoardDesc &d = boardDesc();
+  hal::DisplayDevice *disp = board().display;
+  c.size = sizeof(ArcCaps);
+  c.display_class = (disp && disp->color()) ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
+  c.display_w = disp ? uint16_t(disp->width()) : 128;
+  c.display_h = disp ? uint16_t(disp->height()) : 64;
+  c.audio = d.audio.kind == hal::AudioKind::NONE ? 0 : d.audio.kind == hal::AudioKind::PIEZO ? 1 : 4;
+  c.buttons = input::available() & BTN_GAME_MASK;
+  c.axes = 0;
+  for (int i = 0; i < board().input_count; i++) c.axes = uint8_t(c.axes + board().inputs[i]->axesAvailable());
+  c.arch = uint8_t(hal::arch());
+  c.flags = 0;
+  const hal::MemInfo m = hal::memInfo();
+  c.ram_free = m.data_largest;
+  c.psram_free = m.psram_free;
+  if (m.psram_free) c.flags |= ARC_CAP_PSRAM;
+  return c;
+}
+
+uint32_t displayModes() { return current().display_class == ARC_DISPLAY_COLOR ? (ARC_MODE_COLOR | ARC_MODE_MONO) : ARC_MODE_MONO; }
+
+Missing check(const ArcManifest &m) {
+  const ArcCaps &c = current();
+  Missing r;
+  r.buttons = m.buttons_required & ~c.buttons;
+  r.axes = m.axes_required > c.axes ? uint8_t(m.axes_required - c.axes) : 0;
+  uint32_t have = 0;
+  if (c.audio) have |= ARC_FEAT_AUDIO;
+  if (c.flags & ARC_CAP_NET) have |= ARC_FEAT_NET;
+  if (c.flags & ARC_CAP_SD) have |= ARC_FEAT_SD;
+  if (c.flags & ARC_CAP_RUMBLE) have |= ARC_FEAT_RUMBLE;
+  r.features = m.needs & ~have;
+  r.display = !(m.display_modes & displayModes());
+  return r;
+}
+
+}  // namespace arclet::caps

@@ -1,12 +1,12 @@
 // Host test: the C verifier against signatures made by sdk/tools/ed25519.py.
-// Build: c++ -std=c++17 -I os/core os/tests/ed25519_test.cpp os/core/loader/ed25519_verify.cpp os/core/loader/sha512.cpp
+// Build: c++ -std=c++17 -I os os/tests/ed25519_test.cpp os/kernel/loader/ed25519_verify.cpp os/kernel/loader/sha512.cpp
 // Run:   python3 os/tests/run_ed25519.py
 #include <stdio.h>
 #include <string.h>
 #include <vector>
 
-#include "loader/ed25519_verify.h"
-#include "loader/sha512.h"
+#include "kernel/loader/ed25519_verify.h"
+#include "kernel/loader/sha512.h"
 
 // The verifier uses our own SHA-512 (the firmware's), checked against Python's hashlib:
 // argv[1] holds the reference digests, one per message length below.

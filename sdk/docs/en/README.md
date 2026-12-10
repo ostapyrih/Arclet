@@ -38,12 +38,22 @@ games/<id>/
 
 ```json
 {"id": "my-game", "name": {"en": "My Game", "uk": "Моя гра"}, "type": "native",
- "version": "1.0.0", "author": "Me", "display": ["color", "mono"], "license": "MIT", "ram": 20000}
+ "version": "1.0.0", "author": "Me", "display": ["color", "mono"], "license": "MIT", "ram": 20000,
+ "requires": {"buttons": ["dpad", "a"]}, "uses": {"buttons": ["b", "x"], "features": ["audio"]}}
 ```
 
 - `display`: where the game can run. A `color`-only game does not start on a mono console; the loader checks.
+- `requires` / `uses`: what the game cannot be played without, and what it uses when present. Buttons: `up down left right a b x y l1 r1 l2 r2 start select l3 r3`, or the groups `dpad` and `core` (d-pad + A + B, the Arduboy set). Also `"axes": 2|4` (analog sticks) and `features`: `audio net sd rumble`. Arclet runs on anything from a one-button board to a full gamepad: the launcher greys out a game that needs what this device lacks and says what is missing. In the game, `arc_sys->caps()` tells what is there right now (a gamepad may connect later). Default: `core` buttons.
 - `ram`: DRAM the game needs beyond its own data (canvas, buffers). A 160×120 4 bpp canvas takes 2×9.6 KB (double buffered).
 
 ## Module signatures
 
 Every `.arc` is signed with Ed25519. The first build creates your developer key `keys/dev.key` (never committed). Firmware built on your machine in developer mode (`ARCLET_DEV_MODE=1`) trusts that key and also accepts unsigned modules. Release firmware accepts only modules signed with the project key (`keys/project.pub`). A damaged or modified module does not load.
+
+Publishers sign with their own key, vouched for by a root key with a certificate that travels inside every `.arc` they sign:
+
+    python3 sdk/tools/arckeys.py publisher studio-x                    # keys/publishers/studio-x.key
+    python3 sdk/tools/arckeys.py cert keys/dev.key keys/publishers/studio-x.pub "Studio X" studio-x.cert
+    ARCLET_SIGN_KEY=keys/publishers/studio-x.key ARCLET_SIGN_CERT=studio-x.cert ./arclet build games/my-game
+
+Every `.arc` holds code for each supported chip (ESP32, ESP32-S3; RISC-V later); `./arclet build` compiles them all and the console loads its own.

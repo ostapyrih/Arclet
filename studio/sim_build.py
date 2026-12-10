@@ -2,6 +2,7 @@
 """Build a game for the desktop simulator: build/sim/<id> (a host executable).
 
   sim_build.py games/<id>        -> build/sim/<id>
+  sim_build.py launcher          -> build/sim/launcher (the system menu, os/launcher)
 Window mode is compiled in when `sdl2-config` is on PATH; otherwise headless only.
 """
 import glob
@@ -17,8 +18,12 @@ ROOT, BUILD = bg.ROOT, bg.BUILD
 
 
 def main():
-    game_dir = os.path.abspath(sys.argv[1])
-    meta = bg.load_meta(game_dir)
+    if sys.argv[1] == "launcher":
+        game_dir = os.path.join(ROOT, "os", "launcher")
+        meta = {"id": "launcher", "type": "native"}
+    else:
+        game_dir = os.path.abspath(sys.argv[1])
+        meta = bg.load_meta(game_dir)
     game_id = meta.get("id", os.path.basename(game_dir.rstrip("/")))
     kind = meta.get("type", "native")
     src_dir = os.path.join(ROOT, meta["source"]["vendored"]) if "source" in meta else game_dir
@@ -33,6 +38,9 @@ def main():
         arcasset.build(game_dir, os.path.join(asset_dir, "assets.h"))
         incs.append("-I" + asset_dir)
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
+    if game_id == "launcher":
+        sources += [os.path.join(src_dir, "sim", "sim_launcher.cpp")]
+        incs.append("-I" + os.path.join(ROOT, "os"))
     if kind == "arduboy":
         lib = bg.prepare_arduboy2()
         incs += ["-I" + os.path.join(ROOT, "sdk", "arduino"), "-I" + lib, "-I" + os.path.join(ROOT, "sdk", "arduboytones")]

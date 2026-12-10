@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Loader test on the host: .arc files signed in Python (root key, publisher + certificate,
+forged and broken variants) must be accepted or refused by the firmware's C++ loader."""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+import arcpack  # noqa: E402
+import ed25519  # noqa: E402
+
+# loader::Error values
+OK, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 7, 8, 9, 10, 13
+
+tmp = tempfile.mkdtemp()
+root, dev, other, pub, pub2 = (os.urandom(32) for _ in range(5))
+pk = {k: ed25519.public_key(s) for k, s in (("root", root), ("dev", dev), ("other", other), ("pub", pub), ("pub2", pub2))}
+
+# Trusted keys for this test build: "project" (release) and "dev" (developer builds only).
+with open(os.path.join(tmp, "arc_keys.h"), "w") as f:
+    f.write("#pragma once\n#include <stdint.h>\nstruct TrustedKey { const char *name; bool dev_only; uint8_t pub[32]; };\n"
+            "static const TrustedKey kTrustedKeys[] = {\n")
+    for name, key, dev_only in (("project", pk["root"], "false"), ("dev", pk["dev"], "true")):
+        f.write(f'  {{"{name}", {dev_only}, {{{", ".join(hex(b) for b in key)}}}}},\n')
+    f.write("};\nstatic const int kTrustedKeyCount = 2;\n")
+
+major, minor = arcpack.read_abi()
+
+
+def module(arch=1):
+    manifest = arcpack.pack_manifest("test", None, 0)
+    hsize = struct.calcsize(arcpack.HEADER_FMT)
+    seg_off = hsize + len(manifest)
+    body_off = seg_off + struct.calcsize(arcpack.SEGMENT_FMT)
+    text = struct.pack("<II", 0x12345678, 0x9abcdef0)
+    seg = struct.pack(arcpack.SEGMENT_FMT, arch, major, minor, body_off, len(text), 0, 0, 0, 0)
+    head = struct.pack(arcpack.HEADER_FMT, arcpack.ARC_MAGIC, arcpack.ARC_FORMAT, hsize, hsize, len(manifest), seg_off, 1, 0)
+    return head + manifest + seg + text
+
+
+def cert(signer_seed, publisher_pub, name=b"Studio X"):
+    body = struct.pack("<II", arcpack.ARC_CERT_MAGIC, struct.unpack_from("<I", ed25519.public_key(signer_seed))[0])
+    body += publisher_pub + name.ljust(24, b"\0")
+    return body + ed25519.sign(signer_seed, body)
+
+
+def sign(blob, seed):
+    key_id = struct.unpack_from("<I", ed25519.public_key(seed))[0]
+    return blob + struct.pack("<II", arcpack.ARC_SIG_MAGIC, key_id) + ed25519.sign(seed, blob)
+
+
+cases = []
+
+
+def case(name, blob, expect):
+    path = os.path.join(tmp, name + ".arc")
+    open(path, "wb").write(blob)
+    cases.extend([path, str(expect)])
+
+
+case("root_signed", sign(module(), root), OK)
+case("publisher_with_cert", sign(module() + cert(root, pk["pub"]), pub), OK)
+case("unsigned", module(), UNSIGNED)
+flipped = bytearray(sign(module(), root))
+flipped[40] ^= 1
+case("bit_flipped", bytes(flipped), BAD_SIG)
+case("cert_from_unknown_root", sign(module() + cert(other, pk["pub"]), pub), UNTRUSTED)
+forged = bytearray(cert(root, pk["pub"]))
+forged[40:48] = b"Mallory\0"
+case("cert_name_changed", sign(module() + bytes(forged), pub), BAD_CERT)
+case("cert_for_other_publisher", sign(module() + cert(root, pk["pub2"]), pub), UNTRUSTED)
+case("unknown_key", sign(module(), other), UNTRUSTED)
+case("dev_key_in_release", sign(module(), dev), UNTRUSTED)
+case("other_chip_only", sign(module(arch=3), root), WRONG_ARCH)
+
+exe = os.path.join(tmp, "loader_test")
+L = os.path.join(ROOT, "os", "kernel", "loader")
+subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
+                "-I", os.path.join(ROOT, "engine", "include"), "-I", ROOT,
+                os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
+                os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", exe], check=True)
+sys.exit(subprocess.run([exe] + cases).returncode)

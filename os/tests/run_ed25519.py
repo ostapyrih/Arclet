@@ -11,9 +11,9 @@ sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
 import ed25519  # noqa: E402
 
 exe = os.path.join(tempfile.mkdtemp(), "ed25519_test")
-subprocess.run(["c++", "-std=c++17", "-O2", "-Wno-deprecated-declarations", "-I", os.path.join(ROOT, "os", "core"),
-                os.path.join(ROOT, "os/tests/ed25519_test.cpp"), os.path.join(ROOT, "os/core/loader/ed25519_verify.cpp"),
-                os.path.join(ROOT, "os/core/loader/sha512.cpp"), "-o", exe], check=True)
+subprocess.run(["c++", "-std=c++17", "-O2", "-Wno-deprecated-declarations", "-I", os.path.join(ROOT, "os"),
+                os.path.join(ROOT, "os/tests/ed25519_test.cpp"), os.path.join(ROOT, "os/kernel/loader/ed25519_verify.cpp"),
+                os.path.join(ROOT, "os/kernel/loader/sha512.cpp"), "-o", exe], check=True)
 # Reference SHA-512 of the same messages the C test builds (lengths 0, 37, ... < 700).
 m = bytes((i * 131 + 7) & 0xFF for i in range(700))
 args = ["".join(hashlib.sha512(m[:n]).hexdigest() for n in range(0, 700, 37))]

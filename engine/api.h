@@ -1,5 +1,5 @@
 // Builds the SystemApi table from the portable engine plus a few platform hooks.
-// The firmware (os/core/loader) and the simulator (studio/simulator) each provide a Platform.
+// The firmware (os/kernel/runner.cpp) and the simulator (studio/simulator) each provide a Platform.
 #pragma once
 #include <arclet/system_api.h>
 
@@ -26,6 +26,7 @@ struct Platform {
   int (*language)();
   int (*battery)();
   void (*rumble)(uint32_t ms);
+  const ArcCaps *(*caps)();
 };
 
 void bind(const Platform &p);

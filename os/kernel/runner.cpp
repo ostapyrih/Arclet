@@ -1,0 +1,150 @@
+#include "kernel/runner.h"
+
+#include "boards/board.h"
+#include "engine/api.h"
+#include "hal/hal.h"
+#include "kernel/caps.h"
+#include "kernel/input.h"
+#include "kernel/saves.h"
+#include "kernel/settings.h"
+
+namespace arclet::runner {
+
+namespace {
+
+// ---- Platform hooks for the portable engine (engine/api.cpp builds SystemApi).
+void pLog(const char *msg) { hal::log("[game] %s\n", msg); }
+uint16_t pButtons() {
+  input::update();
+  return uint16_t(input::held() & BTN_GAME_MASK);  // HOME is not a game button
+}
+uint32_t pSources() {
+  uint32_t s = 0;
+  for (int i = 0; i < board().input_count; i++) s |= ARC_INPUT_BUTTONS;
+  if (input::sourceConnected(input::Source::Gamepad)) s |= ARC_INPUT_GAMEPAD;
+  return s;
+}
+int16_t pStick(uint32_t axis) {
+  for (int i = 0; i < board().input_count; i++) {
+    hal::InputDevice *d = board().inputs[i];
+    if (axis < d->axesAvailable()) return d->axis(int(axis));
+    axis -= d->axesAvailable();
+  }
+  return 0;
+}
+void pPresentMono(const uint8_t *f) {
+  if (board().display) board().display->presentMono(f);
+}
+void pPresentFrame(const engine::FrameRef &f) {
+  if (board().display) board().display->presentFrame(f);
+}
+int pLanguage() { return settings::get().language; }
+int pBattery() { return hal::batteryPercent(); }
+const ArcCaps *pCaps() { return &caps::current(); }
+
+}  // namespace
+
+void bindEngine() {
+  static bool bound = false;
+  if (bound) return;
+  engine::Platform p = {};
+  p.version = "Arclet OS 0.3-dev";
+  p.display_class = caps::current().display_class;
+  p.millis = hal::millis;
+  p.micros = hal::micros;
+  p.delay_ms = hal::delayMs;
+  p.random32 = hal::random32;
+  p.log = pLog;
+  p.buttons = pButtons;
+  p.input_sources = pSources;
+  p.stick = pStick;
+  p.present_mono = pPresentMono;
+  p.present_frame = pPresentFrame;
+  p.save_get = saves::get;
+  p.save_set = saves::set;
+  p.save_erase = saves::erase;
+  p.language = pLanguage;
+  p.battery = pBattery;
+  p.rumble = nullptr;
+  p.caps = pCaps;
+  engine::bind(p);
+  bound = true;
+}
+
+namespace {
+struct RunCtx {
+  const loader::Module *m;
+  int result;
+  hal::Sem *done;
+};
+
+void gameTask(void *arg) {
+  auto *ctx = static_cast<RunCtx *>(arg);
+  ctx->result = ctx->m->entry(&engine::api());
+  hal::semGive(ctx->done);
+  hal::taskSuspendSelf();  // the runner deletes this task; never return from an RTOS task
+}
+}  // namespace
+
+int run(const loader::Module &m, uint32_t stack_bytes) {
+  constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
+
+  auto *ctx = new RunCtx{&m, -1, hal::semBinary(false)};
+  bindEngine();
+  engine::beginGame();
+  input::clearHome();
+  saves::open(m.name);
+  hal::crashSet(m.name);
+  // The runner (system) must outrank the game on the shared core, or a game that
+  // never blocks starves it and HOME stops working. It sleeps 20 ms at a time.
+  const int old_prio = hal::taskSelfPriority();
+  hal::taskSetSelfPriority(hal::kPrioGame + 1);
+  hal::Task *task = hal::taskSpawn("game", gameTask, ctx, stack_bytes, hal::kPrioGame, hal::kCoreGame);
+
+  uint32_t exit_since = 0;
+  bool killed = false;
+  for (;;) {
+    if (hal::semTake(ctx->done, 20)) break;  // game returned
+    saves::poll();  // deferred save writes happen here, never in the game task
+
+    // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
+    bool serial_q = false;
+    for (int c; (c = hal::consoleRead()) >= 0;) {
+      if (c == 'q') serial_q = true;
+      const char *keys = "UDLRAB";
+      for (int i = 0; keys[i]; i++)
+        if (c == keys[i]) input::inject(1u << i, 150);
+    }
+    if (!engine::exitRequested() && (input::homeRequested() || serial_q)) {
+      engine::requestExit();  // ask nicely first: should_exit() turns true, EXIT event
+      exit_since = hal::millis();
+    }
+    if (engine::exitRequested() && !exit_since) exit_since = hal::millis();  // exit_to_launcher()
+    if (exit_since && hal::millis() - exit_since > kGraceMs) {
+      // The game ignored should_exit() (e.g. stuck in its own loop): stop it.
+      hal::taskSuspend(task);
+      const uint32_t pc = hal::taskPc(task), text = reinterpret_cast<uintptr_t>(m.text);
+      if (pc >= text && pc < text + m.text_size)
+        hal::log("[runner] game did not exit in time, stopped at text+%x\n", unsigned(pc - text));
+      else
+        hal::log("[runner] game did not exit in time, stopped in system code at %08x\n", unsigned(pc));
+      ctx->result = -1;
+      killed = true;
+      break;
+    }
+  }
+  hal::taskDelete(task);  // suspended after returning, or stuck
+  if (killed && board().display) board().display->recoverAfterKill();  // it may have died inside present()
+  engine::endGame();  // stops sound (sequences may point into the game) and frees the canvas
+  hal::crashClear();
+  saves::close();  // a stopped game keeps everything it stored before HOME
+  const int result = ctx->result;
+  hal::semDelete(ctx->done);
+  delete ctx;
+  input::clearHome();
+  hal::taskSetSelfPriority(old_prio);
+  hal::delayMs(1);  // let the idle task reclaim the game task's stack
+  return result;
+}
+
+}  // namespace arclet::runner

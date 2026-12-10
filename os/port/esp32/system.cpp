@@ -1,0 +1,151 @@
+// HAL for ESP32 and ESP32-S3 (ESP-IDF + Arduino core): time, chip, memory, tasks.
+#include <Arduino.h>
+#include <esp_chip_info.h>
+#include <esp_flash.h>
+#include <esp_heap_caps.h>
+#include <esp_random.h>
+#include <esp_system.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#include <soc/soc.h>
+#include <stdarg.h>
+#include <string.h>
+
+#include "hal/hal.h"
+
+namespace arclet::hal {
+
+uint32_t millis() { return ::millis(); }
+uint32_t micros() { return ::micros(); }
+uint64_t micros64() { return uint64_t(esp_timer_get_time()); }
+void delayMs(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1); }
+uint32_t random32() { return esp_random(); }
+
+void log(const char *fmt, ...) {
+  char buf[256];
+  va_list ap;
+  va_start(ap, fmt);
+  const int n = vsnprintf(buf, sizeof buf, fmt, ap);
+  va_end(ap);
+  if (n > 0) Serial.write(reinterpret_cast<const uint8_t *>(buf), size_t(n) < sizeof buf ? n : sizeof buf - 1);
+}
+
+int consoleRead() { return Serial.available() ? Serial.read() : -1; }
+
+Arch arch() {
+#if CONFIG_IDF_TARGET_ESP32S3
+  return kArchXtensaEsp32s3;
+#else
+  return kArchXtensaEsp32;
+#endif
+}
+
+const char *chipName() {
+#if CONFIG_IDF_TARGET_ESP32S3
+  return "ESP32-S3";
+#else
+  return "ESP32";
+#endif
+}
+
+uint32_t flashSize() {
+  uint32_t size = 0;
+  esp_flash_get_size(nullptr, &size);
+  return size;
+}
+
+void reboot() { esp_restart(); }
+
+// ---- memory
+// ESP32: code goes to the IRAM heap (32-bit stores only). ESP32-S3: IRAM and DRAM
+// are one SRAM seen at two addresses; heap_caps returns the instruction-bus
+// address, and writes go through the data-bus alias.
+#if CONFIG_IDF_TARGET_ESP32S3
+static inline uint32_t *dataAlias(const void *iram) {
+  return reinterpret_cast<uint32_t *>(reinterpret_cast<uintptr_t>(iram) - SOC_I_D_OFFSET);
+}
+#else
+static inline uint32_t *dataAlias(const void *iram) { return reinterpret_cast<uint32_t *>(const_cast<void *>(iram)); }
+#endif
+
+void *allocExec(size_t bytes) { return heap_caps_malloc((bytes + 3) & ~size_t(3), MALLOC_CAP_EXEC | MALLOC_CAP_32BIT); }
+
+void writeExec(void *dst, const void *src, size_t bytes) {
+  uint32_t *d = dataAlias(dst);
+  const uint8_t *s = static_cast<const uint8_t *>(src);
+  for (size_t i = 0; i < bytes / 4; i++) {
+    uint32_t w;
+    memcpy(&w, s + i * 4, 4);
+    d[i] = w;
+  }
+}
+
+uint32_t readExecWord(const void *at) { return *dataAlias(at); }
+
+void freeExec(void *p) { heap_caps_free(p); }
+void *allocData(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL); }
+void *allocDma(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_DMA); }
+void freeMem(void *p) { heap_caps_free(p); }
+
+MemInfo memInfo() {
+  return {uint32_t(heap_caps_get_free_size(MALLOC_CAP_EXEC)), uint32_t(heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
+          uint32_t(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
+          uint32_t(heap_caps_get_free_size(MALLOC_CAP_SPIRAM))};
+}
+
+// ---- tasks
+Task *taskSpawn(const char *name, TaskFn fn, void *arg, uint32_t stack_bytes, int prio, int core) {
+  TaskHandle_t t = nullptr;
+#if CONFIG_FREERTOS_UNICORE
+  core = 0;
+#endif
+  if (xTaskCreatePinnedToCore(fn, name, stack_bytes, arg, prio, &t, core) != pdPASS) return nullptr;
+  return reinterpret_cast<Task *>(t);
+}
+void taskSuspend(Task *t) { vTaskSuspend(reinterpret_cast<TaskHandle_t>(t)); }
+void taskResume(Task *t) { vTaskResume(reinterpret_cast<TaskHandle_t>(t)); }
+void taskDelete(Task *t) { vTaskDelete(reinterpret_cast<TaskHandle_t>(t)); }
+void taskSuspendSelf() { vTaskSuspend(nullptr); }
+int taskSelfPriority() { return int(uxTaskPriorityGet(nullptr)); }
+void taskSetSelfPriority(int prio) { vTaskPrioritySet(nullptr, prio); }
+
+uint32_t taskPc(Task *t) {
+  // Xtensa port: the TCB starts with the saved stack pointer; the exception frame
+  // there holds pc at [1].
+  const uint32_t *frame = *reinterpret_cast<uint32_t **>(t);
+  return frame ? frame[1] : 0;
+}
+
+Sem *semBinary(bool given) {
+  SemaphoreHandle_t s = xSemaphoreCreateBinary();
+  if (given) xSemaphoreGive(s);
+  return reinterpret_cast<Sem *>(s);
+}
+Sem *semCounting(uint32_t max, uint32_t initial) { return reinterpret_cast<Sem *>(xSemaphoreCreateCounting(max, initial)); }
+Sem *mutexNew() { return reinterpret_cast<Sem *>(xSemaphoreCreateMutex()); }
+bool semTake(Sem *s, uint32_t ms) {
+  return xSemaphoreTake(reinterpret_cast<SemaphoreHandle_t>(s), ms == kForever ? portMAX_DELAY : pdMS_TO_TICKS(ms)) == pdTRUE;
+}
+void semGive(Sem *s) { xSemaphoreGive(reinterpret_cast<SemaphoreHandle_t>(s)); }
+void IRAM_ATTR semGiveFromIsr(Sem *s) {
+  BaseType_t woken = pdFALSE;
+  xSemaphoreGiveFromISR(reinterpret_cast<SemaphoreHandle_t>(s), &woken);
+  if (woken) portYIELD_FROM_ISR();
+}
+void semDelete(Sem *s) { vSemaphoreDelete(reinterpret_cast<SemaphoreHandle_t>(s)); }
+
+void timerPeriodic(const char *name, uint32_t period_us, void (*fn)(void *), void *arg) {
+  esp_timer_create_args_t args = {};
+  args.callback = fn;
+  args.arg = arg;
+  args.name = name;
+  esp_timer_handle_t t = nullptr;
+  esp_timer_create(&args, &t);
+  esp_timer_start_periodic(t, period_us);
+}
+
+int batteryPercent() { return -1; }  // fuel gauge / VBAT divider: per board, later
+
+}  // namespace arclet::hal

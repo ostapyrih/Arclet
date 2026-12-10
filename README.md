@@ -1,5 +1,8 @@
 # Arclet
 
+[![CI](https://github.com/ostapyrih/arclet/actions/workflows/ci.yml/badge.svg)](https://github.com/ostapyrih/arclet/actions/workflows/ci.yml)
+[![Licence: GPL-3.0 / MIT](https://img.shields.io/badge/licence-GPL--3.0%20%2F%20MIT-blue)](LICENSING.md)
+
 **Small hardware. Endless worlds.**
 
 Arclet is an open handheld game console built on the ESP32. Games are small signed

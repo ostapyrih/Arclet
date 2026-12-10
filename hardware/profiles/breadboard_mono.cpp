@@ -15,7 +15,7 @@ static const HardwareProfile kProfile = {
   DisplayKind::SH1106_I2C,
   21, 22, 1000000, 0x3C,  // 1 MHz: ~81 FPS full frames (400 kHz gives only ~37)
   kButtons, sizeof(kButtons) / sizeof(kButtons[0]),
-  BTN_LEFT | BTN_RIGHT, 1000,  // no HOME button: hold LEFT+RIGHT for 1 s
+  BTN_UP | BTN_DOWN | BTN_A | BTN_B, 1500,  // no HOME button: system combo from spec 6.2
   -1,
 };
 

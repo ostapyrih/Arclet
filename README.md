@@ -50,6 +50,6 @@ ESP32-WROOM DevKit, 1.3" SH1106 OLED, 6 buttons (to GND, internal pull-ups).
 | OLED SDA / SCL | 21 / 22 (3V3 power) |
 | LEFT / UP / DOWN / RIGHT | 4 / 16 / 17 / 18 |
 | B / A | 19 / 23 |
-| HOME | hold LEFT+RIGHT for 1 s |
+| HOME | hold UP+DOWN+A+B for 1.5 s |
 
 The spec and progress checklist live in the project's technical specification (ТЗ).

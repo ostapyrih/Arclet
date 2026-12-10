@@ -32,8 +32,6 @@ TOOLCHAIN = next(
                  os.path.join(_PKGS, "toolchain-xtensa-esp32/bin/xtensa-esp32-elf-"))
      if os.path.exists(p + "gcc")),
     None)
-if TOOLCHAIN is None:
-    sys.exit("build_game: Xtensa toolchain not found; run `pio run` once to install it")
 
 COMMON = [
     "-Os", "-g0", "-fno-common",
@@ -95,6 +93,8 @@ def load_meta(game_dir):
 
 
 def main():
+    if TOOLCHAIN is None:  # checked here: the simulator imports this module without it
+        sys.exit("build_game: Xtensa toolchain not found; run `pio run` once to install it")
     game_dir = os.path.abspath(sys.argv[1])
     meta_path = os.path.join(game_dir, "game.json")
     meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}

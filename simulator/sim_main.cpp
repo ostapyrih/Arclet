@@ -24,6 +24,7 @@
 
 #ifdef ARCLET_SIM_SDL
 #include <SDL.h>
+void sdlShow();  // defined below, outside the anonymous namespace
 #endif
 
 extern "C" {
@@ -41,7 +42,7 @@ struct Options {
   std::set<int> snaps;
   std::string out = ".";
   std::string input, record, wav, saves = "sim_saves";
-  int lang = ARC_LANG_UK;
+  int lang = ARC_LANG_EN;  // the system default
   int scale = 3;
   uint16_t fg = 0xFFFF, bg = 0x0000;
 } O;
@@ -184,7 +185,6 @@ void showFrame() {
     fflush(stdout);
   }
 #ifdef ARCLET_SIM_SDL
-  extern void sdlShow();
   if (O.window) sdlShow();
 #endif
   if (!O.window && O.frames > 0 && g_frame >= O.frames) {
@@ -242,7 +242,7 @@ void sdlBegin() {
   SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
   g_win = SDL_CreateWindow("Arclet simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, g_w * O.scale,
                            g_h * O.scale, 0);
-  g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_PRESENTVSYNC);
+  g_ren = SDL_CreateRenderer(g_win, -1, 0);  // no vsync: the engine paces frames; macOS throttles vsync of background windows
   SDL_RenderSetLogicalSize(g_ren, g_w, g_h);
   g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, g_w, g_h);
   SDL_AudioSpec want = {}, have;
@@ -303,7 +303,7 @@ int main(int argc, char **argv) {
     else if (a == "--record") O.record = next();
     else if (a == "--wav") O.wav = next();
     else if (a == "--saves") O.saves = next();
-    else if (a == "--lang") O.lang = next() == "en" ? ARC_LANG_EN : ARC_LANG_UK;
+    else if (a == "--lang") O.lang = next() == "uk" ? ARC_LANG_UK : ARC_LANG_EN;
     else if (a == "--scale") O.scale = atoi(next().c_str());
     else usage();
   }

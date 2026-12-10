@@ -27,7 +27,7 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | `--out DIR` | where the PNGs go |
 | `--wav FILE` | record the sound |
 | `--saves DIR` | where the game's saves live (default `sim_saves`) |
-| `--lang uk\|en` | system language |
+| `--lang en\|uk` | system language (default en, like the console) |
 
 Compare frame hashes with known-good ones in CI. `./arclet test` runs every game in `games/` on both display types.
 

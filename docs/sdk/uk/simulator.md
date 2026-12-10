@@ -27,7 +27,7 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | `--out DIR` | куди класти PNG |
 | `--wav FILE` | записати звук |
 | `--saves DIR` | де зберігати збереження гри (типово `sim_saves`) |
-| `--lang uk\|en` | мова системи |
+| `--lang en\|uk` | мова системи (типово en, як на консолі) |
 
 Хеші кадрів можна порівнювати з еталонними в CI. `./arclet test` проганяє всі ігри з `games/` на обох типах дисплея.
 

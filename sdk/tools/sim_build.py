@@ -49,9 +49,12 @@ def main():
     if kind == "arduboy":  # upstream sketches: their style warnings are not ours to fix
         flags += ["-Wno-deprecated-declarations", "-Wno-unknown-warning-option", "-Wno-unary-op-written-as-compound-assignment"]
     libs = ["-lz"]
-    if shutil.which("sdl2-config"):
-        flags += ["-DARCLET_SIM_SDL=1"] + subprocess.check_output(["sdl2-config", "--cflags"], text=True).split()
-        libs += subprocess.check_output(["sdl2-config", "--libs"], text=True).split()
+    sdl = shutil.which("sdl2-config") or next(
+        (p for p in (os.path.expanduser("~/.local/bin/sdl2-config"), "/opt/homebrew/bin/sdl2-config",
+                     "/usr/local/bin/sdl2-config") if os.path.exists(p)), None)
+    if sdl:
+        flags += ["-DARCLET_SIM_SDL=1"] + subprocess.check_output([sdl, "--cflags"], text=True).split()
+        libs += subprocess.check_output([sdl, "--libs"], text=True).split()
     objs = []
     for i, src in enumerate(sources):
         obj = os.path.join(obj_dir, f"{i:02d}_{os.path.basename(src)}.o")

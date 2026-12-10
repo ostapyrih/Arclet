@@ -30,7 +30,7 @@ uint32_t pSources() { return ARC_INPUT_BUTTONS; }  // gamepads: Phase 6
 int16_t pStick(uint32_t) { return 0; }
 void pPresentMono(const uint8_t *f) { display::presentMono(f); }
 void pPresentFrame(const engine::FrameRef &f) { display::presentFrame(f); }
-int pLanguage() { return ARC_LANG_UK; }  // system settings come with the launcher (Phase 3)
+int pLanguage() { return ARC_LANG_EN; }  // default English; the setting comes with the launcher (Phase 3)
 int pBattery() { return -1; }
 
 bool g_bound = false;

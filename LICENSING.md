@@ -1,0 +1,30 @@
+# Licensing
+
+Arclet is free and open source. Different parts carry different licences, so that the system
+stays open while games can be released under any licence their authors choose.
+
+| Path | Licence | Why |
+| --- | --- | --- |
+| `os/` | [GPL-3.0-or-later](LICENSE) | the console firmware: forks and modified firmware stay open |
+| `engine/` (except `engine/include/`) | [GPL-3.0-or-later](LICENSE) | the engine is part of the firmware and of the simulator |
+| `studio/` | [GPL-3.0-or-later](LICENSE) | the desktop tools |
+| `engine/include/` | [MIT](engine/include/LICENSE) | the API contract (`system_api.h`, `arc_format.h`) that games compile against |
+| `sdk/` | [MIT](sdk/LICENSE) | headers, tools, runtime, template and the Arduboy layer that end up in or build games |
+| `games/engine-demo`, `games/bounce` | [MIT](games/LICENSE-MIT) | example games, free to copy |
+| `games/ardubreakout` | LGPL-2.1 | upstream licence |
+| `third_party/arduboy2` | BSD-3-Clause | upstream licence, unchanged |
+
+## Games are not covered by the GPL
+
+A game talks to the system only through the `SystemApi` function table defined in
+`engine/include/arclet/system_api.h` (MIT), and is linked only with MIT code from `sdk/`.
+As an additional permission under section 7 of the GPL-3.0, the Arclet contributors state that
+a game module (`.arc`) that uses Arclet only through that interface is not a work based on
+Arclet OS, Arclet Engine or Arclet Studio, even when the system loads it into memory and runs it,
+and even when the simulator compiles it together with the engine for local testing.
+Game authors may license their games however they like, including as closed source.
+
+## Contributing
+
+By sending a contribution you agree that it is licensed under the licence of the part it
+changes, as listed above.

@@ -81,5 +81,7 @@ Drivers and games never hard-code pins.
 
 ## Licence
 
-The project licence is not chosen yet. Third-party code keeps its own licence:
-Arduboy2 (BSD-3-Clause), ArduBreakout (LGPL-2.1).
+Free and open source. The system (`os/`, `engine/`, `studio/`) is **GPL-3.0-or-later**;
+the SDK and the API contract (`sdk/`, `engine/include/`) are **MIT**, so games can use any
+licence, closed source included. Details and the game exception: [LICENSING.md](LICENSING.md).
+Third-party code keeps its own licence: Arduboy2 (BSD-3-Clause), ArduBreakout (LGPL-2.1).

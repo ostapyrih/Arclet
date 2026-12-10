@@ -2,7 +2,7 @@
 # repository is created by hand: About -> Description, Website, Topics).
 repository:
   name: arclet
-  description: "Open handheld game console on ESP32: Arclet OS, a colour-first game engine, SDK with Arduboy compatibility, desktop simulator."
+  description: "Open-source handheld game console on ESP32: Arclet OS, a colour-first game engine, SDK with Arduboy compatibility, desktop simulator."
   homepage: ""
   topics: esp32, handheld, game-console, game-engine, retro-gaming, arduboy, sdk, embedded, freertos, esp-idf, platformio, simulator, sdl2, open-hardware, ukrainian
   has_issues: true

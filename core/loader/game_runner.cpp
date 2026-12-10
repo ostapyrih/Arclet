@@ -8,6 +8,7 @@
 
 #include "display/mono_display.h"
 #include "input/input.h"
+#include "storage/saves.h"
 
 namespace arclet::loader {
 
@@ -26,6 +27,34 @@ int apiShouldExit() { return g_exit_requested ? 1 : 0; }
 uint32_t apiMicros() { return micros(); }
 uint32_t apiRandom() { return esp_random(); }
 
+// Saves: slots map to records "#0".."#3", the EEPROM image to "#E" (core/storage/saves.h).
+bool slotName(uint32_t slot, char out[3]) {
+  out[0] = '#';
+  out[2] = 0;
+  if (slot < ARC_SAVE_SLOTS) out[1] = char('0' + slot);
+  else if (slot == ARC_SAVE_EEPROM) out[1] = 'E';
+  else return false;
+  return true;
+}
+int32_t apiSaveLoad(uint32_t slot, void *buf, uint32_t size) {
+  char n[3];
+  return slotName(slot, n) ? saves::get(n, buf, size) : ARC_SAVE_EBADNAME;
+}
+int32_t apiSaveStore(uint32_t slot, const void *buf, uint32_t size) {
+  char n[3];
+  return slotName(slot, n) ? saves::set(n, buf, size) : ARC_SAVE_EBADNAME;
+}
+int32_t apiSaveErase(uint32_t slot) {
+  char n[3];
+  return slotName(slot, n) ? saves::erase(n) : ARC_SAVE_EBADNAME;
+}
+int32_t apiKvGet(const char *key, void *buf, uint32_t size) {
+  return (key && key[0] != '#') ? saves::get(key, buf, size) : ARC_SAVE_EBADNAME;
+}
+int32_t apiKvSet(const char *key, const void *buf, uint32_t size) {
+  return (key && key[0] != '#') ? saves::set(key, buf, size) : ARC_SAVE_EBADNAME;
+}
+
 const SystemApi kApi = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
     apiMillis, apiDelay,
@@ -34,6 +63,7 @@ const SystemApi kApi = {
     apiShouldExit,
     apiLog,
     apiMicros, apiRandom,
+    apiSaveLoad, apiSaveStore, apiSaveErase, apiKvGet, apiKvSet,
 };
 
 constexpr UBaseType_t kGamePriority = 3;
@@ -62,6 +92,7 @@ int run(const Module &m, uint32_t stack_bytes) {
   TaskHandle_t task = nullptr;
   g_exit_requested = false;
   input::clearHome();
+  saves::open(m.name);
   // The runner (system) must outrank the game on the shared core, or a game that
   // never blocks starves it and HOME stops working. It sleeps 20 ms at a time.
   const UBaseType_t old_prio = uxTaskPriorityGet(nullptr);
@@ -72,6 +103,7 @@ int run(const Module &m, uint32_t stack_bytes) {
   bool killed = false;
   for (;;) {
     if (xSemaphoreTake(ctx->done, pdMS_TO_TICKS(20)) == pdTRUE) break;  // game returned
+    saves::poll();  // deferred save writes happen here, never in the game task
 
     // HOME comes from the input sampler, so it works even if the game never polls.
     // Dev aid: 'q' on the serial console acts as HOME.
@@ -110,6 +142,7 @@ int run(const Module &m, uint32_t stack_bytes) {
   // Either way the task is still alive (suspended after returning, or stuck): delete it.
   vTaskDelete(task);
   if (killed) display::recoverAfterKill();  // it may have died inside present()
+  saves::close();  // a stopped game keeps everything it stored before HOME
   const int result = ctx->result;
   vSemaphoreDelete(ctx->done);
   delete ctx;

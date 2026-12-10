@@ -9,6 +9,7 @@
 #include "input/input.h"
 #include "loader/game_runner.h"
 #include "loader/loader.h"
+#include "storage/saves.h"
 
 // Phase 0: games are embedded in the firmware. Later they come from the games partition.
 #include "embedded_games.h"
@@ -61,6 +62,7 @@ void setup() {
 
   input::begin(hw);
   if (!display::begin(hw)) Serial.println("[display] no answer on I2C");
+  saves::begin();
 
   input::update();
   delay(20);
@@ -119,6 +121,7 @@ void loop() {
   while (Serial.available()) {
     const int c = Serial.read();
     if (c == 'a') serial_start = true;
+    if (c == 'l') saves::list();
     if (c >= '0' && c <= '9' && size_t(c - '0') < kEmbeddedGameCount) selected = c - '0';
   }
   if ((p & BTN_A) || serial_start) {

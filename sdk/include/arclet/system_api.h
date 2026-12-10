@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 #define ARCLET_ABI_MAJOR 0
-#define ARCLET_ABI_MINOR 2
+#define ARCLET_ABI_MINOR 3
 
 /* Virtual buttons (same bits as the system Input Manager). */
 enum {
@@ -28,6 +28,12 @@ enum {
   ARC_BTN_A = 1 << 4,
   ARC_BTN_B = 1 << 5,
 };
+
+/* Saves */
+#define ARC_SAVE_SLOTS 4
+#define ARC_SAVE_EEPROM 0xEE /* the Arduboy EEPROM image, used by sdk/arduino EEPROM.h */
+#define ARC_SAVE_QUOTA 4096
+enum { ARC_SAVE_ENOGAME = -1, ARC_SAVE_EBADNAME = -2, ARC_SAVE_EQUOTA = -3 };
 
 typedef struct SystemApi {
   uint16_t abi_major;
@@ -55,6 +61,19 @@ typedef struct SystemApi {
   /* --- ABI 0.2 --- */
   uint32_t (*micros)(void);
   uint32_t (*random32)(void);  /* hardware RNG */
+
+  /* --- ABI 0.3: saves (spec 7.2) ---
+     Each game has its own storage: ARC_SAVE_SLOTS slots plus key-value entries,
+     ARC_SAVE_QUOTA bytes in total. Writes land in RAM at once and reach flash
+     atomically a moment later (and when the game exits), so a power loss costs
+     at most the last seconds. Results: bytes read/stored, 0 = no such entry,
+     negative = error (ARC_SAVE_E*). */
+  int32_t (*save_load)(uint32_t slot, void *buf, uint32_t size);
+  int32_t (*save_store)(uint32_t slot, const void *buf, uint32_t size);
+  int32_t (*save_erase)(uint32_t slot);
+  /* key: 1..32 chars, must not start with '#' */
+  int32_t (*kv_get)(const char *key, void *buf, uint32_t size);
+  int32_t (*kv_set)(const char *key, const void *buf, uint32_t size);
 } SystemApi;
 
 /* Every module exports exactly this entry point. Return value is the exit code. */

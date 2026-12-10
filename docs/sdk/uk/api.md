@@ -1,0 +1,107 @@
+# Довідник API
+
+Заголовки: `<arclet/system_api.h>` (таблиця функцій `SystemApi`, мова C) і `<arclet/arclet.h>` (те саме плюс короткі обгортки `arc::` для C++ і глобальний `arc_sys`). Версія ABI: `ARCLET_ABI_MAJOR.MINOR` (зараз 0.5). Нові функції лише додаються в кінець таблиці. Модуль, зібраний під старішу MINOR, працює на новішій системі. Модуль під новішу MINOR старіша система відхилить.
+
+## Система
+
+| Функція | Опис |
+|---|---|
+| `system_version()` | рядок версії ОС |
+| `display_class()` | `ARC_DISPLAY_MONO` або `ARC_DISPLAY_COLOR` |
+| `language()` | `ARC_LANG_EN` / `ARC_LANG_UK` із налаштувань |
+| `battery_percent()` | 0..100, −1 якщо невідомо |
+| `should_exit()` | ≠0 після HOME: збережись і поверни з `game_main` |
+| `exit_to_launcher()` | гра сама просить вийти |
+| `poll_event()` | `ARC_EVENT_PAUSE / RESUME / EXIT / NONE` |
+| `rumble(ms)` | вібрація геймпада, якщо є |
+| `log(msg)` | рядок у серійну консоль / stdout симулятора |
+
+## Час і кадри
+
+| Функція | Опис |
+|---|---|
+| `set_frame_rate(fps)` | частота кадрів, типово 30 |
+| `next_frame()` | чекає наступного кадру, оновлює кнопки; повертає мс від попереднього |
+| `frame_count()` | номер кадру |
+| `millis()`, `micros()`, `delay_ms(ms)` | час |
+| `random32()` | апаратний генератор випадкових чисел (у симуляторі детермінований) |
+
+## Ввід
+
+Знімок стану оновлюють `next_frame()` або `input_update()`.
+
+| Функція | Опис |
+|---|---|
+| `buttons_held()` | утримувані кнопки (`ARC_BTN_*`) |
+| `buttons_pressed()` / `buttons_released()` | змінилися в цьому кадрі |
+| `button_frames(btn)` | скільки кадрів утримується, 0 = відпущена |
+| `set_repeat(delay_ms, rate_ms)` / `buttons_repeat()` | автоповтор для меню |
+| `input_sources()` | `ARC_INPUT_BUTTONS`, `ARC_INPUT_GAMEPAD` |
+| `stick(axis)` | 0 lx, 1 ly, 2 rx, 3 ry: −32767..32767 (0 без стіка) |
+
+## Графіка
+
+Одне полотно з індексованими кольорами. `gfx_begin(mode)`: `ARC_GFX_COLOR16` / `ARC_GFX_COLOR256` (160×120), `ARC_GFX_MONO` (128×64). Повертає <0, якщо режим не підтримується (кольоровий на моно-консолі) або бракує пам'яті.
+
+| Функція | Опис |
+|---|---|
+| `gfx_width()`, `gfx_height()` | розмір полотна |
+| `gfx_palette(first, n, rgb565)` | задати кольори палітри |
+| `gfx_mono_map(levels)` | яскравість 0..16 для кожного кольору в моно; NULL = за яскравістю |
+| `gfx_remap(from, to)` | малювати `from` як `to` (from==to скидає) |
+| `gfx_camera(x, y)` | зсув для спрайтів і тайлмапів |
+| `gfx_clip(x, y, w, h)` | обрізання; w ≤ 0 = усе полотно |
+| `gfx_clear`, `gfx_pixel`, `gfx_get_pixel`, `gfx_line`, `gfx_rect`, `gfx_fill_rect`, `gfx_circle`, `gfx_fill_circle` | примітиви |
+| `gfx_sprite(s, frame, x, y, flags)` | спрайт 4/8 bpp, прозорий колір, `ARC_FLIP_X/Y` |
+| `gfx_tilemap(m, x, y)` | тайлмап; малюються лише видимі плитки |
+| `gfx_end_frame()` | показати кадр (подвійний буфер: можна одразу малювати наступний) |
+
+Старіший шлях для ігор у стилі Arduboy: `present_mono(frame)` з буфером 1024 байти. На кольоровому екрані система показує його у двоколірній темі з цілим масштабом (2× на 320×240).
+
+## Текст
+
+| Функція | Опис |
+|---|---|
+| `font_builtin(id)` | `ARC_FONT_SMALL` (великі літери, пропорційний), `ARC_FONT_MAIN` (5×7), `ARC_FONT_LARGE` (10×16) |
+| `text_font(f)` | вибрати шрифт (вбудований або свій з конвертера) |
+| `text_draw(s, x, y, c, align)` | UTF-8, `\n`, вирівнювання `ARC_ALIGN_LEFT/CENTER/RIGHT` відносно x; повертає ширину |
+| `text_width(s)` | ширина в пікселях |
+| `text_box(s, x, y, w, c, align)` | перенесення слів у ширину w; повертає висоту |
+| `tr(table, id)` | рядок мовою системи, якщо перекладу нема, то англійською |
+
+Усі шрифти мають латиницю, українську і російську кирилицю (зокрема ґ, є, і, ї) та знаки ’ « » – — … ° №. Невідомий символ малюється як `?`.
+
+## Звук
+
+4 канали, 22 050 Гц. Хвилі: `ARC_WAVE_SQUARE`, `TRIANGLE`, `NOISE`, `SAMPLE`.
+
+| Функція | Опис |
+|---|---|
+| `snd_note(ch, wave, hz, vol, ms)` | нота; vol 0..15; ms 0 = до `snd_stop` |
+| `snd_sample(ch, s, vol)` | семпл (int8) |
+| `snd_stop(ch)` | тиша на каналі |
+| `music_play(song)`, `music_stop()`, `music_playing()` | трекерна музика; ефекти мають пріоритет над музикою на своєму каналі |
+| `tone`, `tone_sequence`, `tone_stop`, `tone_playing` | простий одноголосий звук (формат ArduboyTones), канал 0 |
+
+На п'єзо звучить лише канал 0. Вихід (немає / п'єзо / ЦАП / I²S) задає профіль заліза, гра про нього не знає.
+
+## Збереження
+
+У кожної гри до 4 КБ: 4 слоти і пари ключ-значення.
+
+| Функція | Опис |
+|---|---|
+| `save_load(slot, buf, n)` / `save_store` / `save_erase` | слоти 0..3 |
+| `kv_get(key, buf, n)` / `kv_set` | ключ 1..32 символи, не починається з `#` |
+
+Результат: кількість байтів, 0 = запису нема, <0 = помилка (`ARC_SAVE_EQUOTA` тощо).
+
+## Обгортки `arc::` (C++)
+
+`frameRate, nextFrame, running, held, pressed, released, repeat, width, height, clear, pixel, line, rect, fillRect, circle, fillCircle, sprite, tilemap, camera, endFrame, font, text, tr, note, music, load/store<T>, kvGet/kvSet<T>`. Вони лише скорочують виклики `arc_sys->...` і не додають коду.
+
+## Обмеження модулів
+
+- Немає стандартної бібліотеки C/C++ із системи. Є `memcpy/memset/strlen/...` і `snprintf` у `sdk/runtime`. Купи (`malloc/new`) нема: використовуй статичні масиви.
+- Код живе в IRAM (до ~190 КБ разом), дані в DRAM.
+- Виклики системи йдуть лише через `SystemApi`. Пакувальник відхилить модуль, що посилається на адреси поза собою.

@@ -1,0 +1,5 @@
+[
+  {"type": "sprite", "name": "hero", "file": "hero.png", "frame": [12, 12], "bpp": 4},
+  {"type": "strings", "name": "text", "file": "strings.json"},
+  {"type": "song", "name": "jingle", "file": "jingle.song"}
+]

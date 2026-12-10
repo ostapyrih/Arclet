@@ -1,0 +1,3 @@
+#!/bin/sh
+# Arclet SDK command line: ./arclet new | sim | build | flash | test
+exec python3 "$(dirname "$0")/sdk/tools/arclet.py" "$@"

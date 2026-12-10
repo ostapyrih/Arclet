@@ -53,3 +53,7 @@ ESP32-WROOM DevKit, 1.3" SH1106 OLED, 6 buttons (to GND, internal pull-ups).
 | HOME | hold UP+DOWN+A+B for 1.5 s |
 
 The spec and progress checklist live in the project's technical specification (ТЗ).
+
+## SDK
+
+Документація SDK: [українською](docs/sdk/uk/README.md) · [English](docs/sdk/en/README.md). Одна команда для всього: `./arclet new | sim | build | flash | test`.

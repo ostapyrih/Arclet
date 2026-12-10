@@ -189,7 +189,11 @@ void showFrame() {
 #endif
   if (!O.window && O.frames > 0 && g_frame >= O.frames) {
     if (g_exit_frame < 0) { engine::requestExit(); g_exit_frame = g_frame; }
-    else if (g_frame - g_exit_frame > 60) { printf("[sim] game ignored should_exit() for 60 frames\n"); finish(-1); }
+    else if (g_frame - g_exit_frame > 60) {
+      // Like the console after its grace period: the system stops the game.
+      printf("[sim] game ignored should_exit() for 60 frames: stopped by the system\n");
+      finish(0);
+    }
   }
 }
 

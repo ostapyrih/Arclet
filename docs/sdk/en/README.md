@@ -1,0 +1,49 @@
+# Arclet SDK
+
+Arclet games are written in C/C++ and built into an `.arc` module: code, data, a relocation table, metadata and a signature. The system loads the module and calls `game_main(const SystemApi *sys)`. All hardware access goes through `SystemApi`, so the same game runs on every console build (mono 128×64 or colour 320×240, with or without a speaker) and in the desktop simulator.
+
+## Quick start
+
+```bash
+./arclet new games/my-game "My Game"    # new game from the template
+./arclet sim games/my-game --window     # run in the simulator (needs SDL2)
+./arclet sim games/my-game --frames 90 --snap 90 --out shots   # no window: snapshot of frame 90
+./arclet build games/my-game            # signed module build/games/my-game.arc
+./arclet flash                          # firmware with every game in games/, flashed over USB
+./arclet test                           # SDK tests: signatures, every game in the simulator
+```
+
+You need Python 3, a C++ compiler (clang or gcc) for the simulator, and PlatformIO to build for the console.
+
+## Documents
+
+| Document | About |
+|---|---|
+| [First game](first-game.md) | step by step: template, drawing, input, sound, saves |
+| [API reference](api.md) | every `SystemApi` function and the `arc::` wrappers |
+| [Assets](assets.md) | PNG → sprites, tilemaps, palette; fonts; music; translations |
+| [Simulator](simulator.md) | window, headless mode for CI, input recording, snapshots, audio |
+| [Porting from Arduboy](porting-arduboy.md) | running an Arduboy2 game unchanged or nearly so |
+
+## A game folder
+
+```
+games/<id>/
+  game.json      id, uk/en names, type (native | arduboy), version, author, display modes, licence
+  *.cpp, *.c     the code
+  assets.json    (optional) assets for the converter
+```
+
+`game.json`:
+
+```json
+{"id": "my-game", "name": {"en": "My Game", "uk": "Моя гра"}, "type": "native",
+ "version": "1.0.0", "author": "Me", "display": ["color", "mono"], "license": "MIT", "ram": 20000}
+```
+
+- `display`: where the game can run. A `color`-only game does not start on a mono console; the loader checks.
+- `ram`: DRAM the game needs beyond its own data (canvas, buffers). A 160×120 4 bpp canvas takes 2×9.6 KB (double buffered).
+
+## Module signatures
+
+Every `.arc` is signed with Ed25519. The first build creates your developer key `keys/dev.key` (never committed). Firmware built on your machine in developer mode (`ARCLET_DEV_MODE=1`) trusts that key and also accepts unsigned modules. Release firmware accepts only modules signed with the project key (`keys/project.pub`). A damaged or modified module does not load.

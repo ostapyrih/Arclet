@@ -26,7 +26,12 @@ def main():
     shutil.rmtree(obj_dir, ignore_errors=True)
     os.makedirs(obj_dir)
 
-    incs = ["-I" + os.path.join(ROOT, p) for p in ("sdk/include", "core", "sim")] + ["-I" + src_dir]
+    incs = ["-I" + os.path.join(ROOT, p) for p in ("sdk/include", "core", "simulator")] + ["-I" + src_dir]
+    if os.path.exists(os.path.join(game_dir, "assets.json")):  # -> #include "assets.h"
+        import arcasset
+        asset_dir = os.path.join(BUILD, "assets", game_id)
+        arcasset.build(game_dir, os.path.join(asset_dir, "assets.h"))
+        incs.append("-I" + asset_dir)
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
     if kind == "arduboy":
         lib = bg.prepare_arduboy2()
@@ -38,9 +43,11 @@ def main():
         sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "arduino", "src", "*.cpp")))
         sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "arduboytones", "*.cpp")))
     sources += sorted(glob.glob(os.path.join(ROOT, "core", "engine", "*.cpp")))
-    sources += sorted(glob.glob(os.path.join(ROOT, "sim", "*.cpp")))
+    sources += sorted(glob.glob(os.path.join(ROOT, "simulator", "*.cpp")))
 
     flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function", "-Werror=return-stack-address"]
+    if kind == "arduboy":  # upstream sketches: their style warnings are not ours to fix
+        flags += ["-Wno-deprecated-declarations", "-Wno-unknown-warning-option", "-Wno-unary-op-written-as-compound-assignment"]
     libs = ["-lz"]
     if shutil.which("sdl2-config"):
         flags += ["-DARCLET_SIM_SDL=1"] + subprocess.check_output(["sdl2-config", "--cflags"], text=True).split()

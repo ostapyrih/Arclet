@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BUILD = os.path.join(ROOT, "build")
 
@@ -105,6 +107,11 @@ def main():
     os.makedirs(obj_dir)
 
     incs = ["-I" + os.path.join(ROOT, "sdk", "include"), "-I" + src_dir]
+    if os.path.exists(os.path.join(game_dir, "assets.json")):  # -> #include "assets.h"
+        import arcasset
+        asset_dir = os.path.join(BUILD, "assets", game_id)
+        arcasset.build(game_dir, os.path.join(asset_dir, "assets.h"))
+        incs.append("-I" + asset_dir)
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
     sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "runtime", "*.c*")))
 

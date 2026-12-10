@@ -1,0 +1,342 @@
+// Arclet desktop simulator: the game is compiled for the host and runs on the same
+// portable engine as the console (core/engine). Two modes:
+//   headless (default, for CI): virtual time, input from a script, PNG frame snapshots,
+//            WAV audio, frame hashes on stdout. Deterministic.
+//   window   (--window, needs SDL2): real time, keyboard, sound.
+// See docs/sdk/*/simulator.md for the options.
+#include <arclet/system_api.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include <chrono>
+#include <map>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "engine/api.h"
+#include "engine/gfx.h"
+#include "engine/mixer.h"
+#include "image_out.h"
+
+#ifdef ARCLET_SIM_SDL
+#include <SDL.h>
+#endif
+
+extern "C" {
+const SystemApi *arc_sys;
+int game_main(const SystemApi *sys);
+}
+
+namespace {
+using namespace arclet;
+
+struct Options {
+  bool color = true;
+  bool window = false;
+  int frames = 600;
+  std::set<int> snaps;
+  std::string out = ".";
+  std::string input, record, wav, saves = "sim_saves";
+  int lang = ARC_LANG_UK;
+  int scale = 3;
+  uint16_t fg = 0xFFFF, bg = 0x0000;
+} O;
+
+int g_w = 320, g_h = 240;
+std::vector<uint16_t> g_screen;
+int g_frame = 0;  // frames presented so far
+uint64_t g_now_us = 0;
+std::chrono::steady_clock::time_point g_start;
+std::vector<int16_t> g_audio;
+uint64_t g_audio_done = 0;  // samples rendered (headless)
+std::map<int, uint16_t> g_script;  // frame -> held buttons from then on
+uint16_t g_live_buttons = 0, g_rec_last = 0xFFFF;
+FILE *g_rec = nullptr;
+int g_exit_frame = -1;
+
+const struct { const char *name; uint16_t bit; } kButtons[] = {
+    {"UP", ARC_BTN_UP}, {"DOWN", ARC_BTN_DOWN}, {"LEFT", ARC_BTN_LEFT},
+    {"RIGHT", ARC_BTN_RIGHT}, {"A", ARC_BTN_A}, {"B", ARC_BTN_B}};
+
+uint16_t parseButtons(const std::string &s) {
+  uint16_t b = 0;
+  size_t i = 0;
+  while (i < s.size()) {
+    size_t j = s.find('+', i);
+    if (j == std::string::npos) j = s.size();
+    const std::string n = s.substr(i, j - i);
+    for (auto &k : kButtons) if (n == k.name) b |= k.bit;
+    i = j + 1;
+  }
+  return b;
+}
+std::string buttonsText(uint16_t b) {
+  std::string s;
+  for (auto &k : kButtons) if (b & k.bit) { if (!s.empty()) s += '+'; s += k.name; }
+  return s.empty() ? "-" : s;
+}
+
+void finish(int code);
+
+// ---- time
+bool realTime() { return O.window; }
+void pumpWindow();
+void advance(uint64_t us);
+// Headless: every clock read costs 1 us of virtual time, so games that spin on
+// millis() (Arduboy2 nextFrame does near the end of a frame) still move forward.
+uint32_t pMicros() {
+  if (realTime())
+    return uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - g_start).count());
+  advance(1);
+  return uint32_t(g_now_us);
+}
+uint32_t pMillis() {
+  if (realTime()) return pMicros() / 1000;
+  advance(1);
+  return uint32_t(g_now_us / 1000);
+}
+
+void advance(uint64_t us) {  // headless: move virtual time, run the 1 kHz sound control
+  const uint64_t end = g_now_us + us;
+  while (g_now_us < end) {
+    const uint64_t step = std::min<uint64_t>(1000 - g_now_us % 1000, end - g_now_us);
+    g_now_us += step;
+    if (g_now_us % 1000 == 0) engine::mixer::control(uint32_t(g_now_us / 1000));
+  }
+  if (!O.wav.empty()) {
+    const uint64_t due = g_now_us * engine::mixer::kRate / 1000000;
+    if (due > g_audio_done) {
+      const size_t n = size_t(due - g_audio_done);
+      const size_t at = g_audio.size();
+      g_audio.resize(at + n);
+      engine::mixer::render(g_audio.data() + at, int(n));
+      g_audio_done = due;
+    }
+  }
+}
+
+void pDelay(uint32_t ms) {
+  if (realTime()) {
+    const uint32_t until = pMillis() + ms;
+    do {
+      pumpWindow();
+      engine::mixer::control(pMillis());
+      std::this_thread::sleep_for(std::chrono::microseconds(ms ? 500 : 50));
+    } while (int32_t(until - pMillis()) > 0);
+  } else {
+    advance(ms ? uint64_t(ms) * 1000 : 50);
+  }
+}
+
+uint32_t g_rng = 0x12345678;
+uint32_t pRandom() {  // deterministic in headless runs
+  g_rng ^= g_rng << 13; g_rng ^= g_rng >> 17; g_rng ^= g_rng << 5;
+  return g_rng;
+}
+void pLog(const char *m) { printf("[game] %s\n", m); fflush(stdout); }
+
+uint16_t pButtons() {
+  if (O.window) {
+    pumpWindow();
+    if (g_rec && g_live_buttons != g_rec_last) {
+      fprintf(g_rec, "%d %s\n", g_frame, buttonsText(g_live_buttons).c_str());
+      g_rec_last = g_live_buttons;
+    }
+    return g_live_buttons;
+  }
+  auto it = g_script.upper_bound(g_frame);
+  return it == g_script.begin() ? 0 : std::prev(it)->second;
+}
+uint32_t pSources() { return ARC_INPUT_BUTTONS; }
+int16_t pStick(uint32_t) { return 0; }
+
+// ---- display
+void showFrame();
+void pPresentMono(const uint8_t *f) {
+  if (O.color) {
+    const int s = engine::fitScale(128, 64, g_w, g_h);
+    for (int y = 0; y < g_h; y++) engine::monoRowRgb565(f, y, g_w, g_h, s, O.fg, O.bg, 0, &g_screen[size_t(y) * g_w]);
+  } else {
+    for (int y = 0; y < 64; y++)
+      for (int x = 0; x < 128; x++) g_screen[y * 128 + x] = (f[(y / 8) * 128 + x] >> (y & 7)) & 1 ? 0xFFFF : 0;
+  }
+  showFrame();
+}
+void pPresentFrame(const engine::FrameRef &f) {
+  const int s = engine::fitScale(f.w, f.h, g_w, g_h);
+  for (int y = 0; y < g_h; y++) engine::frameRowRgb565(f, y, g_w, g_h, s, 0, &g_screen[size_t(y) * g_w]);
+  showFrame();
+}
+
+void showFrame() {
+  g_frame++;
+  if (O.snaps.count(g_frame)) {
+    uint32_t h = 2166136261u;
+    for (uint16_t p : g_screen) h = (h ^ p) * 16777619u;
+    char path[512];
+    snprintf(path, sizeof path, "%s/frame_%05d.png", O.out.c_str(), g_frame);
+    sim::writePng(path, g_w, g_h, g_screen);
+    printf("[sim] frame %d hash %08x -> %s\n", g_frame, h, path);
+    fflush(stdout);
+  }
+#ifdef ARCLET_SIM_SDL
+  extern void sdlShow();
+  if (O.window) sdlShow();
+#endif
+  if (!O.window && O.frames > 0 && g_frame >= O.frames) {
+    if (g_exit_frame < 0) { engine::requestExit(); g_exit_frame = g_frame; }
+    else if (g_frame - g_exit_frame > 60) { printf("[sim] game ignored should_exit() for 60 frames\n"); finish(-1); }
+  }
+}
+
+// ---- saves: one file per record under <saves>/
+std::string savePath(const char *name) {
+  std::string n = name;
+  for (char &c : n) if (c == '/' || c == '\\') c = '_';
+  return O.saves + "/" + n + ".bin";
+}
+int32_t pSaveGet(const char *name, void *buf, uint32_t size) {
+  FILE *f = fopen(savePath(name).c_str(), "rb");
+  if (!f) return -1;
+  const size_t n = fread(buf, 1, size, f);
+  fclose(f);
+  return int32_t(n);
+}
+int32_t pSaveSet(const char *name, const void *buf, uint32_t size) {
+  mkdir(O.saves.c_str(), 0755);
+  FILE *f = fopen(savePath(name).c_str(), "wb");
+  if (!f) return -1;
+  fwrite(buf, 1, size, f);
+  fclose(f);
+  return int32_t(size);
+}
+int32_t pSaveErase(const char *name) { return remove(savePath(name).c_str()) == 0 ? 0 : -1; }
+int pLanguage() { return O.lang; }
+int pBattery() { return 100; }
+
+void finish(int code) {
+  if (!O.wav.empty()) {
+    sim::writeWav(O.wav, g_audio, engine::mixer::kRate);
+    printf("[sim] audio %.2f s -> %s\n", double(g_audio.size()) / engine::mixer::kRate, O.wav.c_str());
+  }
+  if (g_rec) fclose(g_rec);
+  printf("[sim] exit code %d after %d frames, %u ms\n", code, g_frame, realTime() ? pMillis() : unsigned(g_now_us / 1000));
+  fflush(stdout);
+  exit(code < 0 ? 1 : 0);
+}
+
+#ifdef ARCLET_SIM_SDL
+SDL_Window *g_win;
+SDL_Renderer *g_ren;
+SDL_Texture *g_tex;
+void audioCb(void *, Uint8 *stream, int len) { engine::mixer::render(reinterpret_cast<int16_t *>(stream), len / 2); }
+void sdlBegin() {
+  SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
+  g_win = SDL_CreateWindow("Arclet simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, g_w * O.scale,
+                           g_h * O.scale, 0);
+  g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_PRESENTVSYNC);
+  SDL_RenderSetLogicalSize(g_ren, g_w, g_h);
+  g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, g_w, g_h);
+  SDL_AudioSpec want = {}, have;
+  want.freq = engine::mixer::kRate;
+  want.format = AUDIO_S16SYS;
+  want.channels = 1;
+  want.samples = 512;
+  want.callback = audioCb;
+  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+  if (dev) SDL_PauseAudioDevice(dev, 0);
+}
+}  // namespace
+void sdlShow() {
+  SDL_UpdateTexture(g_tex, nullptr, g_screen.data(), g_w * 2);
+  SDL_RenderClear(g_ren);
+  SDL_RenderCopy(g_ren, g_tex, nullptr, nullptr);
+  SDL_RenderPresent(g_ren);
+}
+namespace {
+void pumpWindow() {
+  SDL_Event e;
+  while (SDL_PollEvent(&e)) {
+    if (e.type == SDL_QUIT) finish(0);
+    if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) engine::requestExit();  // HOME
+  }
+  const Uint8 *k = SDL_GetKeyboardState(nullptr);
+  uint16_t b = 0;
+  if (k[SDL_SCANCODE_UP] || k[SDL_SCANCODE_W]) b |= ARC_BTN_UP;
+  if (k[SDL_SCANCODE_DOWN] || k[SDL_SCANCODE_S]) b |= ARC_BTN_DOWN;
+  if (k[SDL_SCANCODE_LEFT] || k[SDL_SCANCODE_A]) b |= ARC_BTN_LEFT;
+  if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_D]) b |= ARC_BTN_RIGHT;
+  if (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_J]) b |= ARC_BTN_A;
+  if (k[SDL_SCANCODE_X] || k[SDL_SCANCODE_K]) b |= ARC_BTN_B;
+  g_live_buttons = b;
+}
+#else
+void pumpWindow() {}
+#endif
+
+void usage() {
+  puts("usage: <game> [--display mono|color] [--window] [--frames N] [--snap 1,30,60] [--out DIR]\n"
+       "              [--input FILE] [--record FILE] [--wav FILE] [--saves DIR] [--lang uk|en] [--scale N]\n"
+       "input/record file: lines '<frame> <buttons>', e.g. '30 A+RIGHT', '45 -' (held from that frame on)");
+  exit(2);
+}
+}  // namespace
+
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; i++) {
+    const std::string a = argv[i];
+    auto next = [&]() -> std::string { if (i + 1 >= argc) usage(); return argv[++i]; };
+    if (a == "--display") O.color = next() == "color";
+    else if (a == "--window") O.window = true;
+    else if (a == "--frames") O.frames = atoi(next().c_str());
+    else if (a == "--snap") { std::string s = next(); for (char *p = strtok(&s[0], ","); p; p = strtok(nullptr, ",")) O.snaps.insert(atoi(p)); }
+    else if (a == "--out") O.out = next();
+    else if (a == "--input") O.input = next();
+    else if (a == "--record") O.record = next();
+    else if (a == "--wav") O.wav = next();
+    else if (a == "--saves") O.saves = next();
+    else if (a == "--lang") O.lang = next() == "en" ? ARC_LANG_EN : ARC_LANG_UK;
+    else if (a == "--scale") O.scale = atoi(next().c_str());
+    else usage();
+  }
+#ifndef ARCLET_SIM_SDL
+  if (O.window) { puts("[sim] built without SDL2: window mode is not available, running headless"); O.window = false; }
+#endif
+  if (!O.color) { g_w = 128; g_h = 64; O.scale *= 2; }
+  g_screen.assign(size_t(g_w) * g_h, 0);
+  mkdir(O.out.c_str(), 0755);
+  if (!O.input.empty()) {
+    FILE *f = fopen(O.input.c_str(), "r");
+    if (!f) { printf("[sim] cannot read %s\n", O.input.c_str()); return 2; }
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+      int fr; char btn[200];
+      if (line[0] != '#' && sscanf(line, "%d %199s", &fr, btn) == 2) g_script[fr] = parseButtons(btn);
+    }
+    fclose(f);
+  }
+  if (!O.record.empty()) g_rec = fopen(O.record.c_str(), "w");
+  g_start = std::chrono::steady_clock::now();
+#ifdef ARCLET_SIM_SDL
+  if (O.window) sdlBegin();
+#endif
+
+  engine::Platform p = {};
+  p.version = "Arclet simulator 0.2-dev";
+  p.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
+  p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;
+  p.buttons = pButtons; p.input_sources = pSources; p.stick = pStick;
+  p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
+  p.save_get = pSaveGet; p.save_set = pSaveSet; p.save_erase = pSaveErase;
+  p.language = pLanguage; p.battery = pBattery;
+  engine::bind(p);
+  engine::beginGame();
+  arc_sys = &engine::api();
+  const int code = game_main(arc_sys);
+  engine::endGame();
+  finish(code);
+}

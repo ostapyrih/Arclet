@@ -29,19 +29,27 @@ void command(const uint8_t *cmds, size_t n) {
   Wire.endTransmission();
 }
 
+uint8_t g_shown[kFrameBytes];  // what the panel shows now
+bool g_shown_valid = false;      // false after init / bus changes: send everything
+
+// Sends only the 64-byte chunks that changed since the last frame (spec 2.6).
 void sendFrame(const uint8_t *fb) {
   for (uint8_t page = 0; page < kHeight / 8; page++) {
-    const uint8_t addr[] = {uint8_t(0xB0 | page), uint8_t(g_col_offset & 0x0F),
-                            uint8_t(0x10 | (g_col_offset >> 4))};
-    command(addr, sizeof(addr));
     const uint8_t *row = fb + page * kWidth;
     for (int x = 0; x < kWidth; x += kChunk) {
+      const int off = page * kWidth + x;
+      if (g_shown_valid && memcmp(g_shown + off, row + x, kChunk) == 0) continue;
+      const uint8_t col = uint8_t(g_col_offset + x);
+      const uint8_t addr[] = {uint8_t(0xB0 | page), uint8_t(col & 0x0F), uint8_t(0x10 | (col >> 4))};
+      command(addr, sizeof(addr));
       Wire.beginTransmission(g_hw->i2c_addr);
       Wire.write(0x40);
       Wire.write(row + x, kChunk);
       Wire.endTransmission();
+      memcpy(g_shown + off, row + x, kChunk);
     }
   }
+  g_shown_valid = true;
 }
 
 void initController() {
@@ -83,6 +91,7 @@ void displayTask(void *) {
     if (g_clock_request) {
       Wire.setClock(g_clock_request);
       g_clock_request = 0;
+      g_shown_valid = false;
     }
     const int64_t t0 = esp_timer_get_time();
     sendFrame(g_sending);
@@ -92,7 +101,7 @@ void displayTask(void *) {
 }
 }  // namespace
 
-bool begin(const HardwareProfile &hw) {
+bool beginMono(const HardwareProfile &hw) {
   g_hw = &hw;
   Wire.begin(hw.i2c_sda, hw.i2c_scl, hw.i2c_hz);
   // Right after flashing, the panel can miss the first probe: retry for ~0.5 s.
@@ -119,7 +128,7 @@ void present(const uint8_t *frame) {
   xTaskNotifyGive(g_task);
 }
 
-void recoverAfterKill() {
+void recoverMonoAfterKill() {
   if (g_slot_free) xSemaphoreGive(g_slot_free);  // no-op if it is already free
 }
 

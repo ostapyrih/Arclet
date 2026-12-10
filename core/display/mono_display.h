@@ -10,7 +10,7 @@ constexpr int kWidth = 128;
 constexpr int kHeight = 64;
 constexpr int kFrameBytes = kWidth * kHeight / 8;  // Arduboy layout: 8 vertical px per byte
 
-bool begin(const HardwareProfile &hw);
+bool beginMono(const HardwareProfile &hw);
 
 // Hands a finished frame to the display task. Blocks only while the previous
 // frame has not been picked up yet: that is the natural frame-rate limit.
@@ -18,7 +18,7 @@ void present(const uint8_t *frame);
 
 // After a game task was killed it may have been inside present(): make the
 // frame slot usable again.
-void recoverAfterKill();
+void recoverMonoAfterKill();
 
 // Applied by the display task before the next frame.
 void setBusClock(uint32_t hz);

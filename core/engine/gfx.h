@@ -1,0 +1,65 @@
+// Engine graphics: one indexed-colour canvas, double buffered (spec 2.5, 2.6).
+// Portable: no ESP-IDF here, the simulator builds the same code.
+#pragma once
+#include <arclet/system_api.h>
+#include <stdint.h>
+
+namespace arclet::engine {
+
+// A finished frame handed to the display: read-only until the next present.
+struct FrameRef {
+  const uint8_t *pixels = nullptr;
+  int w = 0, h = 0, bpp = 8;
+  const uint16_t *palette = nullptr;   // 256 RGB565 entries
+  const uint8_t *mono_levels = nullptr;  // 256 brightness levels 0..16
+};
+
+// Lifecycle (system side)
+int gfxBegin(uint32_t mode, uint32_t display_class);  // allocates both buffers
+void gfxShutdown();                                   // frees; called after a game exits
+bool gfxActive();
+// End of frame, two steps: gfxSwap() returns the finished frame; present it
+// (which waits until the display is done with the previous one), then gfxFlip()
+// makes the other buffer the drawing target.
+FrameRef gfxSwap();
+void gfxFlip();
+
+// Drawing (SystemApi)
+int gfxWidth();
+int gfxHeight();
+void gfxPalette(uint32_t first, uint32_t count, const uint16_t *rgb565);
+void gfxMonoMap(const uint8_t *levels);
+void gfxRemap(uint32_t from, uint32_t to);
+void gfxCamera(int x, int y);
+void gfxClip(int x, int y, int w, int h);
+void gfxClear(uint32_t c);
+void gfxPixel(int x, int y, uint32_t c);
+uint32_t gfxGetPixel(int x, int y);
+void gfxLine(int x0, int y0, int x1, int y1, uint32_t c);
+void gfxRect(int x, int y, int w, int h, uint32_t c);
+void gfxFillRect(int x, int y, int w, int h, uint32_t c);
+void gfxCircle(int x, int y, int r, uint32_t c);
+void gfxFillCircle(int x, int y, int r, uint32_t c);
+void gfxSprite(const ArcSprite *s, uint32_t frame, int x, int y, uint32_t flags);
+void gfxTilemap(const ArcTilemap *m, int x, int y);
+
+// Text
+const ArcFont *fontBuiltin(uint32_t id);
+void textFont(const ArcFont *f);
+int textDraw(const char *utf8, int x, int y, uint32_t c, uint32_t align);
+int textWidth(const char *utf8);
+int textBox(const char *utf8, int x, int y, int w, uint32_t c, uint32_t align);
+uint32_t utf8Next(const char *&p);  // decodes one code point, advances p
+
+// Conversions used by displays (run on the display core)
+void frameToMono(const FrameRef &f, uint8_t out[1024]);  // 128x64 canvas -> Arduboy layout, dithered
+// One output row of `out_w` RGB565 pixels: the frame scaled by `scale`, centred, border elsewhere.
+void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
+                    uint16_t *row);
+// Same for a 1 KB Arduboy mono frame with a two-colour theme.
+void monoRowRgb565(const uint8_t *frame, int out_y, int out_w, int out_h, int scale, uint16_t fg,
+                   uint16_t bg, uint16_t border, uint16_t *row);
+// Largest integer scale that fits.
+int fitScale(int src_w, int src_h, int out_w, int out_h);
+
+}  // namespace arclet::engine

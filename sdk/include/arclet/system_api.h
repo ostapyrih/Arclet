@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 #define ARCLET_ABI_MAJOR 0
-#define ARCLET_ABI_MINOR 4
+#define ARCLET_ABI_MINOR 5
 
 /* Virtual buttons (same bits as the system Input Manager). */
 enum {
@@ -33,6 +33,83 @@ enum {
 #define ARC_TONES_END 0x8000
 #define ARC_TONES_REPEAT 0x8001
 #define ARC_TONE_HIGH_VOLUME 0x8000 /* bit 15 of a frequency */
+
+/* ---------------- Engine API data (ABI 0.5) ----------------
+   All structs below may live in the game's constant data (the converter in
+   sdk/tools/arcasset.py generates them). Colours are palette indexes. */
+
+/* Graphics modes for gfx_begin(). */
+enum {
+  ARC_GFX_COLOR16 = 1,  /* 160x120, 16 colours (4 bpp, 9.6 KB per buffer) */
+  ARC_GFX_COLOR256 = 2, /* 160x120, 256 colours (8 bpp, 19.2 KB per buffer) */
+  ARC_GFX_MONO = 3,     /* 128x64, 16 colours shown as black/white with dithering */
+};
+enum { ARC_DISPLAY_MONO = 1, ARC_DISPLAY_COLOR = 2 }; /* display_class() */
+
+#define ARC_FLIP_X 1u
+#define ARC_FLIP_Y 2u
+#define ARC_NO_COLOR 0xFFu /* transparent index / empty tile */
+
+typedef struct ArcSprite {
+  uint16_t w, h;       /* size of one frame */
+  uint8_t bpp;         /* 4 (two pixels per byte, high nibble first) or 8 */
+  uint8_t transparent; /* palette index drawn as see-through, or ARC_NO_COLOR */
+  uint16_t frames;
+  const uint8_t *data; /* frames * h rows; a row is w (8 bpp) or (w+1)/2 (4 bpp) bytes */
+} ArcSprite;
+
+typedef struct ArcTilemap {
+  const ArcSprite *tiles; /* one frame per tile */
+  uint16_t cols, rows;
+  const uint8_t *map;     /* cols*rows tile numbers, row by row; ARC_NO_COLOR = empty */
+} ArcTilemap;
+
+/* Bitmap font. Glyphs are 1 bpp, rows top to bottom, each row (w+7)/8 bytes,
+   most significant bit = leftmost pixel. */
+typedef struct ArcFont {
+  uint8_t w, h;              /* cell size */
+  uint8_t spacing;           /* pixels between glyphs */
+  uint8_t line_gap;          /* extra pixels between lines */
+  uint16_t count;
+  const uint16_t *codepoints; /* sorted ascending, count entries */
+  const uint8_t *advance;    /* per glyph width in pixels, or NULL = fixed w */
+  const uint8_t *bitmaps;    /* count glyphs */
+} ArcFont;
+enum { ARC_FONT_SMALL = 0, ARC_FONT_MAIN = 1, ARC_FONT_LARGE = 2 }; /* built in: 4x6, 5x7, 8x16 */
+enum { ARC_ALIGN_LEFT = 0, ARC_ALIGN_CENTER = 1, ARC_ALIGN_RIGHT = 2 };
+
+/* Localised strings: strings[lang * count + id]; NULL = not translated (falls back to English). */
+enum { ARC_LANG_EN = 0, ARC_LANG_UK = 1, ARC_LANG_COUNT = 2 };
+typedef struct ArcStrings {
+  uint16_t count;
+  const char *const *strings;
+} ArcStrings;
+
+/* Sound: 4 channels. Waves: */
+enum { ARC_WAVE_SQUARE = 0, ARC_WAVE_TRIANGLE = 1, ARC_WAVE_NOISE = 2, ARC_WAVE_SAMPLE = 3 };
+#define ARC_SND_CHANNELS 4
+typedef struct ArcSample {
+  const int8_t *pcm;
+  uint32_t length;   /* samples */
+  uint16_t rate;     /* Hz */
+  uint8_t loop;
+  uint8_t reserved;
+} ArcSample;
+/* Tracker song: rows * channels cells of 2 bytes {note, volume_wave}.
+   note: 0 = keep, 1 = note off, 12..127 = MIDI note (60 = C4).
+   volume_wave: high nibble volume 0..15, low nibble wave (ARC_WAVE_*; SAMPLE uses samples[ch]). */
+typedef struct ArcSong {
+  uint8_t channels;      /* 1..4, channel 0 first */
+  uint8_t loop;          /* 1 = repeat from loop_row */
+  uint16_t row_ms;       /* tempo */
+  uint16_t rows;
+  uint16_t loop_row;
+  const uint8_t *cells;
+  const ArcSample *const *samples; /* per channel, may be NULL */
+} ArcSong;
+
+enum { ARC_EVENT_NONE = 0, ARC_EVENT_PAUSE = 1, ARC_EVENT_RESUME = 2, ARC_EVENT_EXIT = 3 };
+enum { ARC_INPUT_BUTTONS = 1, ARC_INPUT_GAMEPAD = 2 }; /* input_sources() bits */
 
 /* Saves */
 #define ARC_SAVE_SLOTS 4
@@ -88,6 +165,67 @@ typedef struct SystemApi {
   void (*tone_sequence)(const uint16_t *seq);
   void (*tone_stop)(void);
   int (*tone_playing)(void);
+
+  /* ===== ABI 0.5: Engine API (spec 4.4) ===== */
+  /* --- system --- */
+  const char *(*system_version)(void);
+  uint32_t (*display_class)(void);       /* ARC_DISPLAY_* */
+  int (*battery_percent)(void);          /* -1 = unknown */
+  void (*rumble)(uint32_t ms);           /* gamepad vibration, if any */
+  void (*exit_to_launcher)(void);        /* should_exit() turns true; return from game_main */
+  int (*poll_event)(void);               /* ARC_EVENT_*; EXIT = save now, then return */
+  int (*language)(void);                 /* ARC_LANG_* chosen in system settings */
+
+  /* --- time and frame loop --- */
+  void (*set_frame_rate)(uint32_t fps);  /* default 30 */
+  /* Waits for the next frame. Returns ms since the previous frame. Updates input. */
+  uint32_t (*next_frame)(void);
+  uint32_t (*frame_count)(void);
+
+  /* --- input (updated by next_frame() or input_update()) --- */
+  uint16_t (*buttons_released)(void);
+  uint16_t (*button_frames)(uint32_t button);  /* frames the button has been held, 0 = up */
+  void (*set_repeat)(uint32_t delay_ms, uint32_t rate_ms); /* 0 = no auto-repeat */
+  uint16_t (*buttons_repeat)(void);      /* pressed this frame, or auto-repeated */
+  uint32_t (*input_sources)(void);       /* ARC_INPUT_* bits */
+  int16_t (*stick)(uint32_t axis);       /* 0 lx, 1 ly, 2 rx, 3 ry: -32767..32767; 0 without a stick */
+
+  /* --- graphics: one canvas, indexed colour --- */
+  int (*gfx_begin)(uint32_t mode);       /* ARC_GFX_*; 0 = ok, <0 = no memory / unsupported */
+  int (*gfx_width)(void);
+  int (*gfx_height)(void);
+  void (*gfx_palette)(uint32_t first, uint32_t count, const uint16_t *rgb565);
+  void (*gfx_mono_map)(const uint8_t *levels); /* per colour 0..16 brightness for mono; NULL = by luminance */
+  void (*gfx_remap)(uint32_t from, uint32_t to); /* draw `from` as `to` from now on (from==to resets) */
+  void (*gfx_camera)(int x, int y);       /* offset for sprites and tilemaps (world coordinates) */
+  void (*gfx_clip)(int x, int y, int w, int h); /* w <= 0 = whole canvas */
+  void (*gfx_clear)(uint32_t color);
+  void (*gfx_pixel)(int x, int y, uint32_t color);
+  uint32_t (*gfx_get_pixel)(int x, int y);
+  void (*gfx_line)(int x0, int y0, int x1, int y1, uint32_t color);
+  void (*gfx_rect)(int x, int y, int w, int h, uint32_t color);
+  void (*gfx_fill_rect)(int x, int y, int w, int h, uint32_t color);
+  void (*gfx_circle)(int x, int y, int r, uint32_t color);
+  void (*gfx_fill_circle)(int x, int y, int r, uint32_t color);
+  void (*gfx_sprite)(const ArcSprite *s, uint32_t frame, int x, int y, uint32_t flags); /* world coords */
+  void (*gfx_tilemap)(const ArcTilemap *m, int x, int y); /* map origin in world coords */
+  void (*gfx_end_frame)(void);           /* show the frame; waits if the display is still busy */
+
+  /* --- text (UTF-8) --- */
+  const ArcFont *(*font_builtin)(uint32_t id); /* ARC_FONT_* */
+  void (*text_font)(const ArcFont *f);
+  int (*text_draw)(const char *utf8, int x, int y, uint32_t color, uint32_t align); /* returns width */
+  int (*text_width)(const char *utf8);
+  int (*text_box)(const char *utf8, int x, int y, int w, uint32_t color, uint32_t align); /* wraps; returns height */
+  const char *(*tr)(const ArcStrings *t, uint32_t id); /* string in the system language, English fallback */
+
+  /* --- sound mixer (4 channels; a piezo plays channel 0 only) --- */
+  void (*snd_note)(uint32_t ch, uint32_t wave, uint32_t hz, uint32_t volume, uint32_t ms); /* volume 0..15, ms 0 = hold */
+  void (*snd_sample)(uint32_t ch, const ArcSample *s, uint32_t volume);
+  void (*snd_stop)(uint32_t ch);
+  void (*music_play)(const ArcSong *song);
+  void (*music_stop)(void);
+  int (*music_playing)(void);
 } SystemApi;
 
 /* Every module exports exactly this entry point. Return value is the exit code. */

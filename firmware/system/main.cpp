@@ -3,12 +3,15 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
-#include "audio/tone.h"
+#include "audio/audio_out.h"
 #include "display/mono_canvas.h"
+#include "display/display.h"
 #include "display/mono_display.h"
+#include "engine/mixer.h"
 #include "hal/profile.h"
 #include "input/input.h"
 #include "loader/game_runner.h"
+#include "loader/crash.h"
 #include "loader/loader.h"
 #include "storage/saves.h"
 
@@ -18,6 +21,7 @@
 using namespace arclet;
 
 static display::MonoCanvas canvas;
+static const char *g_crashed = nullptr;  // game that crashed the previous run (spec 5.3)
 
 static void drawButton(int x, int y, bool on) {
   if (on) canvas.fillRect(x, y, 12, 12);
@@ -62,7 +66,9 @@ void setup() {
   Serial.printf("\nArclet OS (dev) — profile %s\n", hw.name);
 
   input::begin(hw);
-  if (!display::begin(hw)) Serial.println("[display] no answer on I2C");
+  if (!display::begin(hw)) Serial.println("[display] display did not start");
+  g_crashed = crash::crashedGame();
+  if (g_crashed) Serial.printf("[crash] '%s' crashed during the previous run; it is not started automatically\n", g_crashed);
   saves::begin();
   audio::begin(hw);
 
@@ -91,7 +97,8 @@ static void launchGame(const EmbeddedGame &g) {
   printMemory("before load");
   const int64_t t0 = esp_timer_get_time();
   loader::Module m;
-  const loader::Error err = loader::load(g.image, size, m);
+  const uint32_t modes = display::displayClass() == ARC_DISPLAY_COLOR ? ARC_MODE_COLOR | ARC_MODE_MONO : ARC_MODE_MONO;
+  const loader::Error err = loader::load(g.image, size, m, modes);
   const int64_t t1 = esp_timer_get_time();
   if (err != loader::Error::None) {
     Serial.printf("[loader] %s\n", loader::errorName(err));
@@ -100,6 +107,8 @@ static void launchGame(const EmbeddedGame &g) {
   Serial.printf("[loader] '%s' %u B image: text %u B @%p, data+bss %u B @%p, loaded in %lld us\n", m.name,
                 unsigned(size), unsigned(m.text_size), m.text, unsigned(m.data_size + m.bss_size), m.data,
                 t1 - t0);
+  Serial.printf("[loader] v%u.%u.%u, %s\n", unsigned(m.meta.game_version >> 16), unsigned(m.meta.game_version >> 8 & 0xFF),
+                unsigned(m.meta.game_version & 0xFF), m.signer ? m.signer : "UNSIGNED (developer mode)");
   printMemory("game loaded");
   const int code = loader::run(m);
   loader::unload(m);
@@ -124,15 +133,32 @@ void loop() {
     const int c = Serial.read();
     if (c == 'a') serial_start = true;
     if (c == 'l') saves::list();
+    if (c == 'v') {  // dev aid: verify the selected module, then a copy with one byte changed
+      const EmbeddedGame &g = kEmbeddedGames[selected];
+      ArcMeta meta;
+      const char *signer;
+      int64_t t0 = esp_timer_get_time();
+      loader::Error e = loader::verify(g.image, g.size, ARC_MODE_MONO, &meta, &signer);
+      Serial.printf("[verify] %s: %s, signer %s, %lld us\n", g.id, loader::errorName(e), signer ? signer : "-",
+                    esp_timer_get_time() - t0);
+      if (uint8_t *copy = static_cast<uint8_t *>(malloc(g.size))) {
+        memcpy(copy, g.image, g.size);
+        copy[g.size / 2] ^= 0x01;
+        e = loader::verify(copy, g.size, ARC_MODE_MONO, &meta, &signer);
+        Serial.printf("[verify] %s with one bit flipped: %s\n", g.id, loader::errorName(e));
+        free(copy);
+      }
+    }
     if (c == 't') {  // dev aid: play a test melody and time it (no speaker needed)
-      static const uint16_t kTest[] = {262, 200, 330, 200, 392, 200, 0, 100, 523, 300, audio::kSeqEnd};
+      static const uint16_t kTest[] = {262, 200, 330, 200, 392, 200, 0, 100, 523, 300, 0x8000};
       const uint32_t t0 = millis();
-      audio::play(kTest);
-      while (audio::playing()) delay(1);
+      engine::mixer::sequence(kTest);
+      while (engine::mixer::channelBusy(0)) delay(1);
       Serial.printf("[audio] test melody: %u ms (expected 1000)\n", unsigned(millis() - t0));
     }
     if (c >= '0' && c <= '9' && size_t(c - '0') < kEmbeddedGameCount) selected = c - '0';
   }
+  if (p) g_crashed = nullptr;  // any button dismisses the crash notice
   if ((p & BTN_A) || serial_start) {
     Serial.printf("[launcher] start %s\n", kEmbeddedGames[selected].name);
     launchGame(kEmbeddedGames[selected]);
@@ -148,6 +174,9 @@ void loop() {
     if (size_t(i) == selected) canvas.fillRect(x, 22 + (tick / 8) % 3, box, box);
     else canvas.rect(x, 22, box, box);
   }
+  if (g_crashed) {  // a crashed game: say so instead of starting anything (placeholder for the launcher)
+    canvas.fillRect(4, 50, 120, 10);
+  }
   tick++;
-  display::present(canvas.buf);
+  display::presentMono(canvas.buf);
 }

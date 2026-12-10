@@ -1,0 +1,199 @@
+#include "engine/api.h"
+
+#include <string.h>
+
+#include "engine/mixer.h"
+
+namespace arclet::engine {
+
+namespace {
+Platform P;
+volatile bool g_exit = false;
+bool g_exit_reported = false;
+volatile int g_event = ARC_EVENT_NONE;
+
+// ---- input state (spec 4.4 "Введення")
+struct Input {
+  uint16_t now = 0, prev = 0;
+  uint16_t frames[6] = {};
+  uint16_t repeat = 0;
+  uint32_t rep_delay = 0, rep_rate = 0;
+  uint32_t rep_next[6] = {};
+} in;
+
+void inputUpdate() {
+  in.prev = in.now;
+  in.now = P.buttons() & 0x3F;
+  in.repeat = 0;
+  const uint32_t t = P.millis();
+  for (int b = 0; b < 6; b++) {
+    const uint16_t bit = uint16_t(1 << b);
+    if (!(in.now & bit)) { in.frames[b] = 0; continue; }
+    if (in.frames[b] < 0xFFFF) in.frames[b]++;
+    if (!(in.prev & bit)) {
+      in.repeat |= bit;
+      in.rep_next[b] = t + in.rep_delay;
+    } else if (in.rep_delay && int32_t(t - in.rep_next[b]) >= 0) {
+      in.repeat |= bit;
+      in.rep_next[b] = t + (in.rep_rate ? in.rep_rate : in.rep_delay);
+    }
+  }
+}
+
+// ---- frame timing
+uint32_t g_frame_ms = 33, g_last_frame = 0, g_frames = 0;
+
+// ---- SystemApi functions
+uint32_t aMillis() { return P.millis(); }
+uint32_t aMicros() { return P.micros(); }
+void aDelay(uint32_t ms) { P.delay_ms(ms); }
+void aInputUpdate() { inputUpdate(); }
+uint16_t aHeld() { return in.now; }
+uint16_t aPressed() { return in.now & ~in.prev; }
+void aPresentMono(const uint8_t *f) { P.present_mono(f); }
+int aShouldExit() { return g_exit ? 1 : 0; }
+void aLog(const char *m) { P.log(m); }
+uint32_t aRandom() { return P.random32(); }
+
+// saves: slots "#0".."#3", EEPROM "#E", key-value by name
+bool slotName(uint32_t slot, char out[3]) {
+  out[0] = '#'; out[2] = 0;
+  if (slot < ARC_SAVE_SLOTS) out[1] = char('0' + slot);
+  else if (slot == ARC_SAVE_EEPROM) out[1] = 'E';
+  else return false;
+  return true;
+}
+int32_t aSaveLoad(uint32_t s, void *b, uint32_t n) { char k[3]; return slotName(s, k) ? P.save_get(k, b, n) : ARC_SAVE_EBADNAME; }
+int32_t aSaveStore(uint32_t s, const void *b, uint32_t n) { char k[3]; return slotName(s, k) ? P.save_set(k, b, n) : ARC_SAVE_EBADNAME; }
+int32_t aSaveErase(uint32_t s) { char k[3]; return slotName(s, k) ? P.save_erase(k) : ARC_SAVE_EBADNAME; }
+int32_t aKvGet(const char *k, void *b, uint32_t n) { return (k && k[0] != '#') ? P.save_get(k, b, n) : ARC_SAVE_EBADNAME; }
+int32_t aKvSet(const char *k, const void *b, uint32_t n) { return (k && k[0] != '#') ? P.save_set(k, b, n) : ARC_SAVE_EBADNAME; }
+
+// tones: channel 0 of the mixer
+uint16_t g_tone_buf[2][3];
+int g_tone_cur = 0;
+void aTone(uint32_t hz, uint32_t ms) {
+  if (hz == 0 && ms == 0) return mixer::stop(0);
+  g_tone_cur ^= 1;
+  uint16_t *b = g_tone_buf[g_tone_cur];
+  b[0] = uint16_t(hz); b[1] = uint16_t(ms ? ms : 0); b[2] = 0x8000;
+  mixer::sequence(b);
+}
+void aToneSeq(const uint16_t *s) { mixer::sequence(s); }
+void aToneStop() { mixer::stop(0); }
+int aTonePlaying() { return mixer::channelBusy(0) ? 1 : 0; }
+
+// 0.5
+const char *aVersion() { return P.version; }
+uint32_t aDisplayClass() { return P.display_class; }
+int aBattery() { return P.battery ? P.battery() : -1; }
+void aRumble(uint32_t ms) { if (P.rumble) P.rumble(ms); }
+void aExit() { requestExit(); }
+int aPollEvent() {
+  if (g_exit && !g_exit_reported) { g_exit_reported = true; return ARC_EVENT_EXIT; }
+  const int e = g_event;
+  g_event = ARC_EVENT_NONE;
+  return e;
+}
+int aLanguage() { return P.language ? P.language() : ARC_LANG_EN; }
+
+void aSetFrameRate(uint32_t fps) { g_frame_ms = fps ? (1000 + fps / 2) / fps : 33; }
+uint32_t aNextFrame() {
+  for (;;) {
+    const uint32_t now = P.millis();
+    const int32_t left = int32_t(g_last_frame + g_frame_ms - now);
+    if (left <= 0 || g_exit) break;
+    P.delay_ms(left > 1 ? uint32_t(left - 1) : 1);
+  }
+  const uint32_t now = P.millis();
+  const uint32_t dt = g_frames ? now - g_last_frame : g_frame_ms;
+  // Late frames do not try to catch up (no bursts after a hiccup).
+  g_last_frame = (now - g_last_frame > g_frame_ms * 2) ? now : g_last_frame + g_frame_ms;
+  g_frames++;
+  inputUpdate();
+  return dt;
+}
+uint32_t aFrameCount() { return g_frames; }
+
+uint16_t aReleased() { return in.prev & ~in.now; }
+uint16_t aButtonFrames(uint32_t button) {
+  for (int b = 0; b < 6; b++) if (button == (1u << b)) return in.frames[b];
+  return 0;
+}
+void aSetRepeat(uint32_t d, uint32_t r) { in.rep_delay = d; in.rep_rate = r; }
+uint16_t aRepeat() { return in.repeat; }
+uint32_t aSources() { return P.input_sources ? P.input_sources() : ARC_INPUT_BUTTONS; }
+int16_t aStick(uint32_t axis) { return P.stick ? P.stick(axis) : 0; }
+
+int aGfxBegin(uint32_t mode) { return gfxBegin(mode, P.display_class); }
+void aEndFrame() {
+  if (!gfxActive()) return;
+  const FrameRef f = gfxSwap();
+  if (f.w == 128 && f.h == 64 && P.display_class == ARC_DISPLAY_MONO) {
+    static uint8_t mono[2][1024];
+    static int cur = 0;
+    cur ^= 1;
+    frameToMono(f, mono[cur]);  // cheap at 128x64; colour frames are converted by the display task
+    P.present_mono(mono[cur]);
+  } else {
+    P.present_frame(f);  // returns once the previous frame is no longer read
+  }
+  gfxFlip();
+}
+
+const char *aTr(const ArcStrings *t, uint32_t id) {
+  if (!t || id >= t->count) return "";
+  const int lang = aLanguage();
+  const char *s = (lang >= 0 && lang < ARC_LANG_COUNT) ? t->strings[lang * t->count + id] : nullptr;
+  if (!s) s = t->strings[ARC_LANG_EN * t->count + id];
+  return s ? s : "";
+}
+
+void aSndNote(uint32_t ch, uint32_t w, uint32_t hz, uint32_t v, uint32_t ms) { mixer::note(ch, w, hz, v, ms); }
+void aSndSample(uint32_t ch, const ArcSample *s, uint32_t v) { mixer::sample(ch, s, v); }
+void aSndStop(uint32_t ch) { mixer::stop(ch); }
+void aMusicPlay(const ArcSong *s) { mixer::musicPlay(s); }
+void aMusicStop() { mixer::musicStop(); }
+int aMusicPlaying() { return mixer::musicPlaying() ? 1 : 0; }
+
+SystemApi g_api = {
+    ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
+    aMillis, aDelay, aInputUpdate, aHeld, aPressed, aPresentMono, aShouldExit, aLog,
+    aMicros, aRandom,
+    aSaveLoad, aSaveStore, aSaveErase, aKvGet, aKvSet,
+    aTone, aToneSeq, aToneStop, aTonePlaying,
+    aVersion, aDisplayClass, aBattery, aRumble, aExit, aPollEvent, aLanguage,
+    aSetFrameRate, aNextFrame, aFrameCount,
+    aReleased, aButtonFrames, aSetRepeat, aRepeat, aSources, aStick,
+    aGfxBegin, gfxWidth, gfxHeight, gfxPalette, gfxMonoMap, gfxRemap, gfxCamera, gfxClip, gfxClear,
+    gfxPixel, gfxGetPixel, gfxLine, gfxRect, gfxFillRect, gfxCircle, gfxFillCircle, gfxSprite,
+    gfxTilemap, aEndFrame,
+    fontBuiltin, textFont, textDraw, textWidth, textBox, aTr,
+    aSndNote, aSndSample, aSndStop, aMusicPlay, aMusicStop, aMusicPlaying,
+};
+}  // namespace
+
+void bind(const Platform &p) { P = p; }
+const SystemApi &api() { return g_api; }
+
+void beginGame() {
+  g_exit = false;
+  g_exit_reported = false;
+  g_event = ARC_EVENT_NONE;
+  in = Input{};
+  g_frame_ms = 33;
+  g_frames = 0;
+  g_last_frame = P.millis();
+  mixer::reset();
+}
+
+void endGame() {
+  mixer::reset();
+  gfxShutdown();
+}
+
+void requestExit() { g_exit = true; }
+bool exitRequested() { return g_exit; }
+void pushEvent(int ev) { g_event = ev; }
+
+}  // namespace arclet::engine

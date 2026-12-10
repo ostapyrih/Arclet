@@ -1,0 +1,34 @@
+// 4-channel sound mixer (spec 4.4 "Звук"). Portable.
+//  - control(now_ms): note lengths, tone sequences, music rows. Call ~1 kHz
+//    (device: esp_timer; simulator: its loop). Runs even without a speaker,
+//    so games see the same timing everywhere.
+//  - render(): PCM for DAC / I2S / the simulator.
+//  - channel0(): what a piezo should play (it has one voice).
+#pragma once
+#include <arclet/system_api.h>
+#include <stdint.h>
+
+namespace arclet::engine::mixer {
+
+constexpr int kRate = 22050;
+
+void reset();  // silence everything, forget song/sequence pointers (game exit)
+void control(uint32_t now_ms);
+void render(int16_t *out, int n);  // mono samples at kRate
+void setVolume(uint8_t v);  // system volume 0..15 (0 = muted)
+
+struct Voice { uint32_t hz; uint8_t wave; uint8_t volume; bool on; };
+Voice channel0();
+
+// SystemApi
+void note(uint32_t ch, uint32_t wave, uint32_t hz, uint32_t volume, uint32_t ms);
+void sample(uint32_t ch, const ArcSample *s, uint32_t volume);
+void stop(uint32_t ch);
+void musicPlay(const ArcSong *song);
+void musicStop();
+bool musicPlaying();
+// ArduboyTones-style sequence on channel 0 ({hz, ms} pairs, 0x8000 end, 0x8001 repeat)
+void sequence(const uint16_t *seq);
+bool channelBusy(uint32_t ch);
+
+}  // namespace arclet::engine::mixer

@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Pack a linked Arclet module ELF into a .arc file (format v0, see sdk/include/arclet/arc_format.h).
+"""Pack a linked Arclet module ELF into a .arc file (format v1, see sdk/include/arclet/arc_format.h).
+
+    arcpack.py <module.elf> <out.arc> <id> [--meta game.json] [--key signing.key] [--ram N]
+
 
 The ELF must be linked with sdk/ld/arc_module.ld and -Wl,--emit-relocs,--no-relax.
 Every R_XTENSA_32 word becomes a loader reloc; PC-relative relocs must stay inside text.
 """
+import os
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ARC_MAGIC = 0x30435241
 DATA_BASE = 0x20000000
@@ -66,9 +72,16 @@ class Elf:
 
 
 def main():
-    if len(sys.argv) != 4:
-        die("usage: arcpack.py <module.elf> <out.arc> <name>")
-    elf_path, out_path, name = sys.argv[1:]
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("elf")
+    ap.add_argument("out")
+    ap.add_argument("name")
+    ap.add_argument("--meta", help="game.json")
+    ap.add_argument("--key", help="Ed25519 signing key (sdk/tools/arckeys.py)")
+    ap.add_argument("--ram", type=int, default=0, help="extra DRAM the game needs at run time")
+    args = ap.parse_args()
+    elf_path, out_path, name = args.elf, args.out, args.name
     elf = Elf(open(elf_path, "rb").read())
 
     _, text = elf.section(".text")
@@ -126,10 +139,47 @@ def main():
     relocs.sort()
     hdr = struct.pack("<IHHIIIII28s", ARC_MAGIC, *read_abi(), len(text_bytes), len(data_bytes),
                       bss_size, entry, len(relocs), name.encode()[:27])
+    blob = hdr + bytes(text_bytes) + bytes(data_bytes) + struct.pack(f"<{len(relocs)}I", *relocs)
+    blob += pack_meta(name, args.meta, args.ram)
+    signed = ""
+    if args.key:
+        import arckeys
+        import ed25519
+        seed, pub = arckeys.load(args.key)
+        blob += struct.pack("<II", ARC_SIG_MAGIC, struct.unpack_from("<I", pub)[0]) + ed25519.sign(seed, blob)
+        signed = f", signed with {os.path.basename(args.key)}"
     with open(out_path, "wb") as f:
-        f.write(hdr + bytes(text_bytes) + bytes(data_bytes) + struct.pack(f"<{len(relocs)}I", *relocs))
+        f.write(blob)
     print(f"arcpack: {out_path}: text {len(text_bytes)} B, data {len(data_bytes)} B, "
-          f"bss {bss_size} B, {len(relocs)} relocs, entry {entry:#x}")
+          f"bss {bss_size} B, {len(relocs)} relocs, entry {entry:#x}{signed}")
+
+
+ARC_META_MAGIC, ARC_SIG_MAGIC, ARC_FORMAT_VERSION = 0x4D435241, 0x47535241, 1
+API_TYPES = {"native": 1, "arduboy": 2}
+
+
+def utf8_field(text, size):
+    b = text.encode()
+    if len(b) >= size:
+        die(f"{text!r} is longer than {size - 1} bytes in UTF-8")
+    return b
+
+
+def pack_meta(name, meta_path, ram):
+    import json
+    meta = json.load(open(meta_path)) if meta_path else {}
+    kind = meta.get("type", "native")
+    ver = [int(x) for x in str(meta.get("version", "0.0.0")).split(".")] + [0, 0]
+    modes = meta.get("display", ["mono"] if kind == "arduboy" else ["mono", "color"])
+    mode_bits = (1 if "mono" in modes else 0) | (2 if "color" in modes else 0)
+    titles = meta.get("name", {})
+    fmt = "<IHHIBBHIHH28s32s48s32s"
+    size = struct.calcsize(fmt)
+    return struct.pack(fmt, ARC_META_MAGIC, ARC_FORMAT_VERSION, size,
+                       ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind], mode_bits, 0,
+                       int(meta.get("ram", ram)), 0, 0, utf8_field(name, 28),
+                       utf8_field(titles.get("en", name), 32), utf8_field(titles.get("uk", titles.get("en", name)), 48),
+                       utf8_field(meta.get("author", ""), 32))
 
 
 def read_abi():

@@ -5,6 +5,14 @@
 
 #include <arclet/arc_format.h>
 
+#include "arc_keys.h"  // generated from keys/*.pub by sdk/tools/arckeys.py
+#include "loader/ed25519_verify.h"
+#include "loader/sha512.h"
+
+#ifndef ARCLET_DEV_MODE
+#define ARCLET_DEV_MODE 0  // release: only project-signed modules
+#endif
+
 namespace arclet::loader {
 
 const char *errorName(Error e) {
@@ -16,12 +24,70 @@ const char *errorName(Error e) {
     case Error::NoExecMemory: return "not enough IRAM for code";
     case Error::NoDataMemory: return "not enough DRAM for data";
     case Error::BadReloc: return "bad relocation";
+    case Error::Unsigned: return "unsigned module (allowed only in developer mode)";
+    case Error::BadSignature: return "signature does not match (damaged or modified)";
+    case Error::UntrustedKey: return "signed with an unknown key";
+    case Error::WrongDisplay: return "the game does not support this display";
+    case Error::NoRamBudget: return "not enough memory for this game";
   }
   return "?";
 }
 
-Error load(const uint8_t *image, size_t size, Module &m) {
+namespace {
+void sha512parts(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const uint8_t *c, size_t cn,
+                 uint8_t out[64]) {
+  Sha512 x;
+  x.init(); x.update(a, an); x.update(b, bn); x.update(c, cn); x.final(out);
+}
+}  // namespace
+
+Error verify(const uint8_t *image, size_t size, uint32_t display_modes, ArcMeta *meta_out, const char **signer) {
+  *signer = nullptr;
+  ArcHeader h;
+  if (size < sizeof(h)) return Error::Truncated;
+  memcpy(&h, image, sizeof(h));
+  if (h.magic != ARC_MAGIC) return Error::BadHeader;
+  const size_t body = sizeof(h) + size_t(h.text_size) + h.data_size + size_t(h.reloc_count) * 4;
+  if (body > size) return Error::Truncated;
+
+  size_t signed_len = size;
+  ArcSignature sig;
+  if (size >= body + sizeof(sig)) {
+    memcpy(&sig, image + size - sizeof(sig), sizeof(sig));
+    if (sig.magic == ARC_SIG_MAGIC) {
+      signed_len = size - sizeof(sig);
+      const TrustedKey *key = nullptr;
+      for (int i = 0; i < kTrustedKeyCount; i++) {
+        uint32_t id;
+        memcpy(&id, kTrustedKeys[i].pub, 4);
+        if (id == sig.key_id && (ARCLET_DEV_MODE || !kTrustedKeys[i].dev_only)) key = &kTrustedKeys[i];
+      }
+      if (!key) return Error::UntrustedKey;
+      if (!ed25519::verify(key->pub, image, signed_len, sig.sig, sha512parts)) return Error::BadSignature;
+      *signer = key->name;
+    }
+  }
+  if (!*signer && !ARCLET_DEV_MODE) return Error::Unsigned;
+
+  ArcMeta meta = {};
+  if (signed_len >= body + sizeof(meta)) {
+    memcpy(&meta, image + body, sizeof(meta));
+    if (meta.magic != ARC_META_MAGIC || meta.format_version < 1) meta = ArcMeta{};
+  }
+  if (meta.magic) {
+    meta.id[sizeof meta.id - 1] = meta.title_en[sizeof meta.title_en - 1] = 0;
+    meta.title_uk[sizeof meta.title_uk - 1] = meta.author[sizeof meta.author - 1] = 0;
+    if (!(meta.display_modes & display_modes)) return Error::WrongDisplay;
+    const size_t need = size_t(h.data_size) + h.bss_size + meta.ram_budget;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) < need) return Error::NoRamBudget;
+  }
+  if (meta_out) *meta_out = meta;
+  return Error::None;
+}
+
+Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes) {
   m = Module{};
+  if (const Error e = verify(image, size, display_modes, &m.meta, &m.signer); e != Error::None) return e;
   ArcHeader h;
   if (size < sizeof(h)) return Error::Truncated;
   memcpy(&h, image, sizeof(h));

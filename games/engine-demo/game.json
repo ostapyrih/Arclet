@@ -1,0 +1,2 @@
+{"id": "engine-demo", "name": {"uk": "Демо рушія", "en": "Engine demo"}, "type": "native",
+ "version": "0.1.0", "author": "Arclet", "display": ["color", "mono"], "license": "MIT"}

@@ -13,6 +13,15 @@ games_dir = os.path.join(root, "games")
 out_dir = os.path.join(root, "build", "generated")
 os.makedirs(out_dir, exist_ok=True)
 
+# System fonts: sdk/fonts/*.txt -> core/engine/font_data.cpp
+subprocess.run([sys.executable, os.path.join(root, "sdk", "tools", "arcfont.py")], check=True)
+
+# Trusted module keys: keys/*.pub -> build/generated/arc_keys.h (dev key made on first build)
+sys.path.insert(0, os.path.join(root, "sdk", "tools"))
+import arckeys  # noqa: E402
+arckeys.dev_key()
+arckeys.header(os.path.join(out_dir, "arc_keys.h"))
+
 entries = []
 for gid in sorted(os.listdir(games_dir)):
     gdir = os.path.join(games_dir, gid)

@@ -87,6 +87,11 @@ def ino_to_cpp(ino_files, out_dir):
     return out
 
 
+def load_meta(game_dir):
+    path = os.path.join(game_dir, "game.json")
+    return json.load(open(path)) if os.path.exists(path) else {}
+
+
 def main():
     game_dir = os.path.abspath(sys.argv[1])
     meta_path = os.path.join(game_dir, "game.json")
@@ -128,8 +133,14 @@ def main():
     run([TOOLCHAIN + "gcc", "-nostdlib", "-T", os.path.join(ROOT, "sdk", "ld", "arc_module.ld"),
          "-Wl,--emit-relocs", "-Wl,--no-relax", "-Wl,--gc-sections", "-Wl,--no-undefined",
          *objs, "-lgcc", "-o", elf])
-    run([sys.executable, os.path.join(ROOT, "sdk", "tools", "arcpack.py"), elf,
-         os.path.join(BUILD, "games", f"{game_id}.arc"), game_id])
+    sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+    import arckeys
+    key = os.environ.get("ARCLET_SIGN_KEY") or arckeys.dev_key()  # release builds pass the project key
+    pack = [sys.executable, os.path.join(ROOT, "sdk", "tools", "arcpack.py"), elf,
+            os.path.join(BUILD, "games", f"{game_id}.arc"), game_id, "--key", key]
+    if os.path.exists(meta_path):
+        pack += ["--meta", meta_path]
+    run(pack)
 
 
 if __name__ == "__main__":

@@ -6,8 +6,9 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
-#include "audio/tone.h"
-#include "display/mono_display.h"
+#include "display/display.h"
+#include "engine/api.h"
+#include "loader/crash.h"
 #include "input/input.h"
 #include "storage/saves.h"
 
@@ -15,63 +16,37 @@ namespace arclet::loader {
 
 namespace {
 
-void apiLog(const char *msg) { Serial.printf("[game] %s\n", msg); }
-uint32_t apiMillis() { return millis(); }
-void apiDelay(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
-void apiInputUpdate() { input::update(); }
-uint16_t apiHeld() { return input::held() & 0x3F; }        // HOME is not a game button
-uint16_t apiPressed() { return input::pressed() & 0x3F; }
-void apiPresent(const uint8_t *frame) { display::present(frame); }
-volatile bool g_exit_requested = false;
-int apiShouldExit() { return g_exit_requested ? 1 : 0; }
+// ---- Platform hooks for the portable engine (core/engine/api.cpp builds SystemApi).
+uint32_t pMillis() { return millis(); }
+uint32_t pMicros() { return micros(); }
+void pDelay(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1); }
+uint32_t pRandom() { return esp_random(); }
+void pLog(const char *msg) { Serial.printf("[game] %s\n", msg); }
+uint16_t pButtons() {
+  input::update();
+  return input::held() & 0x3F;  // HOME is not a game button
+}
+uint32_t pSources() { return ARC_INPUT_BUTTONS; }  // gamepads: Phase 6
+int16_t pStick(uint32_t) { return 0; }
+void pPresentMono(const uint8_t *f) { display::presentMono(f); }
+void pPresentFrame(const engine::FrameRef &f) { display::presentFrame(f); }
+int pLanguage() { return ARC_LANG_UK; }  // system settings come with the launcher (Phase 3)
+int pBattery() { return -1; }
 
-uint32_t apiMicros() { return micros(); }
-uint32_t apiRandom() { return esp_random(); }
-
-// Saves: slots map to records "#0".."#3", the EEPROM image to "#E" (core/storage/saves.h).
-bool slotName(uint32_t slot, char out[3]) {
-  out[0] = '#';
-  out[2] = 0;
-  if (slot < ARC_SAVE_SLOTS) out[1] = char('0' + slot);
-  else if (slot == ARC_SAVE_EEPROM) out[1] = 'E';
-  else return false;
-  return true;
+bool g_bound = false;
+void bindPlatform() {
+  if (g_bound) return;
+  engine::Platform p = {};
+  p.version = "Arclet OS 0.2-dev";
+  p.display_class = display::displayClass();
+  p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;
+  p.buttons = pButtons; p.input_sources = pSources; p.stick = pStick;
+  p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
+  p.save_get = saves::get; p.save_set = saves::set; p.save_erase = saves::erase;
+  p.language = pLanguage; p.battery = pBattery; p.rumble = nullptr;
+  engine::bind(p);
+  g_bound = true;
 }
-int32_t apiSaveLoad(uint32_t slot, void *buf, uint32_t size) {
-  char n[3];
-  return slotName(slot, n) ? saves::get(n, buf, size) : ARC_SAVE_EBADNAME;
-}
-int32_t apiSaveStore(uint32_t slot, const void *buf, uint32_t size) {
-  char n[3];
-  return slotName(slot, n) ? saves::set(n, buf, size) : ARC_SAVE_EBADNAME;
-}
-int32_t apiSaveErase(uint32_t slot) {
-  char n[3];
-  return slotName(slot, n) ? saves::erase(n) : ARC_SAVE_EBADNAME;
-}
-int32_t apiKvGet(const char *key, void *buf, uint32_t size) {
-  return (key && key[0] != '#') ? saves::get(key, buf, size) : ARC_SAVE_EBADNAME;
-}
-int32_t apiKvSet(const char *key, const void *buf, uint32_t size) {
-  return (key && key[0] != '#') ? saves::set(key, buf, size) : ARC_SAVE_EBADNAME;
-}
-
-void apiTone(uint32_t hz, uint32_t ms) { audio::tone(hz, ms); }
-void apiToneSequence(const uint16_t *seq) { audio::play(seq); }
-void apiToneStop() { audio::stop(); }
-int apiTonePlaying() { return audio::playing() ? 1 : 0; }
-
-const SystemApi kApi = {
-    ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
-    apiMillis, apiDelay,
-    apiInputUpdate, apiHeld, apiPressed,
-    apiPresent,
-    apiShouldExit,
-    apiLog,
-    apiMicros, apiRandom,
-    apiSaveLoad, apiSaveStore, apiSaveErase, apiKvGet, apiKvSet,
-    apiTone, apiToneSequence, apiToneStop, apiTonePlaying,
-};
 
 constexpr UBaseType_t kGamePriority = 3;
 
@@ -83,23 +58,28 @@ struct RunCtx {
 
 void gameTask(void *arg) {
   auto *ctx = static_cast<RunCtx *>(arg);
-  ctx->result = ctx->m->entry(&kApi);
+  ctx->result = ctx->m->entry(&engine::api());
   xSemaphoreGive(ctx->done);
   vTaskSuspend(nullptr);  // the runner deletes this task; never return from a FreeRTOS task
 }
 
 }  // namespace
 
-const SystemApi &systemApi() { return kApi; }
+const SystemApi &systemApi() {
+  bindPlatform();
+  return engine::api();
+}
 
 int run(const Module &m, uint32_t stack_bytes) {
   constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
 
   auto *ctx = new RunCtx{&m, -1, xSemaphoreCreateBinary()};
   TaskHandle_t task = nullptr;
-  g_exit_requested = false;
+  bindPlatform();
+  engine::beginGame();
   input::clearHome();
   saves::open(m.name);
+  crash::gameStarting(m.name);
   // The runner (system) must outrank the game on the shared core, or a game that
   // never blocks starves it and HOME stops working. It sleeps 20 ms at a time.
   const UBaseType_t old_prio = uxTaskPriorityGet(nullptr);
@@ -123,11 +103,12 @@ int run(const Module &m, uint32_t stack_bytes) {
       for (int i = 0; keys[i]; i++)
         if (c == keys[i]) input::inject(1u << i, 150);
     }
-    if (!g_exit_requested && (input::homeRequested() || serial_q)) {
-      g_exit_requested = true;  // ask nicely first: should_exit() turns true
+    if (!engine::exitRequested() && (input::homeRequested() || serial_q)) {
+      engine::requestExit();  // ask nicely first: should_exit() turns true, EXIT event
       exit_since = millis();
     }
-    if (g_exit_requested && millis() - exit_since > kGraceMs) {
+    if (engine::exitRequested() && !exit_since) exit_since = millis();  // exit_to_launcher()
+    if (exit_since && millis() - exit_since > kGraceMs) {
       // The game ignored should_exit() (e.g. stuck in its own loop): stop it below.
       // Where was it? A few samples of the saved frame of the preempted task
       // (Xtensa port: [1]=pc, [3]=a0 = return address of the current function).
@@ -148,8 +129,9 @@ int run(const Module &m, uint32_t stack_bytes) {
   }
   // Either way the task is still alive (suspended after returning, or stuck): delete it.
   vTaskDelete(task);
-  audio::stop();  // a sequence may point into the game's memory, which goes next
   if (killed) display::recoverAfterKill();  // it may have died inside present()
+  engine::endGame();  // stops sound (sequences may point into the game) and frees the canvas
+  crash::gameStopped();
   saves::close();  // a stopped game keeps everything it stored before HOME
   const int result = ctx->result;
   vSemaphoreDelete(ctx->done);

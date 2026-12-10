@@ -4,3 +4,7 @@
 *.bin
 *.elf
 build/
+
+# Ed25519 private keys (public *.pub files are committed)
+keys/*.key
+keys/dev.pub

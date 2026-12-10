@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Build a game for the desktop simulator: build/sim/<id> (a host executable).
+
+  sim_build.py games/<id>        -> build/sim/<id>
+Window mode is compiled in when `sdl2-config` is on PATH; otherwise headless only.
+"""
+import glob
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_game as bg  # noqa: E402
+
+ROOT, BUILD = bg.ROOT, bg.BUILD
+
+
+def main():
+    game_dir = os.path.abspath(sys.argv[1])
+    meta = bg.load_meta(game_dir)
+    game_id = meta.get("id", os.path.basename(game_dir.rstrip("/")))
+    kind = meta.get("type", "native")
+    src_dir = os.path.join(ROOT, meta["source"]["vendored"]) if "source" in meta else game_dir
+    obj_dir = os.path.join(BUILD, "sim", "obj", game_id)
+    shutil.rmtree(obj_dir, ignore_errors=True)
+    os.makedirs(obj_dir)
+
+    incs = ["-I" + os.path.join(ROOT, p) for p in ("sdk/include", "core", "sim")] + ["-I" + src_dir]
+    sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
+    if kind == "arduboy":
+        lib = bg.prepare_arduboy2()
+        incs += ["-I" + os.path.join(ROOT, "sdk", "arduino"), "-I" + lib, "-I" + os.path.join(ROOT, "sdk", "arduboytones")]
+        inos = sorted(glob.glob(os.path.join(src_dir, "*.ino")))
+        if inos:
+            sources.append(bg.ino_to_cpp(inos, obj_dir))
+        sources += sorted(glob.glob(os.path.join(lib, "*.cpp")))
+        sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "arduino", "src", "*.cpp")))
+        sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "arduboytones", "*.cpp")))
+    sources += sorted(glob.glob(os.path.join(ROOT, "core", "engine", "*.cpp")))
+    sources += sorted(glob.glob(os.path.join(ROOT, "sim", "*.cpp")))
+
+    flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function", "-Werror=return-stack-address"]
+    libs = ["-lz"]
+    if shutil.which("sdl2-config"):
+        flags += ["-DARCLET_SIM_SDL=1"] + subprocess.check_output(["sdl2-config", "--cflags"], text=True).split()
+        libs += subprocess.check_output(["sdl2-config", "--libs"], text=True).split()
+    objs = []
+    for i, src in enumerate(sources):
+        obj = os.path.join(obj_dir, f"{i:02d}_{os.path.basename(src)}.o")
+        is_c = src.endswith(".c")
+        cmd = ["cc", "-std=gnu11"] if is_c else ["c++", "-std=gnu++17"]
+        bg.run(cmd + flags + incs + ["-c", src, "-o", obj])
+        objs.append(obj)
+    out = os.path.join(BUILD, "sim", game_id)
+    bg.run(["c++", *objs, *libs, "-o", out])
+    print(f"sim_build: {out}{' (window + headless)' if '-DARCLET_SIM_SDL=1' in flags else ' (headless only: SDL2 not found)'}")
+
+
+if __name__ == "__main__":
+    main()

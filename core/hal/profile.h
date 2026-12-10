@@ -4,7 +4,19 @@
 
 namespace arclet {
 
-enum class DisplayKind : uint8_t { SH1106_I2C, SSD1306_I2C };
+enum class DisplayKind : uint8_t {
+  SH1106_I2C,   // 128x64 mono
+  SSD1306_I2C,  // 128x64 mono
+  ST7789_SPI,   // colour, e.g. 320x240 (spec: the main colour display)
+};
+
+// SPI colour display wiring (DisplayKind::ST7789_SPI).
+struct SpiDisplay {
+  int8_t sclk, mosi, cs, dc, rst, backlight;  // -1 = not connected
+  uint16_t width, height;                     // after rotation
+  uint32_t hz;                                // SPI clock, e.g. 40 or 80 MHz
+  bool swap_xy, mirror_x, mirror_y, invert_colors;
+};
 
 // Virtual buttons as seen by the system and by games.
 enum Button : uint16_t {
@@ -21,13 +33,16 @@ enum Button : uint16_t {
 // same game sounds on any board (or is silent on a board without a speaker).
 enum class AudioKind : uint8_t {
   NONE,        // no speaker: tones are still timed, just not heard
-  PIEZO_LEDC,  // square wave on one GPIO (passive piezo or a transistor + small speaker)
-  // planned with the mixer: DAC_INTERNAL (GPIO 25/26), I2S (e.g. MAX98357A)
+  PIEZO_LEDC,  // square wave on one GPIO (passive piezo or a transistor + small speaker): channel 0 only
+  DAC_INTERNAL,  // ESP32 8-bit DAC, GPIO 25 or 26, into an amplifier: all 4 channels
+  I2S,         // I2S amplifier such as MAX98357A: all 4 channels
 };
 
 struct AudioOutput {
   AudioKind kind;
-  int8_t pin;   // PIEZO_LEDC: the output GPIO
+  int8_t pin;    // PIEZO_LEDC: output GPIO; DAC_INTERNAL: 25 or 26; I2S: data out (DIN)
+  int8_t bclk;   // I2S only
+  int8_t ws;     // I2S only (LRC)
 };
 
 struct ButtonPin {
@@ -38,6 +53,7 @@ struct ButtonPin {
 struct HardwareProfile {
   const char *name;
   DisplayKind display;
+  SpiDisplay spi;  // used when display is ST7789_SPI
   int8_t i2c_sda;
   int8_t i2c_scl;
   uint32_t i2c_hz;

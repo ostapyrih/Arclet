@@ -1,0 +1,44 @@
+// Host test: the C verifier against signatures made by sdk/tools/ed25519.py.
+// Build: c++ -std=c++17 -I os/core os/tests/ed25519_test.cpp os/core/loader/ed25519_verify.cpp os/core/loader/sha512.cpp
+// Run:   python3 os/tests/run_ed25519.py
+#include <CommonCrypto/CommonDigest.h>
+#include <stdio.h>
+#include <string.h>
+#include <vector>
+
+#include "loader/ed25519_verify.h"
+#include "loader/sha512.h"
+
+// The verifier uses our own SHA-512 (the firmware's), checked against the OS one below.
+static void sha(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const uint8_t *c, size_t cn, uint8_t out[64]) {
+  arclet::Sha512 x;
+  x.init(); x.update(a, an); x.update(b, bn); x.update(c, cn); x.final(out);
+}
+static int checkSha() {
+  int fails = 0;
+  std::vector<uint8_t> m;
+  for (size_t n = 0; n < 700; n += 37) {
+    while (m.size() < n) m.push_back(uint8_t(m.size() * 131 + 7));
+    uint8_t mine[64], ref[64];
+    sha(m.data(), n / 3, m.data() + n / 3, n - n / 3, nullptr, 0, mine);
+    CC_SHA512(m.data(), CC_LONG(n), ref);
+    if (memcmp(mine, ref, 64)) { printf("sha512 mismatch at %zu bytes\n", n); fails++; }
+  }
+  return fails;
+}
+static std::vector<uint8_t> hex(const char *s) {
+  std::vector<uint8_t> v;
+  for (; s[0] && s[1]; s += 2) { unsigned x; sscanf(s, "%2x", &x); v.push_back(uint8_t(x)); }
+  return v;
+}
+int main(int argc, char **argv) {
+  int fails = checkSha();
+  for (int i = 1; i + 3 < argc + 1; i += 4) {  // pub msg sig expect
+    auto pub = hex(argv[i]), msg = hex(argv[i + 1]), sig = hex(argv[i + 2]);
+    const bool want = argv[i + 3][0] == '1';
+    const bool got = arclet::ed25519::verify(pub.data(), msg.data(), msg.size(), sig.data(), sha);
+    if (got != want) { printf("case %d: got %d want %d\n", i / 4, got, want); fails++; }
+  }
+  printf("%s (%d cases)\n", fails ? "FAIL" : "ok", (argc - 1) / 4);
+  return fails != 0;
+}

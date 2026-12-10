@@ -2,48 +2,72 @@
 
 **Small hardware. Endless worlds.**
 
-Arclet is an open handheld game console on ESP32. Games are loadable modules
-(`.arc`) that run on top of the system, not separate firmwares. The engine is
-colour-first; Arduboy games are recompiled from source through a compatibility layer.
+Arclet is an open handheld game console built on the ESP32. Games are small signed
+modules (`.arc`) that the system loads and runs, without reflashing or rebooting. The engine is colour-first and
+also runs on 128×64 mono screens; Arduboy games are recompiled from source through
+a compatibility layer. The same game runs on every board build and in a desktop simulator.
 
-Українською: [docs/README.uk.md](docs/README.uk.md).
+[Українською](README.uk.md)
 
-| Part | What |
-| --- | --- |
-| Arclet OS | firmware: launcher, runtime, drivers, updates |
-| Arclet Engine | game engine (Engine API) |
-| Arclet SDK | game development kit |
-| Arclet Store | game catalog |
-| Arclet Studio | simulator and dev tools |
+> **Status:** early development. Phases 0–2 are done (loader, Arduboy layer, saves, engine,
+> SDK, simulator); Phase 3 (launcher) is next. Nothing is stable yet: the game API is at 0.5.
 
-## Build
+## The five parts
 
-Needs [PlatformIO](https://platformio.org/) running on Python 3.10+ (the pioarduino platform
-requires it). The first build downloads ESP-IDF and the toolchain and takes ~15 minutes.
+| Part | Folder | What it is |
+| --- | --- | --- |
+| **Arclet OS** | [`os/`](os/) | the console firmware: drivers, game loader, saves, launcher, updates |
+| **Arclet Engine** | [`engine/`](engine/) | the game engine and the API contract games are built against; runs inside the OS and the simulator |
+| **Arclet SDK** | [`sdk/`](sdk/) | what game makers get: headers, build and asset tools, template, Arduboy compatibility, docs |
+| **Arclet Studio** | [`studio/`](studio/) | desktop tools: the simulator (window or headless for CI) |
+| **Arclet Store** | [`store/`](store/) | the game catalogue (planned, Phase 5) |
+
+```
+              engine/include/arclet/system_api.h   (the contract)
+             /                                      \
+   SDK: games are built against it       Engine: implements it
+                                          /                \
+                                   OS (console)      Studio (simulator)
+   Store: serves signed .arc modules built with the SDK
+```
+
+Also in the repository: [`games/`](games/) (first-party and ported games),
+[`third_party/`](third_party/) (Arduboy2 library, unchanged upstream), `hardware/` (board design work),
+`keys/` (your local signing key, never committed).
+
+They live in one repository while the API is still changing; once it reaches 1.0, Studio, Store,
+SDK and Engine can move to repositories of their own.
+
+## Quick start
 
 ```bash
-pio run -e breadboard-mono            # build
+./arclet new games/my-game "My Game"   # a new game from the template
+./arclet sim games/my-game --window    # run it in the simulator (SDL2)
+./arclet build games/my-game           # signed module: build/games/my-game.arc
+./arclet flash                         # firmware with every game in games/, over USB
+./arclet test                          # signatures + every game in the simulator
+```
+
+You need Python 3 and a C++ compiler; the console build needs [PlatformIO](https://platformio.org/)
+on Python 3.10+ (pioarduino: Arduino core 4 on ESP-IDF 6.1; the first build downloads the toolchain,
+about 15 minutes). The simulator window needs SDL2.
+
+```bash
+pio run -e breadboard-mono            # build the firmware
 pio run -e breadboard-mono -t upload  # flash
 pio device monitor                    # serial log
 ```
 
-## Layout
+Start with the SDK documentation: [English](sdk/docs/en/README.md) · [Українською](sdk/docs/uk/README.md).
 
-| Path | Contents |
-| --- | --- |
-| `firmware/system/` | Arclet OS entry point |
-| `core/` | drivers and services: display, input, loader, storage, network… |
-| `hardware/profiles/` | board pinouts; drivers never hardcode pins |
-| `core/engine/` | Engine API (graphics, text, sound mixer, input), shared with the simulator |
-| `sdk/` | headers, linker script and tools for games |
-| `simulator/` | desktop simulator (headless for CI, SDL2 window) |
-| `docs/sdk/` | SDK documentation (English, Ukrainian) |
-| `launcher/`, `games/`, `catalog/` | as named |
-| `tests/hwtest/` | standalone hardware test sketch |
+## Hardware
 
-## Hardware: breadboard prototype
+| Board profile | Display | Audio | Status |
+| --- | --- | --- | --- |
+| `breadboard-mono` | 1.3" SH1106 OLED 128×64, I²C | none | the working prototype |
+| `devkit-color` | ST7789 320×240, SPI | I²S amplifier | builds; not tried on hardware |
 
-ESP32-WROOM DevKit, 1.3" SH1106 OLED, 6 buttons (to GND, internal pull-ups).
+Breadboard prototype: ESP32-WROOM DevKit, 6 buttons to GND (internal pull-ups).
 
 | Signal | GPIO |
 | --- | --- |
@@ -52,9 +76,10 @@ ESP32-WROOM DevKit, 1.3" SH1106 OLED, 6 buttons (to GND, internal pull-ups).
 | B / A | 19 / 23 |
 | HOME | hold UP+DOWN+A+B for 1.5 s |
 
-The spec and progress checklist live in the project's technical specification.
+A new board is one file in [`os/profiles/`](os/profiles/): display, buttons and audio output.
+Drivers and games never hard-code pins.
 
-## SDK
+## Licence
 
-SDK documentation: [English](docs/sdk/en/README.md) (also in [Ukrainian](docs/sdk/uk/README.md)).
-One command for everything: `./arclet new | sim | build | flash | test`.
+The project licence is not chosen yet. Third-party code keeps its own licence:
+Arduboy2 (BSD-3-Clause), ArduBreakout (LGPL-2.1).

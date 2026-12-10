@@ -8,7 +8,7 @@ games/<id>/game.json:
    "source": {"vendored": "third_party/..."}   # optional: sources live elsewhere in the repo
    "license": "..."}
 
-native  - C/C++ sources with game_main(const SystemApi*), see sdk/include/arclet/system_api.h
+native  - C/C++ sources with game_main(const SystemApi*), see engine/include/arclet/system_api.h
 arduboy - an unmodified Arduboy sketch (.ino + .h/.cpp), built against the Arduboy2
           library from third_party/ with sdk/arduboy2 patches and overlays applied.
 """
@@ -106,7 +106,7 @@ def main():
     shutil.rmtree(obj_dir, ignore_errors=True)
     os.makedirs(obj_dir)
 
-    incs = ["-I" + os.path.join(ROOT, "sdk", "include"), "-I" + src_dir]
+    incs = ["-I" + os.path.join(ROOT, "engine", "include"), "-I" + os.path.join(ROOT, "sdk", "include"), "-I" + src_dir]
     if os.path.exists(os.path.join(game_dir, "assets.json")):  # -> #include "assets.h"
         import arcasset
         asset_dir = os.path.join(BUILD, "assets", game_id)

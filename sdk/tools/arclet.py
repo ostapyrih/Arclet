@@ -49,7 +49,7 @@ def cmd_new(args):
 def cmd_sim(args):
     if not args:
         sys.exit("usage: arclet sim <game dir> [options]")
-    py("sim_build.py", args[0])
+    py(os.path.join("..", "..", "studio", "sim_build.py"), args[0])
     exe = os.path.join(ROOT, "build", "sim", game_id(args[0]))
     os.execv(exe, [exe, *args[1:]])
 
@@ -67,8 +67,8 @@ def cmd_flash(args):
 
 
 def cmd_test(args):
-    py(os.path.join("..", "..", "tests", "host", "run_ed25519.py"))
-    py(os.path.join("..", "..", "tests", "host", "run_sim_games.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_ed25519.py"))
+    py(os.path.join("..", "..", "studio", "tests", "run_sim_games.py"))
 
 
 def main():

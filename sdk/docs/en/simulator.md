@@ -1,0 +1,36 @@
+# Simulator
+
+The game is built for your computer (macOS / Linux) and runs on the same engine as the console (`engine/`): the same graphics, text, mixer and saves.
+
+```bash
+./arclet sim games/my-game --window                 # window, keyboard, sound (needs SDL2)
+./arclet sim games/my-game --display mono --window  # a 128×64 mono console
+```
+
+Keys: arrows or WASD, A = Z or J, B = X or K, HOME = Esc.
+
+## Headless (CI)
+
+This is the default when there is no `--window` or no SDL2. Time is virtual, so a run is deterministic: the same input gives the same frames.
+
+```bash
+build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav run.wav
+```
+
+| Option | Description |
+|---|---|
+| `--display mono\|color` | console type (default color, 320×240) |
+| `--frames N` | after N frames ask the game to exit (like HOME); if it ignores that for 60 frames, the "system" stops it |
+| `--input FILE` | button script: lines `<frame> <buttons>`, e.g. `30 A+RIGHT`, `45 -` |
+| `--record FILE` | record what you press in the window into the same format |
+| `--snap 1,60,120` | save these frames as PNG and print their hash |
+| `--out DIR` | where the PNGs go |
+| `--wav FILE` | record the sound |
+| `--saves DIR` | where the game's saves live (default `sim_saves`) |
+| `--lang en\|uk` | system language (default en, like the console) |
+
+Compare frame hashes with known-good ones in CI. `./arclet test` runs every game in `games/` on both display types.
+
+## SDL2
+
+The window needs SDL2 (`sdl2-config` on PATH): on macOS `brew install sdl2`, on Debian/Ubuntu `sudo apt install libsdl2-dev`. Without it the simulator builds headless only.

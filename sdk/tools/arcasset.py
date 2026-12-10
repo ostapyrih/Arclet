@@ -15,7 +15,7 @@ assets.json is a list; each entry has a "type" and a "name" (the C identifier):
   {"type": "tilemap", "name": "level1", "tiles": "tiles_sprite_name", "file": "level1.csv"}
         CSV of tile numbers (-1 = empty) -> const ArcTilemap level1
   {"type": "font", "name": "big", "file": "big.txt" | "big.bdf"}     -> const ArcFont big
-        (text art format: see sdk/fonts/main_5x7.txt; BDF from any pixel-font editor)
+        (text art format: see engine/fonts/main_5x7.txt; BDF from any pixel-font editor)
   {"type": "sample", "name": "boom", "file": "boom.wav", "loop": false}
         8/16-bit mono PCM WAV -> const ArcSample boom (int8)
   {"type": "song", "name": "theme", "file": "theme.song"}         -> const ArcSong theme

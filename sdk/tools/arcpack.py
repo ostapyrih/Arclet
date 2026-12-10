@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack a linked Arclet module ELF into a .arc file (format v1, see sdk/include/arclet/arc_format.h).
+"""Pack a linked Arclet module ELF into a .arc file (format v1, see engine/include/arclet/arc_format.h).
 
     arcpack.py <module.elf> <out.arc> <id> [--meta game.json] [--key signing.key] [--ram N]
 
@@ -185,7 +185,7 @@ def pack_meta(name, meta_path, ram):
 def read_abi():
     import os
     import re
-    hdr = os.path.join(os.path.dirname(__file__), "..", "include", "arclet", "system_api.h")
+    hdr = os.path.join(os.path.dirname(__file__), "..", "..", "engine", "include", "arclet", "system_api.h")
     text = open(hdr).read()
     major = int(re.search(r"#define ARCLET_ABI_MAJOR (\d+)", text).group(1))
     minor = int(re.search(r"#define ARCLET_ABI_MINOR (\d+)", text).group(1))

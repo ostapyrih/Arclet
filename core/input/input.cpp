@@ -1,0 +1,71 @@
+#include "input/input.h"
+
+#include <Arduino.h>
+#include <esp_timer.h>
+
+namespace arclet::input {
+
+namespace {
+constexpr uint8_t kDebounceMs = 5;  // state must be stable this long
+
+const HardwareProfile *g_hw = nullptr;
+esp_timer_handle_t g_timer = nullptr;
+
+// Written by the timer task, read by update().
+volatile uint16_t g_debounced = 0;
+uint16_t g_raw_last = 0;
+uint8_t g_stable_ms = 0;
+
+uint16_t g_prev = 0, g_now = 0;
+uint32_t g_combo_since = 0;
+bool g_combo_fired = false;
+
+// Runs in the esp_timer task (not an ISR), every 1 ms.
+void sample(void *) {
+  uint16_t raw = 0;
+  for (uint8_t i = 0; i < g_hw->button_count; i++) {
+    if (digitalRead(g_hw->buttons[i].gpio) == LOW) raw |= g_hw->buttons[i].button;
+  }
+  if (raw != g_raw_last) {
+    g_raw_last = raw;
+    g_stable_ms = 0;
+  } else if (g_stable_ms < kDebounceMs) {
+    if (++g_stable_ms == kDebounceMs) g_debounced = raw;
+  }
+}
+}  // namespace
+
+void begin(const HardwareProfile &hw) {
+  g_hw = &hw;
+  for (uint8_t i = 0; i < hw.button_count; i++) pinMode(hw.buttons[i].gpio, INPUT_PULLUP);
+  if (hw.button_count == 0) return;  // gamepad-first device, nothing to sample
+  esp_timer_create_args_t args = {};
+  args.callback = sample;
+  args.name = "input";
+  esp_timer_create(&args, &g_timer);
+  esp_timer_start_periodic(g_timer, 1000);
+}
+
+void update() {
+  g_prev = g_now;
+  uint16_t s = g_debounced;
+
+  // System combo -> HOME. Combo buttons stay hidden from the game while it fires.
+  uint16_t combo = g_hw ? g_hw->home_combo : 0;
+  if (combo && (s & combo) == combo) {
+    if (!g_combo_since) g_combo_since = millis() | 1;
+    if (millis() - g_combo_since >= g_hw->home_combo_ms) g_combo_fired = true;
+  } else {
+    g_combo_since = 0;
+    if ((s & combo) == 0) g_combo_fired = false;
+  }
+  if (g_combo_fired) s = (s & ~combo) | BTN_HOME;
+
+  g_now = s;
+}
+
+uint16_t held() { return g_now; }
+uint16_t pressed() { return g_now & ~g_prev; }
+uint16_t released() { return g_prev & ~g_now; }
+
+}  // namespace arclet::input

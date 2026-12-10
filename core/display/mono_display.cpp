@@ -95,8 +95,14 @@ void displayTask(void *) {
 bool begin(const HardwareProfile &hw) {
   g_hw = &hw;
   Wire.begin(hw.i2c_sda, hw.i2c_scl, hw.i2c_hz);
-  Wire.beginTransmission(hw.i2c_addr);
-  if (Wire.endTransmission() != 0) return false;
+  // Right after flashing, the panel can miss the first probe: retry for ~0.5 s.
+  bool found = false;
+  for (int attempt = 0; attempt < 10 && !found; attempt++) {
+    Wire.beginTransmission(hw.i2c_addr);
+    found = Wire.endTransmission() == 0;
+    if (!found) delay(50);
+  }
+  if (!found) return false;
   initController();
 
   g_slot_free = xSemaphoreCreateBinary();
@@ -107,6 +113,7 @@ bool begin(const HardwareProfile &hw) {
 }
 
 void present(const uint8_t *frame) {
+  if (!g_task) return;  // no display: frames are dropped instead of crashing
   xSemaphoreTake(g_slot_free, portMAX_DELAY);
   memcpy(g_pending, frame, kFrameBytes);
   xTaskNotifyGive(g_task);

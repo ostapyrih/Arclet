@@ -20,7 +20,8 @@ Arduboy перекомпілюються з вихідного коду чере
 
 ## Build / Збірка
 
-Needs [PlatformIO](https://platformio.org/).
+Needs [PlatformIO](https://platformio.org/) running on Python 3.10+ (the pioarduino platform
+requires it). The first build downloads ESP-IDF and the toolchain and takes ~15 minutes.
 
 ```bash
 pio run -e breadboard-mono            # build

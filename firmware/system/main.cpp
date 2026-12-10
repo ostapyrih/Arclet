@@ -51,7 +51,7 @@ static void measureBus(uint32_t hz) {
   }
   const auto s = display::stats();
   const float fps = (s.frames_sent - start_frames) * 1000.0f / (millis() - t0);
-  Serial.printf("[measure] I2C %4u kHz: %5.1f FPS, %5u us per frame\n", hz / 1000, fps, s.last_send_us);
+  Serial.printf("[measure] I2C %4u kHz: %5.1f FPS, %5u us per frame\n", unsigned(hz / 1000), fps, unsigned(s.last_send_us));
 }
 
 void setup() {

@@ -10,7 +10,15 @@ import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TOOLCHAIN = os.path.expanduser("~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-")
+# Same compiler as the firmware: ESP-IDF 5+/6 toolchain first, the old IDF 4.4 one as fallback.
+_PKGS = os.path.expanduser("~/.platformio/packages")
+TOOLCHAIN = next(
+    (p for p in (os.path.join(_PKGS, "toolchain-xtensa-esp-elf/bin/xtensa-esp32-elf-"),
+                 os.path.join(_PKGS, "toolchain-xtensa-esp32/bin/xtensa-esp32-elf-"))
+     if os.path.exists(p + "gcc")),
+    None)
+if TOOLCHAIN is None:
+    sys.exit("build_game: Xtensa toolchain not found; run `pio run` once to install it")
 
 COMMON = [
     "-Os", "-g0", "-ffreestanding", "-fno-common", "-fno-builtin",

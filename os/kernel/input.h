@@ -29,14 +29,12 @@ void inject(uint32_t buttons, uint32_t ms);  // dev aid: act as if held for ms
 
 // What can be pressed right now: board devices plus connected sources.
 uint32_t available();
-bool anyInput();  // false on a "buttons: none" board without a gamepad (spec 6.3)
+// The system is controlled like a gamepad: d-pad + A + B. A board without them
+// (no buttons, or only a boot button) asks for a gamepad instead (spec 6.3).
+bool anyInput();
 
-// System UI navigation (launcher, dialogs). With a d-pad it is the d-pad and A/B;
-// on a one-button board (spec 3.5): tap = DOWN (next), hold 0.5 s = A (select),
-// hold 1.5 s = B (back). Returns this frame's events as BTN_UP/DOWN/LEFT/RIGHT/A/B.
+// System UI navigation (launcher, dialogs): this frame's d-pad / A / B presses.
 uint32_t navigation();
-bool oneButton();
-float holdProgress();  // one-button mode: 0..1 towards "back", for an on-screen hint
 
 inline bool isHeld(uint32_t b) { return held() & b; }
 

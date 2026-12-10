@@ -23,7 +23,7 @@ static const BoardDesc kBoard = {
   .button_count = sizeof(kButtons) / sizeof(kButtons[0]),
   .home_combo = BTN_UP | BTN_DOWN | BTN_A | BTN_B,
   .home_combo_ms = 1500,
-  .audio = {hal::AudioKind::I2S, 22, 26, 25},
+  .audio = {hal::AudioKind::I2S, 22, 26, 25, -1},
 };
 
 const BoardDesc &boardDesc() { return kBoard; }

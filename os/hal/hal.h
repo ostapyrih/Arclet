@@ -88,6 +88,7 @@ struct AudioOutput {
   int8_t pin;   // PIEZO: output; DAC: 25/26; I2S: data out
   int8_t bclk;  // I2S only
   int8_t ws;    // I2S only
+  int8_t enable;  // amplifier enable / shutdown pin, driven high while sound is on; -1 = none
 };
 bool audioBegin(const AudioOutput &o);  // also starts the 1 kHz mixer control timer
 const char *audioName();

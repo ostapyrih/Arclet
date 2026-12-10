@@ -73,12 +73,6 @@ void statusBar(const std::string &title) {
   S->text_font(L.font);
 }
 
-// One-button boards: a thin bar shows how far a hold has gone towards "back".
-void holdBar() {
-  const float p = H->holdProgress();
-  if (p > 0) S->gfx_fill_rect(0, L.h - 2, int(L.w * p), 2, L.warn);
-}
-
 struct Item {
   std::string label, value;
   bool enabled = true;
@@ -124,7 +118,7 @@ int list(const std::function<std::string()> &title, const std::function<void(std
     if (n && selectable(sel) && items[sel].adjustable && adjust) {
       if (nav & ARC_BTN_RIGHT) adjust(sel, 1);
       if (nav & ARC_BTN_LEFT) adjust(sel, -1);
-      if (nav & ARC_BTN_A) adjust(sel, 1);  // also the way to change it with one button
+      if (nav & ARC_BTN_A) adjust(sel, 1);
     } else if ((nav & ARC_BTN_A) && n && selectable(sel) && items[sel].enabled) {
       return sel;
     }
@@ -159,7 +153,7 @@ int list(const std::function<std::string()> &title, const std::function<void(std
       int vw = 0;
       if (!it.value.empty()) {
         std::string v = it.value;
-        if (on && it.adjustable && !H->oneButton()) v = "< " + v + " >";
+        if (on && it.adjustable) v = "< " + v + " >";
         v = fit(v, L.w / 2);
         vw = S->text_draw(v.c_str(), vx, ry, c, ARC_ALIGN_RIGHT);
       }
@@ -168,7 +162,6 @@ int list(const std::function<std::string()> &title, const std::function<void(std
     // scroll marks
     if (top > 0) S->gfx_fill_rect(L.w - 2, y, 2, 3, L.fg);
     if (top + rows < n) S->gfx_fill_rect(L.w - 2, L.h - 5, 2, 3, L.fg);
-    holdBar();
     S->gfx_end_frame();
   }
 }
@@ -212,8 +205,7 @@ void firstRun() {
                        v.push_back({"English"});
                        v.push_back({"Українська"});
                      },
-                     sel, nullptr,
-                     [] { return std::string(H->oneButton() ? tr(ARC_LANG_EN, S_HINT_ONE_BUTTON) : ""); }, false);
+                     sel, nullptr, nullptr, false);
   H->setSetting("lang", r == 1 ? ARC_LANG_UK : ARC_LANG_EN);
   H->setSetting("lang_set", 1);
 }

@@ -65,8 +65,6 @@ class FirmwareHost : public launcher::LauncherHost {
     for (int c; (c = hal::consoleRead()) >= 0;) devCommand(c);
     return input::navigation();  // input::update() already ran in next_frame()
   }
-  bool oneButton() override { return input::oneButton(); }
-  float holdProgress() override { return input::holdProgress(); }
 
   int gameCount() override { return int(library::games().size()); }
   launcher::GameEntry game(int i) override {
@@ -166,18 +164,12 @@ void verifyAll() {
   }
 }
 
-// Serial dev console in the launcher. U D L R A B = press for 150 ms; with one
-// button: a = tap, s = hold (select), x = long hold (back); 0-9 start game n;
+// Serial dev console in the launcher. U D L R A B = press for 150 ms; 0-9 start game n;
 // v = verify signatures, l = list saves, m = memory, c = capabilities.
 void devCommand(int c) {
   const char *keys = "UDLRAB";
   for (int i = 0; keys[i]; i++)
     if (c == keys[i]) input::inject(1u << i, 150);
-  const uint32_t any = input::available() & BTN_GAME_MASK;
-  const uint32_t one = any & (0u - any);  // lowest available button
-  if (c == 'a') input::inject(one, 120);
-  if (c == 's') input::inject(one, 800);
-  if (c == 'x') input::inject(one, 1700);
   if (c >= '0' && c <= '9' && size_t(c - '0') < library::games().size()) g_launch = library::games()[c - '0'].id;
   if (c == 'v') verifyAll();
   if (c == 'l') saves::list();

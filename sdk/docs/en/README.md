@@ -43,7 +43,7 @@ games/<id>/
 ```
 
 - `display`: where the game can run. A `color`-only game does not start on a mono console; the loader checks.
-- `requires` / `uses`: what the game cannot be played without, and what it uses when present. Buttons: `up down left right a b x y l1 r1 l2 r2 start select l3 r3`, or the groups `dpad` and `core` (d-pad + A + B, the Arduboy set). Also `"axes": 2|4` (analog sticks) and `features`: `audio net sd rumble`. Arclet runs on anything from a one-button board to a full gamepad: the launcher greys out a game that needs what this device lacks and says what is missing. In the game, `arc_sys->caps()` tells what is there right now (a gamepad may connect later). Default: `core` buttons.
+- `requires` / `uses`: what the game cannot be played without, and what it uses when present. Buttons: `up down left right a b x y l1 r1 l2 r2 start select l3 r3`, or the groups `dpad` and `core` (d-pad + A + B, the Arduboy set). Also `"axes": 2|4` (analog sticks) and `features`: `audio net sd rumble`. Consoles range from the six Arduboy buttons to a full gamepad: the launcher greys out a game that needs what this device lacks and says what is missing. In the game, `arc_sys->caps()` tells what is there right now (a gamepad may connect later). Default: `core` buttons.
 - `ram`: DRAM the game needs beyond its own data (canvas, buffers). A 160×120 4 bpp canvas takes 2×9.6 KB (double buffered).
 
 ## Module signatures

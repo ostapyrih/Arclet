@@ -1,0 +1,8 @@
+# Arclet flash layout for 16 MB modules (Arclet H1: ESP32-S3 N16R8).
+# Name,    Type, SubType,  Offset,   Size
+nvs,       data, nvs,      0x9000,   0x5000
+otadata,   data, ota,      0xE000,   0x2000
+system_a,  app,  ota_0,    0x10000,  0x300000
+system_b,  app,  ota_1,    0x310000, 0x300000
+games,     data, littlefs, 0x610000, 0x800000
+storage,   data, littlefs, 0xE10000, 0x1F0000

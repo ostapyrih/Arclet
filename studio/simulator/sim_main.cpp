@@ -45,6 +45,7 @@ struct Options {
   int lang = ARC_LANG_EN;  // the system default
   int scale = 3;
   uint16_t fg = 0xFFFF, bg = 0x0000;
+  bool full_buttons = true;  // --buttons core: only the six Arduboy buttons, like the smallest console
 } O;
 
 int g_w = 320, g_h = 240;
@@ -61,7 +62,9 @@ int g_exit_frame = -1;
 
 const struct { const char *name; uint16_t bit; } kButtons[] = {
     {"UP", ARC_BTN_UP}, {"DOWN", ARC_BTN_DOWN}, {"LEFT", ARC_BTN_LEFT},
-    {"RIGHT", ARC_BTN_RIGHT}, {"A", ARC_BTN_A}, {"B", ARC_BTN_B}};
+    {"RIGHT", ARC_BTN_RIGHT}, {"A", ARC_BTN_A}, {"B", ARC_BTN_B}, {"X", ARC_BTN_X}, {"Y", ARC_BTN_Y},
+    {"L1", ARC_BTN_L1}, {"R1", ARC_BTN_R1}, {"L2", ARC_BTN_L2}, {"R2", ARC_BTN_R2}, {"START", ARC_BTN_START},
+    {"SELECT", ARC_BTN_SELECT}, {"L3", ARC_BTN_L3}, {"R3", ARC_BTN_R3}};
 
 uint16_t parseButtons(const std::string &s) {
   uint16_t b = 0;
@@ -150,10 +153,23 @@ uint16_t pButtons() {
     return g_live_buttons;
   }
   auto it = g_script.upper_bound(g_frame);
-  return it == g_script.begin() ? 0 : std::prev(it)->second;
+  const uint16_t b = it == g_script.begin() ? 0 : std::prev(it)->second;
+  return O.full_buttons ? b : uint16_t(b & ARC_BTN_CORE);
 }
 uint32_t pSources() { return ARC_INPUT_BUTTONS; }
 int16_t pStick(uint32_t) { return 0; }
+const ArcCaps *pCaps() {
+  static ArcCaps c;
+  c.size = sizeof c;
+  c.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
+  c.display_w = uint16_t(g_w);
+  c.display_h = uint16_t(g_h);
+  c.audio = 4;
+  c.buttons = O.full_buttons ? 0xFFFFu : ARC_BTN_CORE;
+  c.arch = 0x7F;  // host
+  c.ram_free = 160 * 1024;
+  return &c;
+}
 
 // ---- display
 void showFrame();
@@ -276,6 +292,17 @@ void pumpWindow() {
   if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_D]) b |= ARC_BTN_RIGHT;
   if (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_J]) b |= ARC_BTN_A;
   if (k[SDL_SCANCODE_X] || k[SDL_SCANCODE_K]) b |= ARC_BTN_B;
+  if (k[SDL_SCANCODE_C] || k[SDL_SCANCODE_U]) b |= ARC_BTN_X;
+  if (k[SDL_SCANCODE_V] || k[SDL_SCANCODE_I]) b |= ARC_BTN_Y;
+  if (k[SDL_SCANCODE_Q]) b |= ARC_BTN_L1;
+  if (k[SDL_SCANCODE_E]) b |= ARC_BTN_R1;
+  if (k[SDL_SCANCODE_1]) b |= ARC_BTN_L2;
+  if (k[SDL_SCANCODE_3]) b |= ARC_BTN_R2;
+  if (k[SDL_SCANCODE_RETURN]) b |= ARC_BTN_START;
+  if (k[SDL_SCANCODE_BACKSPACE] || k[SDL_SCANCODE_TAB]) b |= ARC_BTN_SELECT;
+  if (k[SDL_SCANCODE_F]) b |= ARC_BTN_L3;
+  if (k[SDL_SCANCODE_G]) b |= ARC_BTN_R3;
+  if (!O.full_buttons) b &= ARC_BTN_CORE;
   g_live_buttons = b;
 }
 #else
@@ -285,6 +312,7 @@ void pumpWindow() {}
 void usage() {
   puts("usage: <game> [--display mono|color] [--window] [--frames N] [--snap 1,30,60] [--out DIR]\n"
        "              [--input FILE] [--record FILE] [--wav FILE] [--saves DIR] [--lang uk|en] [--scale N]\n"
+       "              [--buttons full|core]\n"
        "input/record file: lines '<frame> <buttons>', e.g. '30 A+RIGHT', '45 -' (held from that frame on)");
   exit(2);
 }
@@ -305,6 +333,7 @@ int main(int argc, char **argv) {
     else if (a == "--saves") O.saves = next();
     else if (a == "--lang") O.lang = next() == "uk" ? ARC_LANG_UK : ARC_LANG_EN;
     else if (a == "--scale") O.scale = atoi(next().c_str());
+    else if (a == "--buttons") O.full_buttons = next() != "core";
     else usage();
   }
 #ifndef ARCLET_SIM_SDL
@@ -336,7 +365,7 @@ int main(int argc, char **argv) {
   p.buttons = pButtons; p.input_sources = pSources; p.stick = pStick;
   p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
   p.save_get = pSaveGet; p.save_set = pSaveSet; p.save_erase = pSaveErase;
-  p.language = pLanguage; p.battery = pBattery;
+  p.language = pLanguage; p.battery = pBattery; p.caps = pCaps;
   engine::bind(p);
   engine::beginGame();
   arc_sys = &engine::api();

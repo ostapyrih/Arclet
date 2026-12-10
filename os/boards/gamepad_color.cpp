@@ -20,7 +20,7 @@ static const BoardDesc kBoard = {
   .button_count = 0,
   .home_combo = BTN_UP | BTN_DOWN | BTN_A | BTN_B,  // still works from a gamepad without HOME
   .home_combo_ms = 1500,
-  .audio = {hal::AudioKind::PIEZO, 25, -1, -1},
+  .audio = {hal::AudioKind::PIEZO, 25, -1, -1, -1},
 };
 
 const BoardDesc &boardDesc() { return kBoard; }

@@ -21,7 +21,7 @@ static const BoardDesc kBoard = {
   .button_count = sizeof(kButtons) / sizeof(kButtons[0]),
   .home_combo = BTN_UP | BTN_DOWN | BTN_A | BTN_B,  // no HOME button: system combo (spec 6.2)
   .home_combo_ms = 1500,
-  .audio = {hal::AudioKind::NONE, -1, -1, -1},  // a piezo would be {PIEZO, 5, -1, -1}
+  .audio = {hal::AudioKind::NONE, -1, -1, -1, -1},  // a piezo would be {PIEZO, 5, -1, -1, -1}
 };
 
 const BoardDesc &boardDesc() { return kBoard; }

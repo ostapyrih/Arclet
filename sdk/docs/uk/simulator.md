@@ -7,7 +7,7 @@
 ./arclet sim games/my-game --display mono --window  # моно-консоль 128×64
 ```
 
-Клавіші: стрілки або WASD, A = Z або J, B = X або K, HOME = Esc.
+Клавіші: стрілки або WASD, A = Z або J, B = X або K, X = C або U, Y = V або I, L1 = Q, R1 = E, L2 = 1, R2 = 3, START = Enter, SELECT = Backspace або Tab, L3 = F, R3 = G, HOME = Esc. З `--buttons core` працюють лише шість кнопок найменшої консолі, і `caps()` це повідомляє: так видно, чи гра там грається.
 
 ## Без вікна (CI)
 
@@ -28,6 +28,7 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | `--wav FILE` | записати звук |
 | `--saves DIR` | де зберігати збереження гри (типово `sim_saves`) |
 | `--lang en\|uk` | мова системи (типово en, як на консолі) |
+| `--buttons full\|core` | усі 16 кнопок (типово) або лише хрестовина + A + B, як на найменшій консолі |
 
 Хеші кадрів можна порівнювати з еталонними в CI. `./arclet test` проганяє всі ігри з `games/` на обох типах дисплея.
 

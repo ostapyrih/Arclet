@@ -29,11 +29,8 @@ struct SystemInfo {
 class LauncherHost {
  public:
   virtual ~LauncherHost() = default;
-  // Input: this frame's navigation events as ARC_BTN_UP/DOWN/LEFT/RIGHT/A/B.
-  // One-button boards map tap / hold / long hold onto DOWN / A / B themselves.
+  // Input: this frame's presses of ARC_BTN_UP/DOWN/LEFT/RIGHT/A/B.
   virtual uint32_t navigation() = 0;
-  virtual bool oneButton() = 0;
-  virtual float holdProgress() = 0;  // 0..1 while a one-button hold is on its way to "back"
 
   virtual int gameCount() = 0;
   virtual GameEntry game(int i) = 0;

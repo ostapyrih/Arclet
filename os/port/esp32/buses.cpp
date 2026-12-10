@@ -14,6 +14,10 @@ void gpioOutput(int pin, bool level) {
   digitalWrite(pin, level ? HIGH : LOW);
 }
 bool gpioRead(int pin) { return digitalRead(pin) == HIGH; }
+int adcRead(int pin) {
+  const int v = analogRead(pin);
+  return v < 0 ? -1 : v;
+}
 void gpioWrite(int pin, bool level) { digitalWrite(pin, level ? HIGH : LOW); }
 
 namespace {
@@ -31,6 +35,14 @@ class WireBus : public I2cBus {
     return w_.endTransmission() == 0;
   }
   void setClock(uint32_t hz) override { w_.setClock(hz); }
+  bool read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) override {
+    w_.beginTransmission(addr);
+    w_.write(reg);
+    if (w_.endTransmission(false) != 0) return false;
+    if (w_.requestFrom(addr, uint8_t(len)) != len) return false;
+    for (size_t i = 0; i < len; i++) buf[i] = uint8_t(w_.read());
+    return true;
+  }
 
  private:
   TwoWire &w_;

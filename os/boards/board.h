@@ -60,12 +60,29 @@ enum Button : uint32_t {
   BTN_L3 = 1u << 14,
   BTN_R3 = 1u << 15,
   BTN_GAME_MASK = 0xFFFFu,
+  BTN_CORE = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT | BTN_A | BTN_B,  // what the system needs
   BTN_HOME = 1u << 16,  // physical button or system combo; never seen by games
 };
 
 struct ButtonPin {
   uint32_t button;
   int8_t gpio;  // wired to GND, internal pull-up
+};
+
+// 16-bit I2C port expander (PCA9555 / TCA9555), buttons wired to GND.
+struct I2cExpander {
+  int8_t sda, scl;
+  uint32_t hz;
+  uint8_t addr;       // 0 = no expander
+  int8_t int_pin;     // change interrupt, active low; -1 = poll every sample
+  uint32_t map[16];   // button for input bit 0..15 (P0.0 .. P1.7); 0 = unused
+};
+
+// Analog sticks: X/Y pins of the left and right stick (-1 = absent).
+struct Sticks {
+  uint8_t count;  // 0, 1 or 2
+  int8_t lx, ly, rx, ry;
+  bool invert_y;  // ADC grows downwards on this board
 };
 
 struct BoardDesc {
@@ -79,6 +96,8 @@ struct BoardDesc {
   uint32_t home_combo;  // held together for home_combo_ms = HOME
   uint16_t home_combo_ms;
   hal::AudioOutput audio;
+  I2cExpander expander;  // optional, more buttons (Arclet H1: all 16 game buttons)
+  Sticks sticks;         // optional
 };
 
 // The board this firmware was built for (os/boards/<board>.cpp).

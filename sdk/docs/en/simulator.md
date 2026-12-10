@@ -7,7 +7,7 @@ The game is built for your computer (macOS / Linux) and runs on the same engine 
 ./arclet sim games/my-game --display mono --window  # a 128×64 mono console
 ```
 
-Keys: arrows or WASD, A = Z or J, B = X or K, HOME = Esc.
+Keys: arrows or WASD, A = Z or J, B = X or K, X = C or U, Y = V or I, L1 = Q, R1 = E, L2 = 1, R2 = 3, START = Enter, SELECT = Backspace or Tab, L3 = F, R3 = G, HOME = Esc. With `--buttons core` only the six buttons of the smallest console work, and `caps()` says so: use it to check that a game still plays there.
 
 ## Headless (CI)
 
@@ -28,6 +28,7 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | `--wav FILE` | record the sound |
 | `--saves DIR` | where the game's saves live (default `sim_saves`) |
 | `--lang en\|uk` | system language (default en, like the console) |
+| `--buttons full\|core` | all 16 buttons (default) or only d-pad + A + B, the smallest console |
 
 Compare frame hashes with known-good ones in CI. `./arclet test` runs every game in `games/` on both display types.
 

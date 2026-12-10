@@ -117,6 +117,10 @@ bool beginDac(const AudioOutput &o) {
 }  // namespace
 
 bool audioBegin(const AudioOutput &o) {
+  if (o.enable >= 0) {  // e.g. MAX98357A SD_MODE: high = on
+    pinMode(o.enable, OUTPUT);
+    digitalWrite(o.enable, o.kind == AudioKind::NONE ? LOW : HIGH);
+  }
   bool ok = true;
   switch (o.kind) {
     case AudioKind::NONE: break;

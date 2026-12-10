@@ -16,11 +16,11 @@ drivers/   port/<chip>/   boards/
 
 | Folder | What |
 | --- | --- |
-| `kernel/` | start-up, launcher ↔ game cycle, Input Manager (1 kHz sampling, HOME, one-button navigation), saves, settings, capabilities, game library |
+| `kernel/` | start-up, launcher ↔ game cycle, Input Manager (1 kHz sampling, HOME), saves, settings, capabilities, game library |
 | `kernel/loader/` | `.arc` loader: picks the code segment for this chip, code to executable RAM, data to DRAM, relocations; Ed25519 signatures and publisher certificates |
 | `launcher/` | the system menu: Library, Continue, Settings, About, first-run language choice. Draws through `SystemApi` like a game, so it also runs in the simulator (`studio/sim_build.py launcher`) |
 | `hal/` | what the kernel may use: `hal.h` (time, memory, tasks, sync, crash record, audio), `bus.h` (GPIO, I²C, SPI panel), `storage.h` (file systems, key-value), `devices.h` (display and input devices) |
-| `drivers/` | devices on HAL buses: `oled_i2c` (SH1106/SSD1306), `mipi_dcs` (ST7789/ILI9341/ST7735), `gpio_buttons` |
+| `drivers/` | devices on HAL buses: `oled_i2c` (SH1106/SSD1306), `mipi_dcs` (ST7789/ILI9341/ST7735), `gpio_buttons`, `pca9555` (16 buttons on I²C), `analog_sticks` (ADC, self-calibrating) |
 | `port/esp32/` | HAL for ESP32 and ESP32-S3 on Arduino/ESP-IDF: tasks, executable RAM, LittleFS, NVS, I²C/SPI, LEDC/DAC/I²S sound, crash record |
 | `boards/` | boards as data: display, buttons, HOME combo, audio output. One file per board |
 | `partitions/` | flash layout: two system slots (A/B updates), games volume, save storage |
@@ -41,11 +41,16 @@ and data into DRAM, applies relocations and starts `game_main` in its own task o
 HOME asks the game to exit; after 0.5 s the system stops it. A crash is remembered across the
 reboot, so the launcher names that game and does not start it on its own.
 
-Boards with one button use the same menus: tap = next, hold 0.5 s = select, hold 1.5 s = back;
-HOME is the board's HOME combo.
+Buttons are a gamepad's: d-pad, A, B, X, Y, L1, R1, L2, R2, START, SELECT, L3, R3 (stick
+presses), two analog sticks, and HOME for the system. Arclet H1 (`boards/h1_s3_r1.cpp`) has all of
+them; the smallest console has the d-pad, A and B, with HOME as the combo UP+DOWN+A+B held 1.5 s.
+Games say what they need; the launcher marks those this console cannot play.
+
+The system is controlled like a gamepad: d-pad, A, B and HOME. A board without them (no buttons,
+or only a boot button) asks for a Bluetooth gamepad instead (Phase 6).
 
 ## Developer serial commands (115200 baud)
 
-In the launcher: `U D L R A B` press a button; with one button `a` tap, `s` hold, `x` long hold;
+In the launcher: `U D L R A B` press a button;
 `0`–`9` start a game by its library position; `v` verify signatures; `l` list saves; `m` memory;
 `c` capabilities. In a game: `U D L R A B` press a button, `q` = HOME.

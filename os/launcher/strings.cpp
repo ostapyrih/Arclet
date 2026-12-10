@@ -14,7 +14,7 @@ const char *const kEn[S_COUNT] = {
     "Delete this game?", "Delete its saves?", "Reset all settings\nand delete saves?",
     "No games", "crashed last time.\nIt was not started.", "Needs", "built in", "installed", "Saves", "no saves", "Size",
     "System", "Board", "Chip", "Storage", "Games space", "Free RAM", "Free software: GPL-3.0",
-    "Language", "tap: next  hold: OK", "A: OK  B: back", "Done", "by",
+    "Language", "Done", "by",
     "This board has no buttons.\nConnect a gamepad.", "could not start:",
 };
 const char *const kUk[S_COUNT] = {
@@ -25,7 +25,7 @@ const char *const kUk[S_COUNT] = {
     "Видалити цю гру?", "Стерти збереження?", "Скинути налаштування\nі стерти збереження?",
     "Немає ігор", "впала минулого разу.\nЇї не запущено.", "Потрібно", "вбудована", "встановлена", "Збереження", "немає", "Розмір",
     "Система", "Плата", "Чип", "Пам'ять", "Місце для ігор", "Вільна RAM", "Вільне ПЗ: GPL-3.0",
-    "Мова", "тап: далі  тримай: ОК", "A: ОК  B: назад", "Готово", "від",
+    "Мова", "Готово", "від",
     "На цій платі немає кнопок.\nПідключіть геймпад.", "не вдалося запустити:",
 };
 }  // namespace

@@ -54,8 +54,6 @@ class SimHost : public LauncherHost {
     }
   }
   uint32_t navigation() override { return g_sys->buttons_pressed(); }
-  bool oneButton() override { return false; }
-  float holdProgress() override { return 0; }
   int gameCount() override { return int(games.size()); }
   GameEntry game(int i) override {
     const ArcManifest &m = games[size_t(i)].first;

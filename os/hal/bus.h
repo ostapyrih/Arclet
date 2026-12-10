@@ -10,6 +10,7 @@ void gpioInput(int pin, bool pullup);
 void gpioOutput(int pin, bool level);
 bool gpioRead(int pin);
 void gpioWrite(int pin, bool level);
+int adcRead(int pin);  // raw 12-bit reading of an analog pin (0..4095), -1 = not an ADC pin
 
 class I2cBus {
  public:
@@ -18,6 +19,8 @@ class I2cBus {
   // One transaction: prefix bytes then data bytes (e.g. a control byte + payload).
   virtual bool write(uint8_t addr, const uint8_t *prefix, size_t prefix_len, const uint8_t *data, size_t len) = 0;
   virtual void setClock(uint32_t hz) = 0;
+  // Writes `reg`, then reads len bytes (repeated start).
+  virtual bool read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) = 0;
 };
 I2cBus *i2cOpen(int port, int sda, int scl, uint32_t hz);
 

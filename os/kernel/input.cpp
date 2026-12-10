@@ -55,11 +55,6 @@ void sample(void *) {
     g_combo_ms = 0;
   }
 }
-
-// One-button navigation state.
-uint32_t g_nav_down_since = 0;
-bool g_nav_down = false, g_nav_fired_select = false, g_nav_fired_back = false;
-constexpr uint32_t kSelectMs = 500, kBackMs = 1500;
 }  // namespace
 
 void begin() {
@@ -112,40 +107,8 @@ uint32_t available() {
   return m;
 }
 
-bool anyInput() { return available() != 0; }
+bool anyInput() { return (available() & BTN_CORE) == BTN_CORE; }
 
-bool oneButton() {
-  const uint32_t a = available();
-  return a && (a & (BTN_UP | BTN_DOWN)) != (BTN_UP | BTN_DOWN);
-}
-
-uint32_t navigation() {
-  if (!oneButton()) return pressed() & (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT | BTN_A | BTN_B);
-  // One button (whichever the board has): tap / hold / long hold.
-  const bool down = (held() & BTN_GAME_MASK) != 0;
-  const uint32_t now = hal::millis();
-  uint32_t ev = 0;
-  if (down && !g_nav_down) {
-    g_nav_down = true;
-    g_nav_down_since = now;
-    g_nav_fired_select = g_nav_fired_back = false;
-  } else if (down && g_nav_down) {
-    if (!g_nav_fired_back && now - g_nav_down_since >= kBackMs) {
-      g_nav_fired_back = true;
-      ev |= BTN_B;
-    }
-  } else if (!down && g_nav_down) {
-    g_nav_down = false;
-    const uint32_t t = now - g_nav_down_since;
-    if (!g_nav_fired_back) ev |= t >= kSelectMs ? BTN_A : BTN_DOWN;
-  }
-  return ev;
-}
-
-float holdProgress() {
-  if (!g_nav_down || g_nav_fired_back) return 0;
-  const float t = float(hal::millis() - g_nav_down_since);
-  return t < kSelectMs ? 0 : (t > kBackMs ? 1.0f : (t - kSelectMs) / float(kBackMs - kSelectMs));
-}
+uint32_t navigation() { return pressed() & BTN_CORE; }
 
 }  // namespace arclet::input

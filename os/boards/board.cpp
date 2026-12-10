@@ -1,9 +1,11 @@
 // Turns the board description into devices: buses from the port, drivers on top.
 #include "boards/board.h"
 
+#include "drivers/analog_sticks.h"
 #include "drivers/gpio_buttons.h"
 #include "drivers/mipi_dcs.h"
 #include "drivers/oled_i2c.h"
+#include "drivers/pca9555.h"
 #include "hal/bus.h"
 
 namespace arclet {
@@ -57,6 +59,15 @@ Board &boardInit() {
   const BoardDesc &d = boardDesc();
   g_board.display = makeDisplay(d);
   if (d.button_count) g_board.inputs[g_board.input_count++] = new drivers::GpioButtons(d.buttons, d.button_count);
+  if (d.expander.addr) {
+    const I2cExpander &e = d.expander;
+    // Port 0 belongs to an I2C display; an expander on other pins gets its own port.
+    const bool shared = !isSpiColor(d.display) && e.sda == d.i2c.sda && e.scl == d.i2c.scl;
+    auto *x = new drivers::Pca9555(hal::i2cOpen(shared ? 0 : 1, e.sda, e.scl, e.hz), e);
+    if (x->begin()) g_board.inputs[g_board.input_count++] = x;
+    else hal::log("[input] I2C expander at 0x%02x not answering\n", e.addr);
+  }
+  if (d.sticks.count) g_board.inputs[g_board.input_count++] = new drivers::AnalogSticks(d.sticks);
   return g_board;
 }
 

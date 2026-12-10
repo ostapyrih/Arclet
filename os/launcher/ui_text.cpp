@@ -16,6 +16,9 @@ const char *const kEn[S_COUNT] = {
     "System", "Board", "Chip", "Storage", "Games space", "Free RAM", "Free software: GPL-3.0",
     "Language", "Done", "by",
     "This board has no buttons.\nConnect a gamepad.", "could not start:",
+    "Games", "Store", "Arclet Network", "Coming soon",
+    "Find and install new games over Wi-Fi.", "Wi-Fi, gamepads and playing together.",
+    "game", "games", "games", "Erase saves",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -27,6 +30,9 @@ const char *const kUk[S_COUNT] = {
     "Система", "Плата", "Чип", "Пам'ять", "Місце для ігор", "Вільна RAM", "Вільне ПЗ: GPL-3.0",
     "Мова", "Готово", "від",
     "На цій платі немає кнопок.\nПідключіть геймпад.", "не вдалося запустити:",
+    "Ігри", "Магазин", "Arclet Network", "Скоро",
+    "Нові ігри по Wi-Fi: знайти і встановити.", "Wi-Fi, геймпади і гра разом.",
+    "гра", "гри", "ігор", "Стерти прогрес",
 };
 }  // namespace
 

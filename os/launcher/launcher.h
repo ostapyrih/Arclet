@@ -60,6 +60,6 @@ std::string run(const SystemApi *sys, LauncherHost &host);
 // One frame of plain text (no input): "connect a gamepad" and the like.
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text);
 
-const char *uiText(int lang, int id);  // launcher strings for the kernel (Str ids from strings.h)
+const char *uiText(int lang, int id);  // launcher strings for the kernel (Str ids from ui_text.h)
 
 }  // namespace arclet::launcher

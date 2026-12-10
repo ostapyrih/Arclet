@@ -6,7 +6,7 @@
 #include <functional>
 #include <vector>
 
-#include "launcher/strings.h"
+#include "launcher/ui_text.h"
 
 namespace arclet::launcher {
 

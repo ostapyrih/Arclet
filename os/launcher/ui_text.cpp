@@ -1,4 +1,4 @@
-#include "launcher/strings.h"
+#include "launcher/ui_text.h"
 
 #include <arclet/system_api.h>
 

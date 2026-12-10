@@ -18,7 +18,7 @@
 #include "kernel/saves.h"
 #include "kernel/settings.h"
 #include "launcher/launcher.h"
-#include "launcher/strings.h"
+#include "launcher/ui_text.h"
 
 #ifndef ARCLET_BUILD_ID
 #define ARCLET_BUILD_ID "dev"

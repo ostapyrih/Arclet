@@ -93,6 +93,21 @@ Games that list `net` in `game.json` (requires or uses) and the hosts they talk 
 only, and up to 256 KB of downloaded content of their own. The first start asks the player;
 without a yes the game sees `ARC_NET_DENIED`. Such a game keeps the radio while it runs.
 
+## System apps
+
+The Store app is not in the firmware: it is a module in [`apps/store`](../apps/store) with
+`"kind": "system"` in `game.json`, published in the catalog like a game. The launcher's Store
+card offers to install it when it is missing; the kernel updates it when the catalog has a
+newer version, and it does not show in the games list.
+
+A system app gets `system_app()` (`engine/include/arclet/system_app.h`): the launcher's widgets
+(lists, dialogs, tiles, progress bar, the Wi-Fi screen) and the store calls (catalog, refresh,
+install, start a game when the app exits). The kernel starts a module as a system app only if
+it is signed by a root key itself, or by a key a root vouched for under the name "system" or
+"store" (`loader::systemTrusted`); the catalog lists only the ids in Arclet-Store's
+`system_apps`. Firmware keeps what the console needs offline: loader, drivers, saves, the
+launcher with settings and Wi-Fi, and system updates.
+
 ## Developer serial commands (115200 baud)
 
 In the launcher: `U D L R A B` press a button;

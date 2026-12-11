@@ -94,6 +94,7 @@ bool entry(const json::Value &g, const std::string &base, Entry &e) {
   e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
   e.ram = uint32_t(g["ram"].asNumber(0));
   e.url = update::resolveUrl(base, g["url"].asString());
+  e.system = g["kind"].asString() == "system";
   const double size = g["size"].asNumber(0);
   e.size = uint32_t(size);
   return ok && !e.id.empty() && e.id.size() < sizeof(ArcManifest{}.id) && e.version && e.archs && e.display_modes &&

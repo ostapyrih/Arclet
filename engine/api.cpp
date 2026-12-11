@@ -178,6 +178,7 @@ int32_t aContentLoad(const char *n, uint32_t off, void *b, uint32_t size) {
 }
 int32_t aContentSize(const char *n) { return P.content_size ? P.content_size(n) : 0; }
 int32_t aContentErase(const char *n) { return P.content_erase ? P.content_erase(n) : 0; }
+const void *aSystemApp() { return P.system_app ? P.system_app() : nullptr; }
 
 SystemApi g_api = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
@@ -195,6 +196,7 @@ SystemApi g_api = {
     aSndNote, aSndSample, aSndStop, aMusicPlay, aMusicStop, aMusicPlaying,
     aCaps,
     aNetStatus, aTimeUnix, aHttpGet, aContentSave, aContentLoad, aContentSize, aContentErase,
+    aSystemApp,
 };
 }  // namespace
 

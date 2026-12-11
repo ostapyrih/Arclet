@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Smoke test: every game in games/ builds for the simulator and runs 120 frames
-headless on both display types without hanging; the launcher walks its menus (CI)."""
+"""Smoke test: every game in games/ and app in apps/ builds for the simulator and runs
+120 frames headless on both display types without hanging; the Store app installs a
+game; the launcher walks its menus (CI)."""
 import os
 import subprocess
 import sys
@@ -9,8 +10,9 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 fails = 0
 tmp = tempfile.mkdtemp()
-for gid in sorted(os.listdir(os.path.join(ROOT, "games"))):
-    gdir = os.path.join(ROOT, "games", gid)
+dirs = [os.path.join(ROOT, top, x) for top in ("games", "apps") for x in sorted(os.listdir(os.path.join(ROOT, top)))]
+for gdir in dirs:
+    gid = os.path.basename(gdir)
     if not os.path.isdir(gdir):
         continue
     subprocess.run([sys.executable, os.path.join(ROOT, "studio", "sim_build.py"), gdir],
@@ -24,9 +26,17 @@ for gid in sorted(os.listdir(os.path.join(ROOT, "games"))):
             ok = False
         print(f"{'ok  ' if ok else 'FAIL'} {gid} ({display})")
         fails += not ok
+# The Store app: open the first game (an update), install it.
+script = os.path.join(tmp, "store_input.txt")
+open(script, "w").write("70 A\n72 -\n100 A\n102 -\n")
+r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "color", "--frames", "200",
+                    "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT)
+ok = "store installed engine-demo" in r.stdout
+print(f"{'ok  ' if ok else 'FAIL'} store app installs a game")
+fails += not ok
 # Launcher: pick Ukrainian at first run, go to the Settings card, change the
 # language back. Needs .arc files: build one game for the library.
-subprocess.run([sys.executable, os.path.join(ROOT, "sdk", "tools", "build_game.py"), os.path.join(ROOT, "games", "bounce")],
+subprocess.run([sys.executable, os.path.join(ROOT, "sdk", "tools", "build_game.py"), os.path.join(ROOT, "games", "engine-demo")],
                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 subprocess.run([sys.executable, os.path.join(ROOT, "studio", "sim_build.py"), "launcher"], check=True, stdout=subprocess.DEVNULL)
 script = os.path.join(tmp, "launcher_input.txt")

@@ -286,6 +286,10 @@ typedef struct SystemApi {
   int32_t (*content_load)(const char *name, uint32_t offset, void *buf, uint32_t size);
   int32_t (*content_size)(const char *name);
   int32_t (*content_erase)(const char *name);
+
+  /* --- system apps --- */
+  /* The privileged ArcSystemApi (arclet/system_app.h) for a trusted system app; NULL for a game. */
+  const void *(*system_app)(void);
 } SystemApi;
 
 /* Every module exports exactly this entry point. Return value is the exit code. */

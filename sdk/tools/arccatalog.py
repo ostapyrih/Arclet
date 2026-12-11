@@ -34,7 +34,7 @@ ARCH_NAMES = {1: "esp32", 2: "esp32s3", 3: "riscv32"}
 BUTTONS = ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "start", "select", "l3", "r3"]
 FEATURES = ["audio", "net", "sd", "rumble"]
 HEADER_FMT, SEGMENT_FMT = "<IHHIIIII", "<B3xHHIIIIII"
-MANIFEST_FMT = "<IHHIBBBBIIIIIIHHI28s32s48s32s64s"
+MANIFEST_FMT = "<IHHIBBBBIIIIIIHHI28s32s48s32s64sI"
 
 
 def names(mask, table):
@@ -47,7 +47,7 @@ def read_arc(path):
     magic, fmt, _, m_off, _, s_off, s_count, _ = struct.unpack_from(HEADER_FMT, blob)
     if magic != 0x304C4341:
         sys.exit(f"arccatalog: {path}: not an .arc module")
-    (_, _, _, version, _, modes, a_req, _, b_req, _, f_req, f_use, ram, _, _, _, _, gid, _, _, author, hosts) = \
+    (_, _, _, version, _, modes, a_req, _, b_req, _, f_req, f_use, ram, _, _, _, _, gid, _, _, author, hosts, kind) = \
         struct.unpack_from(MANIFEST_FMT, blob, m_off)
     archs, abis = [], set()
     for i in range(s_count):
@@ -64,6 +64,7 @@ def read_arc(path):
         "uses": {"features": names(f_use & ~f_req, FEATURES)}, "ram": ram,
         "net_hosts": [h for h in hosts.rstrip(b"\0").decode().split(",") if h],
         "size": len(blob), "sha512": hashlib.sha512(blob).hexdigest(), "blob": blob,
+        **({"kind": "system"} if kind == 1 else {}),
     }
 
 

@@ -35,6 +35,7 @@ struct Platform {
   int32_t (*content_load)(const char *name, uint32_t offset, void *buf, uint32_t size);
   int32_t (*content_size)(const char *name);
   int32_t (*content_erase)(const char *name);
+  const void *(*system_app)();  // NULL = no system apps on this platform
 };
 
 void bind(const Platform &p);

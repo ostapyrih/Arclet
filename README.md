@@ -35,7 +35,8 @@ a compatibility layer. The same game runs on every board build and in a desktop 
    Store: serves signed .arc modules built with the SDK
 ```
 
-Also in the repository: [`games/`](games/) (first-party and ported games),
+Also in the repository: [`games/`](games/) (first-party and ported games), [`apps/`](apps/) (system
+apps installed from the catalog, such as the Store),
 [`third_party/`](third_party/) (Arduboy2 library, unchanged upstream), `hardware/` (board design work),
 `keys/` (your local signing key, never committed).
 

@@ -2,13 +2,13 @@
 // Portable: parsing, the signature, and whether a game suits this console.
 //
 //   {"format": 0, "date": "2026-12-12",
-//    "games": [{"id": "bounce", "version": "0.1.0",
-//               "name": {"en": "Bounce", "uk": "Відскок"}, "description": {"en": "...", "uk": "..."},
+//    "games": [{"id": "snake", "version": "0.1.0",
+//               "name": {"en": "Snake", "uk": "Змійка"}, "description": {"en": "...", "uk": "..."},
 //               "author": "Arclet", "genre": "arcade", "license": "MIT", "source_url": "https://...",
 //               "abi": "0.0", "min_system": "0.1.0", "arch": ["esp32", "esp32s3"],
 //               "display": ["mono", "color"], "requires": {"buttons": ["dpad"], "axes": 0, "features": []},
 //               "uses": {"features": ["net"]}, "ram": 12000,
-//               "url": "games/bounce-0.1.0.arc", "size": 2152, "sha512": "<128 hex>"}]}
+//               "url": "games/snake-0.1.0.arc", "size": 2152, "sha512": "<128 hex>"}]}
 //
 // The .sig file is an ArcSignature over the exact bytes of catalog.json, by a root key
 // or by a key a root vouched for under the name "store" (ArcCert first). A relative
@@ -33,6 +33,7 @@ struct Entry {
   uint8_t display_modes = 0, axes = 0;  // ARC_MODE_*, analog axes required
   uint32_t buttons = 0, needs = 0, uses = 0, ram = 0;
   std::string url;
+  bool system = false;  // "kind": "system": an app such as the Store, not a game
   uint32_t size = 0;
   uint8_t sha512[64] = {};
 };

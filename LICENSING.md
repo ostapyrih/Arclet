@@ -10,7 +10,8 @@ stays open while games can be released under any licence their authors choose.
 | `studio/` | [GPL-3.0-or-later](LICENSE) | the desktop tools |
 | `engine/include/` | [MIT](engine/include/LICENSE) | the API contract (`system_api.h`, `arc_format.h`) that games compile against |
 | `sdk/` | [MIT](sdk/LICENSE) | headers, tools, runtime, template and the Arduboy layer that end up in or build games |
-| `games/engine-demo`, `games/bounce` | [MIT](games/LICENSE-MIT) | example games, free to copy |
+| `games/engine-demo`, `games/online-clock` | [MIT](games/LICENSE-MIT) | example games, free to copy |
+| `apps/` | [GPL-3.0-or-later](LICENSE) | system apps (the Store): part of the system, installed from the catalog |
 | `games/ardubreakout` | LGPL-2.1 | upstream licence |
 | `third_party/arduboy2` | BSD-3-Clause | upstream licence, unchanged |
 

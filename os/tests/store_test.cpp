@@ -74,6 +74,8 @@ int main(int argc, char **argv) {
     if (!ok || strcmp(argv[i + 5], "-") == 0) continue;
     // the full check on one good catalog
     const store::Entry *b = c.find("bounce"), *s3 = c.find("s3only"), *fut = c.find("future");
+    const store::Entry *app = c.find("store");
+    expect(app && app->system && b && !b->system, "catalog: \"kind\": \"system\" marks the Store app, not the games");
     const std::vector<uint8_t> arc = readFile(argv[i + 5]);
     Sha512 h;
     uint8_t d[64];

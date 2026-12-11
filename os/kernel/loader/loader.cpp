@@ -96,6 +96,12 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
   return true;
 }
 
+bool systemTrusted(const Info &info) {
+  if (!info.signer) return ARCLET_DEV_MODE;
+  if (!info.cert_name[0]) return true;
+  return !strcmp(info.cert_name, "system") || !strcmp(info.cert_name, "store");
+}
+
 Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info) {
   info = Info{};
   ArcHeader h;
@@ -122,6 +128,7 @@ Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &in
       if (pid != sig.key_id) return Error::UntrustedKey;
       if (!ed25519::verify(cert.pub, image, signed_len, sig.sig, sha512parts)) return Error::BadSignature;
       cert.name[sizeof cert.name - 1] = 0;
+      memcpy(info.cert_name, cert.name, sizeof info.cert_name);
       snprintf(info.signer_buf, sizeof info.signer_buf, "%s (via %s)", cert.name, root->name);
       info.signer = info.signer_buf;
       signed_len -= sizeof(cert);

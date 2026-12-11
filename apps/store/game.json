@@ -1,0 +1,7 @@
+{"id": "store", "name": {"en": "Store", "uk": "Магазин"}, "type": "native", "kind": "system",
+ "version": "0.1.0", "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
+ "description": {"en": "The Arclet Store: games from the catalog, installed and updated over Wi-Fi.",
+                 "uk": "Магазин Arclet: ігри з каталогу, встановлення й оновлення по Wi-Fi."},
+ "genre": "system", "source_url": "https://github.com/ostapyrih/Arclet/tree/main/apps/store",
+ "requires": {"buttons": ["dpad", "a", "b"]},
+ "uses": {"features": ["net"]}}

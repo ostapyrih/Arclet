@@ -41,6 +41,11 @@ def main():
     if game_id == "launcher":
         sources += [os.path.join(src_dir, "sim", "sim_launcher.cpp")]
         incs.append("-I" + os.path.join(ROOT, "os"))
+    if meta.get("kind") == "system":  # a system app: the launcher's widgets and the kernel's store calls
+        launcher = os.path.join(ROOT, "os", "launcher")
+        sources += [os.path.join(launcher, "launcher.cpp"), os.path.join(launcher, "ui_text.cpp"),
+                    os.path.join(launcher, "sim", "sim_sysapp.cpp"), os.path.join(ROOT, "os", "kernel", "sysapp.cpp")]
+        incs.append("-I" + os.path.join(ROOT, "os"))
     if kind == "arduboy":
         lib = bg.prepare_arduboy2()
         incs += ["-I" + os.path.join(ROOT, "sdk", "arduino"), "-I" + lib, "-I" + os.path.join(ROOT, "sdk", "arduboytones")]

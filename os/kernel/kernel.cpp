@@ -22,6 +22,7 @@
 #include "kernel/runner.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
+#include "kernel/sysapp.h"
 #include "launcher/launcher.h"
 #include "launcher/ui_text.h"
 
@@ -64,6 +65,31 @@ std::string titleOf(const ArcManifest &m) {
 
 void devCommand(int c);
 
+// The library without system apps: those open from their own card (the Store).
+std::vector<const library::Game *> playable() {
+  std::vector<const library::Game *> v;
+  for (auto &g : library::games())
+    if (g.manifest.kind != ARC_KIND_SYSTEM) v.push_back(&g);
+  return v;
+}
+
+// System apps update themselves: once per fresh catalog, an installed app that the
+// catalog has in a newer version is downloaded in the background.
+void updateApps(const network::Status &st) {
+  static const void *done_for = nullptr;
+  if (!st.catalog || st.catalog_cached || st.catalog.get() == done_for || st.job == network::Job::Downloading) return;
+  done_for = st.catalog.get();
+  for (const store::Entry &e : st.catalog->games) {
+    if (!e.system) continue;
+    const library::Game *have = library::find(e.id.c_str());
+    if (!have || have->manifest.kind != ARC_KIND_SYSTEM || have->manifest.game_version >= e.version) continue;
+    if (store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()))) continue;
+    hal::log("[store] updating the app %s to %s\n", e.id.c_str(), e.version_text.c_str());
+    network::storeInstall(e.id);
+    return;  // one download at a time
+  }
+}
+
 class FirmwareHost : public launcher::LauncherHost {
  public:
   uint32_t navigation() override {
@@ -71,9 +97,9 @@ class FirmwareHost : public launcher::LauncherHost {
     return input::navigation();  // input::update() already ran in next_frame()
   }
 
-  int gameCount() override { return int(library::games().size()); }
+  int gameCount() override { return int(playable().size()); }
   launcher::GameEntry game(int i) override {
-    const library::Game &g = library::games()[size_t(i)];
+    const library::Game &g = *playable()[size_t(i)];
     launcher::GameEntry e;
     e.id = g.id;
     e.title = titleOf(g.manifest);
@@ -147,11 +173,13 @@ class FirmwareHost : public launcher::LauncherHost {
     o.job_error = st.job_error;
     o.progress = st.job_progress;
     if (!st.catalog) return o;
+    updateApps(st);
     o.date = st.catalog->date;
     const bool uk = settings::get().language == ARC_LANG_UK;
     for (const store::Entry &e : st.catalog->games) {
       launcher::StoreGame g;
       g.id = e.id;
+      g.system = e.system;
       g.title = uk ? e.name_uk : e.name_en;
       g.description = uk ? e.desc_uk : e.desc_en;
       g.author = e.author, g.genre = e.genre, g.license = e.license;
@@ -165,6 +193,10 @@ class FirmwareHost : public launcher::LauncherHost {
       o.games.push_back(g);
     }
     return o;
+  }
+  bool appInstalled(const std::string &id) override {
+    const library::Game *g = library::find(id.c_str());
+    return g && g->manifest.kind == ARC_KIND_SYSTEM;
   }
   void storeRefresh() override { network::storeRefresh(); }
   void storeInstall(const std::string &id) override { network::storeInstall(id); }
@@ -309,8 +341,10 @@ void launch(const std::string &id) {
   const uint8_t *img = library::image(*g, buf, size);
   // A game that goes online keeps the radio, once the player allowed it (spec 7.4).
   // Every other game gets the radio's RAM (spec 4.5).
-  bool online_game = false;
-  if (online::wantsNet(g->manifest)) {
+  // A system app (the Store) keeps the radio and asks nothing: it uses the store's own calls.
+  const bool app = g->manifest.kind == ARC_KIND_SYSTEM;
+  bool online_game = app;
+  if (!app && online::wantsNet(g->manifest)) {
     const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));
     if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::api(), g_host, title, hosts))
       online::setAllowed(id.c_str(), true);
@@ -335,10 +369,23 @@ void launch(const std::string &id) {
   hal::log("[loader] v%u.%u.%u, %s\n", unsigned(m.info.manifest.game_version >> 16),
            unsigned(m.info.manifest.game_version >> 8 & 0xFF), unsigned(m.info.manifest.game_version & 0xFF),
            m.info.signer ? m.info.signer : "UNSIGNED (developer mode)");
-  settings::get().last_game = id;
-  settings::save();
+  if (app && !loader::systemTrusted(m.info)) {
+    hal::log("[loader] %s: a system app, but not signed by a key trusted for it\n", id.c_str());
+    g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED) + "\nnot a trusted system app";
+    loader::unload(m);
+    network::resume();
+    return;
+  }
+  if (!app) {  // Continue on the home screen is for games
+    settings::get().last_game = id;
+    settings::save();
+  }
   printMemory("game loaded");
+  sysapp::setActive(app);
   const int code = runner::run(m);
+  sysapp::setActive(false);
+  const std::string next = sysapp::takeLaunch();  // "Play" in the Store
+  if (!next.empty()) g_launch = next;
   loader::unload(m);
   hal::log("[loader] game exited with code %d\n", code);
   printMemory("after unload");
@@ -404,6 +451,7 @@ void setup() {
   }
   hal::log("Arclet %s, %s\n", network::version(), hal::ota::runningSlot());
   network::begin();
+  sysapp::begin(g_host);
   printMemory("boot");
 }
 

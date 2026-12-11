@@ -31,6 +31,8 @@ const char *const kEn[S_COUNT] = {
     "Could not load the store", "Installing", "%s is installed.", "Could not install", "a newer system",
     "a version for this chip", "Genre",
     "%s wants to go online, to:", "Allow", "Not now",
+    "The Store is not installed yet. Install it (%s)?", "The Store installs over Wi-Fi. Connect to a network first.",
+    "The catalog has no Store app.",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -57,6 +59,8 @@ const char *const kUk[S_COUNT] = {
     "Не вдалося завантажити магазин", "Встановлюю", "%s встановлено.", "Не вдалося встановити", "новіша система",
     "версія для цього чипа", "Жанр",
     "%s хоче в інтернет, до:", "Дозволити", "Не зараз",
+    "Магазин ще не встановлено. Встановити (%s)?", "Магазин встановлюється по Wi-Fi. Спершу підключись до мережі.",
+    "У каталозі немає апки магазину.",
 };
 }  // namespace
 

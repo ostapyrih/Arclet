@@ -9,3 +9,12 @@ build/
 keys/**/*.key
 keys/dev.pub
 dist/
+
+# pioarduino with custom_sdkconfig (generated)
+sdkconfig.*
+!os/sdkconfig.arclet
+sdkconfig.defaults
+managed_components/
+.dummy/
+CMakeLists.txt
+dependencies.lock

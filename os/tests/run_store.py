@@ -37,11 +37,11 @@ def cert(root, name):
     return out
 
 
-def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0)):
+def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0), kind=0):
     """Header, manifest and segment table: all the catalog reads from a module."""
     m = struct.pack(arccatalog.MANIFEST_FMT, 0x4D435241, 0, struct.calcsize(arccatalog.MANIFEST_FMT),
                     version[0] << 16 | version[1] << 8 | version[2], 1, modes, 0, 0, buttons, buttons, 0, 2, 9000,
-                    9000, 0, 0, 0, gid.encode(), gid.encode(), gid.encode(), b"Tester", b"example.org")
+                    9000, 0, 0, 0, gid.encode(), gid.encode(), gid.encode(), b"Tester", b"example.org", kind)
     hs, ss = struct.calcsize(arccatalog.HEADER_FMT), struct.calcsize(arccatalog.SEGMENT_FMT)
     segs = b"".join(struct.pack(arccatalog.SEGMENT_FMT, a, 0, 0, 0, 4, 0, 0, 0, 0) for a in archs)
     h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 0, hs, hs, len(m), hs + len(m), len(archs), 0)
@@ -58,7 +58,7 @@ def game(gid, **kw):
     return d, os.path.join(d, gid + ".arc")
 
 
-GAMES = [game("bounce"), game("s3only", archs=(2,)), game("future", min_system="9.0.0")]
+GAMES = [game("bounce"), game("s3only", archs=(2,)), game("future", min_system="9.0.0"), game("store", kind=1)]
 cases = []
 
 
@@ -80,8 +80,8 @@ def case(name, cat, expect, games=0, mode="-"):
 
 
 good = catalog("good")
-case("signed_by_project", good, OK, 3, os.path.join(good, "games", "bounce-0.1.0.arc"))
-case("store_key_with_cert", catalog("store", key="store", cert_path=cert("project", "store")), OK, 3)
+case("signed_by_project", good, OK, 4, os.path.join(good, "games", "bounce-0.1.0.arc"))
+case("store_key_with_cert", catalog("store", key="store", cert_path=cert("project", "store")), OK, 4)
 case("cert_for_other_name", catalog("acme", key="store", cert_path=cert("project", "acme")), UNTRUSTED)
 case("cert_by_unknown_root", catalog("rogue", key="store", cert_path=cert("other", "store")), UNTRUSTED)
 case("store_key_without_cert", catalog("nocert", key="store"), UNTRUSTED)
@@ -95,9 +95,9 @@ case("not_json", catalog("notjson", tamper=lambda b: b[:-9], resign=True), BAD_C
 case("unknown_format", catalog("fmt", tamper=lambda b: b.replace(b'"format": 0', b'"format": 1'), resign=True),
      BAD_CATALOG)
 case("unknown_button_skips_game",
-     catalog("btn", tamper=lambda b: b.replace(b'"up"', b'"jump"', 1), resign=True), OK, 2)
+     catalog("btn", tamper=lambda b: b.replace(b'"up"', b'"jump"', 1), resign=True), OK, 3)
 case("bad_hash_skips_game", catalog("hash", tamper=lambda b: b.replace(b'"sha512": "', b'"sha512": "zz', 1),
-                                    resign=True), OK, 2)
+                                    resign=True), OK, 3)
 
 exe = os.path.join(tmp, "store_test")
 K = os.path.join(ROOT, "os", "kernel")

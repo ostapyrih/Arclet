@@ -976,20 +976,6 @@ void updateScreen() {
 
 // ---- Store (spec 7.1)
 
-std::string storeState(const StoreGame &g) {
-  if (!g.missing.empty()) return "-";
-  if (g.state == StoreGame::INSTALLED) return T(S_INSTALLED);
-  if (g.state == StoreGame::UPDATE) return T(S_UPDATE_GAME);
-  return T(S_INSTALL);
-}
-
-GameEntry asEntry(const StoreGame &g) {
-  GameEntry e;
-  e.id = g.id, e.title = g.title, e.author = g.author, e.missing = g.missing;
-  e.version = g.version_num, e.size = g.size;
-  return e;
-}
-
 // Downloading a game: a progress bar, then what happened. True if it is installed.
 bool storeInstallScreen(const StoreGame &g) {
   H->storeInstall(g.id);
@@ -1026,145 +1012,50 @@ bool storeInstallScreen(const StoreGame &g) {
   }
 }
 
-// A game in the store: tile, details, description, then Install / Update / Play.
-// Returns the id to launch or "".
-std::string storeGameScreen(const std::string &id) {
-  int sel = 0;
-  enum { GET, PLAY, BACK };
-  Enter enter;
-  for (;;) {
-    S->next_frame();
-    g_frame++;
-    if (!H->launchRequest().empty()) return "";
+// The Store is a system app (apps/store), installed from the catalog like a game and
+// updated with it. Returns the id to start ("store") or "".
+std::string openStore() {
+  if (H->appInstalled("store")) return "store";
+  bool refreshed = false;
+  for (int frames = 0;; frames++) {
     const StoreInfo st = H->store();
-    const StoreGame *found = nullptr;
-    for (auto &x : st.games)
-      if (x.id == id) found = &x;
-    if (!found) return "";
-    const StoreGame g = *found;
-    std::vector<std::pair<int, std::string>> acts;
-    if (g.missing.empty() && g.state != StoreGame::INSTALLED)
-      acts.push_back({GET, T(g.state == StoreGame::UPDATE ? S_UPDATE_GAME : S_INSTALL)});
-    if (g.missing.empty() && g.state != StoreGame::GET) acts.push_back({PLAY, T(S_PLAY)});
-    acts.push_back({BACK, T(S_BACK)});
-    const int n = int(acts.size());
-    if (sel >= n) sel = n - 1;
-
-    const uint32_t nav = H->navigation();
-    if (nav & ARC_BTN_UP) sel = (sel + n - 1) % n;
-    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % n;
-    if (nav & ARC_BTN_B) return "";
-    if (nav & ARC_BTN_A) {
-      const int a = acts[size_t(sel)].first;
-      if (a == BACK) return "";
-      if (a == PLAY) return g.id;
-      if (a == GET && storeInstallScreen(g)) sel = 0;
-      enter = Enter();
+    const StoreGame *app = nullptr;
+    for (auto &g : st.games)
+      if (g.system && g.id == "store") app = &g;
+    if (app && app->missing.empty()) {
+      const StoreGame g = *app;
+      if (dialog(T(S_STORE), fmt(S_GET_STORE, kb(g.size)), {T(S_INSTALL), T(S_BACK)}, 0) != 0) return "";
+      return storeInstallScreen(g) ? std::string("store") : std::string();
+    }
+    if (app) {  // a Store for a newer system or another chip
+      notice(T(S_STORE), std::string(T(S_NEEDS)) + ": " + app->missing);
+      return "";
+    }
+    if (H->net().state != NetInfo::CONNECTED) {
+      if (dialog(T(S_STORE), T(S_STORE_NEEDS_WIFI), {T(S_WIFI), T(S_BACK)}, 0) != 0) return "";
+      wifiScreen();
+      if (H->net().state != NetInfo::CONNECTED) return "";
       continue;
     }
-
+    if (!refreshed) {  // the catalog lists the Store app: fetch it
+      H->storeRefresh();
+      refreshed = true;
+      frames = 0;
+    } else if (frames > 2 && st.state == StoreInfo::FAILED) {
+      notice(T(S_STORE_FAILED), st.error);
+      return "";
+    } else if (frames > 2 && st.state == StoreInfo::READY) {
+      notice(T(S_STORE), T(S_STORE_MISSING));
+      return "";
+    }
+    S->next_frame();
+    g_frame++;
+    if (!H->launchRequest().empty() || (H->navigation() & ARC_BTN_B)) return "";
     S->gfx_clear(L.bg);
     statusBar(T(S_STORE));
-    enter.step();
-    const int ts = L.mono ? 30 : 52, tx = L.mono ? 2 : 8, ty = L.bar_h + (L.mono ? 1 : 6);
-    gameTile(asEntry(g), tx, ty, ts, !L.mono);
-    const int rx = tx + ts + (L.mono ? 5 : 8), rw = L.w - rx - 3;
     S->text_font(L.font);
-    text(fit(g.title, rw), rx, ty, 7);
-    S->text_font(L.small);
-    std::string meta = g.version;
-    if (!g.author.empty()) meta += " " + std::string(T(S_BY)) + " " + g.author;
-    if (!L.mono) {
-      text(fit(meta, rw), rx, ty + L.font->h + 2, 6);
-      std::string line2 = kb(g.size);
-      if (!g.genre.empty()) line2 += ", " + g.genre;
-      if (!g.license.empty()) line2 += ", " + g.license;
-      text(fit(line2, rw), rx, ty + L.font->h + 2 + L.small->h + 2, 6);
-    }
-    int y = L.mono ? ty + ts - L.small->h : ty + ts + 6;
-    if (!g.missing.empty()) {
-      const int mx = L.mono ? rx : tx;
-      text(fit(std::string(T(S_NEEDS)) + ": " + g.missing, L.w - mx - 3), mx, y, L.mono ? 7 : 8);
-      y += L.small->h + 3;
-    } else if (!L.mono && !g.description.empty()) {  // the main font: the small one is capitals only
-      S->text_font(L.font);
-      const int box = 2 * (L.font->h + L.font->line_gap + 1);
-      S->gfx_clip(0, y, L.w, box);
-      const int h = S->text_box(g.description.c_str(), tx, y, L.w - 2 * tx, 6, ARC_ALIGN_LEFT);
-      S->gfx_clip(0, 0, 0, 0);
-      y += (h < box ? h : box) + 3;
-    }
-    S->text_font(L.font);
-    const int ay = L.mono ? ty + 11 : y + 2;
-    const int ax = L.mono ? rx : tx, aw = L.mono ? rw : L.w - 2 * tx, rh = L.font->h + (L.mono ? 1 : 3);
-    const int rows = (L.h - ay) / rh;
-    const int top = sel >= rows ? sel - rows + 1 : 0;
-    for (int i = top; i < n && i - top < rows; i++) {
-      const int yy = ay + (i - top) * rh;
-      const bool on = i == sel;
-      if (on) rbox(ax - 2, yy - 1, aw + 2, rh, L.mono ? 2 : 4, L.mono ? 7 : 9);
-      text(fit(acts[size_t(i)].second, aw - 4), ax + 2, yy + (L.mono ? 0 : 1), on && L.mono ? 0 : 7);
-    }
-    OY = 0;
+    S->text_draw(T(S_LOADING_STORE), L.w / 2, L.h / 2 - L.font->h / 2, L.fg, ARC_ALIGN_CENTER);
     S->gfx_end_frame();
-  }
-}
-
-// The store: every game in the catalog with what A does to it. Returns the id to launch or "".
-std::string storeScreen() {
-  int sel = 0;
-  enum { REFRESH = 1000, WIFI, BACK };
-  std::vector<int> tags;
-  std::vector<StoreGame> games;
-  {
-    const StoreInfo st = H->store();
-    if ((st.state == StoreInfo::EMPTY || st.state == StoreInfo::FAILED || st.cached) &&
-        H->net().state == NetInfo::CONNECTED)
-      H->storeRefresh();
-  }
-  for (;;) {
-    const int r = list(
-        [] { return std::string(T(S_STORE)); },
-        [&](std::vector<Item> &v) {
-          tags.clear();
-          const StoreInfo st = H->store();
-          games = st.games;
-          for (size_t i = 0; i < games.size(); i++) {
-            Item it{games[i].title, storeState(games[i])};
-            it.enabled = true;
-            v.push_back(it);
-            tags.push_back(int(i));
-          }
-          auto add = [&](Str label, int tag) {
-            v.push_back(Item{T(label), ""});
-            tags.push_back(tag);
-          };
-          if (H->net().state != NetInfo::CONNECTED) add(S_WIFI, WIFI);
-          else if (st.state != StoreInfo::LOADING) add(S_REFRESH, REFRESH);
-          add(S_BACK, BACK);
-        },
-        sel, nullptr,
-        [] {
-          const StoreInfo st = H->store();
-          const bool online = H->net().state == NetInfo::CONNECTED;
-          if (st.state == StoreInfo::LOADING) return std::string(T(S_LOADING_STORE));
-          if (st.games.empty()) {
-            if (!online) return std::string(T(S_NEED_WIFI));
-            if (st.state == StoreInfo::FAILED) return std::string(T(S_STORE_FAILED)) + ": " + st.error;
-            if (st.state == StoreInfo::READY) return std::string(T(S_STORE_EMPTY));
-            return std::string();
-          }
-          if (st.cached && !online) return fmt(S_STORE_CACHED, st.date);
-          if (!st.error.empty()) return std::string(T(S_STORE_FAILED)) + ": " + st.error;
-          return std::string();
-        });
-    if (r < 0 || tags[r] == BACK) return "";
-    if (tags[r] == REFRESH) H->storeRefresh();
-    if (tags[r] == WIFI) wifiScreen();
-    if (tags[r] < REFRESH && size_t(tags[r]) < games.size()) {
-      const std::string id = storeGameScreen(games[size_t(tags[r])].id);
-      if (!id.empty() || !H->launchRequest().empty()) return id;
-    }
   }
 }
 
@@ -1274,10 +1165,15 @@ std::string home() {
           {
             const StoreInfo st = H->store();
             int updates = 0;
-            for (auto &g : st.games) updates += g.state == StoreGame::UPDATE && g.missing.empty();
+            int games = 0;
+            for (auto &g : st.games) {
+              if (g.system) continue;
+              games++;
+              updates += g.state == StoreGame::UPDATE && g.missing.empty();
+            }
             add(STORE, S_STORE, I_STORE, 9,
-                updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(int(st.games.size())));
-            if (st.games.empty()) v.back().sub = T(S_STORE_TEXT);
+                updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
+            if (!games) v.back().sub = T(S_STORE_TEXT);
           }
           add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
@@ -1299,7 +1195,7 @@ std::string home() {
         break;
       }
       case STORE: {
-        const std::string id = storeScreen();
+        const std::string id = openStore();
         if (!id.empty()) return id;
         break;
       }
@@ -1314,6 +1210,126 @@ std::string home() {
   }
 }
 
+
+// ---------------- widgets for system apps (arclet/system_app.h)
+
+// While an app runs, menus read the app's own input and HOME ends them.
+class AppHost : public LauncherHost {
+ public:
+  LauncherHost *h = nullptr;
+  uint32_t navigation() override { return S->buttons_pressed() & ARC_BTN_CORE; }
+  std::string launchRequest() override { return S->should_exit() ? "exit" : ""; }
+  int gameCount() override { return h->gameCount(); }
+  GameEntry game(int i) override { return h->game(i); }
+  bool deleteGame(const std::string &id) override { return h->deleteGame(id); }
+  bool deleteSaves(const std::string &id) override { return h->deleteSaves(id); }
+  std::string message() override { return ""; }
+  void clearMessage() override {}
+  int setting(const char *key) override { return h->setting(key); }
+  void setSetting(const char *key, int value) override { h->setSetting(key, value); }
+  int themeCount() override { return h->themeCount(); }
+  const char *themeName(int i) override { return h->themeName(i); }
+  std::string lastGame() override { return h->lastGame(); }
+  void factoryReset() override {}
+  NetInfo net() override { return h->net(); }
+  void netScan() override { h->netScan(); }
+  void netJoin(const std::string &ssid, const std::string &pass) override { h->netJoin(ssid, pass); }
+  void netForget() override { h->netForget(); }
+  UpdateInfo update() override { return h->update(); }
+  StoreInfo store() override { return h->store(); }
+  void storeRefresh() override { h->storeRefresh(); }
+  void storeInstall(const std::string &id) override { h->storeInstall(id); }
+  bool appInstalled(const std::string &id) override { return h->appInstalled(id); }
+  SystemInfo info() override { return h->info(); }
+  int battery() override { return h->battery(); }
+} g_app_host;
+
+namespace kit {
+void begin() {
+  H = &g_app_host;
+  OX = OY = 0;
+  setupLook();
+}
+int mono() { return L.mono; }
+uint32_t color(uint32_t role) {
+  switch (role) {
+    case ARC_UI_BG: return L.bg;
+    case ARC_UI_FG: return L.fg;
+    case ARC_UI_DIM: return L.mono ? 7 : 6;
+    case ARC_UI_SEL_BG: return L.sel_bg;
+    case ARC_UI_SEL_FG: return L.sel_fg;
+    case ARC_UI_WARN: return L.warn;
+    case ARC_UI_PANEL: return L.mono ? 0 : 1;
+    case ARC_UI_ACCENT: return L.mono ? 7 : 9;
+  }
+  return L.fg;
+}
+int metric(uint32_t which) { return which == ARC_UI_BAR_H ? L.bar_h : which == ARC_UI_ROW_H ? L.row_h : L.pad; }
+uint32_t navigation() { return H->navigation(); }
+void status(const char *title) { statusBar(title ? title : ""); }
+void box(int x, int y, int w, int h, int r, uint32_t c) { rbox(x, y, w, h, r, c); }
+void frame(int x, int y, int w, int h, int r, int t, uint32_t c, uint32_t inside) { rframe(x, y, w, h, r, t, c, inside); }
+const char *fitText(const char *utf8, int max_w, char *out, uint32_t n) {
+  if (!out || !n) return "";
+  snprintf(out, n, "%s", fit(utf8 ? utf8 : "", max_w).c_str());
+  return out;
+}
+void tile(const char *id, const char *title, int x, int y, int size, int selected, int unavailable) {
+  GameEntry e;
+  e.id = id ? id : "";
+  e.title = title ? title : "";
+  if (unavailable) e.missing = "-";
+  gameTile(e, x, y, size, selected != 0);
+}
+void progress(int x, int y, int w, int pct) {
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  const int bh = L.mono ? 7 : 10;
+  if (L.mono) rframe(x, y, w, bh, 3, 1, 7, 0);
+  else rbox(x, y, w, bh, 5, 5);
+  if (pct > 0) rbox(x + 2, y + 2, (w - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
+  char b[8];
+  snprintf(b, sizeof b, "%d%%", pct);
+  S->text_font(L.small);
+  S->text_draw(b, x + w / 2, y + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+  S->text_font(L.font);
+}
+int appList(const char *title, ArcUiListFill fill, void *ctx, int *selected) {
+  constexpr uint32_t kMax = 64;
+  static ArcUiItem buf[kMax];
+  std::string msg;
+  int sel = selected ? *selected : 0;
+  const int r = list(
+      [&] { return std::string(title ? title : ""); },
+      [&](std::vector<Item> &v) {
+        const char *m = nullptr;
+        uint32_t n = fill ? fill(ctx, buf, kMax, &m) : 0;
+        if (n > kMax) n = kMax;
+        msg = m ? m : "";
+        for (uint32_t i = 0; i < n; i++) {
+          Item it{buf[i].label ? buf[i].label : "", buf[i].value ? buf[i].value : ""};
+          it.enabled = buf[i].enabled != 0;
+          it.info = buf[i].info != 0;
+          v.push_back(it);
+        }
+      },
+      sel, nullptr, [&] { return msg; });
+  if (selected) *selected = sel;
+  return r;
+}
+int appDialog(const char *title, const char *message, const char *const *buttons, uint32_t count, int selected) {
+  std::vector<std::string> b;
+  for (uint32_t i = 0; i < count && i < 3; i++) b.push_back(buttons[i] ? buttons[i] : "");
+  if (b.empty()) b.push_back(T(S_OK));
+  return dialog(title ? title : "", message ? message : "", b, selected);
+}
+void wifi() { wifiScreen(); }
+
+const ArcUi kUi = {
+    sizeof(ArcUi), 0, begin, mono, color, metric, navigation, status, box, frame, fitText, tile, progress,
+    appList, appDialog, wifi,
+};
+}  // namespace kit
 }  // namespace
 
 std::string run(const SystemApi *sys, LauncherHost &host) {
@@ -1353,5 +1369,12 @@ bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &titl
 }
 
 const char *uiText(int lang, int id) { return tr(lang, Str(id)); }
+
+const ArcUi *appUi(const SystemApi *sys, LauncherHost &host) {
+  S = sys;
+  g_app_host.h = &host;
+  H = &g_app_host;
+  return &kit::kUi;
+}
 
 }  // namespace arclet::launcher

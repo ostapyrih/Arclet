@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <arclet/system_api.h>
+#include <arclet/system_app.h>
 
 namespace arclet::launcher {
 
@@ -55,6 +56,7 @@ struct StoreGame {
   uint32_t version_num = 0, size = 0;
   enum State { GET, INSTALLED, UPDATE } state = GET;
   std::string missing;  // empty = playable here; else what this console lacks
+  bool system = false;  // a system app (the Store itself), not listed with the games
 };
 
 struct StoreInfo {
@@ -105,6 +107,8 @@ class LauncherHost {
   virtual StoreInfo store() { return {}; }
   virtual void storeRefresh() {}
   virtual void storeInstall(const std::string &id) { (void)id; }
+  // Is this system app (the Store, "store") installed?
+  virtual bool appInstalled(const std::string &id) { (void)id; return false; }
 
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
@@ -118,6 +122,10 @@ void showText(const SystemApi *sys, LauncherHost &host, const char *title, const
 // Before a game first goes online (spec 7.4): "X wants to reach: hosts". True = allowed.
 bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts);
 
-const char *uiText(int lang, int id);  // launcher strings for the kernel (Str ids from ui_text.h)
+const char *uiText(int lang, int id);
+
+// The launcher's widgets for a system app (arclet/system_app.h): its look, lists, dialogs
+// and the Wi-Fi screen, drawn with `sys` while the app runs.
+const ArcUi *appUi(const SystemApi *sys, LauncherHost &host);  // launcher strings for the kernel (Str ids from ui_text.h)
 
 }  // namespace arclet::launcher

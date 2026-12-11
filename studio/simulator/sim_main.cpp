@@ -365,6 +365,10 @@ void usage() {
 }
 }  // namespace
 
+// System apps: os/launcher/sim/sim_sysapp.cpp sets this when it is linked in (only for a
+// module with "kind": "system"); for games it stays NULL and system_app() returns NULL.
+const void *(*arclet_sim_system_app)() = nullptr;
+
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
@@ -416,6 +420,7 @@ int main(int argc, char **argv) {
   p.net_status = pNetStatus; p.time_unix = pTimeUnix; p.http_get = pHttpGet;
   p.content_save = pContentSave; p.content_load = pContentLoad; p.content_size = pContentSize;
   p.content_erase = pContentErase;
+  p.system_app = arclet_sim_system_app;
   engine::bind(p);
   engine::beginGame();
   arc_sys = &engine::api();

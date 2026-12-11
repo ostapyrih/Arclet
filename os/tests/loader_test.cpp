@@ -20,7 +20,7 @@ void freeMem(void *p) { free(p); }
 MemInfo memInfo() { return MemInfo{200000, 200000, 100000, 0}; }
 }  // namespace arclet::hal
 
-// usage: loader_test <file.arc> <expected error number> ...
+// usage: loader_test <file.arc> <expected error number>[s|n] ...  (s/n: may / may not be a system app)
 int main(int argc, char **argv) {
   using namespace arclet;
   int fails = 0;
@@ -31,10 +31,12 @@ int main(int argc, char **argv) {
     fclose(f);
     loader::Module m;
     const loader::Error e = loader::load(b.data(), b.size(), m, ARC_MODE_MONO);
-    const bool ok = int(e) == atoi(argv[i + 1]);
+    const char last = argv[i + 1][strlen(argv[i + 1]) - 1];
+    const bool sys_ok = last == 's' ? loader::systemTrusted(m.info) : last == 'n' ? !loader::systemTrusted(m.info) : true;
+    const bool ok = int(e) == atoi(argv[i + 1]) && sys_ok;
     const char *name = strrchr(argv[i], '/') ? strrchr(argv[i], '/') + 1 : argv[i];
-    printf("%s %s: %s%s%s\n", ok ? "ok  " : "FAIL", name, loader::errorName(e), m.info.signer ? ", signer " : "",
-           m.info.signer ? m.info.signer : "");
+    printf("%s %s: %s%s%s%s\n", ok ? "ok  " : "FAIL", name, loader::errorName(e), m.info.signer ? ", signer " : "",
+           m.info.signer ? m.info.signer : "", last == 's' ? ", may be a system app" : last == 'n' ? ", not a system app" : "");
     fails += !ok;
     loader::unload(m);
   }

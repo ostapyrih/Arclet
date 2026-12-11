@@ -44,6 +44,11 @@
 #define ARC_FEAT_SD (1u << 2)       /* microSD */
 #define ARC_FEAT_RUMBLE (1u << 3)
 
+/* What a module is (ArcManifest.kind). A system app (the Store) gets the privileged
+   ArcSystemApi (system_app.h) when its signer is trusted for it. */
+#define ARC_KIND_GAME 0
+#define ARC_KIND_SYSTEM 1
+
 typedef struct ArcHeader {
   uint32_t magic;           /* ARC_MAGIC */
   uint16_t format_version;  /* ARC_FORMAT_VERSION */
@@ -79,6 +84,7 @@ typedef struct ArcManifest {
   char title_uk[48];
   char author[32];
   char net_hosts[64];        /* ARC_FEAT_NET: hosts it may reach, comma-separated ("a.org,b.net") */
+  uint32_t kind;             /* ARC_KIND_* */
 } ArcManifest;
 
 typedef struct ArcSegment {

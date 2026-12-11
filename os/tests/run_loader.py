@@ -55,14 +55,16 @@ def sign(blob, seed):
 cases = []
 
 
-def case(name, blob, expect):
+def case(name, blob, expect, system=""):
     path = os.path.join(tmp, name + ".arc")
     open(path, "wb").write(blob)
-    cases.extend([path, str(expect)])
+    cases.extend([path, str(expect) + system])  # system: "s" may run as a system app, "n" may not
 
 
-case("root_signed", sign(module(), root), OK)
-case("publisher_with_cert", sign(module() + cert(root, pk["pub"]), pub), OK)
+case("root_signed", sign(module(), root), OK, "s")
+case("publisher_with_cert", sign(module() + cert(root, pk["pub"]), pub), OK, "n")
+case("store_key_with_cert", sign(module() + cert(root, pk["pub"], b"store"), pub), OK, "s")
+case("system_key_with_cert", sign(module() + cert(root, pk["pub"], b"system"), pub), OK, "s")
 case("unsigned", module(), UNSIGNED)
 flipped = bytearray(sign(module(), root))
 flipped[40] ^= 1

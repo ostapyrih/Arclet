@@ -33,7 +33,13 @@ struct Info {
   ArcSegment segment = {};       // the one for this architecture (arch 0 = none)
   const char *signer = nullptr;  // "project", "dev", or the publisher's name; nullptr = unsigned
   char signer_buf[40] = {};
+  char cert_name[24] = {};       // signed through a publisher certificate: its name; "" = by a root itself
 };
+
+// May a module, as verified, use the system apps' privileged API (system_app.h)? Signed by
+// a root key itself, or by a key a root vouched for as "system" or "store"; an unsigned
+// one only in developer builds.
+bool systemTrusted(const Info &info);
 
 // Reads the manifest only (no signature check): for the library list.
 bool peek(const uint8_t *image, size_t size, ArcManifest &out);

@@ -8,6 +8,7 @@
 #include "kernel/online.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
+#include "kernel/sysapp.h"
 
 namespace arclet::runner {
 
@@ -75,6 +76,7 @@ void bindEngine() {
   p.content_load = online::contentLoad;
   p.content_size = online::contentSize;
   p.content_erase = online::contentErase;
+  p.system_app = sysapp::api;
   engine::bind(p);
   bound = true;
 }

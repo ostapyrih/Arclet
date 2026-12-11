@@ -2,3 +2,5 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="os/partitions/arclet_4mb.csv"
+# Bluetooth LE only: classic Bluetooth is never used, its controller memory is released.
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y

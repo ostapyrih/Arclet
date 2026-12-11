@@ -10,7 +10,7 @@ idf_component_register(
   INCLUDE_DIRS "${ROOT}" "${ROOT}/os" "${ROOT}/engine/include" "${ROOT}/sdk/include" "${ROOT}/build/generated"
   REQUIRES esp_wifi esp_netif esp_event esp_http_client esp-tls mbedtls nvs_flash app_update esp_partition
            spi_flash esp_timer esp_driver_gpio esp_driver_uart esp_driver_i2c esp_driver_spi esp_driver_ledc
-           esp_driver_i2s esp_adc esp_lcd lwip esp_system heap freertos)
+           esp_driver_i2s esp_adc esp_lcd lwip esp_system heap freertos bt)
 if(CONFIG_SOC_DAC_SUPPORTED)
   idf_component_optional_requires(PRIVATE esp_driver_dac)
 endif()

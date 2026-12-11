@@ -13,6 +13,7 @@
 #include "hal/ota.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
+#include "kernel/gamepad.h"
 #include "kernel/input.h"
 #include "kernel/library.h"
 #include "kernel/loader/loader.h"
@@ -153,6 +154,7 @@ class FirmwareHost : public launcher::LauncherHost {
   std::string lastGame() override { return settings::get().last_game; }
   void factoryReset() override {
     for (auto &g : library::games()) saves::eraseGame(g.id.c_str());
+    gamepad::forget();
     settings::factoryReset();
     library::scan();
   }
@@ -217,6 +219,20 @@ class FirmwareHost : public launcher::LauncherHost {
     for (auto &x : st.networks) n.networks.push_back({x.ssid, x.rssi, x.open});
     return n;
   }
+  launcher::PadInfo pad() override {
+    const gamepad::Status g = gamepad::status();
+    launcher::PadInfo p;
+    p.supported = g.supported;
+    p.pairing = g.pairing;
+    p.connecting = g.connecting;
+    p.connected = g.connected;
+    p.paired = g.paired;
+    p.name = g.name;
+    return p;
+  }
+  void padPair() override { gamepad::pair(); }
+  void padCancel() override { gamepad::cancelPairing(); }
+  void padForget() override { gamepad::forget(); }
   void netScan() override { network::scan(); }
   void netJoin(const std::string &ssid, const std::string &pass) override { network::join(ssid, pass); }
   void netForget() override { network::forget(); }
@@ -303,6 +319,15 @@ void devCommand(int c) {
   if (c == 'l') saves::list();
   if (c == 'm') printMemory("now");
   if (c == 's') network::scan();  // the result shows in the log and in 'w'
+  if (c == 'g') gamepad::pair();     // a gamepad in pairing mode connects; 'p' shows it
+  if (c == 'G') gamepad::forget();
+  if (c == 'p') {
+    const gamepad::Status g = gamepad::status();
+    hal::log("[pad] bt %s%s, %s '%s' %s, paired %d, buttons %04x, axes %d %d %d %d\n", g.on ? "on" : "off",
+             g.pairing ? " pairing" : "", g.connected ? "connected" : g.connecting ? "connecting" : "none",
+             g.name.c_str(), g.layout, int(g.paired), unsigned(input::available() & BTN_GAME_MASK), gamepad::axis(0),
+             gamepad::axis(1), gamepad::axis(2), gamepad::axis(3));
+  }
   if (c == 'w') {
     const network::Status st = network::status();
     hal::log("[net] wifi %d '%s' %s, %u networks seen; update %d %s %s; url %s\n", int(st.wifi), st.ssid.c_str(),
@@ -452,6 +477,7 @@ void setup() {
   }
   hal::log("Arclet %s, %s\n", network::version(), hal::ota::runningSlot());
   network::begin();
+  gamepad::begin();
   sysapp::begin(g_host);
   printMemory("boot");
 }
@@ -460,7 +486,7 @@ void loop() {
   if (!input::anyInput()) {  // "buttons: none" and no gamepad yet (spec 6.3)
     static bool told = false;
     if (!told) {
-      hal::log("[input] this board has no buttons: connect a gamepad (Bluetooth pairing arrives in Phase 6)\n");
+      hal::log("[input] this board has no buttons: put a Bluetooth gamepad in pairing mode\n");
       told = true;
     }
     engine::beginGame();

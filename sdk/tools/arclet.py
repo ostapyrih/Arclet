@@ -73,6 +73,7 @@ def cmd_flash(args):
 def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_ed25519.py"))
     py(os.path.join("..", "..", "os", "tests", "run_loader.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_hid.py"))
     py(os.path.join("..", "..", "os", "tests", "run_update.py"))
     py(os.path.join("..", "..", "os", "tests", "run_store.py"))
     py(os.path.join("..", "..", "studio", "tests", "run_sim_games.py"))

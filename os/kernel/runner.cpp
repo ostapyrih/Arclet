@@ -4,6 +4,7 @@
 #include "engine/api.h"
 #include "hal/hal.h"
 #include "kernel/caps.h"
+#include "kernel/gamepad.h"
 #include "kernel/input.h"
 #include "kernel/online.h"
 #include "kernel/saves.h"
@@ -32,7 +33,7 @@ int16_t pStick(uint32_t axis) {
     if (axis < d->axesAvailable()) return d->axis(int(axis));
     axis -= d->axesAvailable();
   }
-  return 0;
+  return gamepad::axis(int(axis));  // after the board's own sticks
 }
 void pPresentMono(const uint8_t *f) {
   if (board().display) board().display->presentMono(f);

@@ -910,6 +910,41 @@ void wifiScreen() {
   }
 }
 
+// Gamepads: pair, stop looking, forget. The state line follows the radio live.
+void padScreen() {
+  int sel = 0;
+  enum { PAIR, STOP, FORGET, BACK };
+  std::vector<int> tags;
+  for (;;) {
+    const int r = list(
+        [] { return std::string(T(S_GAMEPAD)); },
+        [&](std::vector<Item> &v) {
+          tags.clear();
+          auto add = [&](Str label, int tag) {
+            v.push_back(Item{T(label), ""});
+            tags.push_back(tag);
+          };
+          const PadInfo p = H->pad();
+          if (p.pairing) add(S_STOP_PAIRING, STOP);
+          else add(S_PAIR, PAIR);
+          if (p.paired) add(S_FORGET_PAD, FORGET);
+          add(S_BACK, BACK);
+        },
+        sel, nullptr,
+        [] {
+          const PadInfo p = H->pad();
+          if (p.connected) return fmt(S_PAD_CONNECTED, p.name.empty() ? T(S_GAMEPAD) : p.name);
+          if (p.connecting) return std::string(T(S_PAD_CONNECTING));
+          if (p.pairing) return std::string(T(S_PAD_SEARCHING)) + "\n" + T(S_PAD_HINT);
+          return std::string(T(p.paired ? S_PAD_WAITING : S_PAD_NONE));
+        });
+    if (r < 0 || tags[r] == BACK) return;
+    if (tags[r] == PAIR) H->padPair();
+    if (tags[r] == STOP) H->padCancel();
+    if (tags[r] == FORGET && confirm(T(S_GAMEPAD), S_CONFIRM_FORGET_PAD)) H->padForget();
+  }
+}
+
 // Downloading: a progress bar until the console restarts (or the download fails).
 void installScreen() {
   H->updateInstall();
@@ -1073,7 +1108,7 @@ std::string openStore() {
 
 void settings() {
   int sel = 0;
-  enum { LANG, VOL, BRIGHT, THEME, WIFI, UPDATE, ABOUT, RESET, BACK };
+  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, ABOUT, RESET, BACK };
   std::vector<int> tags;
   for (;;) {
     const int r = list(
@@ -1092,6 +1127,8 @@ void settings() {
           if (H->info().color && H->themeCount() > 1) add(S_THEME, H->themeName(H->setting("theme")), THEME, true);
           const NetInfo n = H->net();
           add(S_WIFI, n.state == NetInfo::CONNECTED ? n.ssid : n.state == NetInfo::CONNECTING ? "..." : "-", WIFI, false);
+          const PadInfo p = H->pad();
+          if (p.supported) add(S_GAMEPAD, p.connected ? (p.name.empty() ? "+" : p.name) : p.pairing || p.connecting ? "..." : "-", PAD, false);
           add(S_SYSTEM_UPDATE, H->update().state == UpdateInfo::AVAILABLE ? "!" : "", UPDATE, false);
           add(S_ABOUT, "", ABOUT, false);
           add(S_RESET, "", RESET, false);
@@ -1115,6 +1152,7 @@ void settings() {
     if (r < 0 || tags[r] == BACK) return;
     if (tags[r] == ABOUT) about();
     if (tags[r] == WIFI) wifiScreen();
+    if (tags[r] == PAD) padScreen();
     if (tags[r] == UPDATE) updateScreen();
     if (tags[r] == RESET && confirm(T(S_SETTINGS), S_CONFIRM_RESET)) {
       H->factoryReset();

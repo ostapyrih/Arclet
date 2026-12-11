@@ -69,6 +69,14 @@ struct StoreInfo {
   int progress = 0;  // DOWNLOADING: 0..100
 };
 
+// Bluetooth gamepads (spec 6.3).
+struct PadInfo {
+  bool supported = false;  // this console has Bluetooth
+  bool pairing = false, connecting = false, connected = false;
+  bool paired = false;  // a gamepad is remembered
+  std::string name;     // the connected one
+};
+
 class LauncherHost {
  public:
   virtual ~LauncherHost() = default;
@@ -109,6 +117,12 @@ class LauncherHost {
   virtual void storeInstall(const std::string &id) { (void)id; }
   // Is this system app (the Store, "store") installed?
   virtual bool appInstalled(const std::string &id) { (void)id; return false; }
+
+  // Gamepads: pairing looks for a minute; the console reconnects a paired one by itself.
+  virtual PadInfo pad() { return {}; }
+  virtual void padPair() {}
+  virtual void padCancel() {}
+  virtual void padForget() {}
 
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown

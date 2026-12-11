@@ -50,7 +50,7 @@ them; the smallest console has the d-pad, A and B, with HOME as the combo UP+DOW
 Games say what they need; the launcher marks those this console cannot play.
 
 The system is controlled like a gamepad: d-pad, A, B and HOME. A board without them (no buttons,
-or only a boot button) asks for a Bluetooth gamepad instead (Phase 6).
+or only a boot button) asks for a Bluetooth gamepad instead (see Bluetooth gamepads below).
 
 ## Wi-Fi and system updates (spec 7.3, 8.1)
 
@@ -111,9 +111,27 @@ it is signed by a root key itself, or by a key a root vouched for under the name
 `system_apps`. Firmware keeps what the console needs offline: loader, drivers, saves, the
 launcher with settings and Wi-Fi, and system updates.
 
+## Bluetooth gamepads (spec 6.3)
+
+Bluetooth LE gamepads, on NimBLE from ESP-IDF (no Bluepad32, no classic Bluetooth): the
+port (`os/port/esp32/bt.cpp`, `os/hal/bt.h`) is a HID-over-GATT host. It scans, connects,
+pairs with Just Works and keeps the bond in NVS, reads the HID report map and the vendor and
+product ids from Device Information, and subscribes to the input reports. The kernel
+(`os/kernel/hid.cpp`) parses the report map and maps the reports to Arclet buttons and sticks:
+the Xbox Wireless Controller (firmware 5 and later) has its own button map, other pads get the
+common "button 1, 2, ..." order. The hat and the left stick both steer the d-pad, so Arduboy
+games and the menus work with either; triggers past a quarter press are L2 and R2; the Xbox
+button is HOME. Host test: `os/tests/run_hid.py`.
+
+The radio is on only when it is needed: a board with buttons turns it on after a gamepad was
+paired (Settings -> Gamepad), and then reconnects that gamepad whenever it is switched on; a
+board without buttons looks for a gamepad in pairing mode from boot. Pairing looks for a
+minute. Factory reset forgets the gamepads. With Bluetooth the 4 MB boards' system image is
+about 1.25 MB of the 1.5 MB slot.
+
 ## Developer serial commands (115200 baud)
 
 In the launcher: `U D L R A B` press a button;
 `0`–`9` start a game by its library position; `v` verify signatures; `l` list saves; `m` memory;
-`c` capabilities; `w` network, update and store status; `s` scan for Wi-Fi networks; `@<url>` set the update manifest URL
+`c` capabilities; `w` network, update and store status; `s` scan for Wi-Fi networks; `g` pair a gamepad, `G` forget gamepads, `p` gamepad status; `@<url>` set the update manifest URL
 (`@` alone resets it); `#<url>` set the store catalog URL (`#` alone resets it); `?` check for a system update, `!` install it, `$<id>` install a game from the store. In a game: `U D L R A B` press a button, `q` = HOME.

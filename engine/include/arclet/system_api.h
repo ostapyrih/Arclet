@@ -231,7 +231,7 @@ typedef struct SystemApi {
   void (*set_repeat)(uint32_t delay_ms, uint32_t rate_ms); /* 0 = no auto-repeat */
   uint16_t (*buttons_repeat)(void);      /* pressed this frame, or auto-repeated */
   uint32_t (*input_sources)(void);       /* ARC_INPUT_* bits */
-  int16_t (*stick)(uint32_t axis);       /* 0 lx, 1 ly, 2 rx, 3 ry: -32767..32767; 0 without a stick */
+  int16_t (*stick)(uint32_t axis);       /* 0 lx, 1 ly, 2 rx, 3 ry: -32767..32767, y negative = up; 0 without a stick */
 
   /* --- graphics: one canvas, indexed colour --- */
   int (*gfx_begin)(uint32_t mode);       /* ARC_GFX_*; 0 = ok, <0 = no memory / unsupported */

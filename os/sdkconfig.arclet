@@ -19,8 +19,7 @@ CONFIG_LWIP_DHCP_GET_NTP_SRV=y
 #
 # The 1.5 MB system slots of 4 MB boards: code built for size, errors-only logs, TLS
 # client only (TLS 1.2, common curves and ciphers, the common root certificate bundle),
-# Wi-Fi station only (no soft-AP, DHCP server, enterprise Wi-Fi or IPv6), no Bluetooth
-# yet, no core dumps.
+# Wi-Fi station only (no soft-AP, DHCP server, enterprise Wi-Fi or IPv6), no core dumps.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_LOG_DEFAULT_LEVEL_ERROR=y
 CONFIG_LOG_MAXIMUM_LEVEL_ERROR=y
@@ -63,3 +62,33 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
 # CONFIG_ESP_WIFI_SOFTAP_SUPPORT is not set
 # CONFIG_LWIP_DHCPS is not set
 # CONFIG_LWIP_IPV6 is not set
+#
+# Bluetooth LE gamepads (os/port/esp32/bt.cpp): NimBLE as a central that scans and reads
+# a GATT server, one connection, bonds in NVS. No peripheral role, GATT server, standard
+# services or extended advertising; errors-only logs.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+# CONFIG_BT_NIMBLE_ROLE_PERIPHERAL is not set
+# CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set
+CONFIG_BT_NIMBLE_GATT_CLIENT=y
+# CONFIG_BT_NIMBLE_GATT_SERVER is not set
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_MAX_BONDS=8
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+CONFIG_BT_NIMBLE_SM_SC=y
+CONFIG_BT_NIMBLE_SM_LEGACY=y
+CONFIG_BT_NIMBLE_LOG_LEVEL_NONE=y
+# CONFIG_BT_NIMBLE_BLUFI_ENABLE is not set
+# CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT is not set
+# CONFIG_BT_NIMBLE_EXT_ADV is not set
+# CONFIG_BT_NIMBLE_PROX_SERVICE is not set
+# CONFIG_BT_NIMBLE_ANS_SERVICE is not set
+# CONFIG_BT_NIMBLE_CTS_SERVICE is not set
+# CONFIG_BT_NIMBLE_HTP_SERVICE is not set
+# CONFIG_BT_NIMBLE_IPSS_SERVICE is not set
+# CONFIG_BT_NIMBLE_HID_SERVICE is not set
+# CONFIG_BT_NIMBLE_BAS_SERVICE is not set
+# CONFIG_BT_NIMBLE_DIS_SERVICE is not set

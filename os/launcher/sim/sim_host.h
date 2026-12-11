@@ -60,7 +60,8 @@ class SimHost : public LauncherHost {
   }
   // Pretend network: ARCLET_SIM_WIFI=off starts disconnected; ARCLET_SIM_UPDATE=none
   // finds no update. Things change over frames, as on the console.
-  uint32_t frame = 0, net_at = 0, upd_at = 0;
+  uint32_t frame = 0, net_at = 0, upd_at = 0, pad_at = 0;
+  PadInfo pd{true};  // a pretend gamepad: pairing finds one after a second
   NetInfo n;
   UpdateInfo u;
   std::string join_pass;
@@ -114,6 +115,11 @@ class SimHost : public LauncherHost {
     return g_sys->buttons_pressed();
   }
   void tick() {
+    if (pd.pairing && frame - pad_at > 60) pd.pairing = false, pd.connecting = true;
+    if (pd.connecting && frame - pad_at > 90) {
+      pd.connecting = false, pd.connected = pd.paired = true, pd.name = "Xbox Wireless Controller";
+      printf("[launcher] gamepad connected\n");
+    }
     const uint32_t t = frame - net_at;
     if (n.scanning && t > 45) {
       n.scanning = false;
@@ -147,6 +153,16 @@ class SimHost : public LauncherHost {
         printf("[launcher] store installed %s\n", st.job_id.c_str());
       }
     }
+  }
+  PadInfo pad() override { return pd; }
+  void padPair() override {
+    pd.pairing = true, pd.connected = false, pad_at = frame;
+    printf("[launcher] gamepad pairing\n");
+  }
+  void padCancel() override { pd.pairing = false; }
+  void padForget() override {
+    pd = PadInfo{true};
+    printf("[launcher] gamepad forget\n");
   }
   NetInfo net() override { return n; }
   void netScan() override {

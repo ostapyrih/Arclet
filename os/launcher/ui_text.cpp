@@ -15,7 +15,7 @@ const char *const kEn[S_COUNT] = {
     "No games", "crashed last time.\nIt was not started.", "Needs", "built in", "installed", "Saves", "no saves", "Size",
     "System", "Board", "Chip", "Saves", "Games", "Free RAM", "Open source: GPL-3.0",
     "Language", "Done", "by",
-    "This board has no buttons.\nConnect a gamepad.", "could not start:",
+    "This board has no buttons.\nPut a gamepad in pairing mode.", "could not start:",
     "Games", "Store", "Arclet Network", "Coming soon",
     "Find and install new games over Wi-Fi.", "Wi-Fi, gamepads and playing together.",
     "game", "games", "games", "Erase saves",
@@ -33,6 +33,9 @@ const char *const kEn[S_COUNT] = {
     "%s wants to go online, to:", "Allow", "Not now",
     "The Store is not installed yet. Install it (%s)?", "The Store installs over Wi-Fi. Connect to a network first.",
     "The catalog has no Store app.",
+    "Gamepad", "Pair a gamepad", "Stop searching", "Forget gamepad", "Forget the gamepad?\nIt will need pairing again.",
+    "Looking for a gamepad...", "Hold its pair button.",
+    "Connected: %s", "Turn on the paired gamepad.", "No gamepad is paired.", "Connecting...",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -43,7 +46,7 @@ const char *const kUk[S_COUNT] = {
     "Немає ігор", "впала минулого разу.\nЇї не запущено.", "Потрібно", "вбудована", "встановлена", "Збереження", "немає", "Розмір",
     "Система", "Плата", "Чип", "Збереження", "Ігри", "Вільна RAM", "Вільне ПЗ: GPL-3.0",
     "Мова", "Готово", "від",
-    "На цій платі немає кнопок.\nПідключіть геймпад.", "не вдалося запустити:",
+    "На цій платі немає кнопок.\nУвімкни на геймпаді парування.", "не вдалося запустити:",
     "Ігри", "Магазин", "Arclet Network", "Скоро",
     "Нові ігри по Wi-Fi: знайти і встановити.", "Wi-Fi, геймпади і гра разом.",
     "гра", "гри", "ігор", "Стерти прогрес",
@@ -61,6 +64,9 @@ const char *const kUk[S_COUNT] = {
     "%s хоче в інтернет, до:", "Дозволити", "Не зараз",
     "Магазин ще не встановлено. Встановити (%s)?", "Магазин встановлюється по Wi-Fi. Спершу підключись до мережі.",
     "У каталозі немає апки магазину.",
+    "Геймпад", "Підключити геймпад", "Зупинити пошук", "Забути геймпад", "Забути геймпад?\nЙого треба буде підключити знову.",
+    "Шукаю геймпад...", "Затисни на ньому парування.",
+    "Підключено: %s", "Увімкни підключений раніше геймпад.", "Геймпад не підключено.", "Підключаюсь...",
 };
 }  // namespace
 

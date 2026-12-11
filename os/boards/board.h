@@ -82,7 +82,7 @@ struct I2cExpander {
 struct Sticks {
   uint8_t count;  // 0, 1 or 2
   int8_t lx, ly, rx, ry;
-  bool invert_y;  // ADC grows downwards on this board
+  bool invert_y;  // ADC grows upwards on this board (Arclet sticks: y negative = up)
 };
 
 struct BoardDesc {

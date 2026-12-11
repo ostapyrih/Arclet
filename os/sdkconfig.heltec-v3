@@ -1,0 +1,5 @@
+# Heltec WiFi LoRa 32 V3 (env heltec-v3), on top of os/sdkconfig.esp32s3: 8 MB flash and
+# no PSRAM.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="os/partitions/arclet_8mb.csv"
+# CONFIG_SPIRAM is not set

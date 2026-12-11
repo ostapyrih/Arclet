@@ -8,6 +8,7 @@ import os
 Import("env")  # noqa: F821
 root = env.subst("$PROJECT_DIR")  # noqa: F821
 cfg = os.path.join(root, "sdkconfig." + env["PIOENV"])  # noqa: F821
+os.environ["ARCLET_PIOENV"] = env["PIOENV"]  # noqa: F821  (CMakeLists.txt adds os/sdkconfig.<env>)
 if os.path.exists(cfg):
     sources = glob.glob(os.path.join(root, "os", "sdkconfig.*")) + [os.path.join(root, "CMakeLists.txt")]
     stale = any(os.path.getmtime(s) > os.path.getmtime(cfg) for s in sources)

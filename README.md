@@ -71,6 +71,9 @@ Start with the SDK documentation: [English](sdk/docs/en/README.md) · [Укра�
 | --- | --- | --- | --- |
 | `breadboard-mono` | 1.3" SH1106 OLED 128×64, I²C | none | the working prototype |
 | `devkit-color` | ST7789 320×240, SPI | I²S amplifier | builds; not tried on hardware |
+| `gamepad-color` | ILI9341 320×240, SPI, no buttons | piezo | builds; not tried on hardware |
+| `heltec-v3` | Heltec WiFi LoRa 32 V3: SSD1306 128×64, PRG = HOME, no other buttons | none | gamepad-first; being tried |
+| `h1-s3-r1` | Arclet H1: ST7789 320×240, 16 buttons, sticks | I²S amplifier | builds; the board is not made yet |
 
 Breadboard prototype: ESP32-WROOM DevKit, 6 buttons to GND (internal pull-ups).
 

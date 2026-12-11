@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        env: [breadboard-mono, devkit-color, gamepad-color, h1-s3-r1]
+        env: [breadboard-mono, devkit-color, gamepad-color, heltec-v3, h1-s3-r1]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

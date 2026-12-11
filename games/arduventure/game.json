@@ -1,0 +1,18 @@
+{
+ "id": "arduventure",
+ "name": {
+  "uk": "Arduventure",
+  "en": "Arduventure"
+ },
+ "type": "arduboy",
+ "embedded": false,
+ "version": "0.1.0",
+ "author": "TEAM a.r.g. (JO3RI)",
+ "license": "MIT",
+ "genre": "rpg",
+ "source_url": "https://github.com/krperry/ID-46-Arduventure",
+ "description": {
+  "en": "A top-down action RPG: explore the world, fight monsters, find items and level up.",
+  "uk": "Пригодницька RPG з видом згори: досліджуй світ, бий монстрів, знаходь предмети й зростай у рівнях."
+ }
+}

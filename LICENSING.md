@@ -13,6 +13,7 @@ stays open while games can be released under any licence their authors choose.
 | `games/engine-demo`, `games/online-clock` | [MIT](games/LICENSE-MIT) | example games, free to copy |
 | `apps/` | [GPL-3.0-or-later](LICENSE) | system apps (the Store): part of the system, installed from the catalog |
 | `games/ardubreakout` | LGPL-2.1 | upstream licence |
+| `games/arduventure` | [MIT](games/arduventure/LICENSE) | upstream licence |
 | `third_party/arduboy2` | BSD-3-Clause | upstream licence, unchanged |
 
 ## Games are not covered by the GPL

@@ -56,9 +56,13 @@ for gid in sorted(os.listdir(games_dir)):
     gdir = os.path.join(games_dir, gid)
     if not os.path.isdir(gdir):
         continue
-    subprocess.run([sys.executable, os.path.join(root, "sdk", "tools", "build_game.py"), gdir], check=True)
     meta_path = os.path.join(gdir, "game.json")
     meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+    # Store-only games set "embedded": false: they build as .arc for the catalog
+    # but are not baked into the firmware image.
+    if meta.get("embedded", True) is False:
+        continue
+    subprocess.run([sys.executable, os.path.join(root, "sdk", "tools", "build_game.py"), gdir], check=True)
     name = meta.get("name", {}).get("en", gid)
     blob = open(os.path.join(root, "build", "games", f"{gid}.arc"), "rb").read()
     entries.append((gid, name, blob))

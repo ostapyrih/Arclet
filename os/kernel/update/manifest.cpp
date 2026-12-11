@@ -55,9 +55,10 @@ Check checkManifest(const std::string &text, const std::vector<uint8_t> &sig, co
   out = Release{};
   const char *signer = nullptr;
   switch (loader::verifyDetached(reinterpret_cast<const uint8_t *>(text.data()), text.size(), sig.data(), sig.size(),
-                                 &signer)) {
+                                 &signer, "system")) {
     case loader::Error::None: break;
-    case loader::Error::UntrustedKey: return Check::UntrustedKey;
+    case loader::Error::UntrustedKey:
+    case loader::Error::BadCert: return Check::UntrustedKey;  // not a "system" key the project vouched for
     case loader::Error::BadSignature: return Check::BadSignature;
     default: return Check::Unsigned;
   }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Firmware release (spec 8.1): firmware-<board>.bin images + firmware.json + firmware.json.sig.
 
-  arcrelease.py --out dist --key keys/project.key [--version 0.2.0] [--date 2026-12-12]
+  arcrelease.py --out dist --key KEY [--cert CERT] [--version 0.2.0] [--date 2026-12-12]
                 [--changes-en "..."] [--changes-uk "..."] [--base-url URL] [board[=path.bin] ...]
 
   board           a PlatformIO env (breadboard-mono, h1-s3-r1, ...); default: every env
@@ -10,8 +10,10 @@
   --base-url      prefix for image urls; default none (relative: next to firmware.json)
 
 The partition layout of each board comes from platformio.ini. The signature is an
-ArcSignature (72 bytes) over the exact bytes of firmware.json, made with a root key:
-the project key for releases, keys/dev.key for testing on developer builds.
+ArcSignature (72 bytes) over the exact bytes of firmware.json, made with a root key (the
+project key, or keys/dev.key for testing on developer builds) or with the release key of
+the CI together with --cert, a certificate by a root for the name "system", put in front
+of the signature. Then the project key itself can stay offline.
 Upload firmware.json, firmware.json.sig and the images to one GitHub release.
 """
 import argparse
@@ -60,7 +62,7 @@ def sign(data, key_path):
     return struct.pack("<II", ARC_SIG_MAGIC, struct.unpack_from("<I", pub)[0]) + ed25519.sign(seed, data)
 
 
-def make(out, key, version, date, changes, images, base_url=""):
+def make(out, key, version, date, changes, images, base_url="", cert=None):
     """images: {board: (path, partitions)}. Returns the manifest bytes."""
     os.makedirs(out, exist_ok=True)
     entries = {}
@@ -74,7 +76,7 @@ def make(out, key, version, date, changes, images, base_url=""):
     manifest = {"format": 0, "version": version, "date": date, "abi": abi(), "changes": changes, "images": entries}
     data = (json.dumps(manifest, ensure_ascii=False, indent=1) + "\n").encode()
     open(os.path.join(out, "firmware.json"), "wb").write(data)
-    open(os.path.join(out, "firmware.json.sig"), "wb").write(sign(data, key))
+    open(os.path.join(out, "firmware.json.sig"), "wb").write((open(cert, "rb").read() if cert else b"") + sign(data, key))
     return data
 
 
@@ -83,6 +85,7 @@ def main():
     ap.add_argument("boards", nargs="*")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--key", required=True)
+    ap.add_argument("--cert")
     ap.add_argument("--version", default=None)
     ap.add_argument("--date", default=datetime.date.today().isoformat())
     ap.add_argument("--changes-en", default="")
@@ -103,7 +106,7 @@ def main():
     changes = {"en": args.changes_en}
     if args.changes_uk:
         changes["uk"] = args.changes_uk
-    make(args.out, args.key, version, args.date, changes, images, args.base_url)
+    make(args.out, args.key, version, args.date, changes, images, args.base_url, args.cert)
     print(f"arcrelease: {args.out}: firmware {version} for {', '.join(sorted(images))}, signed with "
           f"{os.path.basename(args.key)}")
 

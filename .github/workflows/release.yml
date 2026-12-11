@@ -1,0 +1,122 @@
+# System release (spec 8.1): builds every board in release mode, signs firmware.json with
+# the CI's "system" key (certified by the project key, which stays offline) and publishes a
+# GitHub release v<os/version.txt>, where consoles look for updates.
+# Run it from the Actions tab (Release -> Run workflow) after raising os/version.txt.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      changes_en:
+        description: What changed (English)
+        required: true
+      changes_uk:
+        description: Що змінилось (українською)
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(tr -d '[:space:]' < os/version.txt)
+          if gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::v$v is already released: raise os/version.txt first"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    name: Firmware (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [breadboard-mono, devkit-color, gamepad-color, h1-s3-r1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Store key (signs the games built into the firmware)
+        env:
+          STORE_KEY: ${{ secrets.ARCLET_STORE_KEY }}
+          STORE_CERT: ${{ secrets.ARCLET_STORE_CERT }}
+        run: |
+          if [ -z "$STORE_KEY" ] || [ -z "$STORE_CERT" ]; then
+            echo "::error::Set the ARCLET_STORE_KEY and ARCLET_STORE_CERT secrets"; exit 1
+          fi
+          umask 077
+          printf '%s\n' "$STORE_KEY" > "$RUNNER_TEMP/store.key"
+          printf '%s' "$STORE_CERT" | base64 -d > "$RUNNER_TEMP/store.cert"
+      - name: Release build
+        env:
+          ARCLET_RELEASE: "1"
+        run: |
+          ARCLET_SIGN_KEY="$RUNNER_TEMP/store.key" ARCLET_SIGN_CERT="$RUNNER_TEMP/store.cert" pio run -e ${{ matrix.env }}
+          mkdir -p out && cp .pio/build/${{ matrix.env }}/firmware.bin out/firmware-${{ matrix.env }}.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.env }}
+          path: out/firmware-${{ matrix.env }}.bin
+          if-no-files-found: error
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: images
+      - name: Sign the release
+        env:
+          SYSTEM_KEY: ${{ secrets.ARCLET_SYSTEM_KEY }}
+          SYSTEM_CERT: ${{ secrets.ARCLET_SYSTEM_CERT }}
+          CHANGES_EN: ${{ inputs.changes_en }}
+          CHANGES_UK: ${{ inputs.changes_uk }}
+        run: |
+          if [ -z "$SYSTEM_KEY" ] || [ -z "$SYSTEM_CERT" ]; then
+            echo "::error::Set the ARCLET_SYSTEM_KEY and ARCLET_SYSTEM_CERT secrets"; exit 1
+          fi
+          umask 077
+          printf '%s\n' "$SYSTEM_KEY" > "$RUNNER_TEMP/system.key"
+          printf '%s' "$SYSTEM_CERT" | base64 -d > "$RUNNER_TEMP/system.cert"
+          umask 022
+          boards=""
+          for f in images/firmware-*.bin; do b=${f#images/firmware-}; boards="$boards ${b%.bin}=$f"; done
+          python3 sdk/tools/arcrelease.py --out dist --key "$RUNNER_TEMP/system.key" --cert "$RUNNER_TEMP/system.cert" \
+            --changes-en "$CHANGES_EN" ${CHANGES_UK:+--changes-uk "$CHANGES_UK"} $boards
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.check.outputs.version }}
+          CHANGES_EN: ${{ inputs.changes_en }}
+          CHANGES_UK: ${{ inputs.changes_uk }}
+        run: |
+          printf '%s\n\n%s\n' "$CHANGES_EN" "$CHANGES_UK" > notes.md
+          gh release create "v$V" dist/* --target "$GITHUB_SHA" --title "Arclet $V" --notes-file notes.md

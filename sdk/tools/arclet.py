@@ -9,9 +9,10 @@
                                             it over USB (PlatformIO; env: ARCLET_ENV, default
                                             breadboard-mono)
   ./arclet test                             host tests (signatures, simulator smoke run of every game)
-  ./arclet release ["changes" ["зміни"]]     release build of every board (no dev key; built-in games
-                                            signed with the store key), firmware.json signed with
-                                            keys/project.key, in dist/<version>/; then upload with gh
+  ./arclet release ["changes" ["зміни"]]     local release build of every board (no dev key; built-in
+                                            games signed with the store key), firmware.json signed with
+                                            keys/project.key, in dist/<version>/. Usually the Release
+                                            workflow on GitHub does this with the CI's "system" key
 """
 import json
 import os

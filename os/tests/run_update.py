@@ -16,7 +16,7 @@ import ed25519  # noqa: E402
 OK, UNSIGNED, UNTRUSTED, BAD_SIG, BAD_MANIFEST, NO_IMAGE, WRONG_PARTS, NOT_NEWER = range(8)
 
 tmp = tempfile.mkdtemp()
-seeds = {name: os.urandom(32) for name in ("project", "dev", "other")}
+seeds = {name: os.urandom(32) for name in ("project", "dev", "other", "ci")}
 for name, seed in seeds.items():
     with open(os.path.join(tmp, name + ".key"), "w") as f:
         f.write(seed.hex() + "\n")
@@ -33,10 +33,10 @@ open(image, "wb").write(os.urandom(70000))
 cases = []
 
 
-def release(name, key="project", version="0.2.0", parts="arclet_4mb", tamper=None, base_url=""):
+def release(name, key="project", version="0.2.0", parts="arclet_4mb", tamper=None, base_url="", cert=None):
     out = os.path.join(tmp, name)
     arcrelease.make(out, os.path.join(tmp, key + ".key"), version, "2026-12-12", {"en": "Fixes", "uk": "Виправлення"},
-                    {"breadboard-mono": (image, parts)}, base_url)
+                    {"breadboard-mono": (image, parts)}, base_url, cert)
     if tamper:
         p = os.path.join(out, "firmware.json")
         data = tamper(open(p, "rb").read())
@@ -56,6 +56,21 @@ case("older_release", good, NOT_NEWER, current="0.3.0")
 case("other_board", good, NO_IMAGE, board="h1-s3-r1")
 case("other_layout", good, WRONG_PARTS, parts="arclet_16mb")
 case("dev_key_in_release", release("dev", key="dev"), UNTRUSTED)
+
+
+def ci_cert(root, name):
+    import arckeys
+    pub = os.path.join(tmp, "ci.pub")
+    open(pub, "w").write(ed25519.public_key(seeds["ci"]).hex() + "\n")
+    out = os.path.join(tmp, f"ci-{name}-by-{root}.cert")
+    arckeys.cert(os.path.join(tmp, root + ".key"), pub, name, out)
+    return out
+
+
+case("ci_key_with_system_cert", release("ci", key="ci", cert=ci_cert("project", "system")), OK)
+case("ci_key_with_store_cert", release("cistore", key="ci", cert=ci_cert("project", "store")), UNTRUSTED)
+case("ci_key_cert_by_unknown_root", release("cirogue", key="ci", cert=ci_cert("other", "system")), UNTRUSTED)
+case("ci_key_without_cert", release("cinocert", key="ci"), UNTRUSTED)
 case("unknown_key", release("other", key="other"), UNTRUSTED)
 case("version_edited", release("edited", tamper=lambda b: b.replace(b'"0.2.0"', b'"9.9.9"')), BAD_SIG)
 nosig = release("nosig")

@@ -58,14 +58,20 @@ turns the radio off while a game runs.
 
 System updates come from GitHub Releases: `firmware.json` (version, changelog in EN/UK, one image
 per board with size, SHA-512 and partition layout) plus `firmware.json.sig`, signed with the
-project root key. The console accepts only a newer version, for its own board and partition
+project root key or with the CI's own "system" key, which the root vouched for
+(`keys/publishers/system.cert` in front of the signature), so the root key stays offline. The console accepts only a newer version, for its own board and partition
 layout, signed by a trusted key. The image is streamed into the other system slot and checked
 against the hash. After the reboot the new system checks itself (display, storage, the first
 built-in game) and confirms the slot; if it fails or crashes, the bootloader goes back to the old
 one and the launcher says so.
 
-A release is made with `sdk/tools/arcrelease.py` from the built images; `os/version.txt` holds
-the version. Dev builds also accept the dev key; to test an update from your computer:
+A release: raise `os/version.txt`, push, then Actions → Release → Run workflow with the changes
+in English and Ukrainian. It builds every board with `ARCLET_RELEASE=1` (no dev key; built-in
+games signed with the store key), signs `firmware.json` and publishes `v<version>`. Secrets:
+`ARCLET_SYSTEM_KEY`/`ARCLET_SYSTEM_CERT` and `ARCLET_STORE_KEY`/`ARCLET_STORE_CERT` (key file text,
+certificate in base64). `./arclet release` does the same on your computer with `keys/project.key`.
+In the serial console `?` checks for an update and `!` installs it. Dev builds also accept the dev
+key; to test an update from your computer:
 
 ```
 python3 sdk/tools/arcrelease.py --out dist --key keys/dev.key breadboard-mono

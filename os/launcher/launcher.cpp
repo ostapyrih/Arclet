@@ -147,7 +147,9 @@ int list(const std::function<std::string()> &title, const std::function<void(std
       if (!it.value.empty()) {
         std::string v = it.value;
         if (on && it.adjustable) v = "< " + v + " >";
-        v = fit(v, L.w / 2);
+        // the value takes what the label leaves, but no less than half the row
+        const int room = L.w - 2 * L.pad - 4 - S->text_width(it.label.c_str());
+        v = fit(v, room > L.w / 2 ? room : L.w / 2);
         vw = S->text_draw(v.c_str(), vx, ry, c, ARC_ALIGN_RIGHT);
       }
       S->text_draw(fit(it.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0)).c_str(), L.pad, ry, c, ARC_ALIGN_LEFT);
@@ -169,6 +171,16 @@ std::string kb(uint32_t bytes) {
   char b[16];
   if (bytes >= 1024 * 1024) snprintf(b, sizeof b, "%u.%u MB", unsigned(bytes >> 20), unsigned((bytes >> 20) ? (bytes % (1 << 20)) * 10 >> 20 : 0));
   else snprintf(b, sizeof b, "%u KB", unsigned((bytes + 1023) / 1024));
+  return b;
+}
+
+// "used/total KB" in one unit, short enough for a row next to its label on 128 px.
+std::string kbOf(uint32_t used, uint32_t total) {
+  char b[24];
+  if (total >= 10 * 1024 * 1024)
+    snprintf(b, sizeof b, "%u/%u MB", unsigned((used + (1 << 19)) >> 20), unsigned((total + (1 << 19)) >> 20));
+  else
+    snprintf(b, sizeof b, "%u/%u KB", unsigned((used + 1023) / 1024), unsigned((total + 1023) / 1024));
   return b;
 }
 
@@ -1112,28 +1124,29 @@ void settings() {
   }
 }
 
+// Rows the cursor can walk through (the list scrolls with it, so the top rows can be
+// seen on 128x64 too); only Back does something.
 void about() {
   int sel = 0;
-  list([] { return std::string(T(S_ABOUT)); },
-       [](std::vector<Item> &v) {
-         const SystemInfo s = H->info();
-         auto line = [&](Str label, const std::string &value) {
-           Item it{T(label), value};
-           it.info = true;
-           v.push_back(it);
-         };
-         line(S_VERSION, s.version);
-         line(S_BOARD, s.board);
-         line(S_CHIP, s.chip);
-         line(S_STORAGE, kb(s.storage_used) + "/" + kb(s.storage_total));
-         line(S_GAMES_SPACE, kb(s.games_used) + "/" + kb(s.games_total));
-         line(S_MEMORY, kb(s.ram_free));
-         Item lic{T(S_LICENSE)};
-         lic.info = true;
-         v.push_back(lic);
-         v.push_back({T(S_BACK)});
-       },
-       sel);
+  for (;;) {
+    int back = -1;
+    const int r = list([] { return std::string(T(S_ABOUT)); },
+                       [&](std::vector<Item> &v) {
+                         const SystemInfo s = H->info();
+                         auto line = [&](Str label, const std::string &value) { v.push_back({T(label), value}); };
+                         line(S_VERSION, s.version);
+                         line(S_BOARD, s.board);
+                         line(S_CHIP, s.chip);
+                         line(S_STORAGE, kbOf(s.storage_used, s.storage_total));
+                         line(S_GAMES_SPACE, kbOf(s.games_used, s.games_total));
+                         line(S_MEMORY, kb(s.ram_free));
+                         v.push_back({T(S_LICENSE)});
+                         back = int(v.size());
+                         v.push_back({T(S_BACK)});
+                       },
+                       sel);
+    if (r < 0 || r == back) return;
+  }
 }
 
 std::string home() {

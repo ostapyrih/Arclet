@@ -1,7 +1,13 @@
-// Wi-Fi, scan, SNTP and HTTP(S) on ESP32 (Arduino WiFi + ESP-IDF http client).
-#include <WiFi.h>
+// Wi-Fi, scan, SNTP and HTTP(S) on ESP32, on ESP-IDF directly (esp_wifi, esp_netif,
+// esp_http_client): the Arduino WiFi library would link the soft-AP and DHCP server.
 #include <esp_crt_bundle.h>
+#include <esp_event.h>
 #include <esp_http_client.h>
+#include <esp_netif.h>
+#include <esp_sntp.h>
+#include <esp_wifi.h>
+#include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include <algorithm>
@@ -12,59 +18,124 @@
 namespace arclet::hal::net {
 
 namespace {
-bool g_started = false;
+bool g_started = false;  // the driver is initialised and started
+bool g_join = false;     // connect() asked for a network: reconnect when it drops
+esp_netif_t *g_netif = nullptr;
+volatile bool g_connected = false;
+volatile bool g_failed = false;  // the last attempt found no such network or the password was wrong
+
+void onEvent(void *, esp_event_base_t base, int32_t id, void *data) {
+  if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+    g_connected = true;
+    g_failed = false;
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+    g_connected = false;
+    const uint8_t r = static_cast<wifi_event_sta_disconnected_t *>(data)->reason;
+    g_failed = r == WIFI_REASON_NO_AP_FOUND || r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+               r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_EXPIRE;
+    if (g_join) esp_wifi_connect();  // keep trying, as the console expects
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START && g_join) {
+    esp_wifi_connect();
+  }
+}
+
+bool start() {
+  if (g_started) return true;
+  static bool once = false;
+  if (!once) {
+    esp_netif_init();
+    const esp_err_t e = esp_event_loop_create_default();
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return false;
+    esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr, nullptr);
+    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, onEvent, nullptr, nullptr);
+    once = true;
+  }
+  g_netif = esp_netif_create_default_wifi_sta();
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  if (esp_wifi_init(&cfg) != ESP_OK) return false;
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);  // the kernel keeps the network, not the driver
+  esp_wifi_set_mode(WIFI_MODE_STA);
+  g_connected = g_failed = false;
+  if (esp_wifi_start() != ESP_OK) return false;
+  g_started = true;
+  return true;
+}
 }  // namespace
 
 void connect(const char *ssid, const char *pass) {
-  WiFi.persistent(false);  // the kernel keeps the network; nothing in the Wi-Fi driver's own storage
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(ssid, pass);
-  g_started = true;
+  if (!start()) return;
+  wifi_config_t c = {};
+  snprintf(reinterpret_cast<char *>(c.sta.ssid), sizeof c.sta.ssid, "%s", ssid);
+  snprintf(reinterpret_cast<char *>(c.sta.password), sizeof c.sta.password, "%s", pass ? pass : "");
+  c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;  // the strongest access point of that name
+  c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+  g_join = false;
+  esp_wifi_disconnect();
+  g_connected = g_failed = false;
+  esp_wifi_set_config(WIFI_IF_STA, &c);
+  g_join = true;
+  esp_wifi_connect();
 }
 
 void stop() {
-  if (g_started) {
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
+  g_join = false;
+  if (g_started) {  // off for real: a game gets the radio's memory back
+    esp_wifi_disconnect();
+    esp_wifi_stop();
+    esp_wifi_deinit();
+    esp_netif_destroy_default_wifi(g_netif);
+    g_netif = nullptr;
   }
-  g_started = false;
+  g_started = g_connected = g_failed = false;
 }
 
 State state() {
-  if (!g_started) return State::Off;
-  switch (WiFi.status()) {
-    case WL_CONNECTED: return State::Connected;
-    case WL_CONNECT_FAILED:
-    case WL_NO_SSID_AVAIL: return State::Failed;
-    default: return State::Connecting;
-  }
+  if (!g_started || !g_join) return State::Off;
+  if (g_connected) return State::Connected;
+  return g_failed ? State::Failed : State::Connecting;
 }
 
-std::string ip() { return WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : ""; }
-int rssi() { return WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; }
+std::string ip() {
+  esp_netif_ip_info_t i;
+  if (!g_connected || !g_netif || esp_netif_get_ip_info(g_netif, &i) != ESP_OK) return "";
+  char b[16];
+  snprintf(b, sizeof b, IPSTR, IP2STR(&i.ip));
+  return b;
+}
+
+int rssi() {
+  wifi_ap_record_t ap;
+  return g_connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+}
 
 std::vector<Seen> scan() {
-  if (!g_started) {
-    WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    g_started = true;
-  }
   std::vector<Seen> out;
-  const int n = WiFi.scanNetworks();
-  for (int i = 0; i < n; i++) {
-    const std::string s = WiFi.SSID(i).c_str();
+  if (!start()) return out;
+  if (esp_wifi_scan_start(nullptr, true) != ESP_OK) return out;
+  uint16_t n = 0;
+  esp_wifi_scan_get_ap_num(&n);
+  n = std::min<uint16_t>(n, 32);
+  std::vector<wifi_ap_record_t> recs(n);
+  if (n && esp_wifi_scan_get_ap_records(&n, recs.data()) != ESP_OK) n = 0;
+  esp_wifi_clear_ap_list();
+  for (uint16_t i = 0; i < n; i++) {
+    const std::string s(reinterpret_cast<const char *>(recs[i].ssid));
     if (s.empty()) continue;  // hidden network
     bool dup = false;
     for (auto &x : out) dup |= x.ssid == s;
-    if (!dup) out.push_back({s, int(WiFi.RSSI(i)), WiFi.encryptionType(i) == WIFI_AUTH_OPEN});
+    if (!dup) out.push_back({s, int(recs[i].rssi), recs[i].authmode == WIFI_AUTH_OPEN});
   }
-  WiFi.scanDelete();
   std::sort(out.begin(), out.end(), [](const Seen &a, const Seen &b) { return a.rssi > b.rssi; });
   return out;
 }
 
-void timeSync() { configTime(0, 0, "pool.ntp.org", "time.google.com"); }
+void timeSync() {
+  if (esp_sntp_enabled()) esp_sntp_stop();
+  esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+  esp_sntp_setservername(0, "pool.ntp.org");
+  esp_sntp_setservername(1, "time.google.com");
+  esp_sntp_init();
+}
 bool timeValid() { return time(nullptr) > 1700000000; }
 int64_t unixTime() { return int64_t(time(nullptr)); }
 

@@ -1,8 +1,9 @@
 # ESP-IDF settings for Arclet on top of the Arduino core's defaults (platformio.ini
 # custom_sdkconfig). The 1.5 MB system slots of 4 MB boards are full, so: code built for
 # size, errors-only logs, TLS client only (TLS 1.2, common curves and ciphers, the common
-# root certificate bundle), no enterprise Wi-Fi, no core dumps. (Arduino's WiFi library
-# needs IPv6, the soft-AP and the DHCP server, so they stay.)
+# root certificate bundle), Wi-Fi station only (no soft-AP, DHCP server, enterprise Wi-Fi
+# or IPv6: os/port/esp32/net.cpp uses ESP-IDF directly, not Arduino's WiFi library), no
+# core dumps.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_LOG_DEFAULT_LEVEL_ERROR=y
 CONFIG_LOG_MAXIMUM_LEVEL_ERROR=y
@@ -42,3 +43,6 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
 # CONFIG_LWIP_PPP_SUPPORT is not set
 # CONFIG_MBEDTLS_SSL_PROTO_TLS1_3 is not set
 # CONFIG_ESP_WIFI_GCMP_SUPPORT is not set
+# CONFIG_ESP_WIFI_SOFTAP_SUPPORT is not set
+# CONFIG_LWIP_DHCPS is not set
+# CONFIG_LWIP_IPV6 is not set

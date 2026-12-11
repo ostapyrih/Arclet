@@ -302,6 +302,7 @@ void devCommand(int c) {
   if (c == 'v') verifyAll();
   if (c == 'l') saves::list();
   if (c == 'm') printMemory("now");
+  if (c == 's') network::scan();  // the result shows in the log and in 'w'
   if (c == 'w') {
     const network::Status st = network::status();
     hal::log("[net] wifi %d '%s' %s, %u networks seen; update %d %s %s; url %s\n", int(st.wifi), st.ssid.c_str(),

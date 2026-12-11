@@ -16,11 +16,25 @@ os.makedirs(out_dir, exist_ok=True)
 # System fonts: engine/fonts/*.txt -> engine/font_data.cpp
 subprocess.run([sys.executable, os.path.join(root, "sdk", "tools", "arcfont.py")], check=True)
 
-# Trusted module keys: keys/*.pub -> build/generated/arc_keys.h (dev key made on first build)
+# Developer or release build. A release (ARCLET_RELEASE=1) trusts no dev key and no unsigned
+# module, so its built-in games are signed with the store's key and certificate.
+release = os.environ.get("ARCLET_RELEASE") == "1"
+env.Append(CPPDEFINES=[("ARCLET_DEV_MODE", 0 if release else 1)])  # noqa: F821
+if release:
+    store_key = os.path.join(root, "keys", "publishers", "store.key")
+    store_cert = os.path.join(root, "keys", "publishers", "store.cert")
+    os.environ.setdefault("ARCLET_SIGN_KEY", store_key)
+    if os.environ["ARCLET_SIGN_KEY"] == store_key:
+        os.environ.setdefault("ARCLET_SIGN_CERT", store_cert)
+    if not os.path.exists(os.environ["ARCLET_SIGN_KEY"]):
+        sys.exit("release build: no signing key for the built-in games (keys/publishers/store.key or ARCLET_SIGN_KEY)")
+
+# Trusted module keys: keys/*.pub -> build/generated/arc_keys.h (dev key made on first developer build)
 sys.path.insert(0, os.path.join(root, "sdk", "tools"))
 import arckeys  # noqa: E402
-arckeys.dev_key()
-arckeys.header(os.path.join(out_dir, "arc_keys.h"))
+if not release:
+    arckeys.dev_key()
+arckeys.header(os.path.join(out_dir, "arc_keys.h"), dev=not release)
 
 # Build id shown in About: the git commit (+ "-dirty" with local changes).
 try:

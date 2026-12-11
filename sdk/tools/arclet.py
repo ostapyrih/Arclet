@@ -9,6 +9,9 @@
                                             it over USB (PlatformIO; env: ARCLET_ENV, default
                                             breadboard-mono)
   ./arclet test                             host tests (signatures, simulator smoke run of every game)
+  ./arclet release ["changes" ["зміни"]]     release build of every board (no dev key; built-in games
+                                            signed with the store key), firmware.json signed with
+                                            keys/project.key, in dist/<version>/; then upload with gh
 """
 import json
 import os
@@ -74,8 +77,35 @@ def cmd_test(args):
     py(os.path.join("..", "..", "studio", "tests", "run_sim_games.py"))
 
 
+def cmd_release(args):
+    key = os.path.join(ROOT, "keys", "project.key")
+    if not os.path.exists(key):
+        sys.exit("arclet: keys/project.key is needed to sign a firmware release (keep it offline otherwise)")
+    version = open(os.path.join(ROOT, "os", "version.txt")).read().strip()
+    pio = shutil.which("pio") or os.path.expanduser("~/.venvs/platformio-py312/bin/pio")
+    sys.path.insert(0, TOOLS)
+    import arcrelease
+    boards = sorted(arcrelease.envs())
+    env = dict(os.environ, ARCLET_RELEASE="1")
+    for b in boards:
+        print(f"arclet: release build {b}", flush=True)
+        if subprocess.run([pio, "run", "-e", b], cwd=ROOT, env=env).returncode:
+            sys.exit(f"arclet: {b} did not build")
+    out = os.path.join(ROOT, "dist", version)
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    extra = []
+    if args:
+        extra += ["--changes-en", args[0]]
+    if len(args) > 1:
+        extra += ["--changes-uk", args[1]]
+    py("arcrelease.py", "--out", out, "--key", key, *extra, *boards)
+    print(f"arclet: upload it:\n  gh release create v{version} {os.path.relpath(out, ROOT)}/* --title \"Arclet {version}\"")
+
+
 def main():
-    cmds = {"new": cmd_new, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "test": cmd_test}
+    cmds = {"new": cmd_new, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "test": cmd_test,
+            "release": cmd_release}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](sys.argv[2:])

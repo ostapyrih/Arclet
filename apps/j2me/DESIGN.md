@@ -15,8 +15,46 @@ memory use do not fit). Part of the system (GPL-3.0-or-later, like `apps/`).
   `StringBuffer`...), compiled by `javac` at build time and converted like a game; natives in
   C++ do the rest (`String`, `Object`, `System`, `Graphics`, `Image`...).
 
-Jar games are never in the Store: they are copyrighted. The owner copies them to the console
-(USB or Wi-Fi upload); the console converts them on install.
+Jar games are never in the Store: they are copyrighted. The owner uploads them over Wi-Fi
+(below); the console converts them on install.
+
+## Where converted games live (proposal)
+
+The converted image must be one contiguous, memory-mapped piece of flash; littlefs files are
+not contiguous, and a 4 MB board has no free flash for a new partition
+(1.5 + 1.5 MB system slots, 768 KB games, 192 KB storage).
+
+The plan: **the inactive system slot is the J2ME cache.** Between updates the other OTA slot
+only matters while a new system is unconfirmed (rollback); once the running system has
+confirmed itself (`ota::confirm()`, early in every boot), the slot is free until the next
+update. So:
+
+- The jar itself is kept in the games partition (`j2me/<id>.jar`, compressed, the smallest form).
+- Converting writes the image into the free slot (`esp_partition_write`, then
+  `esp_partition_mmap`): 1.5 MB on 4 MB boards, 2 MB on the Heltec V3, 3 MB on the H1.
+  Several games fit; the least recently played is dropped when space runs out.
+- A header at the start of the slot (magic, J2ME app version, list of images with their jar's
+  CRC) says what is there. A system update erases the slot first, as it does now; afterwards
+  the cache is empty and a game is converted again when it is next started (a few seconds,
+  shown on screen). The same happens after a J2ME app update that changes the format.
+- Never touched while the running system is pending verification, so rollback is never at risk.
+- Flash wear: a conversion is one erase of the pages it uses; even daily it is far below the
+  100 000 cycles flash is rated for.
+
+The bootloader does not care what is in the inactive slot: it boots only the slot `otadata`
+names, and checks its image.
+
+## Uploading jars over Wi-Fi
+
+The J2ME app has an "Add games" screen. It shows the console's address
+(`http://192.168.x.x/`) and a 4-digit code; the console listens only while that screen is open.
+On a phone or computer in the same network, the page served by the console takes `.jar`
+(and `.jad`) files and the code; the console stores each jar in the games partition, converts
+it, and the game appears in the library with a J2ME mark. The page shows free space.
+
+The firmware gives system apps a minimal TCP listener (accept, read, write, close on lwIP
+sockets, a few KB of code); the HTTP handling and the page are in the app, so the firmware
+slot hardly grows.
 
 ## Install-time conversion
 
@@ -84,7 +122,5 @@ can be changed per game.
 
 ## Open questions
 
-- Where the memory-mapped image sits on 4 MB boards (a raw area is needed: littlefs files
-  are not contiguous).
-- How to copy jars to the console (USB mass storage is not available on the ESP32; a Wi-Fi
-  page or the serial tool).
+- The cache in the inactive system slot (above) is a proposal until agreed.
+- J2ME games in the main library, or only inside the J2ME app.

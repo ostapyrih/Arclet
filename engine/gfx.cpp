@@ -74,6 +74,54 @@ void hline(int x0, int x1, int y, uint32_t c) {  // inclusive
 }
 }  // namespace
 
+namespace {
+void setup(int w, int h, int bpp, int stride) {
+  g.w = w; g.h = h; g.bpp = bpp; g.stride = stride; g.back = 0;
+  for (int i = 0; i < 256; i++) {
+    if (i < 16) g.pal[i] = kBase16[i];
+    else if (i < 232) { const int n = i - 16; g.pal[i] = rgb(n / 36 * 51, n / 6 % 6 * 51, n % 6 * 51); }
+    else { const int v = (i - 232) * 255 / 23; g.pal[i] = rgb(v, v, v); }
+    g.remap[i] = uint8_t(i);
+  }
+  g.custom_mono = false;
+  refreshMono();
+  g.cam_x = g.cam_y = 0;
+  gfxClip(0, 0, 0, 0);
+  g.font = &kFontMain;
+}
+
+struct SystemCanvas {
+  Canvas game;  // the game's canvas while the system draws
+  uint16_t pal[256];
+  uint8_t mono[256];
+  uint8_t buf[2][64 * 64];  // 128x64, 4 bpp
+  int next = 0;
+};
+SystemCanvas *s_sys = nullptr;
+}  // namespace
+
+bool gfxSystemBegin() {
+  if (!s_sys) s_sys = static_cast<SystemCanvas *>(calloc(1, sizeof(SystemCanvas)));
+  if (!s_sys) return false;
+  s_sys->game = g;
+  g.buf[0] = s_sys->buf[s_sys->next];
+  g.buf[1] = nullptr;
+  setup(128, 64, 4, 64);
+  return true;
+}
+
+FrameRef gfxSystemEnd() {
+  FrameRef f;
+  if (!s_sys) return f;
+  memcpy(s_sys->pal, g.pal, sizeof g.pal);
+  memcpy(s_sys->mono, g.mono, sizeof g.mono);
+  f.pixels = g.buf[0]; f.w = g.w; f.h = g.h; f.bpp = g.bpp;
+  f.palette = s_sys->pal; f.mono_levels = s_sys->mono;
+  s_sys->next ^= 1;  // the display may still read this one while the next is drawn
+  g = s_sys->game;
+  return f;
+}
+
 int gfxBegin(uint32_t mode, uint32_t display_class) {
   gfxShutdown();
   int w, h, bpp;
@@ -90,18 +138,7 @@ int gfxBegin(uint32_t mode, uint32_t display_class) {
     g.buf[i] = static_cast<uint8_t *>(calloc(1, size_t(stride) * h));
     if (!g.buf[i]) { gfxShutdown(); return -1; }
   }
-  g.w = w; g.h = h; g.bpp = bpp; g.stride = stride; g.back = 0;
-  for (int i = 0; i < 256; i++) {
-    if (i < 16) g.pal[i] = kBase16[i];
-    else if (i < 232) { const int n = i - 16; g.pal[i] = rgb(n / 36 * 51, n / 6 % 6 * 51, n % 6 * 51); }
-    else { const int v = (i - 232) * 255 / 23; g.pal[i] = rgb(v, v, v); }
-    g.remap[i] = uint8_t(i);
-  }
-  g.custom_mono = false;
-  refreshMono();
-  g.cam_x = g.cam_y = 0;
-  gfxClip(0, 0, 0, 0);
-  g.font = &kFontMain;
+  setup(w, h, bpp, stride);
   return 0;
 }
 

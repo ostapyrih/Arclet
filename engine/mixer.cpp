@@ -28,6 +28,8 @@ uint32_t g_now = 0;
 
 const ArcSong *g_song = nullptr;
 uint32_t g_row = 0, g_next_row_ms = 0;
+bool g_paused = false;
+uint32_t g_paused_at = 0;
 
 std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 struct Lock {
@@ -93,12 +95,26 @@ void reset() {
   Lock l;
   for (auto &c : g_ch) c = Channel{};
   g_song = nullptr;
+  g_paused = false;
+}
+
+void setPaused(bool on, uint32_t now_ms) {
+  Lock l;
+  if (on == g_paused) return;
+  g_paused = on;
+  if (on) { g_paused_at = now_ms; return; }
+  const uint32_t d = now_ms - g_paused_at;  // notes and the song carry on where they stopped
+  for (auto &c : g_ch)
+    if (c.on && c.timed) c.end_ms += d;
+  g_next_row_ms += d;
+  g_now += d;
 }
 
 void setVolume(uint8_t v) { g_master = v > 15 ? 15 : v; }
 
 void control(uint32_t now_ms) {
   Lock l;
+  if (g_paused) return;
   g_now = now_ms;
   for (auto &c : g_ch) {
     if (c.on && c.timed && int32_t(now_ms - c.end_ms) >= 0) {
@@ -115,6 +131,10 @@ void control(uint32_t now_ms) {
 
 void render(int16_t *out, int n) {
   Lock l;
+  if (g_paused) {
+    for (int i = 0; i < n; i++) out[i] = 0;
+    return;
+  }
   for (int i = 0; i < n; i++) {
     int32_t acc = 0;
     for (auto &c : g_ch) {

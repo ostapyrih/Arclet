@@ -219,6 +219,24 @@ void endGame() {
   gfxShutdown();
 }
 
+void showSystemScreen(const char *title, const char *text) {
+  if (!gfxSystemBegin()) return;
+  constexpr uint32_t kInk = 7;  // white in the default palette
+  gfxClear(0);
+  textDraw(title, 64, 3, kInk, ARC_ALIGN_CENTER);
+  gfxLine(4, 15, 123, 15, kInk);
+  textBox(text, 4, 21, 120, kInk, ARC_ALIGN_CENTER);
+  const FrameRef f = gfxSystemEnd();
+  if (!f.pixels) return;
+  if (P.display_class == ARC_DISPLAY_MONO) {
+    static uint8_t mono[1024];
+    frameToMono(f, mono);
+    P.present_mono(mono);
+  } else {
+    P.present_frame(f);
+  }
+}
+
 void requestExit() { g_exit = true; }
 bool exitRequested() { return g_exit; }
 void pushEvent(int ev) { g_event = ev; }

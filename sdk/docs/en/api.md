@@ -23,7 +23,7 @@ Headers: `<arclet/system_api.h>` (the `SystemApi` function table, C) and `<arcle
 | `set_frame_rate(fps)` | frame rate, default 30 |
 | `next_frame()` | waits for the next frame, updates input; returns ms since the previous one |
 | `frame_count()` | frame number |
-| `millis()`, `micros()`, `delay_ms(ms)` | time |
+| `millis()`, `micros()`, `delay_ms(ms)` | time; stops while the system holds the game (the gamepad dropped) |
 | `random32()` | hardware random numbers (deterministic in the simulator) |
 
 ## Input

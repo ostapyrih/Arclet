@@ -44,6 +44,9 @@ const SystemApi &api();
 // System side of a game's life
 void beginGame();       // fresh engine state before game_main
 void endGame();         // free canvas, stop sound, after the game is gone
+// A system screen (title + text) in place of the game's picture; the game's canvas is kept
+// and comes back with its next frame. Called from the game task, e.g. while it is paused.
+void showSystemScreen(const char *title, const char *text);
 void requestExit();     // HOME / exit_to_launcher: should_exit() and an EXIT event
 bool exitRequested();
 void pushEvent(int ev); // ARC_EVENT_PAUSE / RESUME

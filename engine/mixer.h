@@ -12,6 +12,7 @@ namespace arclet::engine::mixer {
 
 constexpr int kRate = 22050;
 
+void setPaused(bool on, uint32_t now_ms);  // silence and stop the clock (game paused by the system)
 void reset();  // silence everything, forget song/sequence pointers (game exit)
 void control(uint32_t now_ms);
 void render(int16_t *out, int n);  // mono samples at kRate

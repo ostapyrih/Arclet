@@ -367,7 +367,7 @@ int gapEvent(ble_gap_event *e, void *) {
       return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
     case BLE_GAP_EVENT_NOTIFY_RX: {
-      g_notifies++;
+      g_notifies = g_notifies + 1;
       if (g_link != Link::Ready || !g_events) return 0;
       for (const Report &r : g_reports)
         if (r.val == e->notify_rx.attr_handle) {

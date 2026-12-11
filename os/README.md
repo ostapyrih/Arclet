@@ -126,7 +126,14 @@ button is HOME. Host test: `os/tests/run_hid.py`.
 The radio is on only when it is needed: a board with buttons turns it on after a gamepad was
 paired (Settings -> Gamepad), and then reconnects that gamepad whenever it is switched on; a
 board without buttons looks for a gamepad in pairing mode from boot. Pairing looks for a
-minute. Factory reset forgets the gamepads. With Bluetooth the 4 MB boards' system image is
+minute. Factory reset forgets the gamepads.
+
+When the gamepad drops during a game, the game task is held in its next input read
+(os/kernel/runner.cpp): the screen says the game is paused, sound stops, and the game's clock
+(`millis`, `micros`) does not move, so the game goes on from the same moment. It resumes when the
+gamepad is back, when a board button is pressed and released (a board with buttons), or exits
+on HOME. The pause screen is drawn on its own 128x64 canvas (engine `showSystemScreen`, about
+10 KB taken once), so the game's picture and canvas are kept. With Bluetooth the 4 MB boards' system image is
 about 1.25 MB of the 1.5 MB slot.
 
 ## Developer serial commands (115200 baud)

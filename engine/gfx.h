@@ -24,6 +24,13 @@ bool gfxActive();
 FrameRef gfxSwap();
 void gfxFlip();
 
+// System screen over a running game (the gamepad dropped): drawing goes to a separate
+// 128x64 canvas while the game's stays as it was. Between Begin and End use the drawing
+// calls below; End returns the frame, valid until the call after next. Begin returns
+// false when there is no memory for it (allocated once, ~10 KB).
+bool gfxSystemBegin();
+FrameRef gfxSystemEnd();
+
 // Drawing (SystemApi)
 int gfxWidth();
 int gfxHeight();

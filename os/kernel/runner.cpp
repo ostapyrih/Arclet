@@ -10,15 +10,58 @@
 #include "kernel/saves.h"
 #include "kernel/settings.h"
 #include "kernel/sysapp.h"
+#include "launcher/launcher.h"
+#include "launcher/ui_text.h"
+#include "engine/mixer.h"
 
 namespace arclet::runner {
 
 namespace {
 
+// Game time stops while the system holds the game (the gamepad dropped, spec 6.3).
+uint32_t g_paused_ms = 0;
+bool g_pad_in_game = false;  // a gamepad was connected during this game
+
+uint32_t pMillis() { return hal::millis() - g_paused_ms; }
+uint32_t pMicros() { return hal::micros() - g_paused_ms * 1000u; }
+
+// Called from the game task, once a frame: when the gamepad drops mid-game, hold the game
+// on a system screen until it is back, a board button is pressed, or HOME.
+void holdWhilePadLost() {
+  if (input::sourceConnected(input::Source::Gamepad)) {
+    g_pad_in_game = true;
+    return;
+  }
+  if (!g_pad_in_game) return;
+  g_pad_in_game = false;
+  const bool buttons = input::anyInput();  // the board can take over
+  const int lang = settings::get().language;
+  hal::log("[pad] lost during the game: paused\n");
+  const uint32_t t0 = hal::millis();
+  engine::mixer::setPaused(true, t0);
+  engine::showSystemScreen(launcher::uiText(lang, launcher::S_PAD_LOST),
+                           launcher::uiText(lang, buttons ? launcher::S_PAD_LOST_HINT_BUTTONS
+                                                          : launcher::S_PAD_LOST_HINT));
+  bool pressed = false;
+  for (;;) {
+    hal::delayMs(30);
+    input::update();
+    if (input::sourceConnected(input::Source::Gamepad) || engine::exitRequested()) break;
+    const bool held = buttons && (input::held() & BTN_GAME_MASK);
+    if (held) pressed = true;
+    else if (pressed) break;  // resume on release, so the press does not reach the game
+  }
+  if (input::sourceConnected(input::Source::Gamepad)) g_pad_in_game = true;
+  engine::mixer::setPaused(false, hal::millis());
+  g_paused_ms += hal::millis() - t0;
+  hal::log("[pad] game resumed after %u ms\n", unsigned(hal::millis() - t0));
+}
+
 // ---- Platform hooks for the portable engine (engine/api.cpp builds SystemApi).
 void pLog(const char *msg) { hal::log("[game] %s\n", msg); }
 uint16_t pButtons() {
   input::update();
+  holdWhilePadLost();
   return uint16_t(input::held() & BTN_GAME_MASK);  // HOME is not a game button
 }
 uint32_t pSources() {
@@ -53,8 +96,8 @@ void bindEngine() {
   engine::Platform p = {};
   p.version = "Arclet OS 0.3-dev";
   p.display_class = caps::current().display_class;
-  p.millis = hal::millis;
-  p.micros = hal::micros;
+  p.millis = pMillis;
+  p.micros = pMicros;
   p.delay_ms = hal::delayMs;
   p.random32 = hal::random32;
   p.log = pLog;
@@ -103,6 +146,8 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
   auto *ctx = new RunCtx{&m, -1, hal::semBinary(false)};
   bindEngine();
   engine::beginGame();
+  g_paused_ms = 0;
+  g_pad_in_game = false;
   input::clearHome();
   saves::open(m.name);
   online::beginGame(m.info.manifest);

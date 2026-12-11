@@ -4,3 +4,4 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="os/partitions/arclet_4mb.csv"
 # Bluetooth LE only: classic Bluetooth is never used, its controller memory is released.
 CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BTDM_CTRL_BLE_MAX_CONN=1

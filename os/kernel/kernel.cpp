@@ -476,8 +476,8 @@ void setup() {
     g_message = launcher::uiText(lang, launcher::S_ROLLED_BACK);
   }
   hal::log("Arclet %s, %s\n", network::version(), hal::ota::runningSlot());
+  gamepad::begin();  // before Wi-Fi: the radio's buffers then sit together, not between Wi-Fi's
   network::begin();
-  gamepad::begin();
   sysapp::begin(g_host);
   printMemory("boot");
 }

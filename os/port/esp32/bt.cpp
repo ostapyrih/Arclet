@@ -72,7 +72,7 @@ void startScan() {
   p.filter_duplicates = 1;
   p.passive = 0;  // scan responses carry the names
   const int rc = ble_gap_disc(g_own_addr, BLE_HS_FOREVER, &p, gapEvent, nullptr);
-  if (rc && rc != BLE_HS_EALREADY) hal::log("[bt] scan failed: %d\n", rc);
+  if (rc && rc != BLE_HS_EALREADY && rc != BLE_HS_EDISABLED) hal::log("[bt] scan failed: %d\n", rc);
 }
 
 void fail(const char *what, int rc) {

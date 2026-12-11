@@ -260,7 +260,8 @@ std::string consoleLine() {
 // Serial dev console in the launcher. U D L R A B = press for 150 ms; 0-9 start game n;
 // v = verify signatures, l = list saves, m = memory, c = capabilities,
 // w = network status, @<url> = where to look for system updates (@ alone = default),
-// #<url> = the store catalog (# alone = default).
+// #<url> = the store catalog (# alone = default), ? = check for a system update,
+// ! = install it, $<id> = install a game from the store.
 void devCommand(int c) {
   const char *keys = "UDLRAB";
   for (int i = 0; keys[i]; i++)
@@ -287,6 +288,9 @@ void devCommand(int c) {
     network::setStoreUrl(consoleLine());
     hal::log("[store] url %s\n", network::storeUrl().c_str());
   }
+  if (c == '?') network::checkUpdate();
+  if (c == '!') network::installUpdate();
+  if (c == '$') network::storeInstall(consoleLine());
   if (c == 'c') {
     const ArcCaps &k = caps::current();
     hal::log("[caps] display %s %ux%u, buttons %04x, axes %u, audio %u, arch %u, ram %u\n",

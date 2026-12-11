@@ -92,4 +92,4 @@ without a yes the game sees `ARC_NET_DENIED`. Such a game keeps the radio while 
 In the launcher: `U D L R A B` press a button;
 `0`–`9` start a game by its library position; `v` verify signatures; `l` list saves; `m` memory;
 `c` capabilities; `w` network, update and store status; `@<url>` set the update manifest URL
-(`@` alone resets it); `#<url>` set the store catalog URL (`#` alone resets it). In a game: `U D L R A B` press a button, `q` = HOME.
+(`@` alone resets it); `#<url>` set the store catalog URL (`#` alone resets it); `?` check for a system update, `!` install it, `$<id>` install a game from the store. In a game: `U D L R A B` press a button, `q` = HOME.

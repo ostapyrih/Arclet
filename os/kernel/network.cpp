@@ -29,7 +29,7 @@ namespace arclet::network {
 
 namespace {
 const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";
-constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 60000, kTimeWaitMs = 15000;
+constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 60000, kTimeWaitMs = 30000;
 const char *kDefaultStoreUrl = "https://ostapyrih.github.io/Arclet-Store/catalog.json";
 constexpr size_t kManifestMax = 16 * 1024, kCatalogMax = 96 * 1024, kSigMax = 256;
 constexpr uint32_t kGameMax = 512 * 1024;
@@ -108,6 +108,13 @@ void fail(const std::string &why) {
   });
 }
 
+// Short id of a system image (the start of its SHA-512) to remember one that did not start.
+std::string imageId(const uint8_t *sha512) {
+  char hex[17];
+  for (int i = 0; i < 8; i++) snprintf(hex + 2 * i, 3, "%02x", sha512[i]);
+  return hex;
+}
+
 void doCheck() {
   edit([](Status &s) {
     s.update = Update::Checking;
@@ -127,7 +134,10 @@ void doCheck() {
                                                 update::parseVersion(ARCLET_VERSION), g_release);
   hal::log("[update] %s: %s %s (%s)\n", url.c_str(), g_release.version_text.c_str(), update::checkName(c),
            g_release.signer.c_str());
-  if (c == update::Check::NotNewer) {
+  // An image that already failed its self-check here is not offered again (spec 8.1).
+  const bool failed_before = c == update::Check::Ok && imageId(g_release.sha512) == hal::kv::getStr("upd_bad", "");
+  if (failed_before) hal::log("[update] %s did not start on this console before: not offered\n", g_release.version_text.c_str());
+  if (c == update::Check::NotNewer || failed_before) {
     edit([](Status &s) { s.update = Update::UpToDate; });
     return;
   }
@@ -181,6 +191,7 @@ void doInstall() {
   }
   if (!hal::ota::end() || !hal::ota::activate()) return fail("the new system was refused by the chip");
   hal::kv::setStr("upd_from", ARCLET_VERSION);
+  hal::kv::setStr("upd_to", imageId(g_release.sha512).c_str());
   hal::log("[update] %s installed, restarting\n", g_release.version_text.c_str());
   edit([](Status &s) { s.update = Update::Restarting; });
   hal::delayMs(1500);  // the launcher shows "restarting"
@@ -516,6 +527,7 @@ Boot afterBoot(bool healthy) {
   // An update that never confirmed itself: the bootloader brought this version back.
   if (!hal::kv::getStr("upd_from", "").empty()) {
     hal::kv::setStr("upd_from", "");
+    hal::kv::setStr("upd_bad", hal::kv::getStr("upd_to", "").c_str());
     hal::log("[update] the new system did not start: %s is back\n", ARCLET_VERSION);
     return Boot::RolledBack;
   }

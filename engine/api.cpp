@@ -18,7 +18,7 @@ struct Input {
   uint16_t frames[16] = {};
   uint16_t repeat = 0;
   uint32_t rep_delay = 0, rep_rate = 0;
-  uint32_t rep_next[6] = {};
+  uint32_t rep_next[16] = {};  // one per button bit
 } in;
 
 void inputUpdate() {

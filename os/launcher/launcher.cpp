@@ -229,9 +229,10 @@ struct Enter {
   }
 };
 
-void battery(int right, int y) {
+// Returns where it starts (x), or `right` when there is no battery to show.
+int battery(int right, int y) {
   const int bat = H->battery();
-  if (bat < 0) return;
+  if (bat < 0) return right;
   const uint32_t c = L.mono ? 7 : (bat <= 15 ? 8 : 6);
   const int w = 11, h = 5, x = right - w - 1;
   S->gfx_rect(x, y, w, h, c);
@@ -242,6 +243,23 @@ void battery(int right, int y) {
     snprintf(b, sizeof b, "%d%%", bat);
     S->text_font(L.small);
     S->text_draw(b, x - 3, y, 6, ARC_ALIGN_RIGHT);
+    return x - 3 - S->text_width(b);
+  }
+  return x;
+}
+
+// Wi-Fi: three rising bars while connected (one blinking while it connects), nothing when off.
+void wifiIcon(int right, int y) {
+  const NetInfo n = H->net();
+  if (n.state != NetInfo::CONNECTED && n.state != NetInfo::CONNECTING) return;
+  const uint32_t on = L.mono ? 7 : 6, off = L.mono ? 0 : 5;
+  const int x = right - 7;
+  for (int i = 0; i < 3; i++) {
+    const int h = 1 + i * 2;  // 1, 3, 5 px: as tall as the battery
+    bool lit = n.state == NetInfo::CONNECTED;
+    if (!lit && i == 0) lit = (S->millis() / 500) % 2;
+    if (lit) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, on);
+    else if (!L.mono) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, off);
   }
 }
 
@@ -251,7 +269,7 @@ void statusBar(const std::string &title) {
   S->text_font(L.small);
   const int y = L.mono ? 1 : 3;
   S->text_draw(fit(title, L.w * 2 / 3).c_str(), L.pad, y, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
-  battery(L.w - L.pad, y);
+  wifiIcon(battery(L.w - L.pad, y) - 4, y);
   if (L.mono) S->gfx_fill_rect(0, L.bar_h - 2, L.w, 1, 7);
   S->text_font(L.font);
 }

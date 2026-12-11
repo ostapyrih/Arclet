@@ -327,6 +327,7 @@ void devCommand(int c) {
              g.pairing ? " pairing" : "", g.connected ? "connected" : g.connecting ? "connecting" : "none",
              g.name.c_str(), g.layout, int(g.paired), unsigned(input::available() & BTN_GAME_MASK), gamepad::axis(0),
              gamepad::axis(1), gamepad::axis(2), gamepad::axis(3));
+    gamepad::debugLog();
   }
   if (c == 'w') {
     const network::Status st = network::status();

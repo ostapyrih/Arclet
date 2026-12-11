@@ -44,5 +44,6 @@ struct Events {
   virtual void lost() = 0;  // it disconnected (or the link failed)
 };
 void setEvents(Events *e);
+uint32_t notifications();  // input reports received since start (diagnostics)
 
 }  // namespace arclet::hal::bt

@@ -30,5 +30,6 @@ void forget();       // drops every remembered gamepad; the radio goes off on a 
 
 int16_t axis(int i);  // 0 lx, 1 ly, 2 rx, 3 ry of the connected gamepad; 0 without one
 uint8_t axes();       // 4 while a gamepad is connected
+void debugLog();      // serial: reports received and the last one
 
 }  // namespace arclet::gamepad

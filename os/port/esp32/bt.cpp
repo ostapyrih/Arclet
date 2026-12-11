@@ -46,6 +46,7 @@ volatile Link g_link = Link::None;
 Events *g_events = nullptr;
 uint8_t g_own_addr = 0;
 uint16_t g_conn = BLE_HS_CONN_HANDLE_NONE;
+volatile uint32_t g_notifies = 0;
 
 // Discovery of the connected device: one GATT request at a time, steps in order.
 enum Step { SVCS, HID_CHRS, DIS_CHRS, DSCS, REFS, MAP, PNP, SUBSCRIBE, DONE };
@@ -239,7 +240,8 @@ void step() {
         g_index++;
         return step();
       }
-      rc = ble_gattc_disc_all_dscs(g_conn, uint16_t(g_reports[g_index].val + 1), g_reports[g_index].end, onDsc, nullptr);
+      // NimBLE starts at the value handle itself and reports what follows it.
+      rc = ble_gattc_disc_all_dscs(g_conn, g_reports[g_index].val, g_reports[g_index].end, onDsc, nullptr);
       break;
     case REFS:
       while (g_index < g_reports.size() && !g_reports[g_index].ref) g_reports[g_index++].type = 1;
@@ -277,6 +279,8 @@ void step() {
         g_dev.report_map = g_map_data;
       }
       g_link = Link::Ready;
+      for (const Report &r : g_reports)
+        hal::log("[bt] report handle %u id %u type %u ref %u cccd %u\n", r.val, r.id, r.type, r.ref, r.cccd);
       hal::log("[bt] gamepad ready: %s, %u reports, map %u bytes\n", g_dev.name.c_str(), unsigned(g_reports.size()),
                unsigned(g_map_data.size()));
       if (g_events) g_events->ready();
@@ -363,6 +367,7 @@ int gapEvent(ble_gap_event *e, void *) {
       return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
     case BLE_GAP_EVENT_NOTIFY_RX: {
+      g_notifies++;
       if (g_link != Link::Ready || !g_events) return 0;
       for (const Report &r : g_reports)
         if (r.val == e->notify_rx.attr_handle) {
@@ -406,6 +411,7 @@ void hostTask(void *) {
 }  // namespace
 
 bool supported() { return true; }
+uint32_t notifications() { return g_notifies; }
 
 bool start() {
   if (g_started) return true;
@@ -493,6 +499,7 @@ void setEvents(Events *e) { g_events = e; }
 
 namespace arclet::hal::bt {
 bool supported() { return false; }
+uint32_t notifications() { return 0; }
 bool start() { return false; }
 void stop() {}
 bool started() { return false; }

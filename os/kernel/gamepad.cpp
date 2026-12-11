@@ -1,5 +1,8 @@
 #include "kernel/gamepad.h"
 
+#include <stdio.h>
+#include <string.h>
+
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -27,6 +30,9 @@ hid::Mapper g_mapper;
 hid::Pad g_pad;
 const char *g_layout = "";
 std::atomic<int16_t> g_axis[4];
+std::atomic<uint32_t> g_decoded{0}, g_ignored{0};
+uint8_t g_last[20];
+std::atomic<uint8_t> g_last_len{0}, g_last_id{0};
 
 struct Events : hal::bt::Events {
   void ready() override {
@@ -53,7 +59,24 @@ struct Events : hal::bt::Events {
     uint32_t buttons;
     {
       std::lock_guard<std::mutex> l(g_mu);
-      if (!g_mapper.decode(id, data, len, g_pad)) return;
+      const size_t n = len < sizeof g_last ? len : sizeof g_last;
+      memcpy(g_last, data, n);
+      g_last_len = uint8_t(n);
+      g_last_id = id;
+      if (!g_mapper.decode(id, data, len, g_pad)) {
+        g_ignored++;
+        return;
+      }
+      g_decoded++;
+#if defined(ARCLET_DEV_MODE) && ARCLET_DEV_MODE
+      static uint32_t shown = 0;  // dev builds: every change of the buttons goes to the log
+      if (g_pad.buttons != shown) {
+        shown = g_pad.buttons;
+        char hex[3 * sizeof g_last + 1] = "";
+        for (size_t i = 0; i < n; i++) snprintf(hex + 3 * i, 4, "%02x ", data[i]);
+        hal::log("[pad] buttons %05x: %s\n", unsigned(shown), hex);
+      }
+#endif
       buttons = g_pad.buttons;
       for (int i = 0; i < 4; i++) g_axis[i] = g_pad.axis[i];
     }
@@ -145,4 +168,16 @@ void forget() {
 int16_t axis(int i) { return i >= 0 && i < 4 && input::sourceConnected(input::Source::Gamepad) ? g_axis[i].load() : 0; }
 uint8_t axes() { return input::sourceConnected(input::Source::Gamepad) ? 4 : 0; }
 
+}  // namespace arclet::gamepad
+
+namespace arclet::gamepad {
+void debugLog() {
+  char hex[3 * sizeof g_last + 1] = "";
+  {
+    std::lock_guard<std::mutex> l(g_mu);
+    for (int i = 0; i < g_last_len; i++) snprintf(hex + 3 * i, 4, "%02x ", g_last[i]);
+  }
+  hal::log("[pad] notifications %u, decoded %u, ignored %u, last id %u: %s\n", unsigned(hal::bt::notifications()),
+           unsigned(g_decoded.load()), unsigned(g_ignored.load()), unsigned(g_last_id.load()), hex);
+}
 }  // namespace arclet::gamepad

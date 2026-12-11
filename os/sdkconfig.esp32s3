@@ -1,0 +1,12 @@
+# ESP32-S3 boards (Arclet H1 rev 1): 16 MB QIO flash, 8 MB octal PSRAM.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="os/partitions/arclet_16mb.csv"
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+# Games are loaded into executable RAM (os/kernel/loader): the IRAM/DRAM split lock of
+# memory protection would forbid that.
+# CONFIG_ESP_SYSTEM_MEMPROT is not set

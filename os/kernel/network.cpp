@@ -96,7 +96,18 @@ bool toBuffer(void *ctx, const uint8_t *d, size_t n) {
 
 bool waitForTime() {
   const uint32_t t0 = hal::millis();
-  while (!hal::net::timeValid() && hal::millis() - t0 < kTimeWaitMs) hal::delayMs(100);
+  const bool had = hal::net::timeValid();
+  // The first SNTP request right after joining is often lost, and lwIP asks again only
+  // after 15 s: ask again sooner.
+  uint32_t next_ask = 3000;
+  while (!hal::net::timeValid() && hal::millis() - t0 < kTimeWaitMs) {
+    hal::delayMs(100);
+    if (hal::millis() - t0 > next_ask) {
+      hal::net::timeSync();
+      next_ask += 5000;
+    }
+  }
+  if (!had && hal::net::timeValid()) hal::log("[net] network time after %u ms\n", unsigned(hal::millis() - t0));
   return hal::net::timeValid();
 }
 

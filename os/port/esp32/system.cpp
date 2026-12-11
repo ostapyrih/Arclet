@@ -1,5 +1,6 @@
-// HAL for ESP32 and ESP32-S3 (ESP-IDF + Arduino core): time, chip, memory, tasks.
-#include <Arduino.h>
+// HAL for ESP32 and ESP32-S3 (ESP-IDF): time, chip, console, memory, tasks.
+#include <driver/uart.h>
+#include <esp_attr.h>
 #include <esp_chip_info.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
@@ -17,8 +18,8 @@
 
 namespace arclet::hal {
 
-uint32_t millis() { return ::millis(); }
-uint32_t micros() { return ::micros(); }
+uint32_t millis() { return uint32_t(esp_timer_get_time() / 1000); }
+uint32_t micros() { return uint32_t(esp_timer_get_time()); }
 uint64_t micros64() { return uint64_t(esp_timer_get_time()); }
 void delayMs(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1); }
 uint32_t random32() { return esp_random(); }
@@ -29,10 +30,13 @@ void log(const char *fmt, ...) {
   va_start(ap, fmt);
   const int n = vsnprintf(buf, sizeof buf, fmt, ap);
   va_end(ap);
-  if (n > 0) Serial.write(reinterpret_cast<const uint8_t *>(buf), size_t(n) < sizeof buf ? n : sizeof buf - 1);
+  if (n > 0) uart_write_bytes(UART_NUM_0, buf, size_t(n) < sizeof buf ? size_t(n) : sizeof buf - 1);
 }
 
-int consoleRead() { return Serial.available() ? Serial.read() : -1; }
+int consoleRead() {
+  uint8_t c;
+  return uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? c : -1;
+}
 
 Arch arch() {
 #if CONFIG_IDF_TARGET_ESP32S3

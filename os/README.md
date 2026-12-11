@@ -1,13 +1,16 @@
 # Arclet OS
 
 The console firmware. It boots the board, owns the hardware, shows the launcher, loads and runs
-games, keeps their saves and will update itself. Built with PlatformIO (pioarduino: Arduino core 4
-on ESP-IDF 6.1) together with [`engine/`](../engine/), see `platformio.ini` at the repository root.
+games, keeps their saves and will update itself. Built with PlatformIO on ESP-IDF 6.1 (pioarduino's platform,
+no Arduino core) together with [`engine/`](../engine/): see `platformio.ini` and `CMakeLists.txt` at
+the repository root. All firmware sources are one ESP-IDF component
+([`port/esp32/firmware`](port/esp32/firmware/CMakeLists.txt)); settings are `sdkconfig.arclet`
+(all boards) plus `sdkconfig.esp32` / `sdkconfig.esp32s3`.
 
 ## Layers (spec 3.5)
 
 ```
-launcher/   kernel/            portable: no Arduino, no FreeRTOS, no chip headers
+launcher/   kernel/            portable: no FreeRTOS, no ESP-IDF, no chip headers
        \     |
         hal/                   interfaces: time, memory, tasks, buses, storage, devices
        /     |      \
@@ -21,11 +24,11 @@ drivers/   port/<chip>/   boards/
 | `launcher/` | the system menu: Library, Continue, Settings, About, first-run language choice. Draws through `SystemApi` like a game, so it also runs in the simulator (`studio/sim_build.py launcher`) |
 | `hal/` | what the kernel may use: `hal.h` (time, memory, tasks, sync, crash record, audio), `bus.h` (GPIO, I²C, SPI panel), `storage.h` (file systems, key-value), `devices.h` (display and input devices) |
 | `drivers/` | devices on HAL buses: `oled_i2c` (SH1106/SSD1306), `mipi_dcs` (ST7789/ILI9341/ST7735), `gpio_buttons`, `pca9555` (16 buttons on I²C), `analog_sticks` (ADC, self-calibrating) |
-| `port/esp32/` | HAL for ESP32 and ESP32-S3 on Arduino/ESP-IDF: tasks, executable RAM, LittleFS, NVS, I²C/SPI, LEDC/DAC/I²S sound, crash record |
+| `port/esp32/` | HAL for ESP32 and ESP32-S3 on ESP-IDF: entry point and serial console, tasks, executable RAM, LittleFS, NVS, Wi-Fi station, HTTPS, SNTP, OTA, I²C/SPI, ADC, LEDC/DAC/I²S sound, crash record |
 | `boards/` | boards as data: display, buttons, HOME combo, audio output. One file per board |
 | `partitions/` | flash layout: two system slots (A/B updates), games volume, save storage |
 | `tests/` | host tests (signature verifier against the Python signer) |
-| `hwtest/` | standalone sketch to check a freshly wired board |
+| `hwtest/` | standalone Arduino sketch to check a freshly wired board (not part of the firmware) |
 
 A new chip family is a new `port/<chip>/` (the kernel does not change). A new board is one file
 in `boards/` with its own `ARCLET_BOARD_*` define plus an `[env:...]` in `platformio.ini`.

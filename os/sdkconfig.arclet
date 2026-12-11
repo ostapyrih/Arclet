@@ -1,9 +1,26 @@
-# ESP-IDF settings for Arclet on top of the Arduino core's defaults (platformio.ini
-# custom_sdkconfig). The 1.5 MB system slots of 4 MB boards are full, so: code built for
-# size, errors-only logs, TLS client only (TLS 1.2, common curves and ciphers, the common
-# root certificate bundle), Wi-Fi station only (no soft-AP, DHCP server, enterprise Wi-Fi
-# or IPv6: os/port/esp32/net.cpp uses ESP-IDF directly, not Arduino's WiFi library), no
-# core dumps.
+# ESP-IDF settings for Arclet, all boards (CMakeLists.txt adds os/sdkconfig.<chip>).
+#
+# Base: 240 MHz, 1 kHz FreeRTOS tick, A/B updates with rollback, the main loop on core 1
+# without the idle watchdog there (a game may keep core 1 busy).
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set
+CONFIG_ESP_TIMER_TASK_STACK_SIZE=8192
+CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
+CONFIG_ESP_IPC_TASK_STACK_SIZE=2048
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+# Time: time.google.com, pool.ntp.org and the router's own NTP server if it offers one,
+# asked as soon as the console is online (update checks need the time).
+CONFIG_LWIP_SNTP_MAX_SERVERS=3
+CONFIG_LWIP_DHCP_GET_NTP_SRV=y
+# CONFIG_LWIP_SNTP_STARTUP_DELAY is not set
+#
+# The 1.5 MB system slots of 4 MB boards: code built for size, errors-only logs, TLS
+# client only (TLS 1.2, common curves and ciphers, the common root certificate bundle),
+# Wi-Fi station only (no soft-AP, DHCP server, enterprise Wi-Fi or IPv6), no Bluetooth
+# yet, no core dumps.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_LOG_DEFAULT_LEVEL_ERROR=y
 CONFIG_LOG_MAXIMUM_LEVEL_ERROR=y

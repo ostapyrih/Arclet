@@ -54,8 +54,8 @@ once it reaches 1.0, Studio, SDK and Engine can move to repositories of their ow
 ```
 
 You need Python 3 and a C++ compiler; the console build needs [PlatformIO](https://platformio.org/)
-on Python 3.10+ (pioarduino: Arduino core 4 on ESP-IDF 6.1; the first build downloads the toolchain,
-about 15 minutes). The simulator window needs SDL2.
+on Python 3.10+ (ESP-IDF 6.1 through pioarduino's platform; the first build downloads the toolchain
+and ESP-IDF, about 15 minutes). The simulator window needs SDL2.
 
 ```bash
 pio run -e breadboard-mono            # build the firmware

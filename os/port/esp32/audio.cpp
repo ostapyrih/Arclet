@@ -4,7 +4,7 @@
 //   PIEZO         channel 0 as a square wave on one pin (LEDC)
 //   DAC_INTERNAL  all channels, 8-bit DAC, 22 kHz (ESP32 only: the S3 has no DAC)
 //   I2S           all channels, 16-bit I2S amplifier, 22 kHz
-#include <Arduino.h>
+#include <driver/ledc.h>
 #include <driver/i2s_std.h>
 #include <soc/soc_caps.h>
 #if SOC_DAC_SUPPORTED
@@ -15,6 +15,7 @@
 #include <freertos/task.h>
 
 #include "engine/mixer.h"
+#include "hal/bus.h"
 #include "hal/hal.h"
 
 namespace arclet::hal {
@@ -32,15 +33,39 @@ dac_continuous_handle_t g_dac = nullptr;
 #endif
 const char *g_name = "none";
 
+// Piezo: LEDC square wave, 50 % duty; 0 Hz = silent.
+constexpr ledc_mode_t kLedcMode = LEDC_LOW_SPEED_MODE;
+bool piezoBegin(int pin) {
+  ledc_timer_config_t t = {};
+  t.speed_mode = kLedcMode;
+  t.duty_resolution = LEDC_TIMER_10_BIT;
+  t.timer_num = LEDC_TIMER_0;
+  t.freq_hz = 1000;
+  t.clk_cfg = LEDC_AUTO_CLK;
+  if (ledc_timer_config(&t) != ESP_OK) return false;
+  ledc_channel_config_t c = {};
+  c.gpio_num = pin;
+  c.speed_mode = kLedcMode;
+  c.channel = LEDC_CHANNEL_0;
+  c.timer_sel = LEDC_TIMER_0;
+  c.duty = 0;
+  return ledc_channel_config(&c) == ESP_OK;
+}
+void piezoTone(uint32_t hz) {
+  if (hz) ledc_set_freq(kLedcMode, LEDC_TIMER_0, hz);
+  ledc_set_duty(kLedcMode, LEDC_CHANNEL_0, hz ? 512 : 0);
+  ledc_update_duty(kLedcMode, LEDC_CHANNEL_0);
+}
+
 // 1 kHz: note lengths, sequences and music rows; the piezo follows channel 0.
 void onControl(void *) {
-  mixer::control(millis());
+  mixer::control(hal::millis());
   if (g_kind == AudioKind::PIEZO) {
     const auto v = mixer::channel0();
     const uint32_t hz = (v.on && v.volume) ? v.hz : 0;
     if (hz != g_piezo_hz) {
       g_piezo_hz = hz;
-      ledcWriteTone(g_pin, hz);
+      piezoTone(hz);
     }
   }
 }
@@ -118,15 +143,14 @@ bool beginDac(const AudioOutput &o) {
 
 bool audioBegin(const AudioOutput &o) {
   if (o.enable >= 0) {  // e.g. MAX98357A SD_MODE: high = on
-    pinMode(o.enable, OUTPUT);
-    digitalWrite(o.enable, o.kind == AudioKind::NONE ? LOW : HIGH);
+    gpioOutput(o.enable, o.kind != AudioKind::NONE);
   }
   bool ok = true;
   switch (o.kind) {
     case AudioKind::NONE: break;
     case AudioKind::PIEZO:
-      ok = o.pin >= 0 && ledcAttach(o.pin, 1000, 10);
-      if (ok) { ledcWriteTone(o.pin, 0); g_pin = o.pin; g_name = "piezo"; }
+      ok = o.pin >= 0 && piezoBegin(o.pin);
+      if (ok) { piezoTone(0); g_pin = o.pin; g_name = "piezo"; }
       break;
     case AudioKind::DAC_INTERNAL: ok = beginDac(o); if (ok) g_name = "DAC"; break;
     case AudioKind::I2S: ok = beginI2s(o); if (ok) g_name = "I2S"; break;

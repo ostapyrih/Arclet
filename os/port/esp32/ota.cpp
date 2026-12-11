@@ -5,9 +5,8 @@
 #include "hal/hal.h"
 #include "hal/ota.h"
 
-// The Arduino core confirms a new image by itself at start-up unless this says
-// "later"; the kernel confirms after its own self-check (kernel/update/service.cpp).
-extern "C" bool verifyRollbackLater() { return true; }
+// A new image stays "pending verify" until the kernel's self-check confirms it
+// (kernel/update/service.cpp); a reset before that rolls back.
 
 namespace arclet::hal::ota {
 

@@ -1,0 +1,17 @@
+# The whole firmware as one ESP-IDF component: kernel, launcher, drivers, boards, this
+# port and the engine (os/launcher/sim is the desktop simulator's, not built here).
+set(ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../..")
+file(GLOB_RECURSE SRCS
+     "${ROOT}/os/kernel/*.cpp" "${ROOT}/os/launcher/*.cpp" "${ROOT}/os/drivers/*.cpp" "${ROOT}/os/boards/*.cpp"
+     "${ROOT}/os/port/esp32/*.cpp" "${ROOT}/engine/*.cpp")
+list(FILTER SRCS EXCLUDE REGEX "/os/launcher/sim/")
+idf_component_register(
+  SRCS ${SRCS}
+  INCLUDE_DIRS "${ROOT}" "${ROOT}/os" "${ROOT}/engine/include" "${ROOT}/sdk/include" "${ROOT}/build/generated"
+  REQUIRES esp_wifi esp_netif esp_event esp_http_client esp-tls mbedtls nvs_flash app_update esp_partition
+           spi_flash esp_timer esp_driver_gpio esp_driver_uart esp_driver_i2c esp_driver_spi esp_driver_ledc
+           esp_driver_i2s esp_adc esp_lcd lwip esp_system heap freertos)
+if(CONFIG_SOC_DAC_SUPPORTED)
+  idf_component_optional_requires(PRIVATE esp_driver_dac)
+endif()
+target_compile_options(${COMPONENT_LIB} PRIVATE -std=gnu++17 -Wall)

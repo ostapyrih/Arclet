@@ -1,51 +1,109 @@
-// HAL buses on ESP-IDF: GPIO (Arduino), I2C (Wire), SPI panel link (esp_lcd panel IO).
-#include <Arduino.h>
-#include <Wire.h>
+// HAL buses on ESP-IDF: GPIO, ADC (oneshot), I2C (i2c_master), SPI panel link (esp_lcd panel IO).
+#include <driver/gpio.h>
+#include <esp_attr.h>
+#include <driver/i2c_master.h>
 #include <driver/spi_master.h>
+#include <esp_adc/adc_oneshot.h>
 #include <esp_lcd_panel_io.h>
+
+#include <map>
+#include <mutex>
 
 #include "hal/bus.h"
 
 namespace arclet::hal {
 
-void gpioInput(int pin, bool pullup) { pinMode(pin, pullup ? INPUT_PULLUP : INPUT); }
+void gpioInput(int pin, bool pullup) {
+  gpio_config_t c = {};
+  c.pin_bit_mask = 1ULL << pin;
+  c.mode = GPIO_MODE_INPUT;
+  c.pull_up_en = pullup ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+  gpio_config(&c);
+}
 void gpioOutput(int pin, bool level) {
-  pinMode(pin, OUTPUT);
-  digitalWrite(pin, level ? HIGH : LOW);
+  gpio_set_level(gpio_num_t(pin), level);
+  gpio_config_t c = {};
+  c.pin_bit_mask = 1ULL << pin;
+  c.mode = GPIO_MODE_INPUT_OUTPUT;  // readable back, as before
+  gpio_config(&c);
+  gpio_set_level(gpio_num_t(pin), level);
 }
-bool gpioRead(int pin) { return digitalRead(pin) == HIGH; }
+bool gpioRead(int pin) { return gpio_get_level(gpio_num_t(pin)) != 0; }
+void gpioWrite(int pin, bool level) { gpio_set_level(gpio_num_t(pin), level); }
+
+// 12-bit reading, full range (12 dB attenuation), as the sticks and battery divider expect.
 int adcRead(int pin) {
-  const int v = analogRead(pin);
-  return v < 0 ? -1 : v;
+  static adc_oneshot_unit_handle_t units[2] = {};
+  static uint64_t configured = 0;
+  adc_unit_t unit;
+  adc_channel_t ch;
+  if (adc_oneshot_io_to_channel(pin, &unit, &ch) != ESP_OK) return -1;
+  adc_oneshot_unit_handle_t &u = units[unit == ADC_UNIT_1 ? 0 : 1];
+  if (!u) {
+    adc_oneshot_unit_init_cfg_t uc = {};
+    uc.unit_id = unit;
+    if (adc_oneshot_new_unit(&uc, &u) != ESP_OK) return -1;
+  }
+  if (!(configured & (1ULL << pin))) {
+    adc_oneshot_chan_cfg_t cc = {};
+    cc.atten = ADC_ATTEN_DB_12;
+    cc.bitwidth = ADC_BITWIDTH_12;
+    if (adc_oneshot_config_channel(u, ch, &cc) != ESP_OK) return -1;
+    configured |= 1ULL << pin;
+  }
+  int v = 0;
+  return adc_oneshot_read(u, ch, &v) == ESP_OK ? v : -1;  // ADC2 is busy while Wi-Fi runs (ESP32)
 }
-void gpioWrite(int pin, bool level) { digitalWrite(pin, level ? HIGH : LOW); }
 
 namespace {
-class WireBus : public I2cBus {
+class MasterBus : public I2cBus {
  public:
-  explicit WireBus(TwoWire &w) : w_(w) {}
+  i2c_master_bus_handle_t bus = nullptr;
+  uint32_t hz = 400000;
+  // Shared by the display task (core 0) and input (core 1): one transfer at a time.
   bool probe(uint8_t addr) override {
-    w_.beginTransmission(addr);
-    return w_.endTransmission() == 0;
+    std::lock_guard<std::mutex> l(m_);
+    return i2c_master_probe(bus, addr, kTimeoutMs) == ESP_OK;
   }
   bool write(uint8_t addr, const uint8_t *prefix, size_t plen, const uint8_t *data, size_t len) override {
-    w_.beginTransmission(addr);
-    if (plen) w_.write(prefix, plen);
-    if (len) w_.write(data, len);
-    return w_.endTransmission() == 0;
+    std::lock_guard<std::mutex> l(m_);
+    i2c_master_dev_handle_t d = dev(addr);
+    if (!d) return false;
+    i2c_master_transmit_multi_buffer_info_t parts[2];
+    size_t n = 0;
+    if (plen) parts[n++] = {const_cast<uint8_t *>(prefix), plen};
+    if (len) parts[n++] = {const_cast<uint8_t *>(data), len};
+    return n && i2c_master_multi_buffer_transmit(d, parts, n, kTimeoutMs) == ESP_OK;
   }
-  void setClock(uint32_t hz) override { w_.setClock(hz); }
+  void setClock(uint32_t new_hz) override {
+    std::lock_guard<std::mutex> l(m_);
+    if (new_hz == hz) return;
+    hz = new_hz;
+    for (auto &x : devs_) i2c_master_bus_rm_device(x.second);
+    devs_.clear();
+  }
   bool read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) override {
-    w_.beginTransmission(addr);
-    w_.write(reg);
-    if (w_.endTransmission(false) != 0) return false;
-    if (w_.requestFrom(addr, uint8_t(len)) != len) return false;
-    for (size_t i = 0; i < len; i++) buf[i] = uint8_t(w_.read());
-    return true;
+    std::lock_guard<std::mutex> l(m_);
+    i2c_master_dev_handle_t d = dev(addr);
+    return d && i2c_master_transmit_receive(d, &reg, 1, buf, len, kTimeoutMs) == ESP_OK;
   }
 
  private:
-  TwoWire &w_;
+  static constexpr int kTimeoutMs = 50;
+  std::mutex m_;
+  std::map<uint8_t, i2c_master_dev_handle_t> devs_;
+  i2c_master_dev_handle_t dev(uint8_t addr) {
+    auto it = devs_.find(addr);
+    if (it != devs_.end()) return it->second;
+    i2c_device_config_t c = {};
+    c.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    c.device_address = addr;
+    c.scl_speed_hz = hz;
+    i2c_master_dev_handle_t d = nullptr;
+    if (i2c_master_bus_add_device(bus, &c, &d) != ESP_OK) return nullptr;
+    devs_[addr] = d;
+    return d;
+  }
 };
 
 class LcdIoBus : public SpiPanelBus {
@@ -65,9 +123,24 @@ bool IRAM_ATTR onTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_dat
 }  // namespace
 
 I2cBus *i2cOpen(int port, int sda, int scl, uint32_t hz) {
-  TwoWire &w = port == 0 ? Wire : Wire1;
-  w.begin(sda, scl, hz);
-  return new WireBus(w);
+  static MasterBus *open[2] = {};  // a bus shared by two devices is opened once
+  if (port < 0 || port > 1) return nullptr;
+  if (open[port]) return open[port];
+  i2c_master_bus_config_t c = {};
+  c.i2c_port = i2c_port_num_t(port);
+  c.sda_io_num = gpio_num_t(sda);
+  c.scl_io_num = gpio_num_t(scl);
+  c.clk_source = I2C_CLK_SRC_DEFAULT;
+  c.glitch_ignore_cnt = 7;
+  c.flags.enable_internal_pullup = true;
+  auto *b = new MasterBus();
+  if (i2c_new_master_bus(&c, &b->bus) != ESP_OK) {
+    delete b;
+    return nullptr;
+  }
+  b->hz = hz;
+  open[port] = b;
+  return b;
 }
 
 SpiPanelBus *spiPanelOpen(const SpiPanelPins &p, DoneFn on_done, void *arg) {

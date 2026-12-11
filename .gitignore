@@ -10,11 +10,9 @@ keys/**/*.key
 keys/dev.pub
 dist/
 
-# pioarduino with custom_sdkconfig (generated)
+# ESP-IDF build (generated): sdkconfig.<env>, managed components, lock file
 sdkconfig.*
-!os/sdkconfig.arclet
+!os/sdkconfig.*
 sdkconfig.defaults
 managed_components/
-.dummy/
-CMakeLists.txt
 dependencies.lock

@@ -132,8 +132,8 @@ std::vector<Seen> scan() {
 void timeSync() {
   if (esp_sntp_enabled()) esp_sntp_stop();
   esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
-  esp_sntp_setservername(0, "pool.ntp.org");
-  esp_sntp_setservername(1, "time.google.com");
+  esp_sntp_setservername(0, "time.google.com");
+  esp_sntp_setservername(1, "pool.ntp.org");
   esp_sntp_init();
 }
 bool timeValid() { return time(nullptr) > 1700000000; }

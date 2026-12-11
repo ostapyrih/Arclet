@@ -18,13 +18,13 @@ memory use do not fit). Part of the system (GPL-3.0-or-later, like `apps/`).
 Jar games are never in the Store: they are copyrighted. The owner uploads them over Wi-Fi
 (below); the console converts them on install.
 
-## Where converted games live (proposal)
+## Where converted games live
 
 The converted image must be one contiguous, memory-mapped piece of flash; littlefs files are
 not contiguous, and a 4 MB board has no free flash for a new partition
 (1.5 + 1.5 MB system slots, 768 KB games, 192 KB storage).
 
-The plan: **the inactive system slot is the J2ME cache.** Between updates the other OTA slot
+Agreed (2026-12-11): **the inactive system slot is the J2ME cache.** Between updates the other OTA slot
 only matters while a new system is unconfirmed (rollback); once the running system has
 confirmed itself (`ota::confirm()`, early in every boot), the slot is free until the next
 update. So:
@@ -110,6 +110,18 @@ Phone keys map to buttons: d-pad = 2/4/6/8 and the `UP/DOWN/LEFT/RIGHT` game act
 and `FIRE`, B = right soft key, START = left soft key, SELECT = `*`, X = `#`, Y = 0. The map
 can be changed per game.
 
+## Status
+
+- Done: jar reader with our own inflate, class parser; the system library in Java
+  (`apps/j2me/lib`: java.lang, java.util, java.io, ~1300 lines, natives in `vm/natives.cpp`);
+  the linker (`vm/link.cpp`: classes, fields and methods to numbers, vtables, quickened
+  bytecode); the interpreter (`vm/vm.cpp`) with green threads, monitors, wait/notify,
+  exceptions, class initialisation and a mark-sweep collector (conservative on stacks,
+  exact on objects). `tests/run_j2me.py` runs Java programs on it and compares the output
+  with the real JVM line by line (arithmetic edge cases, objects, strings, collections,
+  exceptions, threads, a 64 KB heap that must be collected).
+- Not yet: writing the linked program out as the flash image, the console app, MIDP.
+
 ## Order of work
 
 1. Jar reader + inflate, class file parser, host tests with classes compiled by `javac`.
@@ -122,5 +134,4 @@ can be changed per game.
 
 ## Open questions
 
-- The cache in the inactive system slot (above) is a proposal until agreed.
 - J2ME games in the main library, or only inside the J2ME app.

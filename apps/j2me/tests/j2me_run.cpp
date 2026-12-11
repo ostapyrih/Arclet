@@ -1,6 +1,8 @@
 // Runs a Java program on our VM: j2me_run <library classes dir> <program classes dir> <main class>
 // (host tool for the tests; prints what the program prints).
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include <chrono>
@@ -39,18 +41,36 @@ int main(int argc, char **argv) {
   if (argc < 4) return 2;
   std::vector<ClassFile> classes;
   if (!loadDir(argv[1], classes) || !loadDir(argv[2], classes)) return 2;
-  Program p;
+  std::vector<uint8_t> image;
   std::string err;
-  if (!link(classes, nativeTable(), p, err)) {
+  if (!link(classes, {}, image, err)) {
     fprintf(stderr, "link: %s\n", err.c_str());
     return 2;
   }
+  // The VM reads the image in place, as it would from flash: keep it in its own buffer.
+  std::vector<uint32_t> aligned((image.size() + 3) / 4);
+  memcpy(aligned.data(), image.data(), image.size());
+  Program p;
+  if (!p.open(reinterpret_cast<const uint8_t *>(aligned.data()), image.size())) {
+    fprintf(stderr, "bad image\n");
+    return 2;
+  }
+  if (getenv("J2ME_IMAGE_SIZE")) fprintf(stderr, "image %zu bytes\n", image.size());
   Host h;
   h.millis = millis;
   h.idle = [](uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
   h.out = [](int fd, uint8_t b) { fputc(b, fd == 2 ? stderr : stdout); };
   Vm::Options o;
   if (argc > 4) o.heap_bytes = uint32_t(atoi(argv[4])) * 1024;
+  if (argc > 5) {  // the heap in N unequal pieces, as on a chip with split RAM
+    const int n = atoi(argv[5]);
+    uint32_t left = o.heap_bytes;
+    for (int i = 0; i < n; i++) {
+      const uint32_t size = i == n - 1 ? left : left / uint32_t(n - i) + uint32_t(i * 1000);
+      o.chunks.push_back({static_cast<uint8_t *>(malloc(size)), size});
+      left -= size;
+    }
+  }
   Vm vm(p, h, o);
   if (!vm.ready()) {
     fprintf(stderr, "vm: not ready\n");

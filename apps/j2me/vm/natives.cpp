@@ -1,5 +1,5 @@
 // Native methods of the system library (apps/j2me/lib). Looked up by the linker by name.
-#include <math.h>
+#include <cmath>
 #include <stdlib.h>
 #include <string.h>
 
@@ -92,14 +92,14 @@ NATIVE(objWait) {
 }
 NATIVE(objClone) {
   const int32_t c = vm.classOf(a[0]);
-  if (!vm.program().classes[size_t(c)].elem) {
+  if (!vm.program().cls(c).elem) {
     vm.throwNew("java/lang/CloneNotSupportedException");
     return;
   }
   const int32_t n = vm.length(a[0]);
   const Ref copy = vm.newArray(c, n);
   if (!copy) return;
-  const char e = vm.program().classes[size_t(c)].elem;
+  const char e = char(vm.program().cls(c).elem);
   const size_t es = (e == 'Z' || e == 'B') ? 1 : (e == 'C' || e == 'S') ? 2 : (e == 'J' || e == 'D') ? 8 : 4;
   memcpy(vm.data(copy), vm.data(a[0]), es * size_t(n));
   r[0] = copy;
@@ -111,10 +111,10 @@ std::string dotted(std::string n) {
     if (c == '/') c = '.';
   return n;
 }
-NATIVE(classGetName) { r[0] = vm.newStringUtf8(dotted(vm.program().classes[size_t(classIdOf(vm, a[0]))].name)); }
+NATIVE(classGetName) { r[0] = vm.newStringUtf8(dotted(vm.program().className(classIdOf(vm, a[0])))); }
 NATIVE(classIsInstance) { r[0] = a[1] && vm.program().isSubclass(vm.classOf(a[1]), classIdOf(vm, a[0])); }
-NATIVE(classIsArray) { r[0] = vm.program().classes[size_t(classIdOf(vm, a[0]))].elem != 0; }
-NATIVE(classIsInterface) { r[0] = (vm.program().classes[size_t(classIdOf(vm, a[0]))].flags & ACC_INTERFACE) != 0; }
+NATIVE(classIsArray) { r[0] = vm.program().cls(classIdOf(vm, a[0])).elem != 0; }
+NATIVE(classIsInterface) { r[0] = (vm.program().cls(classIdOf(vm, a[0])).flags & ACC_INTERFACE) != 0; }
 NATIVE(classIsAssignableFrom) {
   if (!a[1]) {
     vm.throwNew("java/lang/NullPointerException");
@@ -130,7 +130,7 @@ NATIVE(classForName) {
   std::string n = vm.stringUtf8(a[0]);
   for (char &c : n)
     if (c == '.') c = '/';
-  const int32_t c = vm.program().findClass(n);
+  const int32_t c = vm.program().findClass(n.c_str());
   if (c == kNone) {
     vm.throwNew("java/lang/ClassNotFoundException", dotted(n).c_str());
     return;
@@ -139,10 +139,10 @@ NATIVE(classForName) {
 }
 NATIVE(classNewInstance) {
   const int32_t c = classIdOf(vm, a[0]);
-  const Class &k = vm.program().classes[size_t(c)];
+  const ClassRec &k = vm.program().cls(c);
   const int32_t ctor = vm.program().findMethod(c, "<init>", "()V");
   if (k.elem || (k.flags & (ACC_INTERFACE | ACC_ABSTRACT)) || ctor == kNone) {
-    vm.throwNew("java/lang/InstantiationException", dotted(k.name).c_str());
+    vm.throwNew("java/lang/InstantiationException", dotted(vm.program().className(c)).c_str());
     return;
   }
   const Ref o = vm.newObject(c);
@@ -273,7 +273,7 @@ NATIVE(sysArraycopy) {
     vm.throwNew("java/lang/NullPointerException");
     return;
   }
-  const Class &sc = vm.program().classes[size_t(vm.classOf(src))], &dc = vm.program().classes[size_t(vm.classOf(dst))];
+  const ClassRec &sc = vm.program().cls(vm.classOf(src)), &dc = vm.program().cls(vm.classOf(dst));
   if (!sc.elem || !dc.elem || (sc.elem != dc.elem)) {
     vm.throwNew("java/lang/ArrayStoreException");
     return;
@@ -282,7 +282,7 @@ NATIVE(sysArraycopy) {
     vm.throwNew("java/lang/ArrayIndexOutOfBoundsException");
     return;
   }
-  const char e = sc.elem;
+  const char e = char(sc.elem);
   const size_t es = (e == 'Z' || e == 'B') ? 1 : (e == 'C' || e == 'S') ? 2 : (e == 'J' || e == 'D') ? 8 : 4;
   if (e == 'L' && src != dst && !vm.program().isSubclass(sc.elem_class, dc.elem_class)) {
     for (int32_t i = 0; i < n; i++) {  // element by element, stopping at the first wrong one
@@ -329,11 +329,27 @@ NATIVE(threadSleep) {
   else vm.sleep(uint32_t(ms));
 }
 
+
+NATIVE(classResource) {
+  r[0] = 0;
+  if (!a[0]) return;
+  const std::string path = vm.stringUtf8(a[0]);
+  uint32_t size = 0;
+  const uint8_t *d = vm.program().resource(path.c_str(), &size);
+  if (!d) return;
+  const Ref b = vm.newArray(vm.prim_array[8 - 4], int32_t(size));  // [B
+  if (b) memcpy(vm.data(b), d, size);
+  r[0] = b;
+}
+
 }  // namespace
+
+const std::vector<NativeEntry> &midpNatives();
 
 const std::vector<NativeEntry> &nativeTable() {
 #define E(name, fn) {name, reinterpret_cast<void *>(static_cast<NativeFn>(fn))}
-  static const std::vector<NativeEntry> t = {
+  static std::vector<NativeEntry> t = {
+      E("java/lang/Class.resource(Ljava/lang/String;)[B", classResource),
       E("java/lang/Object.getClass()Ljava/lang/Class;", objGetClass),
       E("java/lang/Object.hashCode()I", objHashCode),
       E("java/lang/Object.notify()V", objNotify),
@@ -386,6 +402,11 @@ const std::vector<NativeEntry> &nativeTable() {
       E("java/lang/Thread.yield()V", threadYield),
       E("java/lang/Thread.sleep(J)V", threadSleep),
   };
+  static const bool with_midp = [] {
+    t.insert(t.end(), midpNatives().begin(), midpNatives().end());
+    return true;
+  }();
+  (void)with_midp;
   return t;
 }
 

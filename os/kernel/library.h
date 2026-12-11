@@ -19,6 +19,7 @@ struct Game {
   const uint8_t *image = nullptr;  // built-in: in flash
   std::string path;                // installed: on the games volume
   uint32_t save_bytes = 0;
+  bool java = false;  // a J2ME game converted into the spare system slot (kernel/j2me.cpp)
 };
 
 void scan();  // after hal::fsBegin(); again after installs / deletes

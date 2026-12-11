@@ -10,6 +10,18 @@ public final class Class {
   public native boolean isAssignableFrom(Class c);
   public static native Class forName(String name) throws ClassNotFoundException;
   public native Object newInstance() throws InstantiationException, IllegalAccessException;
-  public java.io.InputStream getResourceAsStream(String name) { return null; }
+  // A file of the game's jar: "/a.png" from the root, "a.png" next to this class.
+  public java.io.InputStream getResourceAsStream(String name) {
+    if (name.length() > 0 && name.charAt(0) == '/') {
+      name = name.substring(1);
+    } else {
+      String n = getName();
+      int dot = n.lastIndexOf('.');
+      if (dot >= 0) name = n.substring(0, dot).replace('.', '/') + "/" + name;
+    }
+    byte[] b = resource(name);
+    return b == null ? null : new java.io.ByteArrayInputStream(b);
+  }
+  static native byte[] resource(String path);
   public String toString() { return (isInterface() ? "interface " : "class ") + getName(); }
 }

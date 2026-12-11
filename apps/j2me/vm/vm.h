@@ -26,23 +26,39 @@ struct Host {
 
 using Ref = int32_t;  // heap offset, 0 = null
 
+// The Java heap: one or more pieces of memory (a chip's RAM is often split into regions,
+// none big enough alone) behind one space of offsets. A reference is an offset into that
+// space; a page table turns it into an address. No object crosses a piece.
+struct HeapChunk {
+  uint8_t *mem;   // malloc'ed; the heap frees it
+  uint32_t size;
+};
+
 class Heap {
  public:
-  bool init(uint32_t bytes);
+  bool init(uint32_t bytes);                         // one piece
+  bool init(const std::vector<HeapChunk> &chunks);  // takes ownership of the pieces
   ~Heap();
   // Returns 0 when there is no room (the VM then collects and tries again).
   Ref alloc(uint32_t bytes);
-  uint8_t *at(Ref r) const { return mem_ + r; }
+  uint8_t *at(Ref r) const { return reinterpret_cast<uint8_t *>(page_[uint32_t(r) >> kPageShift] + uint32_t(r)); }
   bool isObject(int32_t v) const {
-    return v >= 8 && uint32_t(v) < size_ && !(v & 7) && (starts_[uint32_t(v) >> 8] >> ((uint32_t(v) >> 3) & 31) & 1);
+    return v >= 8 && uint32_t(v) < vsize_ && !(v & 7) && (starts_[uint32_t(v) >> 8] >> ((uint32_t(v) >> 3) & 31) & 1);
   }
   uint32_t size() const { return size_; }
   uint32_t freeBytes() const { return free_bytes_; }
+  size_t chunks() const { return chunks_.size(); }
 
  private:
   friend class Vm;
-  uint8_t *mem_ = nullptr;
-  uint32_t size_ = 0, free_bytes_ = 0;
+  static constexpr uint32_t kPageShift = 12;
+  struct Piece {
+    uint8_t *mem;
+    uint32_t base, size;  // offsets [base, base + size)
+  };
+  std::vector<Piece> chunks_;
+  std::vector<uintptr_t> page_;  // per 4 KB page: address of offset 0 as if the piece went there
+  uint32_t size_ = 0, vsize_ = 0, free_bytes_ = 0;
   uint32_t free_ = 0;  // first free block, 0 = none
   std::vector<uint32_t> starts_, marks_;  // one bit per 8 bytes
   void setBit(std::vector<uint32_t> &b, uint32_t off, bool on) {
@@ -57,6 +73,7 @@ class Vm {
  public:
   struct Options {
     uint32_t heap_bytes = 256 * 1024;
+    std::vector<HeapChunk> chunks;  // if given: the heap is these pieces (heap_bytes unused)
     uint32_t stack_slots = 4096;  // per thread
     uint32_t slice = 2000;        // instructions before switching threads
   };
@@ -102,6 +119,7 @@ class Vm {
   void yieldNow() { yield_ = true; }
   bool monitorWait(Ref obj, int64_t ms);  // false: IllegalMonitorStateException thrown
   bool notify(Ref obj, bool all);
+  void *user = nullptr;        // the host's own context (MIDP: MidpHost)
   int32_t prim_array[8] = {};  // [Z [C [F [D [B [S [I [J, by newarray's atype - 4
 
  private:
@@ -143,6 +161,7 @@ class Vm {
   std::vector<Thread> threads_;
   std::vector<Monitor> monitors_;
   std::vector<Ref> pins_;
+  std::vector<NativeFn> natives_;
   int32_t cur_ = 0;
   Ref pending_ = 0;  // exception being thrown
   int32_t chain_method_ = kNone;

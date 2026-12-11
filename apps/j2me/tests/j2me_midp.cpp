@@ -1,0 +1,222 @@
+// Runs a MIDP jar on our VM on the computer, as the console would:
+//   j2me_midp <library classes dir> <game.jar> [options]
+//     --size WxH      screen (default 128x64, the mono console)
+//     --color         a colour display (default mono)
+//     --ms N          stop after N ms (HOME), default 3000
+//     --keys SCRIPT   "ms:+B,ms:-B,..." press (+) / release (-) button B (U D L R A B X Y S=START E=SELECT)
+//     --shot FILE     the last frame as PNG, 4x: mono dithered, or colour
+//     --image FILE    also write the linked image
+// Prints what the game prints; the exit code is the VM's.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <chrono>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <thread>
+
+#include "engine/fonts.h"
+#include "midp/midp.h"
+#include "tools/convert.h"
+#include "vm/inflate.h"
+#include "vm/vm.h"
+
+using namespace arclet::j2me;
+
+namespace {
+
+std::vector<uint8_t> readFile(const std::string &p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {});
+}
+
+uint32_t t0;
+uint32_t now() {
+  using namespace std::chrono;
+  return uint32_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count()) - t0;
+}
+
+struct KeyEvent {
+  uint32_t at;
+  int bit;
+  bool down;
+};
+std::deque<KeyEvent> g_script;
+uint32_t g_held = 0, g_stop_ms = 3000;
+std::deque<int> g_events;
+std::vector<uint8_t> g_frame;
+int g_fw = 0, g_fh = 0, g_frames = 0;
+bool g_color = false;
+
+void pump() {
+  while (!g_script.empty() && g_script.front().at <= now()) {
+    const KeyEvent e = g_script.front();
+    g_script.pop_front();
+    if (e.down) g_held |= 1u << e.bit;
+    else g_held &= ~(1u << e.bit);
+    g_events.push_back((e.down ? 1 : 2) << 16 | e.bit);
+  }
+}
+
+void writePng(const std::string &path, const std::vector<uint8_t> &rgb, int w, int h) {
+  std::vector<uint8_t> raw;
+  for (int y = 0; y < h; y++) {
+    raw.push_back(0);
+    raw.insert(raw.end(), rgb.begin() + size_t(y) * w * 3, rgb.begin() + size_t(y + 1) * w * 3);
+  }
+  std::vector<uint8_t> z = {0x78, 0x01};
+  for (size_t i = 0; i < raw.size(); i += 65535) {  // stored deflate blocks
+    const size_t n = std::min<size_t>(65535, raw.size() - i);
+    z.push_back(i + n == raw.size());
+    z.push_back(uint8_t(n));
+    z.push_back(uint8_t(n >> 8));
+    z.push_back(uint8_t(~n));
+    z.push_back(uint8_t(~n >> 8));
+    z.insert(z.end(), raw.begin() + i, raw.begin() + i + n);
+  }
+  uint32_t a = 1, b = 0;
+  for (uint8_t c : raw) a = (a + c) % 65521, b = (b + a) % 65521;
+  const uint32_t ad = b << 16 | a;
+  for (int s = 24; s >= 0; s -= 8) z.push_back(uint8_t(ad >> s));
+  std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+  auto chunk = [&](const char *type, const std::vector<uint8_t> &d) {
+    const uint32_t n = uint32_t(d.size());
+    for (int s = 24; s >= 0; s -= 8) out.push_back(uint8_t(n >> s));
+    std::vector<uint8_t> td(type, type + 4);
+    td.insert(td.end(), d.begin(), d.end());
+    out.insert(out.end(), td.begin(), td.end());
+    const uint32_t c = crc32(td.data(), td.size());
+    for (int s = 24; s >= 0; s -= 8) out.push_back(uint8_t(c >> s));
+  };
+  std::vector<uint8_t> ihdr;
+  for (uint32_t v : {uint32_t(w), uint32_t(h)})
+    for (int s = 24; s >= 0; s -= 8) ihdr.push_back(uint8_t(v >> s));
+  ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
+  chunk("IHDR", ihdr);
+  chunk("IDAT", z);
+  chunk("IEND", {});
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(out.data()), std::streamsize(out.size()));
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  if (argc < 3) {
+    fprintf(stderr, "usage: j2me_midp <lib classes dir> <game.jar> [options]\n");
+    return 2;
+  }
+  int sw = 128, sh = 64;
+  std::string shot, image_out;
+  for (int i = 3; i < argc; i++) {
+    const std::string o = argv[i];
+    const char *v = i + 1 < argc ? argv[i + 1] : "";
+    if (o == "--size") sscanf(v, "%dx%d", &sw, &sh), i++;
+    else if (o == "--color") g_color = true;
+    else if (o == "--ms") g_stop_ms = uint32_t(atoi(v)), i++;
+    else if (o == "--shot") shot = v, i++;
+    else if (o == "--image") image_out = v, i++;
+    else if (o == "--keys") {
+      i++;
+      const char *names = "UDLRABXY";
+      for (const char *p = v; *p;) {
+        KeyEvent e;
+        e.at = uint32_t(strtoul(p, const_cast<char **>(&p), 10));
+        if (*p++ != ':') break;
+        e.down = *p++ == '+';
+        const char k = *p++;
+        e.bit = k == 'S' ? 12 : k == 'E' ? 13 : int(strchr(names, k) ? strchr(names, k) - names : 0);
+        g_script.push_back(e);
+        if (*p == ',') p++;
+      }
+    }
+  }
+  std::vector<ClassFile> lib;
+  for (const auto &e : std::filesystem::recursive_directory_iterator(argv[1])) {
+    if (e.path().extension() != ".class") continue;
+    const std::vector<uint8_t> b = readFile(e.path().string());
+    ClassFile c;
+    std::string err;
+    if (!parseClass(b.data(), b.size(), c, &err)) {
+      fprintf(stderr, "%s: %s\n", e.path().c_str(), err.c_str());
+      return 2;
+    }
+    lib.push_back(std::move(c));
+  }
+  const std::vector<uint8_t> jar = readFile(argv[2]);
+  std::vector<uint8_t> image;
+  JarInfo info;
+  std::string err;
+  if (!convertJar(lib, jar.data(), jar.size(), image, info, err)) {
+    fprintf(stderr, "convert: %s\n", err.c_str());
+    return 2;
+  }
+  fprintf(stderr, "'%s' by %s: image %zu bytes\n", info.name.c_str(), info.vendor.c_str(), image.size());
+  if (!image_out.empty())
+    std::ofstream(image_out, std::ios::binary).write(reinterpret_cast<const char *>(image.data()), std::streamsize(image.size()));
+  std::vector<uint32_t> aligned((image.size() + 3) / 4);
+  memcpy(aligned.data(), image.data(), image.size());
+  Program p;
+  if (!p.open(reinterpret_cast<const uint8_t *>(aligned.data()), image.size())) return 2;
+
+  MidpHost mh;
+  mh.width = sw;
+  mh.height = sh;
+  mh.color = g_color;
+  mh.font = [](int s) -> const ArcFont * {
+    return s == 0 ? &arclet::engine::kFontSmall : s == 2 ? &arclet::engine::kFontLarge : &arclet::engine::kFontMain;
+  };
+  mh.next_event = [] {
+    pump();
+    if (g_events.empty()) return 0;
+    const int e = g_events.front();
+    g_events.pop_front();
+    return e;
+  };
+  mh.buttons = [] {
+    pump();
+    return g_held;
+  };
+  mh.should_exit = [] { return now() >= g_stop_ms; };
+  mh.present = [](const uint8_t *px, int w, int h) {
+    g_frame.assign(px, px + size_t(w) * h);
+    g_fw = w;
+    g_fh = h;
+    g_frames++;
+  };
+  Host h;
+  h.millis = now;
+  h.idle = [](uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+  h.out = [](int fd, uint8_t b) { fputc(b, fd == 2 ? stderr : stdout); };
+  Vm::Options o;
+  o.heap_bytes = 96 * 1024;
+  o.stack_slots = 1024;
+  t0 = 0;
+  t0 = now();
+  Vm vm(p, h, o);
+  vm.user = &mh;
+  if (!vm.ready()) return 2;
+  const int code = vm.runMain("com/arclet/midp/Main");
+  fflush(stdout);
+  fprintf(stderr, "%d frames in %u ms, heap %u of %u bytes free\n", g_frames, now(), vm.heap().freeBytes(),
+          vm.heap().size());
+  if (!shot.empty() && g_fw) {
+    const int s = 4;
+    std::vector<uint8_t> rgb(size_t(g_fw) * s * g_fh * s * 3);
+    uint8_t mono[1024];
+    if (!g_color) rgb332ToMono(g_frame.data(), g_fw, g_fh, mono);
+    for (int y = 0; y < g_fh * s; y++)
+      for (int x = 0; x < g_fw * s; x++) {
+        const int px = x / s, py = y / s;
+        uint32_t c;
+        if (g_color) c = rgb332ToRgb(g_frame[size_t(py) * g_fw + px]);
+        else c = (px < 128 && py < 64 && (mono[(py >> 3) * 128 + px] >> (py & 7) & 1)) ? 0xE8F0FF : 0x101418;
+        uint8_t *o2 = &rgb[(size_t(y) * g_fw * s + x) * 3];
+        o2[0] = uint8_t(c >> 16), o2[1] = uint8_t(c >> 8), o2[2] = uint8_t(c);
+      }
+    writePng(shot, rgb, g_fw * s, g_fh * s);
+  }
+  return code;
+}

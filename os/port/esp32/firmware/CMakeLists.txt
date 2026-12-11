@@ -3,7 +3,7 @@
 set(ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../..")
 file(GLOB_RECURSE SRCS
      "${ROOT}/os/kernel/*.cpp" "${ROOT}/os/launcher/*.cpp" "${ROOT}/os/drivers/*.cpp" "${ROOT}/os/boards/*.cpp"
-     "${ROOT}/os/port/esp32/*.cpp" "${ROOT}/engine/*.cpp")
+     "${ROOT}/os/port/esp32/*.cpp" "${ROOT}/engine/*.cpp" "${ROOT}/apps/j2me/vm/*.cpp" "${ROOT}/apps/j2me/midp/*.cpp")
 list(FILTER SRCS EXCLUDE REGEX "/os/launcher/sim/")
 idf_component_register(
   SRCS ${SRCS}
@@ -15,3 +15,7 @@ if(CONFIG_SOC_DAC_SUPPORTED)
   idf_component_optional_requires(PRIVATE esp_driver_dac)
 endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE -std=gnu++17 -Wall)
+# The Java machine: Java float semantics (no fused multiply-add), and found as vm/... too.
+file(GLOB J2ME_SRCS "${ROOT}/apps/j2me/vm/*.cpp" "${ROOT}/apps/j2me/midp/*.cpp")
+set_source_files_properties(${J2ME_SRCS} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-O2")
+target_include_directories(${COMPONENT_LIB} PRIVATE "${ROOT}/apps/j2me")

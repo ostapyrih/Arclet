@@ -1,22 +1,49 @@
 # J2ME on Arclet (spec Phase 6.5)
 
-Old Java phone games (MIDP 2.0 on CLDC 1.1, `.jar` + `.jad`) run on Arclet. Everything here
-is our own code: no KVM, phoneME, miniJVM or J2ME-Loader sources (their licences and their
-memory use do not fit). Part of the system (GPL-3.0-or-later, like `apps/`).
+Arclet has an experimental J2ME runtime for a subset of CLDC 1.1 and MIDP 2.0. The runtime
+is part of the firmware (GPL-3.0-or-later, like `apps/`).
+
+## Try it on the breadboard
+
+Run `pio run -e breadboard-mono -t upload`, then let Arclet finish booting.
+To load a game, run this from the repository root (replace the serial port as needed):
+
+```sh
+./arclet j2me path/to/game.jar --env breadboard-mono --port /dev/cu.usbserial-0001
+```
+
+The installer needs a JDK, a C++17 compiler, and PlatformIO's ESP flashing tools. To build the
+bundled Rock Rain example first:
+
+```sh
+PYTHONPATH=sdk/tools python3 -c 'import j2me; j2me.build_tools()'
+python3 apps/j2me/samples/rockrain/build.py build/j2me/lib build/j2me/rockrain.jar
+./arclet j2me build/j2me/rockrain.jar --env breadboard-mono --port /dev/cu.usbserial-0001
+```
+
+Open **Rock Rain** in the console's game library. Press A to start and use Left/Right to dodge
+the rocks. The installer checks the board's partition layout and requires a confirmed system
+slot. It writes one converted game into the inactive slot, replacing its previous contents
+(including any older firmware). A later system update can overwrite the game. Use `--no-flash`
+to convert a JAR locally without touching the console.
+
+`python3 apps/j2me/tests/run_j2me.py` runs the parser and VM tests with sanitizers, compares Java
+program output against a desktop JVM, and runs Rock Rain from its JAR with scripted keys and
+a PNG screenshot.
 
 ## Where it lives
 
-- `apps/j2me/`: a system app (`"kind": "system"`), installed from the catalog like the Store.
-  The firmware slot does not grow, and its code runs from exec RAM, which is faster than flash.
+- The interpreter and MIDP natives run from firmware flash. `os/kernel/j2me.cpp` maps the
+  converted image and runs it from the game library.
 - `apps/j2me/vm/`: the portable core (C++17, no ESP-IDF): jar reader, class converter,
-  interpreter, heap, the Java class library natives and MIDP. The simulator and host tests
-  build the same files.
+  interpreter, heap and the Java class library natives. `apps/j2me/midp/` contains the graphics
+  and PNG code. The firmware and headless host tests use the same runtime.
 - The class library is written in Java where it can be (`java.util.Vector`, `Hashtable`,
   `StringBuffer`...), compiled by `javac` at build time and converted like a game; natives in
   C++ do the rest (`String`, `Object`, `System`, `Graphics`, `Image`...).
 
-Jar games are never in the Store: they are copyrighted. The owner uploads them over Wi-Fi
-(below); the console converts them on install.
+JARs are loaded locally over USB. They need a manifest with a `MIDlet-1` entry. The host
+converter links each JAR with the Arclet class library before uploading it.
 
 ## Where converted games live
 
@@ -24,10 +51,9 @@ The converted image must be one contiguous, memory-mapped piece of flash; little
 not contiguous, and a 4 MB board has no free flash for a new partition
 (1.5 + 1.5 MB system slots, 768 KB games, 192 KB storage).
 
-Agreed (2026-12-11): **the inactive system slot is the J2ME cache.** Between updates the other OTA slot
-only matters while a new system is unconfirmed (rollback); once the running system has
-confirmed itself (`ota::confirm()`, early in every boot), the slot is free until the next
-update. So:
+**The inactive system slot holds the J2ME cache.** The current installer writes one image with
+a versioned header containing its title, size and CRC. The firmware checks the CRC and maps
+the image directly from flash. The following multi-game cache is a future design:
 
 - The jar itself is kept in the games partition (`j2me/<id>.jar`, compressed, the smallest form).
 - Converting writes the image into the free slot (`esp_partition_write`, then
@@ -44,7 +70,7 @@ update. So:
 The bootloader does not care what is in the inactive slot: it boots only the slot `otadata`
 names, and checks its image.
 
-## Uploading jars over Wi-Fi
+## Uploading jars over Wi-Fi (planned)
 
 The J2ME app has an "Add games" screen. It shows the console's address
 (`http://192.168.x.x/`) and a 4-digit code; the console listens only while that screen is open.
@@ -58,19 +84,18 @@ slot hardly grows.
 
 ## Install-time conversion
 
-On install a jar is translated once into an Arclet image (`.jimg`), so running a game does no
-parsing, no constant-pool lookups and no PNG decoding:
+On install the host translates a JAR into an Arclet image. Running a game needs no class-file
+parsing or constant-pool lookups:
 
-1. Read the jar (our own ZIP reader and inflate), the manifest and the `.jad` if any.
+1. Read the JAR (our own ZIP reader and inflate) and its manifest.
 2. Parse every class; resolve the constant pool against the game and the system library:
    field references become slot offsets, method references become direct method numbers or
    vtable indexes, class references become class numbers, strings are interned once.
 3. Lay out objects (field offsets, instance sizes) and build vtables and interface tables.
 4. Rewrite bytecode into our own instruction set ("quickened"): typed, with resolved operands,
-   no constant-pool indirection, common sequences merged.
-5. Decode every PNG resource into the console's pixel format (below), with an alpha mask.
-6. Write one read-only, position-independent image: classes, methods, code, constants,
-   strings, resources. Nothing in it points to RAM.
+   no constant-pool indirection.
+5. Write one read-only, position-independent image: classes, methods, code, constants,
+   strings, and resources. PNGs are decoded by the runtime when the game loads them.
 
 At run time the image is read in place from flash (memory-mapped), so RAM holds only the
 game's objects, stacks and its frame buffer. This is what lets games run without PSRAM.
@@ -79,6 +104,10 @@ Later, measured first: compiling hot methods to Xtensa code in exec RAM (a templ
 compiler) on top of the quickened bytecode.
 
 ## Screens and pixel formats
+
+The current runtime draws in RGB332. On mono it uses a 128×64 canvas and dithers to the
+display; on colour it caps the canvas at 240×240. The following phone-sized canvases and
+display-specific formats are a future design:
 
 A game draws to its own frame buffer at the size it asks for (`Canvas.getWidth/Height`, we
 report 128x128, 176x208 or 240x320 by its `.jad` / manifest hints and the console's screen).
@@ -106,9 +135,8 @@ automatically (the game is shown whole; a zoom mode that follows the centre is a
 
 ## Input
 
-Phone keys map to buttons: d-pad = 2/4/6/8 and the `UP/DOWN/LEFT/RIGHT` game actions, A = 5
-and `FIRE`, B = right soft key, START = left soft key, SELECT = `*`, X = `#`, Y = 0. The map
-can be changed per game.
+The d-pad maps to the MIDP directions and A maps to `FIRE`. B, L1 and START map to the
+left soft key; R1 and SELECT map to the right soft key. X and Y map to `*` and `#`.
 
 ## Status
 
@@ -120,7 +148,10 @@ can be changed per game.
   exact on objects). `tests/run_j2me.py` runs Java programs on it and compares the output
   with the real JVM line by line (arithmetic edge cases, objects, strings, collections,
   exceptions, threads, a 64 KB heap that must be collected).
-- Not yet: writing the linked program out as the flash image, the console app, MIDP.
+- Done: a flat flash image, USB installer, library launch, input and display integration, and
+  a basic MIDP layer (`Canvas`, `GameCanvas`, graphics, PNG, fonts and timers).
+- Still planned: Wi-Fi install, a persistent multi-game JAR library, `RecordStore`, audio
+  and broader phone API coverage.
 
 ## Order of work
 
@@ -131,7 +162,3 @@ can be changed per game.
    `RecordStore` on Arclet saves, `Timer`. First real game in the simulator.
 4. The system app on the console: install flow, flash-mapped images, mono conversion.
 5. Nokia UI API, sound (tones, then MIDI), `List`/`Form`/`Alert`, per-game key map.
-
-## Open questions
-
-- J2ME games in the main library, or only inside the J2ME app.

@@ -2,6 +2,7 @@
 """Builds and runs the J2ME host test (apps/j2me/vm): javac + jar make the inputs."""
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -39,7 +40,9 @@ for name, (raw, level) in samples.items():
     open(os.path.join(vec, name + ".raw"), "wb").write(raw)
 
 FLAGS = ["c++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-ffp-contract=off", "-fsanitize=address,undefined",
-         "-I", VM]
+          "-I", VM]
+root = os.path.join(VM, "..", "..")
+vm_flags = FLAGS + ["-I", root, "-I", os.path.join(root, "engine", "include")]
 exe = os.path.join(tmp, "j2me_test")
 cpp = [os.path.join(VM, "vm", f) for f in ("inflate.cpp", "zip.cpp", "classfile.cpp")]
 subprocess.run(FLAGS + [os.path.join(HERE, "j2me_test.cpp")] + cpp + ["-o", exe], check=True)
@@ -58,19 +61,23 @@ subprocess.run(["javac", "-Xlint:-options", "-nowarn", "-source", "8", "-target"
                check=True)
 subprocess.run(["javac", "--release", "8", "-nowarn", "-d", jdk] + progs, check=True)
 runner = os.path.join(tmp, "j2me_run")
-vm_cpp = [os.path.join(VM, "vm", f) for f in ("classfile.cpp", "link.cpp", "vm.cpp", "natives.cpp")]
-subprocess.run(FLAGS + [os.path.join(HERE, "j2me_run.cpp")] + vm_cpp + ["-o", runner], check=True)
+vm_cpp = [os.path.join(VM, folder, f) for folder, files in (
+    ("vm", ("classfile.cpp", "zip.cpp", "inflate.cpp", "link.cpp", "vm.cpp", "natives.cpp")),
+    ("midp", ("natives.cpp", "png.cpp")),
+) for f in files]
+subprocess.run(vm_flags + [os.path.join(HERE, "j2me_run.cpp")] + vm_cpp + ["-o", runner], check=True)
 for f in progs:
     name = "vmtest." + os.path.basename(f)[:-5]
-    heap = ["64"] if name == "vmtest.Gc" else []  # small heap: must collect to finish
     want = subprocess.run(["java", "-cp", jdk, name], capture_output=True, text=True, timeout=120)
-    try:
-        got = subprocess.run([runner, lib, ours, name] + heap, capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        print("FAIL %s: timed out" % name)
-        failed = True
-        continue
-    if got.returncode != 0 or got.stdout != want.stdout:
+    # Gc: a small heap that must be collected, whole and in three pieces (split RAM)
+    for heap in ([["64"], ["64", "3"]] if name == "vmtest.Gc" else [[]]):
+        try:
+            got = subprocess.run([runner, lib, ours, name] + heap, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            got = subprocess.CompletedProcess([], 1, "", "timed out")
+        if got.returncode != 0 or got.stdout != want.stdout:
+            break
+    if want.returncode != 0 or got.returncode != 0 or got.stdout != want.stdout:
         failed = True
         print("FAIL %s (exit %d)" % (name, got.returncode))
         print(got.stderr[-2000:])
@@ -83,5 +90,19 @@ for f in progs:
                 break
     else:
         print("ok   %s (%d lines)" % (name, len(want.stdout.splitlines())))
+# MIDP: the sample game runs headless on our VM, from a jar, with a scripted key press.
+midp = os.path.join(tmp, "j2me_midp")
+subprocess.run(vm_flags + [os.path.join(HERE, "j2me_midp.cpp"), os.path.join(VM, "tools", "convert.cpp"),
+                           os.path.join(root, "engine", "font_data.cpp")] + vm_cpp + ["-o", midp], check=True)
+jar = os.path.join(tmp, "rockrain.jar")
+subprocess.run([sys.executable, os.path.join(VM, "samples", "rockrain", "build.py"), lib, jar], check=True)
+got = subprocess.run([midp, lib, jar, "--ms", "2500", "--keys", "600:+A,700:-A,900:+L,1400:-L",
+                      "--shot", os.path.join(tmp, "rockrain.png")], capture_output=True, text=True, timeout=120)
+frames = re.search(r"(\d+) frames", got.stderr)
+if got.returncode != 0 or not frames or int(frames.group(1)) < 20 or got.stdout:
+    failed = True
+    print("FAIL midp rockrain (exit %d)\n%s%s" % (got.returncode, got.stdout, got.stderr[-2000:]))
+else:
+    print("ok   midp rockrain (%s frames)" % frames.group(1))
 print("j2me: FAILED" if failed else "j2me: all ok")
 sys.exit(1 if failed else 0)

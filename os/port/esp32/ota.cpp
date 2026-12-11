@@ -61,4 +61,34 @@ void rollback() { esp_ota_mark_app_invalid_rollback_and_reboot(); }
 
 bool rolledBack() { return esp_ota_get_last_invalid_partition() != nullptr; }
 
+namespace {
+esp_partition_mmap_handle_t g_map = 0;
+bool g_mapped = false;
+const esp_partition_t *spare() { return pending() ? nullptr : esp_ota_get_next_update_partition(nullptr); }
+}  // namespace
+
+bool spareRead(uint32_t offset, void *buf, size_t len) {
+  const esp_partition_t *p = spare();
+  return p && offset + len <= p->size && esp_partition_read(p, offset, buf, len) == ESP_OK;
+}
+
+const uint8_t *spareMap(uint32_t offset, size_t len) {
+  spareUnmap();
+  const esp_partition_t *p = spare();
+  if (!p || offset + len > p->size) return nullptr;
+  const void *ptr = nullptr;
+  const esp_err_t e = esp_partition_mmap(p, offset, len, ESP_PARTITION_MMAP_DATA, &ptr, &g_map);
+  if (e != ESP_OK) {
+    hal::log("[ota] map %u bytes of %s: %s\n", unsigned(len), p->label, esp_err_to_name(e));
+    return nullptr;
+  }
+  g_mapped = true;
+  return static_cast<const uint8_t *>(ptr);
+}
+
+void spareUnmap() {
+  if (g_mapped) esp_partition_munmap(g_map);
+  g_mapped = false;
+}
+
 }  // namespace arclet::hal::ota

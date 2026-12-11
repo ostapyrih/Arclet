@@ -8,6 +8,8 @@
   ./arclet flash                            build the firmware with every game in games/ and flash
                                             it over USB (PlatformIO; env: ARCLET_ENV, default
                                             breadboard-mono)
+  ./arclet j2me <game.jar> [options]        convert a J2ME game and write it into a console's spare
+                                            system slot over USB (it shows up in the library)
   ./arclet test                             host tests (signatures, simulator smoke run of every game)
   ./arclet release ["changes" ["зміни"]]     local release build of every board (no dev key; built-in
                                             games signed with the store key), firmware.json signed with
@@ -70,6 +72,10 @@ def cmd_flash(args):
     sys.exit(subprocess.run([pio, "run", "-e", env, "-t", "upload", *args], cwd=ROOT).returncode)
 
 
+def cmd_j2me(args):
+    py("j2me.py", *args)
+
+
 def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_ed25519.py"))
     py(os.path.join("..", "..", "os", "tests", "run_loader.py"))
@@ -107,7 +113,7 @@ def cmd_release(args):
 
 
 def main():
-    cmds = {"new": cmd_new, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "test": cmd_test,
+    cmds = {"new": cmd_new, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
             "release": cmd_release}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)

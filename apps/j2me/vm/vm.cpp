@@ -68,43 +68,71 @@ void Vm::memcpy_(void *d, const void *s, size_t n) { memcpy(d, s, n); }
 // ---------------------------------------------------------------- heap
 
 bool Heap::init(uint32_t bytes) {
-  size_ = bytes & ~7u;
-  mem_ = static_cast<uint8_t *>(calloc(1, size_));
-  if (!mem_ || size_ < 64) return false;
-  starts_.assign((size_ >> 8) + 1, 0);
-  marks_.assign((size_ >> 8) + 1, 0);
-  // One free block from 8 to the end; offset 0 stays unused (null).
-  free_ = 8;
-  const uint32_t hdr[3] = {kFree, size_ - 8, 0};
-  memcpy(mem_ + 8, hdr, 12);
-  free_bytes_ = size_ - 8;
-  return true;
+  uint8_t *m = static_cast<uint8_t *>(malloc(bytes));
+  if (!m) return false;
+  return init(std::vector<HeapChunk>{{m, bytes}});
 }
 
-Heap::~Heap() { free(mem_); }
+bool Heap::init(const std::vector<HeapChunk> &chunks) {
+  // Each piece starts on a page of the offset space; offset 0 stays unused (null).
+  uint32_t base = 0;
+  for (const HeapChunk &c : chunks) {
+    const uint32_t size = c.size & ~7u;
+    if (size < 64) {  // too small to be worth a piece
+      free(c.mem);
+      continue;
+    }
+    chunks_.push_back({c.mem, base, size});
+    base = (base + size + (1u << kPageShift) - 1) & ~((1u << kPageShift) - 1);
+  }
+  vsize_ = base;
+  page_.assign((vsize_ >> kPageShift) + 1, 0);
+  for (const Piece &p : chunks_)
+    for (uint32_t o = p.base; o < p.base + p.size; o += 1u << kPageShift)
+      page_[o >> kPageShift] = reinterpret_cast<uintptr_t>(p.mem) - p.base;
+  starts_.assign((vsize_ >> 8) + 1, 0);
+  marks_.assign((vsize_ >> 8) + 1, 0);
+  // One free block per piece, listed in order.
+  uint32_t last = 0;
+  for (const Piece &p : chunks_) {
+    const uint32_t start = p.base ? p.base : 8;
+    const uint32_t hdr[3] = {kFree, p.base + p.size - start, 0};
+    memcpy(at(Ref(start)), hdr, 12);
+    if (last) memcpy(at(Ref(last)) + 8, &start, 4);
+    else free_ = start;
+    last = start;
+    size_ += p.size;
+    free_bytes_ += hdr[1];
+  }
+  return free_ != 0 && size_ >= 64;
+}
+
+Heap::~Heap() {
+  for (const Piece &p : chunks_) free(p.mem);
+}
 
 Ref Heap::alloc(uint32_t bytes) {
   bytes = std::max(align8(bytes), kMinBlock);
   uint32_t prev = 0;
   for (uint32_t b = free_; b;) {
     uint32_t hdr[3];
-    memcpy(hdr, mem_ + b, 12);
+    memcpy(hdr, at(Ref(b)), 12);
     const uint32_t size = hdr[1], next = hdr[2];
     if (size >= bytes) {
       uint32_t rest = size - bytes, link = next;
       if (rest >= kMinBlock) {  // split: the rest stays free
         const uint32_t r = b + bytes;
         const uint32_t h2[3] = {kFree, rest, next};
-        memcpy(mem_ + r, h2, 12);
+        memcpy(at(Ref(r)), h2, 12);
         link = r;
       } else if (rest) {  // an 8-byte gap: marked free so the heap stays walkable, not listed
         const uint32_t h2[2] = {kFree, rest};
-        memcpy(mem_ + b + bytes, h2, 8);
+        memcpy(at(Ref(b + bytes)), h2, 8);
         free_bytes_ -= rest;
       }
-      if (prev) memcpy(mem_ + prev + 8, &link, 4);
+      if (prev) memcpy(at(Ref(prev)) + 8, &link, 4);
       else free_ = link;
-      memset(mem_ + b, 0, bytes);
+      memset(at(Ref(b)), 0, bytes);
       setBit(starts_, b, true);
       free_bytes_ -= bytes;
       return Ref(b);
@@ -117,7 +145,7 @@ Ref Heap::alloc(uint32_t bytes) {
 
 uint32_t Vm::objectBytes(Ref r) const {
   const int32_t c = classOf(r);
-  const Class &k = p_.classes[c];
+  const ClassRec &k = p_.cls(c);
   if (k.elem) return std::max(align8(8 + uint32_t(length(r)) * elemSize(k.elem)), kMinBlock);
   return std::max(align8(8 + k.slots * 4), kMinBlock);
 }
@@ -146,8 +174,8 @@ void Vm::collect() {
     markFrom(t.object, stack);
     markFrom(t.monitor, stack);
   }
-  for (uint32_t i = 0; i < p_.statics; i++)
-    if (p_.static_refs[i]) markFrom(statics_[i], stack);
+  for (uint32_t i = 0; i < p_.statics(); i++)
+    if (p_.staticIsRef(i)) markFrom(statics_[i], stack);
   for (Ref r : strings_) markFrom(r, stack);
   for (Ref r : class_objs_) markFrom(r, stack);
   for (Ref r : pins_) markFrom(r, stack);
@@ -156,13 +184,14 @@ void Vm::collect() {
   while (!stack.empty()) {
     const Ref r = stack.back();
     stack.pop_back();
-    const Class &k = p_.classes[classOf(r)];
+    const ClassRec &k = p_.cls(classOf(r));
     const int32_t *d = reinterpret_cast<const int32_t *>(data(r));
     if (k.elem == 'L') {
       for (int32_t i = 0, n = length(r); i < n; i++) markFrom(d[i], stack);
     } else if (!k.elem) {
+      const uint8_t *refs = p_.bytes(k.refs);
       for (uint32_t i = 0; i < k.slots; i++)
-        if (k.refs[i]) markFrom(d[i], stack);
+        if (refs[i]) markFrom(d[i], stack);
     }
   }
   // Sweep: walk every block, free the unmarked, merge neighbours into runs, rebuild the
@@ -172,40 +201,42 @@ void Vm::collect() {
     if (!run_size) return;
     if (run_size >= kMinBlock) {
       const uint32_t h[3] = {kFree, run_size, 0};
-      memcpy(heap_.mem_ + run, h, 12);
-      if (last_listed) memcpy(heap_.mem_ + last_listed + 8, &run, 4);
+      memcpy(heap_.at(Ref(run)), h, 12);
+      if (last_listed) memcpy(heap_.at(Ref(last_listed)) + 8, &run, 4);
       else free_head = run;
       last_listed = run;
       total_free += run_size;
     } else {
       const uint32_t h[2] = {kFree, run_size};
-      memcpy(heap_.mem_ + run, h, 8);
+      memcpy(heap_.at(Ref(run)), h, 8);
     }
     run_size = 0;
   };
-  for (uint32_t b = 8; b < heap_.size_;) {
-    uint32_t cls;
-    memcpy(&cls, heap_.mem_ + b, 4);
-    uint32_t size;
-    bool is_free;
-    if (cls == kFree) {
-      memcpy(&size, heap_.mem_ + b + 4, 4);
-      is_free = true;
-    } else {
-      size = objectBytes(Ref(b));
-      is_free = !heap_.bit(heap_.marks_, b);
-      heap_.setBit(heap_.marks_, b, false);
-      if (is_free) heap_.setBit(heap_.starts_, b, false);
+  for (const Heap::Piece &piece : heap_.chunks_) {
+    for (uint32_t b = piece.base ? piece.base : 8; b < piece.base + piece.size;) {
+      uint32_t cls;
+      memcpy(&cls, heap_.at(Ref(b)), 4);
+      uint32_t size;
+      bool is_free;
+      if (cls == kFree) {
+        memcpy(&size, heap_.at(Ref(b)) + 4, 4);
+        is_free = true;
+      } else {
+        size = objectBytes(Ref(b));
+        is_free = !heap_.bit(heap_.marks_, b);
+        heap_.setBit(heap_.marks_, b, false);
+        if (is_free) heap_.setBit(heap_.starts_, b, false);
+      }
+      if (is_free) {
+        if (!run_size) run = b;
+        run_size += size;
+      } else {
+        close_run();
+      }
+      b += size;
     }
-    if (is_free) {
-      if (!run_size) run = b;
-      run_size += size;
-    } else {
-      close_run();
-    }
-    b += size;
+    close_run();  // runs never go on into the next piece
   }
-  close_run();
   heap_.free_ = free_head;
   heap_.free_bytes_ = total_free;
 }
@@ -213,7 +244,7 @@ void Vm::collect() {
 // ---------------------------------------------------------------- objects
 
 Ref Vm::newObject(int32_t cls) {
-  const Ref r = alloc(8 + p_.classes[cls].slots * 4);
+  const Ref r = alloc(8 + p_.cls(cls).slots * 4);
   if (!r) {
     throwNew("java/lang/OutOfMemoryError");
     return 0;
@@ -228,7 +259,7 @@ Ref Vm::newArray(int32_t cls, int32_t n) {
     throwNew("java/lang/NegativeArraySizeException");
     return 0;
   }
-  const uint64_t bytes = 8 + uint64_t(n) * elemSize(p_.classes[cls].elem);
+  const uint64_t bytes = 8 + uint64_t(n) * elemSize(char(p_.cls(cls).elem));
   const Ref r = bytes < heap_.size() ? alloc(uint32_t(bytes)) : 0;
   if (!r) {
     throwNew("java/lang/OutOfMemoryError");
@@ -308,7 +339,11 @@ std::string Vm::stringUtf8(Ref s) {
 }
 
 Ref Vm::stringConstant(uint32_t i) {
-  if (!strings_[i]) strings_[i] = newString(p_.strings[i]);
+  if (!strings_[i]) {
+    uint32_t n;
+    const char16_t *t = p_.string(i, &n);
+    strings_[i] = newString(std::u16string(t, n));
+  }
   return strings_[i];
 }
 
@@ -351,11 +386,16 @@ void Vm::exit(int code) {
 // ---------------------------------------------------------------- setup
 
 Vm::Vm(const Program &p, const Host &h, const Options &o) : p_(p), host_(h), opt_(o) {
-  if (!heap_.init(o.heap_bytes)) return;
-  init_.assign(p.classes.size(), 0);
-  statics_.assign(p.statics, 0);
-  strings_.assign(p.strings.size(), 0);
-  class_objs_.assign(p.classes.size(), 0);
+  if (!(o.chunks.empty() ? heap_.init(o.heap_bytes) : heap_.init(o.chunks))) return;
+  init_.assign(p.classCount(), 0);
+  statics_.assign(p.statics(), 0);
+  strings_.assign(p.header().n_strings, 0);
+  class_objs_.assign(p.classCount(), 0);
+  // natives by name: a library native without an implementation fails only when called
+  natives_.assign(p.nativeCount(), nullptr);
+  for (uint32_t i = 0; i < p.nativeCount(); i++)
+    for (const NativeEntry &e : nativeTable())
+      if (strcmp(e.name, p.nativeName(i)) == 0) natives_[i] = reinterpret_cast<NativeFn>(e.fn);
   static const char *kArr[8] = {"[Z", "[C", "[F", "[D", "[B", "[S", "[I", "[J"};
   for (int i = 0; i < 8; i++) prim_array[i] = p.findClass(kArr[i]);
   string_class_ = p.findClass("java/lang/String");
@@ -491,7 +531,7 @@ bool Vm::notify(Ref obj, bool all) {
 // ---------------------------------------------------------------- calls
 
 bool Vm::pushFrame(Thread &t, int32_t method, uint32_t base) {
-  const Method &m = p_.methods[method];
+  const MethodRec &m = p_.method(method);
   const uint32_t top = base + std::max<uint32_t>(m.max_locals, m.args) + m.max_stack;
   if (top > opt_.stack_slots || t.frames.size() > 2000) {
     throwNew("java/lang/StackOverflowError");
@@ -506,10 +546,10 @@ bool Vm::pushFrame(Thread &t, int32_t method, uint32_t base) {
 bool Vm::initClass(Thread &t, int32_t cls) {
   // Superclasses first: collect the chain that still needs it, push from the bottom.
   std::vector<int32_t> chain;
-  for (int32_t c = cls; c != kNone; c = p_.classes[c].super) {
+  for (int32_t c = cls; c != kNone; c = p_.cls(c).super) {
     if (init_[c] == 2) break;
     if (init_[c] == 3) {
-      throwNew("java/lang/NoClassDefFoundError", p_.classes[c].name.c_str());
+      throwNew("java/lang/NoClassDefFoundError", p_.className(c));
       return false;
     }
     if (init_[c] == 1) break;  // running in this thread (recursion is allowed)
@@ -518,9 +558,10 @@ bool Vm::initClass(Thread &t, int32_t cls) {
   bool pushed = false;
   for (int32_t c : chain) {
     init_[c] = 1;
-    const Class &k = p_.classes[c];
-    for (size_t i = 0; i + 3 < k.constants.size(); i += 4) {
-      const uint32_t slot = k.constants[i], tag = k.constants[i + 1], a = k.constants[i + 2], b = k.constants[i + 3];
+    const ClassRec &k = p_.cls(c);
+    const uint32_t *kc = p_.words(k.constants);
+    for (uint32_t i = 0; i < k.n_constants * 4; i += 4) {
+      const uint32_t slot = kc[i], tag = kc[i + 1], a = kc[i + 2], b = kc[i + 3];
       if (tag == CP_LONG || tag == CP_DOUBLE) {
         statics_[slot] = int32_t(b);
         statics_[slot + 1] = int32_t(a);
@@ -544,16 +585,16 @@ bool Vm::initClass(Thread &t, int32_t cls) {
 // Calls a method whose arguments are on top of the stack. True if execution goes on in
 // the caller (a native ran), false if a new frame was pushed or an exception is pending.
 bool Vm::invoke(Thread &t, int32_t mid) {
-  const Method &m = p_.methods[mid];
+  const MethodRec &m = p_.method(mid);
   const uint32_t base = t.sp - m.args;
   if (m.flags & ACC_NATIVE) {
-    if (m.native == kNone) {
-      std::string why = p_.classes[m.cls].name + "." + m.name + m.desc;
+    if (m.native == kNone || !natives_[size_t(m.native)]) {
+      std::string why = std::string(p_.className(m.cls)) + "." + p_.name(m.name) + p_.name(m.desc);
       throwNew("java/lang/LinkageError", ("no native " + why).c_str());
       return false;
     }
     int32_t ret[2] = {0, 0};
-    reinterpret_cast<NativeFn>(nativeTable()[size_t(m.native)].fn)(*this, t.stack + base, ret);
+    natives_[size_t(m.native)](*this, t.stack + base, ret);
     pins_.clear();
     if (pending_) return false;
     t.sp = base;
@@ -566,7 +607,7 @@ bool Vm::invoke(Thread &t, int32_t mid) {
     return true;
   }
   if (!m.code_len) {
-    throwNew("java/lang/AbstractMethodError", (p_.classes[m.cls].name + "." + m.name).c_str());
+    throwNew("java/lang/AbstractMethodError", (std::string(p_.className(m.cls)) + "." + p_.name(m.name)).c_str());
     return false;
   }
   Ref sync = 0;
@@ -584,7 +625,7 @@ bool Vm::invoke(Thread &t, int32_t mid) {
 
 void Vm::uncaught(Thread &t, Ref e) {
   (void)t;
-  std::string msg = "Uncaught exception: " + p_.classes[classOf(e)].name;
+  std::string msg = std::string("Uncaught exception: ") + p_.className(classOf(e));
   const Ref m = field(e, throwable_message_);
   if (m) msg += ": " + stringUtf8(m);
   for (char &c : msg)
@@ -600,10 +641,13 @@ void Vm::unwind(Thread &t) {
   const int32_t ec = classOf(e);
   while (!t.frames.empty()) {
     Frame &f = t.frames.back();
-    const Method &m = p_.methods[f.method];
-    for (const Handler2 &h : m.handlers) {
-      if (f.pc >= h.start && f.pc < h.end && (h.cls == kNone || p_.isSubclass(ec, h.cls))) {
-        f.pc = h.pc;
+    const MethodRec &m = p_.method(f.method);
+    const uint32_t *hs = p_.words(m.handlers);
+    for (uint32_t i = 0; i < m.n_handlers; i++) {
+      const uint32_t start = hs[i * 4], end = hs[i * 4 + 1], hpc = hs[i * 4 + 2];
+      const int32_t hc = int32_t(hs[i * 4 + 3]);
+      if (f.pc >= start && f.pc < end && (hc == kNone || p_.isSubclass(ec, hc))) {
+        f.pc = hpc;
         f.call_len = 0;
         t.sp = f.base + std::max<uint32_t>(m.max_locals, m.args);
         t.stack[t.sp++] = e;
@@ -624,7 +668,7 @@ void Vm::unwind(Thread &t) {
 
 int Vm::runMain(const std::string &cls) {
   if (!ok_) return 2;
-  const int32_t c = p_.findClass(cls);
+  const int32_t c = p_.findClass(cls.c_str());
   const int32_t m = c == kNone ? kNone : p_.findMethod(c, "main", "([Ljava/lang/String;)V");
   if (m == kNone) return 2;
   Thread t;
@@ -708,9 +752,9 @@ void Vm::run(Thread &t, uint32_t budget) {
       return;
     }
     Frame &f = t.frames.back();
-    const Method &m = p_.methods[f.method];
-    const Class &k = p_.classes[m.cls];
-    const uint8_t *code = p_.code.data() + m.code;
+    const MethodRec &m = p_.method(f.method);
+    const uint32_t *ldc = p_.words(p_.cls(m.cls).ldc);
+    const uint8_t *code = p_.code(m);
     int32_t *st = t.stack;
     int32_t *loc = st + f.base;
     uint32_t &sp = t.sp;
@@ -726,8 +770,9 @@ void Vm::run(Thread &t, uint32_t budget) {
     auto next = [&](uint32_t n) { f.pc = pc + n; };
     auto jump = [&](int32_t off) { f.pc = uint32_t(int32_t(pc) + off); };
     auto npe = [&]() { throwNew("java/lang/NullPointerException"); };
+    auto push_ = [&](int32_t x) { st[sp++] = x; };
 #define POP() st[--sp]
-#define PUSH(v) (st[sp++] = int32_t(v))
+#define PUSH(v) push_(int32_t(v))  // a call: the value is complete before sp moves
 #define TOP st[sp - 1]
 
     // array access helpers: null and bounds checks
@@ -754,17 +799,17 @@ void Vm::run(Thread &t, uint32_t budget) {
       case 0x0E: case 0x0F: putD(st + sp, double(op - 0x0E)); sp += 2; next(1); break;
       case 0x10: PUSH(s1(1)); next(2); break;  // bipush
       case 0x11: PUSH(s2(1)); next(3); break;  // sipush
-      case 0x12: PUSH(k.ldc[u1(1)]); next(2); break;  // ldc int/float
-      case 0x13: PUSH(k.ldc[u2(1)]); next(3); break;
+      case 0x12: PUSH(ldc[u1(1)]); next(2); break;  // ldc int/float
+      case 0x13: PUSH(ldc[u2(1)]); next(3); break;
       case 0x14: {  // ldc2_w: table has high word first
         const uint16_t i = u2(1);
-        PUSH(k.ldc[i + 1]);
-        PUSH(k.ldc[i]);
+        PUSH(ldc[i + 1]);
+        PUSH(ldc[i]);
         next(3);
         break;
       }
       case Q_LDC_STRING: case Q_LDC_W_STRING: {
-        const uint32_t i = k.ldc[op == Q_LDC_STRING ? u1(1) : u2(1)];
+        const uint32_t i = ldc[op == Q_LDC_STRING ? u1(1) : u2(1)];
         const Ref s = stringConstant(i);
         if (!s) break;
         PUSH(s);
@@ -772,7 +817,7 @@ void Vm::run(Thread &t, uint32_t budget) {
         break;
       }
       case Q_LDC_CLASS: case Q_LDC_W_CLASS: {
-        const Ref c = classObject(int32_t(k.ldc[op == Q_LDC_CLASS ? u1(1) : u2(1)]));
+        const Ref c = classObject(int32_t(ldc[op == Q_LDC_CLASS ? u1(1) : u2(1)]));
         if (!c) break;
         PUSH(c);
         next(op == Q_LDC_CLASS ? 2 : 3);
@@ -862,7 +907,7 @@ void Vm::run(Thread &t, uint32_t budget) {
         const Ref a = POP();
         uint8_t *p;
         if (!arr(a, i, p, 4)) break;
-        if (v && !p_.isSubclass(classOf(v), p_.classes[classOf(a)].elem_class)) {
+        if (v && !p_.isSubclass(classOf(v), p_.cls(classOf(a)).elem_class)) {
           throwNew("java/lang/ArrayStoreException");
           break;
         }
@@ -875,7 +920,7 @@ void Vm::run(Thread &t, uint32_t budget) {
         const Ref a = POP();
         uint8_t *p;
         if (!arr(a, i, p, 1)) break;
-        *p = uint8_t(p_.classes[classOf(a)].elem == 'Z' ? (v & 1) : v);
+        *p = uint8_t(p_.cls(classOf(a)).elem == 'Z' ? (v & 1) : v);
         next(1);
         break;
       }
@@ -1104,7 +1149,7 @@ void Vm::run(Thread &t, uint32_t budget) {
       // fields
       case Q_GETSTATIC: case Q_GETSTATIC2: case Q_PUTSTATIC: case Q_PUTSTATIC2: {
         const uint16_t slot = u2(1);
-        const int32_t owner = p_.static_owner[slot];
+        const int32_t owner = p_.staticOwner(slot);
         if (init_[owner] != 2 && init_[owner] != 1) {
           if (initClass(t, owner) || pending_) break;
         }
@@ -1154,32 +1199,38 @@ void Vm::run(Thread &t, uint32_t budget) {
         const uint32_t len = op == Q_INVOKEINTERFACE ? 5 : 3;
         if (op == Q_INVOKESTATIC) {
           target = operand;
-          const int32_t owner = p_.methods[target].cls;
+          const int32_t owner = p_.method(target).cls;
           if (init_[owner] != 2 && init_[owner] != 1) {
             if (initClass(t, owner) || pending_) break;
           }
         } else {
-          const uint16_t args = op == Q_INVOKEDIRECT ? p_.methods[operand].args
-                                : op == Q_INVOKEVIRTUAL ? p_.methods[operand].args : p_.selector_args[operand];
+          const uint32_t args = op == Q_INVOKEDIRECT || op == Q_INVOKEVIRTUAL ? p_.method(operand).args
+                                                                              : p_.selectorArgs(operand);
           if (op == Q_INVOKEDIRECT) {
             target = operand;
             if (!st[sp - args]) { npe(); break; }
           } else if (op == Q_INVOKEVIRTUAL) {
-            const Method &sm = p_.methods[operand];
+            const MethodRec &sm = p_.method(operand);
             const Ref recv = st[sp - sm.args];
             if (!recv) { npe(); break; }
-            target = p_.classes[classOf(recv)].vtable[size_t(sm.vindex)];
+            target = int32_t(p_.words(p_.cls(classOf(recv)).vtable)[sm.vindex]);
           } else {
             const Ref recv = st[sp - args];
             if (!recv) { npe(); break; }
-            const Class &rc = p_.classes[classOf(recv)];
-            auto it = std::lower_bound(rc.by_selector.begin(), rc.by_selector.end(),
-                                       std::make_pair(uint32_t(operand), uint16_t(0)));
-            if (it == rc.by_selector.end() || it->first != operand) {
-              throwNew("java/lang/AbstractMethodError", p_.selectors[operand].c_str());
+            const ClassRec &rc = p_.cls(classOf(recv));
+            const uint32_t *bs = p_.words(rc.by_selector);  // (selector, method) pairs, sorted
+            int32_t lo = 0, hi = int32_t(rc.n_by_selector) - 1;
+            target = kNone;
+            while (lo <= hi) {
+              const int32_t mid = (lo + hi) / 2;
+              if (bs[mid * 2] == operand) { target = int32_t(bs[mid * 2 + 1]); break; }
+              if (bs[mid * 2] < operand) lo = mid + 1;
+              else hi = mid - 1;
+            }
+            if (target == kNone) {
+              throwNew("java/lang/AbstractMethodError", p_.selector(operand));
               break;
             }
-            target = it->second;
           }
         }
         // pc stays at the call (exception handlers are found by it); it moves on return
@@ -1240,7 +1291,7 @@ void Vm::run(Thread &t, uint32_t budget) {
             const Ref a = vm.newArray(cls, n[0]);
             if (!a || dims == 1) return a;
             vm.pins_.push_back(a);
-            const int32_t inner = vm.p_.classes[cls].elem_class;
+            const int32_t inner = vm.p_.cls(cls).elem_class;
             for (int32_t i = 0; i < n[0]; i++) {
               const Ref s = make(inner, n + 1, dims - 1);
               if (!s) return 0;
@@ -1276,7 +1327,7 @@ void Vm::run(Thread &t, uint32_t budget) {
       case Q_CHECKCAST: {
         const Ref o = TOP;
         if (o && !p_.isSubclass(classOf(o), u2(1))) {
-          std::string n = p_.classes[classOf(o)].name + " cannot be cast to " + p_.classes[u2(1)].name;
+          std::string n = std::string(p_.className(classOf(o))) + " cannot be cast to " + p_.className(u2(1));
           for (char &c : n) if (c == '/') c = '.';
           throwNew("java/lang/ClassCastException", n.c_str());
           break;

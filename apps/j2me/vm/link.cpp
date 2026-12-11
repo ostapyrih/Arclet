@@ -1,4 +1,4 @@
-// The linker: class files -> Program (program.h).
+// The linker: class files -> a flat image (program.h), and the Program view over it.
 #include <string.h>
 
 #include <algorithm>
@@ -9,41 +9,64 @@
 
 namespace arclet::j2me {
 
-int32_t Program::findClass(const std::string &name) const {
-  for (size_t i = 0; i < classes.size(); i++)
-    if (classes[i].name == name) return int32_t(i);
-  return kNone;
-}
-
-int32_t Program::findMethod(int32_t cls, const std::string &name, const std::string &desc) const {
-  for (size_t i = 0; i < methods.size(); i++)
-    if (methods[i].cls == cls && methods[i].name == name && methods[i].desc == desc) return int32_t(i);
-  return kNone;
-}
-
-int32_t Program::fieldSlot(const std::string &cls, const std::string &name) const {
-  const int32_t c = findClass(cls);
-  for (const Field &f : fields)
-    if (f.cls == c && f.name == name) return int32_t(f.slot);
-  return kNone;
-}
-
-bool Program::isSubclass(int32_t c, int32_t of) const {
-  if (c == of) return true;
-  const Class &t = classes[of];
-  const Class &s = classes[c];
-  if (t.flags & ACC_INTERFACE) return std::find(s.interfaces.begin(), s.interfaces.end(), of) != s.interfaces.end();
-  if (t.elem) {
-    if (!s.elem) return false;
-    if (t.elem != 'L' || s.elem != 'L') return false;  // primitive arrays only equal themselves
-    return isSubclass(s.elem_class, t.elem_class);
-  }
-  for (int32_t k = s.super; k != kNone; k = classes[k].super)
-    if (k == of) return true;
-  return false;
-}
-
 namespace {
+
+// What the linker builds before writing the image (program.h has the flat form).
+struct BHandler {
+  uint16_t start, end, pc;
+  int32_t cls;
+};
+struct BMethod {
+  int32_t cls = kNone;
+  std::string name, desc;
+  uint32_t selector = 0;
+  uint16_t flags = 0, args = 0, max_locals = 0, max_stack = 0;
+  char ret = 'V';
+  uint32_t code = 0, code_len = 0;
+  std::vector<BHandler> handlers;
+  int32_t native = kNone;  // index into Built::natives
+  int32_t vindex = kNone;
+};
+struct BClass {
+  std::string name;
+  int32_t super = kNone;
+  uint16_t flags = 0;
+  std::vector<int32_t> interfaces;
+  uint32_t slots = 0;
+  std::vector<uint8_t> refs;
+  std::vector<uint16_t> vtable;
+  std::vector<std::pair<uint32_t, uint16_t>> by_selector;
+  int32_t clinit = kNone;
+  char elem = 0;
+  int32_t elem_class = kNone;
+  std::vector<uint32_t> ldc;
+  std::vector<uint32_t> constants;
+};
+struct BField {
+  int32_t cls;
+  std::string name, desc;
+  uint32_t slot;
+  bool is_static;
+};
+struct Built {
+  std::vector<BClass> classes;
+  std::vector<BMethod> methods;
+  std::vector<BField> fields;
+  std::vector<uint8_t> code;
+  std::vector<std::u16string> strings;
+  std::vector<std::string> selectors;
+  std::vector<uint16_t> selector_args;
+  uint32_t statics = 0;
+  std::vector<uint8_t> static_refs;
+  std::vector<uint16_t> static_owner;
+  std::vector<std::string> natives;
+
+  int32_t findMethod(int32_t cls, const std::string &name, const std::string &desc) const {
+    for (size_t i = 0; i < methods.size(); i++)
+      if (methods[i].cls == cls && methods[i].name == name && methods[i].desc == desc) return int32_t(i);
+    return kNone;
+  }
+};
 
 struct FieldRef {
   int32_t owner = kNone;
@@ -128,8 +151,7 @@ size_t insnLength(const std::vector<uint8_t> &c, size_t pc) {
 
 class Linker {
  public:
-  Linker(std::vector<ClassFile> &files, const std::vector<NativeEntry> &natives, Program &p, std::string &err)
-      : files_(files), natives_(natives), p_(p), err_(err) {}
+  Linker(std::vector<ClassFile> &files, Built &p, std::string &err) : files_(files), p_(p), err_(err) {}
 
   bool run() {
     for (size_t i = 0; i < files_.size(); i++) by_name_[files_[i].name] = int32_t(i);
@@ -149,8 +171,7 @@ class Linker {
 
  private:
   std::vector<ClassFile> &files_;
-  const std::vector<NativeEntry> &natives_;
-  Program &p_;
+  Built &p_;
   std::string &err_;
   std::map<std::string, int32_t> by_name_;       // class file number
   std::map<std::string, int32_t> classes_;       // linked class number
@@ -189,7 +210,7 @@ class Linker {
     if (it != classes_.end()) return it->second;
     const int32_t object = classByName("java/lang/Object");
     if (object == kNone) return kNone;
-    Class a;
+    BClass a;
     a.name = name;
     a.super = object;
     a.flags = ACC_PUBLIC | ACC_FINAL;
@@ -222,13 +243,13 @@ class Linker {
     defining_.push_back(name);
     const ClassFile &cf = files_[f->second];
 
-    Class c;
+    BClass c;
     c.name = name;
     c.flags = cf.flags;
     if (!cf.super.empty()) {
       c.super = classByName(cf.super);
       if (c.super == kNone) return kNone;
-      const Class &s = p_.classes[c.super];
+      const BClass &s = p_.classes[c.super];
       c.slots = s.slots;
       c.refs = s.refs;
       c.vtable = s.vtable;
@@ -254,7 +275,7 @@ class Linker {
       r.wide = m.desc == "J" || m.desc == "D";
       r.is_static = m.flags & ACC_STATIC;
       const bool ref = m.desc[0] == 'L' || m.desc[0] == '[';
-      Class &cl = p_.classes[id];
+      BClass &cl = p_.classes[id];
       if (r.is_static) {
         r.slot = p_.statics;
         for (int k = 0; k < (r.wide ? 2 : 1); k++) {
@@ -279,7 +300,7 @@ class Linker {
 
     // Methods and the vtable
     for (const Member &m : cf.methods) {
-      Method me;
+      BMethod me;
       me.cls = id;
       me.name = m.name;
       me.desc = m.desc;
@@ -288,13 +309,12 @@ class Linker {
       me.args = uint16_t(argSlots(m.desc, &me.ret) + ((m.flags & ACC_STATIC) ? 0 : 1));
       me.max_locals = m.max_locals;
       me.max_stack = m.max_stack;
-      if (m.flags & ACC_NATIVE) {
-        const std::string key = name + "." + m.name + m.desc;
-        for (size_t k = 0; k < natives_.size(); k++)
-          if (key == natives_[k].name) me.native = int32_t(k);
+      if (m.flags & ACC_NATIVE) {  // resolved by name when the VM starts
+        me.native = int32_t(p_.natives.size());
+        p_.natives.push_back(name + "." + m.name + m.desc);
       }
       const int32_t mid = int32_t(p_.methods.size());
-      Class &cl = p_.classes[id];
+      BClass &cl = p_.classes[id];
       if (m.name == "<clinit>") cl.clinit = mid;
       const bool is_virtual = !(m.flags & (ACC_STATIC | ACC_PRIVATE)) && m.name[0] != '<';
       if (is_virtual && !(cf.flags & ACC_INTERFACE)) {
@@ -310,7 +330,7 @@ class Linker {
       }
       p_.methods.push_back(std::move(me));
     }
-    Class &cl = p_.classes[id];
+    BClass &cl = p_.classes[id];
     for (uint16_t m : cl.vtable) cl.by_selector.push_back({p_.methods[m].selector, m});
     std::sort(cl.by_selector.begin(), cl.by_selector.end());
     return id;
@@ -360,9 +380,9 @@ class Linker {
     p_.classes[cls].ldc.assign(cf.cp.size(), 0);
     for (const Member &m : cf.methods) {
       const int32_t mid = p_.findMethod(cls, m.name, m.desc);
-      Method &me = p_.methods[mid];
+      BMethod &me = p_.methods[mid];
       for (const Handler &h : m.handlers) {
-        Handler2 h2{h.start, h.end, h.handler, kNone};
+        BHandler h2{h.start, h.end, h.handler, kNone};
         if (h.type) {
           h2.cls = classByName(cf.className(h.type));
           if (h2.cls == kNone) return false;
@@ -445,7 +465,7 @@ class Linker {
           if (p_.classes[oc].elem) oc = classByName("java/lang/Object");  // arrays: clone() etc.
           const int32_t m = findMethod(oc, name, desc);
           if (m == kNone) return fail("no method " + owner + "." + name + desc + " (" + where + ")");
-          const Method &mm = p_.methods[m];
+          const BMethod &mm = p_.methods[m];
           if (op == 0xB8) {
             if (!(mm.flags & ACC_STATIC)) return fail("not static: " + owner + "." + name);
             c[pc] = Q_INVOKESTATIC;
@@ -488,10 +508,242 @@ class Linker {
 
 }  // namespace
 
-bool link(std::vector<ClassFile> &classes, const std::vector<NativeEntry> &natives, Program &out, std::string &err) {
-  out = Program{};
-  Linker l(classes, natives, out, err);
-  return l.run();
+// ---- writing the image
+
+namespace {
+
+class Writer {
+ public:
+  std::vector<uint32_t> words;
+  std::vector<uint8_t> bytes;
+  std::vector<char16_t> u16;
+  std::string names;
+  std::map<std::string, uint32_t> name_at;
+
+  uint32_t name(const std::string &n) {
+    auto it = name_at.find(n);
+    if (it != name_at.end()) return it->second;
+    const uint32_t at = uint32_t(names.size());
+    names += n;
+    names += '\0';
+    name_at[n] = at;
+    return at;
+  }
+  uint32_t addWords(const uint32_t *w, size_t n) {
+    const uint32_t at = uint32_t(words.size());
+    words.insert(words.end(), w, w + n);
+    return at;
+  }
+};
+
+void put(std::vector<uint8_t> &out, const void *p, size_t n) {
+  const uint8_t *b = static_cast<const uint8_t *>(p);
+  out.insert(out.end(), b, b + n);
+  while (out.size() % 4) out.push_back(0);
+}
+
+void serialize(const Built &b, const std::vector<Resource> &resources, std::vector<uint8_t> &out) {
+  Writer w;
+  std::vector<ClassRec> classes;
+  for (const BClass &c : b.classes) {
+    ClassRec r{};
+    r.name = w.name(c.name);
+    r.super = c.super;
+    r.flags = c.flags;
+    r.elem = uint32_t(uint8_t(c.elem));
+    r.elem_class = c.elem_class;
+    r.slots = c.slots;
+    r.refs = uint32_t(w.bytes.size());
+    w.bytes.insert(w.bytes.end(), c.refs.begin(), c.refs.end());
+    std::vector<uint32_t> v(c.vtable.begin(), c.vtable.end());
+    r.vtable = w.addWords(v.data(), v.size());
+    r.n_vtable = uint32_t(v.size());
+    v.clear();
+    for (const auto &p : c.by_selector) {
+      v.push_back(p.first);
+      v.push_back(p.second);
+    }
+    r.by_selector = w.addWords(v.data(), v.size());
+    r.n_by_selector = uint32_t(c.by_selector.size());
+    v.assign(c.interfaces.begin(), c.interfaces.end());
+    r.interfaces = w.addWords(v.data(), v.size());
+    r.n_interfaces = uint32_t(v.size());
+    r.clinit = c.clinit;
+    r.ldc = w.addWords(c.ldc.data(), c.ldc.size());
+    r.n_ldc = uint32_t(c.ldc.size());
+    r.constants = w.addWords(c.constants.data(), c.constants.size());
+    r.n_constants = uint32_t(c.constants.size() / 4);
+    classes.push_back(r);
+  }
+  std::vector<MethodRec> methods;
+  for (const BMethod &m : b.methods) {
+    MethodRec r{};
+    r.cls = m.cls;
+    r.name = w.name(m.name);
+    r.desc = w.name(m.desc);
+    r.selector = m.selector;
+    r.flags = m.flags;
+    r.args = m.args;
+    r.max_locals = m.max_locals;
+    r.max_stack = m.max_stack;
+    r.ret = uint32_t(uint8_t(m.ret));
+    r.native = m.native;
+    r.vindex = m.vindex;
+    r.code = m.code;
+    r.code_len = m.code_len;
+    std::vector<uint32_t> h;
+    for (const BHandler &x : m.handlers) h.insert(h.end(), {x.start, x.end, x.pc, uint32_t(x.cls)});
+    r.handlers = w.addWords(h.data(), h.size());
+    r.n_handlers = uint32_t(m.handlers.size());
+    methods.push_back(r);
+  }
+  std::vector<FieldRec> fields;
+  for (const BField &f : b.fields) fields.push_back({f.cls, w.name(f.name), w.name(f.desc), f.slot, f.is_static ? 1u : 0u});
+  std::vector<StringRec> strings;
+  for (const std::u16string &s : b.strings) {
+    strings.push_back({uint32_t(w.u16.size()), uint32_t(s.size())});
+    w.u16.insert(w.u16.end(), s.begin(), s.end());
+  }
+  std::vector<uint32_t> selectors;
+  for (const std::string &s : b.selectors) selectors.push_back(w.name(s));
+  for (uint16_t a : b.selector_args) selectors.push_back(a);
+  std::vector<uint32_t> owners(b.static_owner.begin(), b.static_owner.end());
+  std::vector<uint32_t> natives;
+  for (const std::string &n : b.natives) natives.push_back(w.name(n));
+  std::vector<ResourceRec> res;
+  for (const Resource &r : resources) {
+    std::string n = r.name;
+    while (!n.empty() && n[0] == '/') n.erase(0, 1);
+    res.push_back({w.name(n), uint32_t(w.bytes.size()), uint32_t(r.data.size())});
+    w.bytes.insert(w.bytes.end(), r.data.begin(), r.data.end());
+    while (w.bytes.size() % 4) w.bytes.push_back(0);  // resources start aligned
+  }
+
+  ImageHeader h{};
+  out.assign(sizeof h, 0);
+  h.magic = kImageMagic;
+  h.version = kImageVersion;
+  h.n_classes = uint32_t(classes.size());
+  h.classes = uint32_t(out.size());
+  put(out, classes.data(), classes.size() * sizeof(ClassRec));
+  h.n_methods = uint32_t(methods.size());
+  h.methods = uint32_t(out.size());
+  put(out, methods.data(), methods.size() * sizeof(MethodRec));
+  h.n_fields = uint32_t(fields.size());
+  h.fields = uint32_t(out.size());
+  put(out, fields.data(), fields.size() * sizeof(FieldRec));
+  h.code = uint32_t(out.size());
+  h.code_size = uint32_t(b.code.size());
+  put(out, b.code.data(), b.code.size());
+  h.n_strings = uint32_t(strings.size());
+  h.strings = uint32_t(out.size());
+  put(out, strings.data(), strings.size() * sizeof(StringRec));
+  h.n_selectors = uint32_t(b.selectors.size());
+  h.selectors = uint32_t(out.size());
+  put(out, selectors.data(), selectors.size() * 4);
+  h.statics = b.statics;
+  h.static_refs = uint32_t(out.size());
+  put(out, b.static_refs.data(), b.static_refs.size());
+  h.static_owner = uint32_t(out.size());
+  put(out, owners.data(), owners.size() * 4);
+  h.n_natives = uint32_t(natives.size());
+  h.natives = uint32_t(out.size());
+  put(out, natives.data(), natives.size() * 4);
+  h.n_resources = uint32_t(res.size());
+  h.resources = uint32_t(out.size());
+  put(out, res.data(), res.size() * sizeof(ResourceRec));
+  h.words = uint32_t(out.size());
+  put(out, w.words.data(), w.words.size() * 4);
+  h.bytes = uint32_t(out.size());
+  put(out, w.bytes.data(), w.bytes.size());
+  h.u16pool = uint32_t(out.size());
+  put(out, w.u16.data(), w.u16.size() * 2);
+  h.names = uint32_t(out.size());
+  put(out, w.names.data(), w.names.size());
+  h.size = uint32_t(out.size());
+  memcpy(out.data(), &h, sizeof h);
+}
+
+}  // namespace
+
+bool link(std::vector<ClassFile> &classes, const std::vector<Resource> &resources, std::vector<uint8_t> &image,
+          std::string &err) {
+  Built b;
+  Linker l(classes, b, err);
+  if (!l.run()) return false;
+  serialize(b, resources, image);
+  return true;
+}
+
+// ---- the view
+
+bool Program::open(const uint8_t *image, size_t size) {
+  if (size < sizeof(ImageHeader) || (reinterpret_cast<uintptr_t>(image) & 3)) return false;
+  const ImageHeader *h = reinterpret_cast<const ImageHeader *>(image);
+  if (h->magic != kImageMagic || h->version != kImageVersion || h->size > size) return false;
+  base_ = image;
+  h_ = h;
+  return true;
+}
+
+const char16_t *Program::string(uint32_t i, uint32_t *len) const {
+  const StringRec &s = reinterpret_cast<const StringRec *>(base_ + h_->strings)[i];
+  *len = s.length;
+  return reinterpret_cast<const char16_t *>(base_ + h_->u16pool) + s.text;
+}
+
+const uint8_t *Program::resource(const char *path, uint32_t *size) const {
+  while (*path == '/') path++;
+  const ResourceRec *r = reinterpret_cast<const ResourceRec *>(base_ + h_->resources);
+  for (uint32_t i = 0; i < h_->n_resources; i++) {
+    if (strcmp(name(r[i].name), path) == 0) {
+      *size = r[i].size;
+      return bytes(r[i].data);
+    }
+  }
+  return nullptr;
+}
+
+int32_t Program::findClass(const char *n) const {
+  for (uint32_t i = 0; i < h_->n_classes; i++)
+    if (strcmp(className(int32_t(i)), n) == 0) return int32_t(i);
+  return kNone;
+}
+
+int32_t Program::findMethod(int32_t c, const char *n, const char *desc) const {
+  for (uint32_t i = 0; i < h_->n_methods; i++) {
+    const MethodRec &m = method(int32_t(i));
+    if (m.cls == c && strcmp(name(m.name), n) == 0 && strcmp(name(m.desc), desc) == 0) return int32_t(i);
+  }
+  return kNone;
+}
+
+int32_t Program::fieldSlot(const char *c, const char *n) const {
+  const int32_t k = findClass(c);
+  for (uint32_t i = 0; i < h_->n_fields; i++) {
+    const FieldRec &f = field(i);
+    if (f.cls == k && strcmp(name(f.name), n) == 0) return int32_t(f.slot);
+  }
+  return kNone;
+}
+
+bool Program::isSubclass(int32_t c, int32_t of) const {
+  if (c == of) return true;
+  const ClassRec &t = cls(of);
+  const ClassRec &s = cls(c);
+  if (t.flags & ACC_INTERFACE) {
+    const uint32_t *in = words(s.interfaces);
+    for (uint32_t i = 0; i < s.n_interfaces; i++)
+      if (int32_t(in[i]) == of) return true;
+    return false;
+  }
+  if (t.elem) {
+    if (!s.elem || t.elem != 'L' || s.elem != 'L') return false;  // primitive arrays only equal themselves
+    return isSubclass(s.elem_class, t.elem_class);
+  }
+  for (int32_t k = s.super; k != kNone; k = cls(k).super)
+    if (k == of) return true;
+  return false;
 }
 
 }  // namespace arclet::j2me

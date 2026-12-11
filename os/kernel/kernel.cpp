@@ -15,6 +15,7 @@
 #include "kernel/caps.h"
 #include "kernel/gamepad.h"
 #include "kernel/input.h"
+#include "kernel/j2me.h"
 #include "kernel/library.h"
 #include "kernel/loader/loader.h"
 #include "kernel/network.h"
@@ -363,6 +364,20 @@ void launch(const std::string &id) {
   if (!g) return;
   const std::string title = titleOf(g->manifest);
   const int lang = settings::get().language;
+  if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
+    network::pause();
+    printMemory("before java");
+    settings::get().last_game = id;
+    settings::save();
+    const int code = j2me_host::run(*g);
+    hal::log("[java] game exited with code %d\n", code);
+    if (code < 0 && !input::homeRequested())
+      g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED);
+    printMemory("after java");
+    network::resume();
+    while (input::update(), input::held()) hal::delayMs(10);
+    return;
+  }
   std::vector<uint8_t> buf;
   size_t size = 0;
   const uint8_t *img = library::image(*g, buf, size);

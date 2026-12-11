@@ -37,7 +37,7 @@ The snapshot is updated by `next_frame()` or `input_update()`.
 | `button_frames(btn)` | frames held, 0 = up |
 | `set_repeat(delay_ms, rate_ms)` / `buttons_repeat()` | auto-repeat for menus |
 | `input_sources()` | `ARC_INPUT_BUTTONS`, `ARC_INPUT_GAMEPAD` |
-| `stick(axis)` | 0 lx, 1 ly, 2 rx, 3 ry: −32767..32767 (0 without a stick) |
+| `stick(axis)` | 0 lx, 1 ly, 2 rx, 3 ry: −32767..32767, y negative = up (0 without a stick). The board's own sticks, else a connected Bluetooth gamepad's |
 
 ## Graphics
 

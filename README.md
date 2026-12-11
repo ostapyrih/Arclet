@@ -14,7 +14,7 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 
 > **Status:** early development. Phases 0–5 are done: loader, Arduboy layer, saves, engine, SDK,
 > simulator, platform layers (HAL, capabilities, multi-chip `.arc`), launcher, Wi-Fi with signed
-> A/B system updates, and the store with an online API for games. Phase 6 (gamepads) is next. Nothing is stable yet: until 1.0 the game API and `.arc` format may change and games are rebuilt with the system.
+> A/B system updates, the store with an online API for games, and Bluetooth LE gamepads (Phase 6: an Xbox Wireless Controller works; pausing a game when the gamepad drops and ESP-NOW play are still to come). Nothing is stable yet: until 1.0 the game API and `.arc` format may change and games are rebuilt with the system.
 
 ## The five parts
 

@@ -37,7 +37,7 @@
 | `button_frames(btn)` | скільки кадрів утримується, 0 = відпущена |
 | `set_repeat(delay_ms, rate_ms)` / `buttons_repeat()` | автоповтор для меню |
 | `input_sources()` | `ARC_INPUT_BUTTONS`, `ARC_INPUT_GAMEPAD` |
-| `stick(axis)` | 0 lx, 1 ly, 2 rx, 3 ry: −32767..32767 (0 без стіка) |
+| `stick(axis)` | 0 lx, 1 ly, 2 rx, 3 ry: −32767..32767, y від'ємний = вгору (0 без стіка). Стіки плати, а без них — підключеного Bluetooth-геймпада |
 
 ## Графіка
 

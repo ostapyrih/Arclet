@@ -1,0 +1,61 @@
+// Store catalog (spec 7.1): catalog.json + catalog.json.sig on GitHub Pages.
+// Portable: parsing, the signature, and whether a game suits this console.
+//
+//   {"format": 0, "date": "2026-12-12",
+//    "games": [{"id": "bounce", "version": "0.1.0",
+//               "name": {"en": "Bounce", "uk": "Відскок"}, "description": {"en": "...", "uk": "..."},
+//               "author": "Arclet", "genre": "arcade", "license": "MIT", "source_url": "https://...",
+//               "abi": "0.0", "min_system": "0.1.0", "arch": ["esp32", "esp32s3"],
+//               "display": ["mono", "color"], "requires": {"buttons": ["dpad"], "axes": 0, "features": []},
+//               "uses": {"features": ["net"]}, "ram": 12000,
+//               "url": "games/bounce-0.1.0.arc", "size": 2152, "sha512": "<128 hex>"}]}
+//
+// The .sig file is an ArcSignature over the exact bytes of catalog.json, by a root key
+// or by a key a root vouched for under the name "store" (ArcCert first). A relative
+// game url is resolved against the catalog's own url. The .arc itself is signed too:
+// the console checks the hash from the catalog and then the module's own signature.
+#pragma once
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+#include <arclet/arc_format.h>
+
+namespace arclet::store {
+
+struct Entry {
+  std::string id, version_text, name_en, name_uk, desc_en, desc_uk, author, genre, license, source_url;
+  uint32_t version = 0;     // major << 16 | minor << 8 | patch
+  uint16_t abi_major = 0, abi_minor = 0;
+  uint32_t min_system = 0;  // like version
+  uint32_t archs = 0;       // 1 << ARC_ARCH_*
+  uint8_t display_modes = 0, axes = 0;  // ARC_MODE_*, analog axes required
+  uint32_t buttons = 0, needs = 0, uses = 0, ram = 0;
+  std::string url;
+  uint32_t size = 0;
+  uint8_t sha512[64] = {};
+};
+
+struct Catalog {
+  std::string date, signer;
+  std::vector<Entry> games;
+  const Entry *find(const std::string &id) const;
+};
+
+enum class Check { Ok, Unsigned, UntrustedKey, BadSignature, BadCatalog };
+const char *checkName(Check c);
+
+// Entries with a malformed field are skipped, not fatal: one bad game must not hide the rest.
+Check parse(const std::string &json, const std::vector<uint8_t> &sig, const std::string &catalog_url, Catalog &out);
+
+// Why this console cannot install the game, before looking at buttons and display
+// (those go through caps::check with manifestOf). nullptr = fine.
+const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version);
+ArcManifest manifestOf(const Entry &e);
+
+// The online API (spec 7.4): may a game with these hosts ("a.org,b.net") fetch this url?
+// https only (http too in developer builds), exact host match, no user@ part.
+bool urlAllowed(const char *url, const char *hosts, bool allow_http);
+
+}  // namespace arclet::store

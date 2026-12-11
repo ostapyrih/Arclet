@@ -14,6 +14,7 @@ struct Values {
   int theme = 0;          // Arduboy colours on colour displays (index into themes())
   std::string last_game;  // for Continue
   std::string hidden;     // built-in games the player deleted: ",id,id,"
+  std::string net_allowed;  // games the player let online: ",id,id," (spec 7.4)
 };
 
 Values &get();

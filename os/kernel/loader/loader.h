@@ -43,8 +43,12 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &out);
 Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info);
 
 // A detached signature (an ArcSignature, 72 bytes) over msg by a root key: the project
-// key, or the dev key in developer builds. Used for the firmware manifest.
-Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t sig_len, const char **signer);
+// key, or the dev key in developer builds. Used for the firmware manifest and the store
+// catalog. With cert_name, an ArcCert may come first (128 + 72 bytes): a key a root
+// vouched for under exactly that name (the store's CI key, so the root stays offline).
+// signer: the root's name.
+Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t sig_len, const char **signer,
+                     const char *cert_name = nullptr);
 
 struct Module {
   char name[28] = {};

@@ -49,6 +49,24 @@ struct UpdateInfo {
   int progress = 0;  // DOWNLOADING: 0..100
 };
 
+struct StoreGame {
+  std::string id, title, author, genre, description, license;  // in the UI language
+  std::string version;
+  uint32_t version_num = 0, size = 0;
+  enum State { GET, INSTALLED, UPDATE } state = GET;
+  std::string missing;  // empty = playable here; else what this console lacks
+};
+
+struct StoreInfo {
+  enum State { EMPTY, LOADING, READY, FAILED } state = EMPTY;
+  bool cached = false;  // the list was not refreshed online since boot
+  std::string date, error;
+  std::vector<StoreGame> games;
+  enum Job { JOB_NONE, JOB_DOWNLOADING, JOB_DONE, JOB_FAILED } job = JOB_NONE;
+  std::string job_id, job_error;
+  int progress = 0;  // DOWNLOADING: 0..100
+};
+
 class LauncherHost {
  public:
   virtual ~LauncherHost() = default;
@@ -83,6 +101,11 @@ class LauncherHost {
   virtual void updateCheck() {}
   virtual void updateInstall() {}  // the console restarts when it is done
 
+  // store (spec 7.1)
+  virtual StoreInfo store() { return {}; }
+  virtual void storeRefresh() {}
+  virtual void storeInstall(const std::string &id) { (void)id; }
+
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
 };
@@ -92,6 +115,8 @@ std::string run(const SystemApi *sys, LauncherHost &host);
 
 // One frame of plain text (no input): "connect a gamepad" and the like.
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text);
+// Before a game first goes online (spec 7.4): "X wants to reach: hosts". True = allowed.
+bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts);
 
 const char *uiText(int lang, int id);  // launcher strings for the kernel (Str ids from ui_text.h)
 

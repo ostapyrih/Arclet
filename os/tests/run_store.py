@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Store catalog test on the host: catalogs made by arccatalog.py (and broken or forged
+ones) must be accepted or refused by the console's C++ code."""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+import arccatalog  # noqa: E402
+import arckeys  # noqa: E402
+import arcrelease  # noqa: E402
+import ed25519  # noqa: E402
+
+OK, UNSIGNED, UNTRUSTED, BAD_SIG, BAD_CATALOG = range(5)
+
+tmp = tempfile.mkdtemp()
+seeds = {name: os.urandom(32) for name in ("project", "dev", "other", "store")}
+for name, seed in seeds.items():
+    open(os.path.join(tmp, name + ".key"), "w").write(seed.hex() + "\n")
+    open(os.path.join(tmp, name + ".pub"), "w").write(ed25519.public_key(seed).hex() + "\n")
+with open(os.path.join(tmp, "arc_keys.h"), "w") as f:
+    f.write("#pragma once\n#include <stdint.h>\nstruct TrustedKey { const char *name; bool dev_only; uint8_t pub[32]; };\n"
+            "static const TrustedKey kTrustedKeys[] = {\n")
+    for name, dev_only in (("project", "false"), ("dev", "true")):
+        key = ed25519.public_key(seeds[name])
+        f.write(f'  {{"{name}", {dev_only}, {{{", ".join(hex(b) for b in key)}}}}},\n')
+    f.write("};\nstatic const int kTrustedKeyCount = 2;\n")
+
+
+def cert(root, name):
+    out = os.path.join(tmp, f"{name}-by-{root}.cert")
+    arckeys.cert(os.path.join(tmp, root + ".key"), os.path.join(tmp, "store.pub"), name, out)
+    return out
+
+
+def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0)):
+    """Header, manifest and segment table: all the catalog reads from a module."""
+    m = struct.pack(arccatalog.MANIFEST_FMT, 0x4D435241, 0, struct.calcsize(arccatalog.MANIFEST_FMT),
+                    version[0] << 16 | version[1] << 8 | version[2], 1, modes, 0, 0, buttons, buttons, 0, 2, 9000,
+                    9000, 0, 0, 0, gid.encode(), gid.encode(), gid.encode(), b"Tester", b"example.org")
+    hs, ss = struct.calcsize(arccatalog.HEADER_FMT), struct.calcsize(arccatalog.SEGMENT_FMT)
+    segs = b"".join(struct.pack(arccatalog.SEGMENT_FMT, a, 0, 0, 0, 4, 0, 0, 0, 0) for a in archs)
+    h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 0, hs, hs, len(m), hs + len(m), len(archs), 0)
+    return h + m + segs + os.urandom(500)
+
+
+def game(gid, **kw):
+    d = os.path.join(tmp, "src", gid)
+    os.makedirs(d, exist_ok=True)
+    json.dump({"id": gid, "name": {"en": gid.title(), "uk": "Гра " + gid}, "description": {"en": "A test"},
+               "genre": "test", "license": "MIT", "min_system": kw.pop("min_system", "0.1.0")},
+              open(os.path.join(d, "game.json"), "w"))
+    open(os.path.join(d, gid + ".arc"), "wb").write(fake_arc(gid, **kw))
+    return d, os.path.join(d, gid + ".arc")
+
+
+GAMES = [game("bounce"), game("s3only", archs=(2,)), game("future", min_system="9.0.0")]
+cases = []
+
+
+def catalog(name, key="project", cert_path=None, tamper=None, resign=False):
+    out = os.path.join(tmp, name)
+    arccatalog.make(out, os.path.join(tmp, key + ".key"), cert_path, "2026-12-12", GAMES)
+    p = os.path.join(out, "catalog.json")
+    if tamper:
+        data = tamper(open(p, "rb").read())
+        open(p, "wb").write(data)
+    if resign:
+        open(p + ".sig", "wb").write(arcrelease.sign(open(p, "rb").read(), os.path.join(tmp, key + ".key")))
+    return out
+
+
+def case(name, cat, expect, games=0, mode="-"):
+    cases.extend([name, os.path.join(cat, "catalog.json"), os.path.join(cat, "catalog.json.sig"), str(expect),
+                  str(games), mode])
+
+
+good = catalog("good")
+case("signed_by_project", good, OK, 3, os.path.join(good, "games", "bounce-0.1.0.arc"))
+case("store_key_with_cert", catalog("store", key="store", cert_path=cert("project", "store")), OK, 3)
+case("cert_for_other_name", catalog("acme", key="store", cert_path=cert("project", "acme")), UNTRUSTED)
+case("cert_by_unknown_root", catalog("rogue", key="store", cert_path=cert("other", "store")), UNTRUSTED)
+case("store_key_without_cert", catalog("nocert", key="store"), UNTRUSTED)
+case("dev_key_in_release", catalog("dev", key="dev"), UNTRUSTED)
+case("game_edited", catalog("edited", tamper=lambda b: b.replace(b'"version": "0.1.0"', b'"version": "0.1.1"', 1)),
+     BAD_SIG)
+nosig = catalog("nosig")
+os.remove(os.path.join(nosig, "catalog.json.sig"))
+case("no_signature", nosig, UNSIGNED)
+case("not_json", catalog("notjson", tamper=lambda b: b[:-9], resign=True), BAD_CATALOG)
+case("unknown_format", catalog("fmt", tamper=lambda b: b.replace(b'"format": 0', b'"format": 1'), resign=True),
+     BAD_CATALOG)
+case("unknown_button_skips_game",
+     catalog("btn", tamper=lambda b: b.replace(b'"up"', b'"jump"', 1), resign=True), OK, 2)
+case("bad_hash_skips_game", catalog("hash", tamper=lambda b: b.replace(b'"sha512": "', b'"sha512": "zz', 1),
+                                    resign=True), OK, 2)
+
+exe = os.path.join(tmp, "store_test")
+K = os.path.join(ROOT, "os", "kernel")
+subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
+                "-I", os.path.join(ROOT, "engine", "include"), "-I", ROOT,
+                os.path.join(ROOT, "os", "tests", "store_test.cpp"), os.path.join(K, "json.cpp"),
+                os.path.join(K, "store", "catalog.cpp"), os.path.join(K, "update", "manifest.cpp"),
+                os.path.join(K, "loader", "loader.cpp"), os.path.join(K, "loader", "ed25519_verify.cpp"),
+                os.path.join(K, "loader", "sha512.cpp"), "-o", exe], check=True)
+sys.exit(subprocess.run([exe] + cases).returncode)

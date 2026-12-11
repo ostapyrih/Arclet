@@ -27,6 +27,14 @@ struct Platform {
   int (*battery)();
   void (*rumble)(uint32_t ms);
   const ArcCaps *(*caps)();
+  // online (spec 7.4); NULL = no network on this platform
+  int (*net_status)();
+  uint32_t (*time_unix)();
+  int32_t (*http_get)(const char *url, void *buf, uint32_t size, int32_t *status);
+  int32_t (*content_save)(const char *name, const void *data, uint32_t size);
+  int32_t (*content_load)(const char *name, uint32_t offset, void *buf, uint32_t size);
+  int32_t (*content_size)(const char *name);
+  int32_t (*content_erase)(const char *name);
 };
 
 void bind(const Platform &p);

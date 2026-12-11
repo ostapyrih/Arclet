@@ -6,6 +6,7 @@
 // See sdk/docs/*/simulator.md for the options.
 #include <arclet/system_api.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -238,6 +239,52 @@ int32_t pSaveErase(const char *name) { return remove(savePath(name).c_str()) == 
 int pLanguage() { return O.lang; }
 int pBattery() { return 100; }
 
+// ---- online (spec 7.4): real time; no network (games see "offline"); content in <saves>/content/
+int pNetStatus() { return ARC_NET_OFF; }
+uint32_t pTimeUnix() { return uint32_t(time(nullptr)); }
+int32_t pHttpGet(const char *, void *, uint32_t, int32_t *) { return ARC_NET_EOFFLINE; }
+bool contentName(const char *n) {
+  const size_t len = n ? strlen(n) : 0;
+  if (!len || len > 24 || n[0] == '.') return false;
+  for (const char *p = n; *p; p++)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '.' || *p == '-')) return false;
+  return true;
+}
+std::string contentPath(const char *n) { return O.saves + "/content/" + n; }
+int32_t pContentSave(const char *n, const void *d, uint32_t size) {
+  if (!contentName(n)) return ARC_CONTENT_EBADNAME;
+  if (size > ARC_CONTENT_QUOTA) return ARC_CONTENT_EQUOTA;
+  mkdir(O.saves.c_str(), 0755);
+  mkdir((O.saves + "/content").c_str(), 0755);
+  FILE *f = fopen(contentPath(n).c_str(), "wb");
+  if (!f) return ARC_CONTENT_EIO;
+  fwrite(d, 1, size, f);
+  fclose(f);
+  return int32_t(size);
+}
+int32_t pContentLoad(const char *n, uint32_t off, void *buf, uint32_t size) {
+  if (!contentName(n)) return ARC_CONTENT_EBADNAME;
+  FILE *f = fopen(contentPath(n).c_str(), "rb");
+  if (!f) return 0;
+  fseek(f, long(off), SEEK_SET);
+  const size_t got = fread(buf, 1, size, f);
+  fclose(f);
+  return int32_t(got);
+}
+int32_t pContentSize(const char *n) {
+  if (!contentName(n)) return ARC_CONTENT_EBADNAME;
+  FILE *f = fopen(contentPath(n).c_str(), "rb");
+  if (!f) return 0;
+  fseek(f, 0, SEEK_END);
+  const long len = ftell(f);
+  fclose(f);
+  return int32_t(len);
+}
+int32_t pContentErase(const char *n) {
+  if (!contentName(n)) return ARC_CONTENT_EBADNAME;
+  return remove(contentPath(n).c_str()) == 0 ? 1 : 0;
+}
+
 void finish(int code) {
   if (!O.wav.empty()) {
     sim::writeWav(O.wav, g_audio, engine::mixer::kRate);
@@ -366,6 +413,9 @@ int main(int argc, char **argv) {
   p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
   p.save_get = pSaveGet; p.save_set = pSaveSet; p.save_erase = pSaveErase;
   p.language = pLanguage; p.battery = pBattery; p.caps = pCaps;
+  p.net_status = pNetStatus; p.time_unix = pTimeUnix; p.http_get = pHttpGet;
+  p.content_save = pContentSave; p.content_load = pContentLoad; p.content_size = pContentSize;
+  p.content_erase = pContentErase;
   engine::bind(p);
   engine::beginGame();
   arc_sys = &engine::api();

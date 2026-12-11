@@ -12,8 +12,9 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 
 [Українською](README.uk.md)
 
-> **Status:** early development. Phases 0–2 are done (loader, Arduboy layer, saves, engine,
-> SDK, simulator); the platform layers (HAL, capabilities, multi-chip `.arc`) and Phase 3 (launcher) are done; Phase 4 (connectivity) is next. Nothing is stable yet: until 1.0 the game API and `.arc` format may change and games are rebuilt with the system.
+> **Status:** early development. Phases 0–5 are done: loader, Arduboy layer, saves, engine, SDK,
+> simulator, platform layers (HAL, capabilities, multi-chip `.arc`), launcher, Wi-Fi with signed
+> A/B system updates, and the store with an online API for games. Phase 6 (gamepads) is next. Nothing is stable yet: until 1.0 the game API and `.arc` format may change and games are rebuilt with the system.
 
 ## The five parts
 
@@ -23,7 +24,7 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 | **Arclet Engine** | [`engine/`](engine/) | the game engine and the API contract games are built against; runs inside the OS and the simulator |
 | **Arclet SDK** | [`sdk/`](sdk/) | what game makers get: headers, build and asset tools, template, Arduboy compatibility, docs |
 | **Arclet Studio** | [`studio/`](studio/) | desktop tools: the simulator (window or headless for CI) |
-| **Arclet Store** | [`store/`](store/) | the game catalogue (planned, Phase 5) |
+| **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | the game catalogue: a separate repository that builds, signs and publishes games to GitHub Pages; consoles install them over Wi-Fi |
 
 ```
               engine/include/arclet/system_api.h   (the contract)
@@ -38,8 +39,8 @@ Also in the repository: [`games/`](games/) (first-party and ported games),
 [`third_party/`](third_party/) (Arduboy2 library, unchanged upstream), `hardware/` (board design work),
 `keys/` (your local signing key, never committed).
 
-They live in one repository while the API is still changing; once it reaches 1.0, Studio, Store,
-SDK and Engine can move to repositories of their own.
+They live in one repository while the API is still changing (the Store already has its own);
+once it reaches 1.0, Studio, SDK and Engine can move to repositories of their own.
 
 ## Quick start
 

@@ -4,8 +4,11 @@ The Arclet OS shell (Phase 3). The home screen is a row of full-screen cards wit
 Continue (the last game), Games, Store, Arclet Network and Settings. LEFT / RIGHT slide
 between them, A opens one. Games are a grid of tiles (each game's initials on its own colour;
 a red mark when this console lacks something the game needs); a game's page has Play, Erase
-saves and Delete game. Settings: language, volume, brightness, theme on colour screens, About,
-factory reset. Store and Arclet Network say "coming soon" until Phases 4–5. English by default,
+saves and Delete game. Store lists the catalog with Install / Update / Installed for each game,
+a game's page with its description and what this console lacks, and a download progress bar;
+the list stays readable offline. Settings: language, volume, brightness, theme on colour
+screens, Wi-Fi (network list and an on-screen keyboard), System update, About, factory reset.
+Arclet Network says "coming soon". English by default,
 Ukrainian on choice; the language is asked at first start.
 
 Everything moves a little: cards glide, the grid cursor slides between tiles, screens slide up

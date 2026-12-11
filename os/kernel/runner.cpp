@@ -5,6 +5,7 @@
 #include "hal/hal.h"
 #include "kernel/caps.h"
 #include "kernel/input.h"
+#include "kernel/online.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
 
@@ -67,6 +68,13 @@ void bindEngine() {
   p.battery = pBattery;
   p.rumble = nullptr;
   p.caps = pCaps;
+  p.net_status = online::status;
+  p.time_unix = online::timeUnix;
+  p.http_get = online::httpGet;
+  p.content_save = online::contentSave;
+  p.content_load = online::contentLoad;
+  p.content_size = online::contentSize;
+  p.content_erase = online::contentErase;
   engine::bind(p);
   bound = true;
 }
@@ -94,6 +102,7 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
   engine::beginGame();
   input::clearHome();
   saves::open(m.name);
+  online::beginGame(m.info.manifest);
   hal::crashSet(m.name);
   // The runner (system) must outrank the game on the shared core, or a game that
   // never blocks starves it and HOME stops working. It sleeps 20 ms at a time.
@@ -135,6 +144,7 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
   }
   hal::taskDelete(task);  // suspended after returning, or stuck
   if (killed && board().display) board().display->recoverAfterKill();  // it may have died inside present()
+  online::endGame();
   engine::endGame();  // stops sound (sequences may point into the game) and frees the canvas
   hal::crashClear();
   saves::close();  // a stopped game keeps everything it stored before HOME

@@ -72,9 +72,24 @@ python3 sdk/tools/arcrelease.py --out dist --key keys/dev.key breadboard-mono
 cd dist && python3 -m http.server 8000      # then on the console's serial: @http://<ip>:8000/firmware.json
 ```
 
+## Store and the online API (spec 7.1, 7.4)
+
+The store is the [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) repository: its CI
+builds the games it lists, signs them, writes `catalog.json` + `catalog.json.sig`
+(`sdk/tools/arccatalog.py`) and publishes them to GitHub Pages. The console downloads the
+catalog after it joins Wi-Fi, checks the signature (a root key, or the store's key that a root
+vouched for under the name "store"), and keeps it in `/store/` for offline. A game is
+downloaded into RAM, checked against the catalog's size and SHA-512, then by its own signature,
+and written to the games volume; an update replaces the old file, saves stay.
+
+Games that list `net` in `game.json` (requires or uses) and the hosts they talk to
+(`"net": {"hosts": [...]}`) get the online API: network state, time, HTTPS GET to those hosts
+only, and up to 256 KB of downloaded content of their own. The first start asks the player;
+without a yes the game sees `ARC_NET_DENIED`. Such a game keeps the radio while it runs.
+
 ## Developer serial commands (115200 baud)
 
 In the launcher: `U D L R A B` press a button;
 `0`–`9` start a game by its library position; `v` verify signatures; `l` list saves; `m` memory;
-`c` capabilities; `w` network and update status; `@<url>` set the update manifest URL (`@` alone
-resets it). In a game: `U D L R A B` press a button, `q` = HOME.
+`c` capabilities; `w` network, update and store status; `@<url>` set the update manifest URL
+(`@` alone resets it); `#<url>` set the store catalog URL (`#` alone resets it). In a game: `U D L R A B` press a button, `q` = HOME.

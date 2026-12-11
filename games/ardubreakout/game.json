@@ -1,2 +1,20 @@
-{"id": "ardubreakout", "name": {"uk": "ArduBreakout", "en": "ArduBreakout"}, "type": "arduboy",
- "source": {"vendored": "third_party/arduboy2/examples/ArduBreakout"}, "license": "LGPL-2.1"}
+{
+ "id": "ardubreakout",
+ "name": {
+  "uk": "ArduBreakout",
+  "en": "ArduBreakout"
+ },
+ "type": "arduboy",
+ "source": {
+  "vendored": "third_party/arduboy2/examples/ArduBreakout"
+ },
+ "license": "LGPL-2.1",
+ "version": "0.1.0",
+ "author": "Arduboy",
+ "genre": "arcade",
+ "source_url": "https://github.com/MLXXXp/Arduboy2/tree/master/examples/ArduBreakout",
+ "description": {
+  "en": "Break every brick with the ball and the paddle. High scores are kept.",
+  "uk": "Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються."
+ }
+}

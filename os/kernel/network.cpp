@@ -1,6 +1,7 @@
 #include "kernel/network.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <vector>
@@ -9,6 +10,8 @@
 #include "hal/net.h"
 #include "hal/ota.h"
 #include "hal/storage.h"
+#include "kernel/caps.h"
+#include "kernel/loader/loader.h"
 #include "kernel/loader/sha512.h"
 #include "kernel/update/manifest.h"
 
@@ -27,7 +30,10 @@ namespace arclet::network {
 namespace {
 const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";
 constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 60000, kTimeWaitMs = 15000;
-constexpr size_t kManifestMax = 16 * 1024;
+const char *kDefaultStoreUrl = "https://ostapyrih.github.io/Arclet-Store/catalog.json";
+constexpr size_t kManifestMax = 16 * 1024, kCatalogMax = 96 * 1024, kSigMax = 256;
+constexpr uint32_t kGameMax = 512 * 1024;
+const char *kCacheJson = "/store/catalog.json", *kCacheSig = "/store/catalog.sig";
 
 hal::Sem *g_lock = nullptr;
 Status g_st;  // guarded by g_lock
@@ -35,10 +41,12 @@ Status g_st;  // guarded by g_lock
 // requests from the launcher (guarded by g_lock)
 std::string g_join_ssid, g_join_pass;
 bool g_want_scan = false, g_want_join = false, g_want_forget = false, g_paused = false, g_want_check = false, g_want_install = false;
+bool g_want_store = false;
+std::string g_want_game;
 
 // task-only state
 uint32_t g_connect_started = 0, g_failed_at = 0;
-bool g_radio = false, g_time_requested = false, g_auto_checked = false;
+bool g_radio = false, g_time_requested = false, g_auto_checked = false, g_cache_loaded = false;
 update::Release g_release;
 bool g_release_ok = false;
 
@@ -77,10 +85,11 @@ void join(const std::string &ssid, const std::string &pass) {
 
 struct Buffer {
   std::string data;
+  size_t max = kManifestMax;
 };
 bool toBuffer(void *ctx, const uint8_t *d, size_t n) {
   auto *b = static_cast<Buffer *>(ctx);
-  if (b->data.size() + n > kManifestMax) return false;
+  if (b->data.size() + n > b->max) return false;
   b->data.append(reinterpret_cast<const char *>(d), n);
   return true;
 }
@@ -178,11 +187,139 @@ void doInstall() {
   hal::reboot();
 }
 
+
+// ---- store (spec 7.1)
+
+void storeFail(const std::string &why) {
+  hal::log("[store] %s\n", why.c_str());
+  edit([&](Status &s) {
+    s.store_error = why;
+    if (!s.catalog) s.store = Store::Failed;
+    else s.store = Store::Ready;
+  });
+}
+
+bool useCatalog(const std::string &json, const std::string &sig, const std::string &url, bool cached) {
+  auto c = std::make_shared<store::Catalog>();
+  const std::vector<uint8_t> sigv(sig.begin(), sig.end());
+  const store::Check r = store::parse(json, sigv, url, *c);
+  hal::log("[store] catalog %s%s: %s, %u games, %s\n", url.c_str(), cached ? " (cached)" : "", store::checkName(r),
+           unsigned(c->games.size()), c->date.c_str());
+  if (r != store::Check::Ok) return false;
+  edit([&](Status &s) {
+    s.catalog = c;
+    s.catalog_cached = cached;
+    s.store = Store::Ready;
+    s.store_error.clear();
+  });
+  return true;
+}
+
+void loadCache() {
+  g_cache_loaded = true;
+  std::vector<uint8_t> js, sig;
+  hal::Fs &fs = hal::fsStorage();
+  if (!fs.read(kCacheJson, js) || !fs.read(kCacheSig, sig)) return;
+  useCatalog(std::string(js.begin(), js.end()), std::string(sig.begin(), sig.end()), storeUrl(), true);
+}
+
+void doStore() {
+  edit([](Status &s) {
+    s.store = Store::Loading;
+    s.store_error.clear();
+  });
+  if (hal::net::state() != hal::net::State::Connected) return storeFail("no Wi-Fi");
+  if (!waitForTime()) return storeFail("no network time (SNTP)");
+  const std::string url = storeUrl();
+  Buffer json, sig;
+  json.max = kCatalogMax;
+  sig.max = kSigMax;
+  int st = hal::net::httpGet(url.c_str(), toBuffer, &json);
+  if (st != 200) return storeFail("catalog download: " + std::to_string(st));
+  st = hal::net::httpGet((url + ".sig").c_str(), toBuffer, &sig);
+  if (st != 200) return storeFail("signature download: " + std::to_string(st));
+  if (!useCatalog(json.data, sig.data, url, false)) return storeFail("the catalog is not signed by a trusted key");
+  hal::Fs &fs = hal::fsStorage();
+  fs.mkdir("/store");
+  if (!fs.writeAtomic(kCacheJson, json.data.data(), json.data.size()) ||
+      !fs.writeAtomic(kCacheSig, sig.data.data(), sig.data.size()))
+    hal::log("[store] could not cache the catalog\n");
+}
+
+void jobFail(const std::string &why) {
+  hal::log("[store] install failed: %s\n", why.c_str());
+  edit([&](Status &s) {
+    s.job = Job::Failed;
+    s.job_error = why;
+  });
+}
+
+struct GameBuf {
+  uint8_t *data = nullptr;
+  uint32_t got = 0, total = 0;
+  ~GameBuf() { free(data); }
+};
+bool toGame(void *ctx, const uint8_t *d, size_t n) {
+  auto *g = static_cast<GameBuf *>(ctx);
+  if (g->got + n > g->total) return false;
+  memcpy(g->data + g->got, d, n);
+  g->got += uint32_t(n);
+  const int pct = int(uint64_t(g->got) * 100 / g->total);
+  edit([&](Status &s) { s.job_progress = pct; });
+  return true;
+}
+
+void doInstallGame(const std::string &id) {
+  edit([&](Status &s) {
+    s.job = Job::Downloading;
+    s.job_id = id;
+    s.job_progress = 0;
+    s.job_error.clear();
+  });
+  std::shared_ptr<const store::Catalog> cat = status().catalog;
+  const store::Entry *e = cat ? cat->find(id) : nullptr;
+  if (!e) return jobFail("not in the catalog");
+  if (hal::net::state() != hal::net::State::Connected) return jobFail("no Wi-Fi");
+  if (e->size > kGameMax) return jobFail("too big");
+  // room on the games volume (an update replaces the old file)
+  hal::Fs &fs = hal::fsGames();
+  const std::string path = "/" + id + ".arc";
+  uint32_t old = 0;
+  for (auto &f : fs.list("/"))
+    if ("/" + f.name == path) old = f.size;
+  if (fs.usedBytes() - old + e->size + 8192 > fs.totalBytes()) return jobFail("no room");
+  GameBuf g;
+  g.total = e->size;
+  g.data = static_cast<uint8_t *>(malloc(e->size));
+  if (!g.data) return jobFail("not enough memory");
+  hal::log("[store] downloading %s %s (%u B)\n", id.c_str(), e->version_text.c_str(), unsigned(e->size));
+  const int st = hal::net::httpGet(e->url.c_str(), toGame, &g);
+  if (st != 200 || g.got != g.total)
+    return jobFail("download: " + std::to_string(st) + ", " + std::to_string(g.got) + " of " + std::to_string(g.total));
+  Sha512 h;
+  uint8_t digest[64];
+  h.init();
+  h.update(g.data, g.got);
+  h.final(digest);
+  if (memcmp(digest, e->sha512, 64)) return jobFail("the download does not match the catalog (SHA-512)");
+  loader::Info info;
+  const loader::Error le = loader::verify(g.data, g.got, caps::displayModes(), info);
+  if (le != loader::Error::None) return jobFail(loader::errorName(le));
+  if (id != info.manifest.id) return jobFail("the module is another game");
+  if (!fs.writeAtomic(path.c_str(), g.data, g.got)) return jobFail("could not write the game");
+  hal::log("[store] installed %s %s, signed by %s\n", id.c_str(), e->version_text.c_str(), info.signer);
+  edit([](Status &s) {
+    s.job = Job::Installed;
+    s.job_progress = 100;
+    s.installs++;
+  });
+}
+
 // ---- the task
 
 void step() {
-  bool want_scan, want_join, want_forget, paused, want_check, want_install;
-  std::string join_ssid, join_pass;
+  bool want_scan, want_join, want_forget, paused, want_check, want_install, want_store;
+  std::string join_ssid, join_pass, want_game;
   {
     Locked l;
     want_scan = g_want_scan;
@@ -191,10 +328,13 @@ void step() {
     paused = g_paused;
     want_check = g_want_check;
     want_install = g_want_install;
+    want_store = g_want_store;
+    want_game.swap(g_want_game);
     join_ssid.swap(g_join_ssid);
     join_pass.swap(g_join_pass);
-    g_want_scan = g_want_join = g_want_forget = g_want_check = g_want_install = false;
+    g_want_scan = g_want_join = g_want_forget = g_want_check = g_want_install = g_want_store = false;
   }
+  if (!g_cache_loaded) loadCache();
   if (want_forget) {
     hal::kv::setStr("wifi_ssid", "");
     hal::kv::setStr("wifi_pass", "");
@@ -240,7 +380,11 @@ void step() {
     g_failed_at = 0;
     join(saved, hal::kv::getStr("wifi_pass", ""));
   }
-  if (!g_radio) return;
+  if (!g_radio) {
+    if (want_store) storeFail("no Wi-Fi");
+    if (!want_game.empty()) jobFail("no Wi-Fi");
+    return;
+  }
 
   const hal::net::State ns = hal::net::state();
   if (ns == hal::net::State::Connected) {
@@ -257,9 +401,10 @@ void step() {
       hal::net::timeSync();
       g_time_requested = true;
     }
-    if (!g_auto_checked) {  // spec 8.1: check once after joining
+    if (!g_auto_checked) {  // spec 8.1: check once after joining; the catalog too
       g_auto_checked = true;
       want_check = true;
+      want_store = true;
     }
   } else if (g_connect_started && hal::millis() - g_connect_started > kConnectTimeoutMs) {
     hal::log("[net] could not join '%s'\n", saved.c_str());
@@ -271,6 +416,8 @@ void step() {
   }
 
   if (want_check) doCheck();
+  if (want_store) doStore();
+  if (!want_game.empty()) doInstallGame(want_game);
   if (want_install) doInstall();
 }
 
@@ -283,6 +430,21 @@ void task(void *) {
 }  // namespace
 
 const char *version() { return ARCLET_VERSION; }
+
+std::string storeUrl() { return hal::kv::getStr("store_url", kDefaultStoreUrl); }
+void setStoreUrl(const std::string &url) { hal::kv::setStr("store_url", url.empty() ? kDefaultStoreUrl : url.c_str()); }
+void storeRefresh() {
+  Locked l;
+  g_want_store = true;
+  g_st.store = Store::Loading;
+}
+void storeInstall(const std::string &id) {
+  Locked l;
+  g_want_game = id;
+  g_st.job = Job::Downloading;
+  g_st.job_id = id;
+  g_st.job_progress = 0;
+}
 
 std::string updateUrl() { return hal::kv::getStr("upd_url", kDefaultUrl); }
 void setUpdateUrl(const std::string &url) { hal::kv::setStr("upd_url", url.empty() ? kDefaultUrl : url.c_str()); }

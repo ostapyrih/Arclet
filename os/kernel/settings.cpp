@@ -28,6 +28,7 @@ void load() {
   g_values.theme = getInt("theme", 0);
   g_values.last_game = getStr("last", "");
   g_values.hidden = getStr("hidden", "");
+  g_values.net_allowed = getStr("net_ok", "");
 }
 
 void save() {
@@ -39,6 +40,7 @@ void save() {
   setInt("theme", g_values.theme);
   setStr("last", g_values.last_game.c_str());
   setStr("hidden", g_values.hidden.c_str());
+  setStr("net_ok", g_values.net_allowed.c_str());
 }
 
 void apply() {

@@ -1,0 +1,98 @@
+// Host test for the store catalog: signature (root key or certified store key),
+// format, per-game checks, compatibility, and that the hash matches the module.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <string>
+#include <vector>
+
+#include "hal/hal.h"
+#include "kernel/loader/sha512.h"
+#include "kernel/store/catalog.h"
+
+#include <arclet/system_api.h>
+
+namespace arclet::hal {  // the loader links against these; the catalog check never calls them
+Arch arch() { return kArchXtensaEsp32; }
+void *allocExec(size_t n) { return malloc(n); }
+void writeExec(void *d, const void *s, size_t n) { memcpy(d, s, n); }
+uint32_t readExecWord(const void *at) { return *static_cast<const uint32_t *>(at); }
+void freeExec(void *p) { free(p); }
+void *allocData(size_t n) { return malloc(n); }
+void freeMem(void *p) { free(p); }
+MemInfo memInfo() { return MemInfo{200000, 200000, 100000, 0}; }
+}  // namespace arclet::hal
+
+using namespace arclet;
+static int fails = 0;
+
+static void expect(bool ok, const char *what) {
+  printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+  fails += !ok;
+}
+
+static std::vector<uint8_t> readFile(const char *path) {
+  std::vector<uint8_t> b;
+  FILE *f = fopen(path, "rb");
+  if (!f) return b;
+  uint8_t buf[4096];
+  for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0;) b.insert(b.end(), buf, buf + n);
+  fclose(f);
+  return b;
+}
+
+static void hostTests() {
+  using store::urlAllowed;
+  const char *h = "ostapyrih.github.io,api.example.org";
+  expect(urlAllowed("https://ostapyrih.github.io/Arclet-Store/motd.txt", h, false) &&
+             urlAllowed("https://API.example.org:443/x?y", h, false),
+         "online: listed hosts over https");
+  expect(!urlAllowed("http://ostapyrih.github.io/x", h, false) && urlAllowed("http://ostapyrih.github.io/x", h, true),
+         "online: http only in developer builds");
+  expect(!urlAllowed("https://evil.org/x", h, false) && !urlAllowed("https://github.io/x", h, false) &&
+             !urlAllowed("https://ostapyrih.github.io.evil.org/", h, false) &&
+             !urlAllowed("https://ostapyrih.github.io@evil.org/", h, false) && !urlAllowed("ftp://a", h, true) &&
+             !urlAllowed("https://", h, false) && !urlAllowed("https://x", "", false),
+         "online: other hosts refused");
+}
+
+// usage: store_test <name> <catalog.json> <sig> <expected Check> <games> <module of "bounce" or -> ...
+int main(int argc, char **argv) {
+  hostTests();
+  for (int i = 1; i + 5 < argc; i += 6) {
+    const char *name = argv[i];
+    const std::vector<uint8_t> js = readFile(argv[i + 1]), sig = readFile(argv[i + 2]);
+    store::Catalog c;
+    const store::Check r =
+        store::parse(std::string(js.begin(), js.end()), sig, "https://example.org/store/catalog.json", c);
+    bool ok = int(r) == atoi(argv[i + 3]) && (r != store::Check::Ok || int(c.games.size()) == atoi(argv[i + 4]));
+    char what[200];
+    snprintf(what, sizeof what, "catalog %s: %s, %u games, signer %s", name, store::checkName(r),
+             unsigned(c.games.size()), c.signer.c_str());
+    expect(ok, what);
+    if (!ok || strcmp(argv[i + 5], "-") == 0) continue;
+    // the full check on one good catalog
+    const store::Entry *b = c.find("bounce"), *s3 = c.find("s3only"), *fut = c.find("future");
+    const std::vector<uint8_t> arc = readFile(argv[i + 5]);
+    Sha512 h;
+    uint8_t d[64];
+    h.init();
+    h.update(arc.data(), arc.size());
+    h.final(d);
+    expect(b && b->size == arc.size() && !memcmp(d, b->sha512, 64), "catalog: hash and size match the module");
+    expect(b && b->url == "https://example.org/store/games/bounce-0.1.0.arc", "catalog: relative game url resolved");
+    expect(b && b->name_uk == "Гра bounce" && b->author == "Tester" && b->buttons == ARC_BTN_CORE &&
+               b->uses == ARC_FEAT_NET && b->display_modes == (ARC_MODE_MONO | ARC_MODE_COLOR) && b->ram == 9000,
+           "catalog: fields read from the module");
+    const uint32_t sys = 0x000100;  // 0.1.0
+    expect(b && !store::systemMisfit(*b, ARC_ARCH_XTENSA_ESP32, sys), "fit: plays here");
+    expect(s3 && !strcmp(store::systemMisfit(*s3, ARC_ARCH_XTENSA_ESP32, sys), "arch") &&
+               !store::systemMisfit(*s3, ARC_ARCH_XTENSA_ESP32S3, sys),
+           "fit: no code for this chip");
+    expect(fut && !strcmp(store::systemMisfit(*fut, ARC_ARCH_XTENSA_ESP32, sys), "system"), "fit: needs a newer system");
+    const ArcManifest m = store::manifestOf(*b);
+    expect(m.buttons_required == ARC_BTN_CORE && !strcmp(m.id, "bounce"), "fit: manifest for the caps check");
+  }
+  return fails ? 1 : 0;
+}

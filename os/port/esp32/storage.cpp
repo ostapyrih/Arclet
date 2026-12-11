@@ -28,6 +28,15 @@ class LfsVolume : public Fs {
     f.close();
     return ok;
   }
+  int32_t readAt(const char *path, uint32_t offset, void *buf, uint32_t size) override {
+    if (!mounted_) return -1;
+    File f = fs_.open(path, "r");
+    if (!f) return -1;
+    int32_t n = 0;
+    if (offset < f.size() && f.seek(offset)) n = int32_t(f.read(static_cast<uint8_t *>(buf), size));
+    f.close();
+    return n;
+  }
   bool writeAtomic(const char *path, const void *data, size_t len) override {
     if (!mounted_) return false;
     std::string tmp = std::string(path) + ".tmp";

@@ -147,6 +147,20 @@ typedef struct ArcCaps {
   uint32_t psram_free;
 } ArcCaps;
 
+/* Online (spec 7.4): only for games that list "net" in game.json (requires or uses),
+   only to the hosts listed in game.json "net": {"hosts": [...]}, and only after the
+   player allowed it on the first start. */
+enum { ARC_NET_OFF = 0, ARC_NET_CONNECTING = 1, ARC_NET_ONLINE = 2, ARC_NET_DENIED = 3 }; /* net_status() */
+enum {
+  ARC_NET_EDENIED = -1,  /* no permission, or the game does not use "net" */
+  ARC_NET_EOFFLINE = -2, /* no Wi-Fi */
+  ARC_NET_EHOST = -3,    /* not https://, or a host the game did not list */
+  ARC_NET_ETOOBIG = -4,  /* the answer does not fit the buffer */
+  ARC_NET_EFAIL = -5,    /* the request failed (see *status) */
+};
+#define ARC_CONTENT_QUOTA (256u * 1024u) /* bytes of downloaded content per game */
+enum { ARC_CONTENT_EBADNAME = -1, ARC_CONTENT_EQUOTA = -2, ARC_CONTENT_EIO = -3 };
+
 typedef struct SystemApi {
   uint16_t abi_major;
   uint16_t abi_minor;
@@ -258,6 +272,20 @@ typedef struct SystemApi {
 
   /* --- capabilities (spec 3.5) --- */
   const ArcCaps *(*caps)(void);
+
+  /* --- online (spec 7.4) --- */
+  int (*net_status)(void);               /* ARC_NET_* */
+  uint32_t (*time_unix)(void);           /* UTC seconds from the network; 0 = not known yet */
+  /* HTTPS GET into buf. Blocks (up to ~20 s; draw a "loading" frame first). Returns the
+     body's length, or ARC_NET_E*. *status (may be NULL) gets the HTTP status. */
+  int32_t (*http_get)(const char *url, void *buf, uint32_t size, int32_t *status);
+  /* Extra content the game downloaded (levels, pictures): files of its own on the games
+     volume, ARC_CONTENT_QUOTA bytes in all, deleted with the game. Names: 1..24 of
+     [a-z0-9_.-]. Results: bytes, 0 = no such file, or ARC_CONTENT_E*. */
+  int32_t (*content_save)(const char *name, const void *data, uint32_t size);
+  int32_t (*content_load)(const char *name, uint32_t offset, void *buf, uint32_t size);
+  int32_t (*content_size)(const char *name);
+  int32_t (*content_erase)(const char *name);
 } SystemApi;
 
 /* Every module exports exactly this entry point. Return value is the exit code. */

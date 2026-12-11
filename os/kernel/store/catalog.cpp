@@ -1,0 +1,182 @@
+#include "kernel/store/catalog.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <arclet/system_api.h>
+
+#include "kernel/json.h"
+#include "kernel/loader/loader.h"
+#include "kernel/update/manifest.h"
+
+namespace arclet::store {
+
+namespace {
+bool hex(const std::string &s, uint8_t *out, size_t n) {
+  if (s.size() != n * 2) return false;
+  for (size_t i = 0; i < n; i++) {
+    int v = 0;
+    for (int k = 0; k < 2; k++) {
+      const char c = s[i * 2 + k];
+      v <<= 4;
+      if (c >= '0' && c <= '9') v |= c - '0';
+      else if (c >= 'a' && c <= 'f') v |= c - 'a' + 10;
+      else if (c >= 'A' && c <= 'F') v |= c - 'A' + 10;
+      else return false;
+    }
+    out[i] = uint8_t(v);
+  }
+  return true;
+}
+
+struct Name {
+  const char *name;
+  uint32_t bits;
+};
+const Name kButtons[] = {{"up", ARC_BTN_UP},       {"down", ARC_BTN_DOWN},     {"left", ARC_BTN_LEFT},
+                         {"right", ARC_BTN_RIGHT}, {"a", ARC_BTN_A},           {"b", ARC_BTN_B},
+                         {"x", ARC_BTN_X},         {"y", ARC_BTN_Y},           {"l1", ARC_BTN_L1},
+                         {"r1", ARC_BTN_R1},       {"l2", ARC_BTN_L2},         {"r2", ARC_BTN_R2},
+                         {"start", ARC_BTN_START}, {"select", ARC_BTN_SELECT}, {"l3", ARC_BTN_L3},
+                         {"r3", ARC_BTN_R3},       {"dpad", ARC_BTN_DPAD},     {"core", ARC_BTN_CORE}};
+const Name kFeatures[] = {{"audio", ARC_FEAT_AUDIO}, {"net", ARC_FEAT_NET}, {"sd", ARC_FEAT_SD}, {"rumble", ARC_FEAT_RUMBLE}};
+const Name kArchs[] = {{"esp32", 1u << ARC_ARCH_XTENSA_ESP32}, {"esp32s3", 1u << ARC_ARCH_XTENSA_ESP32S3},
+                       {"riscv32", 1u << ARC_ARCH_RISCV32}};
+const Name kDisplays[] = {{"mono", ARC_MODE_MONO}, {"color", ARC_MODE_COLOR}};
+
+// A list of names -> bits. An unknown name makes the entry unusable (ok = false):
+// a requirement this console does not even know about cannot be met.
+template <size_t N>
+uint32_t bits(const json::Value &v, const Name (&table)[N], bool &ok) {
+  uint32_t out = 0;
+  if (v.isNull()) return 0;
+  if (v.kind != json::Value::Array) return ok = false, 0;
+  for (auto &item : v.items) {
+    bool found = false;
+    for (auto &n : table)
+      if (item.asString() == n.name) out |= n.bits, found = true;
+    ok &= found;
+  }
+  return out;
+}
+
+bool safeId(const std::string &id) {  // it becomes a file name
+  for (char c : id)
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+  return true;
+}
+
+bool entry(const json::Value &g, const std::string &base, Entry &e) {
+  e.id = g["id"].asString();
+  if (!safeId(e.id)) return false;
+  e.version_text = g["version"].asString();
+  e.version = update::parseVersion(e.version_text);
+  e.name_en = g["name"]["en"].asString(e.id.c_str());
+  e.name_uk = g["name"]["uk"].asString(e.name_en.c_str());
+  e.desc_en = g["description"]["en"].asString();
+  e.desc_uk = g["description"]["uk"].asString(e.desc_en.c_str());
+  e.author = g["author"].asString();
+  e.genre = g["genre"].asString();
+  e.license = g["license"].asString();
+  e.source_url = g["source_url"].asString();
+  const std::string abi = g["abi"].asString();
+  const size_t dot = abi.find('.');
+  if (dot == std::string::npos) return false;
+  e.abi_major = uint16_t(atoi(abi.c_str()));
+  e.abi_minor = uint16_t(atoi(abi.c_str() + dot + 1));
+  e.min_system = update::parseVersion(g["min_system"].asString("0.0.0"));
+  bool ok = true;
+  e.archs = bits(g["arch"], kArchs, ok);
+  e.display_modes = uint8_t(bits(g["display"], kDisplays, ok));
+  e.buttons = bits(g["requires"]["buttons"], kButtons, ok);
+  e.needs = bits(g["requires"]["features"], kFeatures, ok);
+  e.uses = bits(g["uses"]["features"], kFeatures, ok) | e.needs;
+  e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
+  e.ram = uint32_t(g["ram"].asNumber(0));
+  e.url = update::resolveUrl(base, g["url"].asString());
+  const double size = g["size"].asNumber(0);
+  e.size = uint32_t(size);
+  return ok && !e.id.empty() && e.id.size() < sizeof(ArcManifest{}.id) && e.version && e.archs && e.display_modes &&
+         !g["url"].asString().empty() && size > 0 && size < 16e6 && hex(g["sha512"].asString(), e.sha512, 64);
+}
+}  // namespace
+
+const char *checkName(Check c) {
+  switch (c) {
+    case Check::Ok: return "ok";
+    case Check::Unsigned: return "unsigned";
+    case Check::UntrustedKey: return "signed with an unknown key";
+    case Check::BadSignature: return "bad signature";
+    case Check::BadCatalog: return "not a catalog";
+  }
+  return "?";
+}
+
+const Entry *Catalog::find(const std::string &id) const {
+  for (auto &g : games)
+    if (g.id == id) return &g;
+  return nullptr;
+}
+
+Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std::string &url, Catalog &out) {
+  out = Catalog{};
+  const char *signer = nullptr;
+  switch (loader::verifyDetached(reinterpret_cast<const uint8_t *>(text.data()), text.size(), sig.data(), sig.size(),
+                                 &signer, "store")) {
+    case loader::Error::None: break;
+    case loader::Error::UntrustedKey:
+    case loader::Error::BadCert: return Check::UntrustedKey;
+    case loader::Error::BadSignature: return Check::BadSignature;
+    default: return Check::Unsigned;
+  }
+  out.signer = signer ? signer : "";
+  json::Value root;
+  if (!json::parse(text, root) || root["format"].asNumber(-1) != 0 || root["games"].kind != json::Value::Array)
+    return Check::BadCatalog;
+  out.date = root["date"].asString();
+  for (auto &g : root["games"].items) {
+    Entry e;
+    if (entry(g, url, e) && !out.find(e.id)) out.games.push_back(e);
+  }
+  return Check::Ok;
+}
+
+const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version) {
+  if (!(e.archs & (1u << arch))) return "arch";
+  if (e.abi_major != ARCLET_ABI_MAJOR || e.abi_minor != ARCLET_ABI_MINOR) return "abi";
+  if (e.min_system > system_version) return "system";
+  return nullptr;
+}
+
+ArcManifest manifestOf(const Entry &e) {
+  ArcManifest m = {};
+  m.magic = ARC_MANIFEST_MAGIC;
+  m.game_version = e.version;
+  m.display_modes = e.display_modes;
+  m.axes_required = e.axes;
+  m.buttons_required = e.buttons;
+  m.needs = e.needs;
+  m.uses = e.uses;
+  m.ram_min = e.ram;
+  strncpy(m.id, e.id.c_str(), sizeof m.id - 1);
+  strncpy(m.title_en, e.name_en.c_str(), sizeof m.title_en - 1);
+  strncpy(m.title_uk, e.name_uk.c_str(), sizeof m.title_uk - 1);
+  strncpy(m.author, e.author.c_str(), sizeof m.author - 1);
+  return m;
+}
+
+bool urlAllowed(const char *url, const char *hosts, bool allow_http) {
+  std::string u = url ? url : "";
+  size_t start;
+  if (u.compare(0, 8, "https://") == 0) start = 8;
+  else if (allow_http && u.compare(0, 7, "http://") == 0) start = 7;
+  else return false;
+  const size_t end = u.find_first_of(":/?#", start);
+  std::string host = u.substr(start, end == std::string::npos ? std::string::npos : end - start);
+  if (host.empty() || host.find('@') != std::string::npos) return false;
+  for (auto &c : host) c = char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  const std::string list = std::string(",") + (hosts ? hosts : "") + ",";
+  return list.find("," + host + ",") != std::string::npos;
+}
+
+}  // namespace arclet::store

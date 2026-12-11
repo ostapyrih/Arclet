@@ -78,6 +78,7 @@ typedef struct ArcManifest {
   char title_en[32];         /* UTF-8, NUL-terminated */
   char title_uk[48];
   char author[32];
+  char net_hosts[64];        /* ARC_FEAT_NET: hosts it may reach, comma-separated ("a.org,b.net") */
 } ArcManifest;
 
 typedef struct ArcSegment {

@@ -15,5 +15,13 @@
   "buttons": [
    "a"
   ]
+ },
+ "version": "0.1.0",
+ "author": "Arclet",
+ "genre": "demo",
+ "source_url": "https://github.com/ostapyrih/Arclet/tree/main/games/bounce",
+ "description": {
+  "en": "A ball bounces around the screen. The d-pad steers it, A changes its shape.",
+  "uk": "М'яч скаче екраном. Хрестовина керує ним, A змінює форму."
  }
 }

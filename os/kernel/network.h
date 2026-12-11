@@ -1,12 +1,16 @@
-// System network service (spec 7.3, 8.1): Wi-Fi with the saved network, network
-// search, SNTP, and system updates from GitHub Releases. Runs as one task on
+// System network service (spec 7.1, 7.3, 8.1): Wi-Fi with the saved network, network
+// search, SNTP, system updates from GitHub Releases, and the store catalog and game
+// downloads. Runs as one task on
 // the system core; the launcher reads status() every frame and posts requests.
 // Games never see it: the radio is off while a game runs (spec 4.5).
 #pragma once
 #include <stdint.h>
 
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "kernel/store/catalog.h"
 
 namespace arclet::network {
 
@@ -18,6 +22,8 @@ struct Network {
   bool open;
 };
 enum class Update : uint8_t { Idle, Checking, UpToDate, Available, Downloading, Restarting, Failed };
+enum class Store : uint8_t { Empty, Loading, Ready, Failed };  // Failed: no catalog at all
+enum class Job : uint8_t { None, Downloading, Installed, Failed };
 
 struct Status {
   Wifi wifi = Wifi::Off;
@@ -28,6 +34,15 @@ struct Status {
   Update update = Update::Idle;
   std::string version, changes_en, changes_uk, error;  // the release found / what went wrong
   int progress = 0;                                    // download, 0..100
+
+  Store store = Store::Empty;
+  std::shared_ptr<const store::Catalog> catalog;  // the last good one (maybe from the cache)
+  bool catalog_cached = false;                    // not refreshed online since boot
+  std::string store_error;
+  Job job = Job::None;
+  std::string job_id, job_error;
+  int job_progress = 0;
+  uint32_t installs = 0;  // goes up after every install: the library rescans
 };
 
 void begin();  // starts the task; joins the saved network
@@ -47,6 +62,11 @@ void installUpdate();  // after a check found one; reboots when done
 // version (this reboots). Tells the kernel what to say to the player.
 enum class Boot : uint8_t { Normal, Updated, RolledBack };
 Boot afterBoot(bool healthy);
+
+void storeRefresh();                    // download the catalog again
+void storeInstall(const std::string &id);  // download, check and install (or update) a game
+std::string storeUrl();
+void setStoreUrl(const std::string &url);  // dev console; "" = the default
 
 const char *version();  // this firmware, "0.1.0"
 std::string updateUrl();

@@ -53,11 +53,29 @@ const TrustedKey *rootKey(uint32_t id) {
 bool in(size_t off, size_t len, size_t size) { return off <= size && len <= size - off; }
 }  // namespace
 
-Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig_bytes, size_t sig_len, const char **signer) {
+Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig_bytes, size_t sig_len, const char **signer,
+                     const char *cert_name) {
   ArcSignature sig;
-  if (sig_len != sizeof(sig)) return Error::Unsigned;
-  memcpy(&sig, sig_bytes, sizeof(sig));
+  ArcCert cert;
+  const bool has_cert = sig_len == sizeof(cert) + sizeof(sig);
+  if (sig_len != sizeof(sig) && !has_cert) return Error::Unsigned;
+  memcpy(&sig, sig_bytes + sig_len - sizeof(sig), sizeof(sig));
   if (sig.magic != ARC_SIG_MAGIC) return Error::Unsigned;
+  if (has_cert) {  // a key vouched for by a root, allowed only under the expected name
+    memcpy(&cert, sig_bytes, sizeof(cert));
+    cert.name[sizeof cert.name - 1] = 0;
+    if (cert.magic != ARC_CERT_MAGIC || !cert_name || strcmp(cert.name, cert_name) != 0) return Error::BadCert;
+    const TrustedKey *root = rootKey(cert.root_key_id);
+    if (!root) return Error::UntrustedKey;
+    if (!ed25519::verify(root->pub, reinterpret_cast<const uint8_t *>(&cert), 64, cert.sig, sha512parts))
+      return Error::BadCert;
+    uint32_t pid;
+    memcpy(&pid, cert.pub, 4);
+    if (pid != sig.key_id) return Error::UntrustedKey;
+    if (!ed25519::verify(cert.pub, msg, len, sig.sig, sha512parts)) return Error::BadSignature;
+    if (signer) *signer = root->name;
+    return Error::None;
+  }
   const TrustedKey *key = rootKey(sig.key_id);
   if (!key) return Error::UntrustedKey;
   if (!ed25519::verify(key->pub, msg, len, sig.sig, sha512parts)) return Error::BadSignature;

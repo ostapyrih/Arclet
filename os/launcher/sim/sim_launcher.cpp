@@ -32,6 +32,8 @@ class SimHost : public LauncherHost {
     if (const char *l = getenv("ARCLET_SIM_LANG")) s["lang"] = atoi(l), s["lang_set"] = 1;
     if (const char *l = getenv("ARCLET_SIM_LAST")) last = l;
     u.current = "0.1.0";
+    if (getenv("ARCLET_SIM_STORE") && !strcmp(getenv("ARCLET_SIM_STORE"), "cached"))
+      st.state = StoreInfo::READY, st.cached = true, st.date = "2026-12-01", fillStore();
     if (!getenv("ARCLET_SIM_WIFI") || strcmp(getenv("ARCLET_SIM_WIFI"), "off"))
       n.state = NetInfo::CONNECTED, n.ssid = "Home", n.ip = "192.168.1.42", n.saved = true;
     std::vector<std::string> names;
@@ -63,6 +65,37 @@ class SimHost : public LauncherHost {
   UpdateInfo u;
   std::string join_pass;
   bool has_update = !getenv("ARCLET_SIM_UPDATE") || strcmp(getenv("ARCLET_SIM_UPDATE"), "none");
+  // Pretend store: a catalog arrives 50 frames after a refresh, a game downloads in 60.
+  StoreInfo st;
+  uint32_t store_at = 0, job_at = 0;
+  StoreGame storeGame(const char *id, const char *en, const char *uk, const char *ver, uint32_t vnum, uint32_t size,
+                      const char *genre, const char *den, const char *duk) {
+    StoreGame g;
+    const bool ua = s["lang"] == ARC_LANG_UK;
+    g.id = id, g.title = ua ? uk : en, g.author = "Arclet", g.genre = genre, g.license = "MIT";
+    g.description = ua ? duk : den, g.version = ver, g.version_num = vnum, g.size = size;
+    for (auto &x : games)
+      if (g.id == x.first.id) g.state = x.first.game_version < vnum ? StoreGame::UPDATE : StoreGame::INSTALLED;
+    for (auto &x : installed)
+      if (g.id == x) g.state = StoreGame::INSTALLED;
+    return g;
+  }
+  std::vector<std::string> installed;
+  void fillStore() {
+    st.games = {
+        storeGame("bounce", "Bounce", "Відскок", "0.2.0", 0x000200, 2600, "arcade", "Keep the ball bouncing. Faster every level.",
+                  "Не дай м'ячу впасти. З кожним рівнем швидше."),
+        storeGame("snake", "Snake", "Змійка", "0.1.0", 0x000100, 5100, "arcade", "Eat, grow, do not bite your tail.",
+                  "Їж, рости і не кусай свій хвіст."),
+        storeGame("online-clock", "Online clock", "Онлайн-годинник", "0.1.0", 0x000100, 6800, "tool",
+                  "Network time and a message of the day from the store.", "Час з мережі і повідомлення дня з магазину."),
+        storeGame("hello-world", "Hello World", "Hello World", "0.1.0", 0x000100, 8496, "demo", "The first game.",
+                  "Перша гра."),
+        storeGame("racer-s3", "Night racer", "Нічні перегони", "0.1.0", 0x000100, 48000, "racing",
+                  "Needs the analog sticks of Arclet H1.", "Потрібні аналогові стіки Arclet H1."),
+    };
+    st.games.back().missing = s["lang"] == ARC_LANG_UK ? "стіки" : "sticks";
+  }
 
   uint32_t navigation() override {
     frame++;
@@ -90,6 +123,19 @@ class SimHost : public LauncherHost {
       if (k >= 100) u.state = UpdateInfo::RESTARTING, upd_at = frame;
     }
     if (u.state == UpdateInfo::RESTARTING && k == 40) printf("[launcher] restart into 0.2.0\n");
+    if (st.state == StoreInfo::LOADING && frame - store_at > 50) {
+      st.state = StoreInfo::READY, st.cached = false, st.date = "2026-12-12";
+      fillStore();
+    }
+    if (st.job == StoreInfo::JOB_DOWNLOADING) {
+      st.progress = int((frame - job_at) * 100 / 60);
+      if (st.progress >= 100) {
+        st.progress = 100, st.job = StoreInfo::JOB_DONE;
+        installed.push_back(st.job_id);
+        fillStore();
+        printf("[launcher] store installed %s\n", st.job_id.c_str());
+      }
+    }
   }
   NetInfo net() override { return n; }
   void netScan() override {
@@ -109,6 +155,17 @@ class SimHost : public LauncherHost {
     printf("[launcher] wifi forget\n");
   }
   UpdateInfo update() override { return u; }
+  StoreInfo store() override { return st; }
+  void storeRefresh() override {
+    st.state = StoreInfo::LOADING;
+    store_at = frame;
+    printf("[launcher] store refresh\n");
+  }
+  void storeInstall(const std::string &id) override {
+    st.job = StoreInfo::JOB_DOWNLOADING, st.job_id = id, st.progress = 0;
+    job_at = frame;
+    printf("[launcher] store install %s\n", id.c_str());
+  }
   void updateCheck() override {
     u.state = UpdateInfo::CHECKING;
     upd_at = frame;

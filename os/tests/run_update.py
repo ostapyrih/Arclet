@@ -39,7 +39,8 @@ def release(name, key="project", version="0.2.0", parts="arclet_4mb", tamper=Non
                     {"breadboard-mono": (image, parts)}, base_url)
     if tamper:
         p = os.path.join(out, "firmware.json")
-        open(p, "wb").write(tamper(open(p, "rb").read()))
+        data = tamper(open(p, "rb").read())
+        open(p, "wb").write(data)
     return out
 
 

@@ -96,6 +96,35 @@
 
 Результат: кількість байтів, 0 = запису нема, <0 = помилка (`ARC_SAVE_EQUOTA` тощо).
 
+## Онлайн
+
+Для ігор, що вказують `net` у `game.json` (`"uses": {"features": ["net"]}`, або `requires`, якщо
+без мережі гра не має сенсу) разом з адресами, до яких звертаються:
+
+```json
+"uses": {"features": ["net"]},
+"net": {"hosts": ["api.example.org"]}
+```
+
+На першому запуску консоль питає гравця, чи можна грі в інтернет. Приклад: `games/online-clock`.
+
+| Функція | Опис |
+|---|---|
+| `net_status()` | `ARC_NET_ONLINE`, `ARC_NET_CONNECTING`, `ARC_NET_OFF` або `ARC_NET_DENIED` (немає `net` у game.json, або гравець не дозволив) |
+| `time_unix()` | секунди UTC з мережі; 0, поки консоль не синхронізувала годинник. Працює для всіх ігор |
+| `http_get(url, buf, n, &status)` | HTTPS GET у `buf`; повертає довжину відповіді або `ARC_NET_E*`. Лише `https://` до вказаних адрес. Блокує до ~20 с: спершу намалюй кадр «завантаження» |
+| `content_save(name, data, n)` / `content_load(name, offset, buf, n)` / `content_size` / `content_erase` | власні завантажені файли гри (рівні, картинки), разом 256 КБ, видаляються з грою. Імена: 1..24 символи з `a-z 0-9 _ . -` |
+
+Помилки: `ARC_NET_EDENIED`, `ARC_NET_EOFFLINE`, `ARC_NET_EHOST` (не https або адреси нема в
+списку), `ARC_NET_ETOOBIG` (відповідь не влазить), `ARC_NET_EFAIL` (див. `status`). У симуляторі
+мережі немає, а контент лежить поруч зі збереженнями.
+
+## Публікація в магазині
+
+Магазин — це репозиторій [Arclet-Store](https://github.com/ostapyrih/Arclet-Store): додай свою гру
+до його `store.json` через pull request. Заповни в `game.json` `version`, `description` (`en`, `uk`),
+`genre`, `license` і `source_url`; магазин пропонує оновлення, коли `version` росте.
+
 ## Обгортки `arc::` (C++)
 
 `frameRate, nextFrame, running, held, pressed, released, repeat, width, height, clear, pixel, line, rect, fillRect, circle, fillCircle, sprite, tilemap, camera, endFrame, font, text, tr, note, music, load/store<T>, kvGet/kvSet<T>`. Вони лише скорочують виклики `arc_sys->...` і не додають коду.

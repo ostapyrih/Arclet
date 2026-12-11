@@ -234,14 +234,17 @@ def pack_manifest(name, meta_path, ram):
     a_req = int(req.get("axes", 0))
     a_use = max(int(uses.get("axes", 0)), a_req)
     titles = meta.get("name", {})
-    fmt = "<IHHIBBBBIIIIIIHHI28s32s48s32s"
+    hosts = ",".join(meta.get("net", {}).get("hosts", []))
+    if hosts and not f_use & FEATURES["net"]:
+        die('game.json lists "net" hosts but not the "net" feature (requires or uses)')
+    fmt = "<IHHIBBBBIIIIIIHHI28s32s48s32s64s"
     size = struct.calcsize(fmt)
     ram_min = int(meta.get("ram", ram))
     return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
                        mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
                        int(meta.get("ram_wanted", ram_min)), 0, 0, 0, utf8_field(name, 28),
                        utf8_field(titles.get("en", name), 32), utf8_field(titles.get("uk", titles.get("en", name)), 48),
-                       utf8_field(meta.get("author", ""), 32))
+                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64))
 
 
 def read_abi():

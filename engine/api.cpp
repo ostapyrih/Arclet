@@ -164,6 +164,21 @@ const ArcCaps *aCaps() {
   return &fallback;
 }
 
+int aNetStatus() { return P.net_status ? P.net_status() : ARC_NET_OFF; }
+uint32_t aTimeUnix() { return P.time_unix ? P.time_unix() : 0; }
+int32_t aHttpGet(const char *url, void *buf, uint32_t size, int32_t *status) {
+  if (status) *status = 0;
+  return P.http_get ? P.http_get(url, buf, size, status) : ARC_NET_EOFFLINE;
+}
+int32_t aContentSave(const char *n, const void *d, uint32_t size) {
+  return P.content_save ? P.content_save(n, d, size) : ARC_CONTENT_EIO;
+}
+int32_t aContentLoad(const char *n, uint32_t off, void *b, uint32_t size) {
+  return P.content_load ? P.content_load(n, off, b, size) : 0;
+}
+int32_t aContentSize(const char *n) { return P.content_size ? P.content_size(n) : 0; }
+int32_t aContentErase(const char *n) { return P.content_erase ? P.content_erase(n) : 0; }
+
 SystemApi g_api = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
     aMillis, aDelay, aInputUpdate, aHeld, aPressed, aPresentMono, aShouldExit, aLog,
@@ -179,6 +194,7 @@ SystemApi g_api = {
     fontBuiltin, textFont, textDraw, textWidth, textBox, aTr,
     aSndNote, aSndSample, aSndStop, aMusicPlay, aMusicStop, aMusicPlaying,
     aCaps,
+    aNetStatus, aTimeUnix, aHttpGet, aContentSave, aContentLoad, aContentSize, aContentErase,
 };
 }  // namespace
 

@@ -577,7 +577,7 @@ std::string gameScreen(const std::string &id) {
     if (!g.author.empty()) meta += (meta.empty() ? "" : " ") + std::string(T(S_BY)) + " " + g.author;
     if (!L.mono) {
       text(fit(meta, rw), rx, ty + L.font->h + 2, 6);
-      text(kb(g.size) + (g.save_bytes ? std::string(" · ") + T(S_SAVES) + " " + kb(g.save_bytes) : ""), rx,
+      text(kb(g.size) + (g.save_bytes ? std::string(", ") + T(S_SAVES) + " " + kb(g.save_bytes) : ""), rx,
            ty + L.font->h + 2 + L.small->h + 2, 6);
     }
     if (!g.missing.empty()) {
@@ -974,6 +974,200 @@ void updateScreen() {
   }
 }
 
+// ---- Store (spec 7.1)
+
+std::string storeState(const StoreGame &g) {
+  if (!g.missing.empty()) return "-";
+  if (g.state == StoreGame::INSTALLED) return T(S_INSTALLED);
+  if (g.state == StoreGame::UPDATE) return T(S_UPDATE_GAME);
+  return T(S_INSTALL);
+}
+
+GameEntry asEntry(const StoreGame &g) {
+  GameEntry e;
+  e.id = g.id, e.title = g.title, e.author = g.author, e.missing = g.missing;
+  e.version = g.version_num, e.size = g.size;
+  return e;
+}
+
+// Downloading a game: a progress bar, then what happened. True if it is installed.
+bool storeInstallScreen(const StoreGame &g) {
+  H->storeInstall(g.id);
+  for (int frames = 0;; frames++) {
+    S->next_frame();
+    g_frame++;
+    H->navigation();
+    const StoreInfo st = H->store();
+    if (frames > 2 && st.job_id == g.id && st.job == StoreInfo::JOB_DONE) {
+      notice(T(S_STORE), fmt(S_GAME_INSTALLED, g.title));
+      return true;
+    }
+    if (frames > 2 && st.job_id == g.id && st.job == StoreInfo::JOB_FAILED) {
+      notice(T(S_INSTALL_FAILED), st.job_error);
+      return false;
+    }
+    S->gfx_clear(L.bg);
+    statusBar(T(S_STORE));
+    S->text_font(L.font);
+    const int cy = L.h / 2 - (L.mono ? 4 : 8);
+    S->text_draw(fit(std::string(T(S_INSTALLING)) + " " + g.title, L.w - 8).c_str(), L.w / 2, cy - L.font->h - 4,
+                 L.fg, ARC_ALIGN_CENTER);
+    const int bw = L.w - (L.mono ? 16 : 30), bx = (L.w - bw) / 2, bh = L.mono ? 7 : 10;
+    const int pct = st.job_id == g.id ? st.progress : 0;
+    if (L.mono) rframe(bx, cy, bw, bh, 3, 1, 7, 0);
+    else rbox(bx, cy, bw, bh, 5, 5);
+    if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
+    char b[8];
+    snprintf(b, sizeof b, "%d%%", pct);
+    S->text_font(L.small);
+    S->text_draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    S->text_font(L.font);
+    S->gfx_end_frame();
+  }
+}
+
+// A game in the store: tile, details, description, then Install / Update / Play.
+// Returns the id to launch or "".
+std::string storeGameScreen(const std::string &id) {
+  int sel = 0;
+  enum { GET, PLAY, BACK };
+  Enter enter;
+  for (;;) {
+    S->next_frame();
+    g_frame++;
+    if (!H->launchRequest().empty()) return "";
+    const StoreInfo st = H->store();
+    const StoreGame *found = nullptr;
+    for (auto &x : st.games)
+      if (x.id == id) found = &x;
+    if (!found) return "";
+    const StoreGame g = *found;
+    std::vector<std::pair<int, std::string>> acts;
+    if (g.missing.empty() && g.state != StoreGame::INSTALLED)
+      acts.push_back({GET, T(g.state == StoreGame::UPDATE ? S_UPDATE_GAME : S_INSTALL)});
+    if (g.missing.empty() && g.state != StoreGame::GET) acts.push_back({PLAY, T(S_PLAY)});
+    acts.push_back({BACK, T(S_BACK)});
+    const int n = int(acts.size());
+    if (sel >= n) sel = n - 1;
+
+    const uint32_t nav = H->navigation();
+    if (nav & ARC_BTN_UP) sel = (sel + n - 1) % n;
+    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % n;
+    if (nav & ARC_BTN_B) return "";
+    if (nav & ARC_BTN_A) {
+      const int a = acts[size_t(sel)].first;
+      if (a == BACK) return "";
+      if (a == PLAY) return g.id;
+      if (a == GET && storeInstallScreen(g)) sel = 0;
+      enter = Enter();
+      continue;
+    }
+
+    S->gfx_clear(L.bg);
+    statusBar(T(S_STORE));
+    enter.step();
+    const int ts = L.mono ? 30 : 52, tx = L.mono ? 2 : 8, ty = L.bar_h + (L.mono ? 1 : 6);
+    gameTile(asEntry(g), tx, ty, ts, !L.mono);
+    const int rx = tx + ts + (L.mono ? 5 : 8), rw = L.w - rx - 3;
+    S->text_font(L.font);
+    text(fit(g.title, rw), rx, ty, 7);
+    S->text_font(L.small);
+    std::string meta = g.version;
+    if (!g.author.empty()) meta += " " + std::string(T(S_BY)) + " " + g.author;
+    if (!L.mono) {
+      text(fit(meta, rw), rx, ty + L.font->h + 2, 6);
+      std::string line2 = kb(g.size);
+      if (!g.genre.empty()) line2 += ", " + g.genre;
+      if (!g.license.empty()) line2 += ", " + g.license;
+      text(fit(line2, rw), rx, ty + L.font->h + 2 + L.small->h + 2, 6);
+    }
+    int y = L.mono ? ty + ts - L.small->h : ty + ts + 6;
+    if (!g.missing.empty()) {
+      const int mx = L.mono ? rx : tx;
+      text(fit(std::string(T(S_NEEDS)) + ": " + g.missing, L.w - mx - 3), mx, y, L.mono ? 7 : 8);
+      y += L.small->h + 3;
+    } else if (!L.mono && !g.description.empty()) {  // the main font: the small one is capitals only
+      S->text_font(L.font);
+      const int box = 2 * (L.font->h + L.font->line_gap + 1);
+      S->gfx_clip(0, y, L.w, box);
+      const int h = S->text_box(g.description.c_str(), tx, y, L.w - 2 * tx, 6, ARC_ALIGN_LEFT);
+      S->gfx_clip(0, 0, 0, 0);
+      y += (h < box ? h : box) + 3;
+    }
+    S->text_font(L.font);
+    const int ay = L.mono ? ty + 11 : y + 2;
+    const int ax = L.mono ? rx : tx, aw = L.mono ? rw : L.w - 2 * tx, rh = L.font->h + (L.mono ? 1 : 3);
+    const int rows = (L.h - ay) / rh;
+    const int top = sel >= rows ? sel - rows + 1 : 0;
+    for (int i = top; i < n && i - top < rows; i++) {
+      const int yy = ay + (i - top) * rh;
+      const bool on = i == sel;
+      if (on) rbox(ax - 2, yy - 1, aw + 2, rh, L.mono ? 2 : 4, L.mono ? 7 : 9);
+      text(fit(acts[size_t(i)].second, aw - 4), ax + 2, yy + (L.mono ? 0 : 1), on && L.mono ? 0 : 7);
+    }
+    OY = 0;
+    S->gfx_end_frame();
+  }
+}
+
+// The store: every game in the catalog with what A does to it. Returns the id to launch or "".
+std::string storeScreen() {
+  int sel = 0;
+  enum { REFRESH = 1000, WIFI, BACK };
+  std::vector<int> tags;
+  std::vector<StoreGame> games;
+  {
+    const StoreInfo st = H->store();
+    if ((st.state == StoreInfo::EMPTY || st.state == StoreInfo::FAILED || st.cached) &&
+        H->net().state == NetInfo::CONNECTED)
+      H->storeRefresh();
+  }
+  for (;;) {
+    const int r = list(
+        [] { return std::string(T(S_STORE)); },
+        [&](std::vector<Item> &v) {
+          tags.clear();
+          const StoreInfo st = H->store();
+          games = st.games;
+          for (size_t i = 0; i < games.size(); i++) {
+            Item it{games[i].title, storeState(games[i])};
+            it.enabled = true;
+            v.push_back(it);
+            tags.push_back(int(i));
+          }
+          auto add = [&](Str label, int tag) {
+            v.push_back(Item{T(label), ""});
+            tags.push_back(tag);
+          };
+          if (H->net().state != NetInfo::CONNECTED) add(S_WIFI, WIFI);
+          else if (st.state != StoreInfo::LOADING) add(S_REFRESH, REFRESH);
+          add(S_BACK, BACK);
+        },
+        sel, nullptr,
+        [] {
+          const StoreInfo st = H->store();
+          const bool online = H->net().state == NetInfo::CONNECTED;
+          if (st.state == StoreInfo::LOADING) return std::string(T(S_LOADING_STORE));
+          if (st.games.empty()) {
+            if (!online) return std::string(T(S_NEED_WIFI));
+            if (st.state == StoreInfo::FAILED) return std::string(T(S_STORE_FAILED)) + ": " + st.error;
+            if (st.state == StoreInfo::READY) return std::string(T(S_STORE_EMPTY));
+            return std::string();
+          }
+          if (st.cached && !online) return fmt(S_STORE_CACHED, st.date);
+          if (!st.error.empty()) return std::string(T(S_STORE_FAILED)) + ": " + st.error;
+          return std::string();
+        });
+    if (r < 0 || tags[r] == BACK) return "";
+    if (tags[r] == REFRESH) H->storeRefresh();
+    if (tags[r] == WIFI) wifiScreen();
+    if (tags[r] < REFRESH && size_t(tags[r]) < games.size()) {
+      const std::string id = storeGameScreen(games[size_t(tags[r])].id);
+      if (!id.empty() || !H->launchRequest().empty()) return id;
+    }
+  }
+}
+
 void settings() {
   int sel = 0;
   enum { LANG, VOL, BRIGHT, THEME, WIFI, UPDATE, ABOUT, RESET, BACK };
@@ -1077,7 +1271,14 @@ std::string home() {
             if (L.mono) v.back().title = last.title;  // no room for a second line
           }
           add(GAMES, S_GAMES, I_GAMES, 12, countText(H->gameCount()));
-          add(STORE, S_STORE, I_STORE, 9, T(S_SOON));
+          {
+            const StoreInfo st = H->store();
+            int updates = 0;
+            for (auto &g : st.games) updates += g.state == StoreGame::UPDATE && g.missing.empty();
+            add(STORE, S_STORE, I_STORE, 9,
+                updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(int(st.games.size())));
+            if (st.games.empty()) v.back().sub = T(S_STORE_TEXT);
+          }
           add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
@@ -1098,9 +1299,8 @@ std::string home() {
         break;
       }
       case STORE: {
-        Card c;
-        c.title = T(S_STORE), c.icon = I_STORE, c.color = 9;
-        comingSoon(c, T(S_STORE_TEXT));
+        const std::string id = storeScreen();
+        if (!id.empty()) return id;
         break;
       }
       case NETWORK: {
@@ -1138,6 +1338,18 @@ void showText(const SystemApi *sys, LauncherHost &host, const char *title, const
   statusBar(title);
   S->text_box(text, L.pad, L.bar_h + 4, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
   S->gfx_end_frame();
+}
+
+bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts) {
+  S = sys;
+  H = &host;
+  if (!L.font) setupLook();
+  std::string h = hosts;
+  for (auto &c : h)
+    if (c == ',') c = '\n';
+  char b[200];
+  snprintf(b, sizeof b, T(S_NET_ASK), title.c_str());
+  return dialog(title, std::string(b) + "\n" + h, {T(S_ALLOW), T(S_NOT_NOW)}, 0) == 0;
 }
 
 const char *uiText(int lang, int id) { return tr(lang, Str(id)); }

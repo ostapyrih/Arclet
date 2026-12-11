@@ -27,6 +27,10 @@ const char *const kEn[S_COUNT] = {
     "Update failed", "Connect to Wi-Fi first.", "Updated to version %s.",
     "The update did not start.\nThe previous version is back.", "Do not turn the console off.", "Update available",
     "Password", "Check the password and try again.",
+    "Update", "Refresh", "Loading the store...", "Offline: the list from %s.", "No games yet.",
+    "Could not load the store", "Installing", "%s is installed.", "Could not install", "a newer system",
+    "a version for this chip", "Genre",
+    "%s wants to go online, to:", "Allow", "Not now",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -49,6 +53,10 @@ const char *const kUk[S_COUNT] = {
     "Оновлення не вдалося", "Спершу підключись до Wi-Fi.", "Систему оновлено до версії %s.",
     "Оновлення не запустилося.\nПовернуто попередню версію.", "Не вимикай консоль.", "Є оновлення",
     "Пароль", "Перевір пароль і спробуй ще раз.",
+    "Оновити", "Оновити список", "Завантажую магазин...", "Офлайн: список від %s.", "Ігор поки немає.",
+    "Не вдалося завантажити магазин", "Встановлюю", "%s встановлено.", "Не вдалося встановити", "новіша система",
+    "версія для цього чипа", "Жанр",
+    "%s хоче в інтернет, до:", "Дозволити", "Не зараз",
 };
 }  // namespace
 

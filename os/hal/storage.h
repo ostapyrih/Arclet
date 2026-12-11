@@ -15,6 +15,8 @@ class Fs {
   virtual bool mounted() = 0;
   virtual bool exists(const char *path) = 0;
   virtual bool read(const char *path, std::vector<uint8_t> &out) = 0;
+  // A piece of a file: bytes read (0 past the end), or -1 if there is no such file.
+  virtual int32_t readAt(const char *path, uint32_t offset, void *buf, uint32_t size) = 0;
   // tmp file + rename: after a power loss the old or the new content is there, never half.
   virtual bool writeAtomic(const char *path, const void *data, size_t len) = 0;
   virtual bool remove(const char *path) = 0;

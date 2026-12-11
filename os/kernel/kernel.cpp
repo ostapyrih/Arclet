@@ -17,6 +17,8 @@
 #include "kernel/library.h"
 #include "kernel/loader/loader.h"
 #include "kernel/network.h"
+#include "kernel/online.h"
+#include "kernel/update/manifest.h"
 #include "kernel/runner.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
@@ -85,6 +87,8 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   bool deleteGame(const std::string &id) override {
     saves::eraseGame(id.c_str());
+    online::eraseContent(id.c_str());
+    online::setAllowed(id.c_str(), false);
     return library::remove(id.c_str());
   }
   bool deleteSaves(const std::string &id) override {
@@ -126,6 +130,44 @@ class FirmwareHost : public launcher::LauncherHost {
     settings::factoryReset();
     library::scan();
   }
+
+  launcher::StoreInfo store() override {
+    const network::Status st = network::status();
+    static uint32_t seen_installs = 0;
+    if (st.installs != seen_installs) {  // a game arrived: the library shows it at once
+      seen_installs = st.installs;
+      library::scan();
+    }
+    launcher::StoreInfo o;
+    o.state = launcher::StoreInfo::State(int(st.store));
+    o.cached = st.catalog_cached;
+    o.error = st.store_error;
+    o.job = launcher::StoreInfo::Job(int(st.job));
+    o.job_id = st.job_id;
+    o.job_error = st.job_error;
+    o.progress = st.job_progress;
+    if (!st.catalog) return o;
+    o.date = st.catalog->date;
+    const bool uk = settings::get().language == ARC_LANG_UK;
+    for (const store::Entry &e : st.catalog->games) {
+      launcher::StoreGame g;
+      g.id = e.id;
+      g.title = uk ? e.name_uk : e.name_en;
+      g.description = uk ? e.desc_uk : e.desc_en;
+      g.author = e.author, g.genre = e.genre, g.license = e.license;
+      g.version = e.version_text, g.version_num = e.version, g.size = e.size;
+      if (const library::Game *have = library::find(e.id.c_str()))
+        g.state = have->manifest.game_version < e.version ? launcher::StoreGame::UPDATE : launcher::StoreGame::INSTALLED;
+      const char *misfit = store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()));
+      if (misfit && !strcmp(misfit, "system")) g.missing = uk ? "новіша система" : "a newer system";
+      else if (misfit) g.missing = uk ? "версія для цього чипа" : "a version for this chip";
+      else g.missing = missingText(store::manifestOf(e));
+      o.games.push_back(g);
+    }
+    return o;
+  }
+  void storeRefresh() override { network::storeRefresh(); }
+  void storeInstall(const std::string &id) override { network::storeInstall(id); }
 
   launcher::NetInfo net() override {
     const network::Status st = network::status();
@@ -217,7 +259,8 @@ std::string consoleLine() {
 
 // Serial dev console in the launcher. U D L R A B = press for 150 ms; 0-9 start game n;
 // v = verify signatures, l = list saves, m = memory, c = capabilities,
-// w = network status, @<url> = where to look for system updates (@ alone = default).
+// w = network status, @<url> = where to look for system updates (@ alone = default),
+// #<url> = the store catalog (# alone = default).
 void devCommand(int c) {
   const char *keys = "UDLRAB";
   for (int i = 0; keys[i]; i++)
@@ -231,10 +274,18 @@ void devCommand(int c) {
     hal::log("[net] wifi %d '%s' %s, %u networks seen; update %d %s %s; url %s\n", int(st.wifi), st.ssid.c_str(),
              st.ip.c_str(), unsigned(st.networks.size()), int(st.update), st.version.c_str(), st.error.c_str(),
              network::updateUrl().c_str());
+    hal::log("[store] state %d, %u games%s, %s; job %d %s %d%% %s; url %s\n", int(st.store),
+             unsigned(st.catalog ? st.catalog->games.size() : 0), st.catalog_cached ? " (cached)" : "",
+             st.store_error.c_str(), int(st.job), st.job_id.c_str(), st.job_progress, st.job_error.c_str(),
+             network::storeUrl().c_str());
   }
   if (c == '@') {
     network::setUpdateUrl(consoleLine());
     hal::log("[update] url %s\n", network::updateUrl().c_str());
+  }
+  if (c == '#') {
+    network::setStoreUrl(consoleLine());
+    hal::log("[store] url %s\n", network::storeUrl().c_str());
   }
   if (c == 'c') {
     const ArcCaps &k = caps::current();
@@ -252,7 +303,16 @@ void launch(const std::string &id) {
   std::vector<uint8_t> buf;
   size_t size = 0;
   const uint8_t *img = library::image(*g, buf, size);
-  network::pause();  // the radio's RAM goes to the game (spec 4.5)
+  // A game that goes online keeps the radio, once the player allowed it (spec 7.4).
+  // Every other game gets the radio's RAM (spec 4.5).
+  bool online_game = false;
+  if (online::wantsNet(g->manifest)) {
+    const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));
+    if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::api(), g_host, title, hosts))
+      online::setAllowed(id.c_str(), true);
+    online_game = online::allowed(id.c_str());
+  }
+  if (!online_game) network::pause();
   printMemory("before load");
   loader::Module m;
   const uint32_t t0 = hal::micros();

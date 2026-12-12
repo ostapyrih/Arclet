@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "hal/hal.h"
@@ -34,6 +35,15 @@ const char *kDefaultStoreUrl = "https://ostapyrih.github.io/Arclet-Store/catalog
 constexpr size_t kManifestMax = 16 * 1024, kCatalogMax = 96 * 1024, kSigMax = 256;
 constexpr char kGameStage[] = "/.store-download.tmp";
 const char *kCacheJson = "/store/catalog.json", *kCacheSig = "/store/catalog.sig";
+
+bool validUpdateUrl(const std::string &url) {
+  size_t host;
+  if (url.compare(0, 8, "https://") == 0) host = 8;
+  else if (url.compare(0, 7, "http://") == 0) host = 7;
+  else return false;
+  return url.size() > host && url.find_first_of("/?#", host) != host &&
+         std::all_of(url.begin() + host, url.end(), [](unsigned char c) { return c > ' ' && c < 127; });
+}
 
 hal::Sem *g_lock = nullptr;
 Status g_st;  // guarded by g_lock
@@ -480,8 +490,16 @@ void storeInstall(const std::string &id) {
   g_st.job_progress = 0;
 }
 
-std::string updateUrl() { return hal::kv::getStr("upd_url", kDefaultUrl); }
-void setUpdateUrl(const std::string &url) { hal::kv::setStr("upd_url", url.empty() ? kDefaultUrl : url.c_str()); }
+std::string updateUrl() {
+  const std::string url = hal::kv::getStr("upd_url", "");
+  return validUpdateUrl(url) ? url : kDefaultUrl;
+}
+
+bool setUpdateUrl(const std::string &url) {
+  if (!url.empty() && !validUpdateUrl(url)) return false;
+  hal::kv::setStr("upd_url", url.empty() ? kDefaultUrl : url.c_str());
+  return true;
+}
 
 void begin() {
   hal::fsGames().remove(kGameStage);  // reclaim an interrupted download after power loss

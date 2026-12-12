@@ -352,8 +352,8 @@ void devCommand(int c) {
              network::storeUrl().c_str());
   }
   if (c == '@') {
-    network::setUpdateUrl(consoleLine());
-    hal::log("[update] url %s\n", network::updateUrl().c_str());
+    if (network::setUpdateUrl(consoleLine())) hal::log("[update] url %s\n", network::updateUrl().c_str());
+    else hal::log("[update] invalid URL; keeping %s\n", network::updateUrl().c_str());
   }
   if (c == '#') {
     network::setStoreUrl(consoleLine());

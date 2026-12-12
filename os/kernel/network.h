@@ -70,6 +70,6 @@ void setStoreUrl(const std::string &url);  // dev console; "" = the default
 
 const char *version();  // this firmware, "0.1.0"
 std::string updateUrl();
-void setUpdateUrl(const std::string &url);  // dev console; "" = the default
+bool setUpdateUrl(const std::string &url);  // dev console; "" = the default, false for an invalid override
 
 }  // namespace arclet::network

@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 
 #include "engine/fonts.h"
 
@@ -424,6 +425,18 @@ int fitScale(int src_w, int src_h, int out_w, int out_h) {
 
 void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
                     uint16_t *row) {
+  if (f.fit_to_panel || f.w > out_w || f.h > out_h) {
+    const int w = std::max(1, std::min(out_w, f.w * out_h / f.h));
+    const int h = std::max(1, std::min(out_h, f.h * out_w / f.w));
+    const int left = (out_w - w) / 2, y = out_y - (out_h - h) / 2;
+    std::fill_n(row, out_w, border);
+    if (y >= 0 && y < h) {
+      const int sy = y * f.h / h, stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
+      for (int x = 0; x < w; x++)
+        row[left + x] = f.palette[get(f.pixels, stride, f.bpp, x * f.w / w, sy)];
+    }
+    return;
+  }
   const int ox = (out_w - f.w * scale) / 2, oy = (out_h - f.h * scale) / 2;
   const int sy = (out_y - oy);
   if (sy < 0 || sy >= f.h * scale) { for (int x = 0; x < out_w; x++) row[x] = border; return; }

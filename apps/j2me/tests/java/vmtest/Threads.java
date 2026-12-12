@@ -40,6 +40,11 @@ public class Threads {
       lock.notifyAll();
     }
     waiter.join();
+    for (int i = 0; i < 48; i++) {
+      Thread t = new Thread();
+      t.start();
+      t.join();
+    }
     long t0 = System.currentTimeMillis();
     Thread.sleep(50);
     long dt = System.currentTimeMillis() - t0;

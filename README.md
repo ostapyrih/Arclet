@@ -49,7 +49,7 @@ once it reaches 1.0, Studio, SDK and Engine can move to repositories of their ow
 ./arclet new games/my-game "My Game"   # a new game from the template
 ./arclet sim games/my-game --window    # run it in the simulator (SDL2)
 ./arclet build games/my-game           # signed module: build/games/my-game.arc
-./arclet flash                         # firmware with every game in games/, over USB
+./arclet flash                         # flash the OS over USB; install games separately
 ./arclet test                          # signatures + every game in the simulator
 ```
 

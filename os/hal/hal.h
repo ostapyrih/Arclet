@@ -45,6 +45,16 @@ struct MemInfo {
   uint32_t exec_free, data_free, data_largest, psram_free;
 };
 MemInfo memInfo();
+void profileTasksBegin();
+void profileTasksReport();
+void profileTasksEnd();
+#if defined(ESP_PLATFORM) && ARCLET_DEV_MODE
+// Called by the loop task only, with a string literal. A new launch replaces
+// the previous launch's checkpoints, retaining the boot measurements.
+void profileLoopHeap(const char *stage, bool new_launch = false);
+#else
+inline void profileLoopHeap(const char *, bool = false) {}
+#endif
 
 // ---- tasks and synchronisation (an RTOS underneath, one or two cores)
 constexpr int kCoreSystem = 0;  // display, audio, input, network
@@ -57,6 +67,12 @@ void taskSuspend(Task *t);
 void taskResume(Task *t);
 void taskDelete(Task *t);  // a suspended or running task; never the caller
 void taskSuspendSelf();
+// Keep a short, nonblocking operation on the game core indivisible with
+// respect to the runner suspending/deleting that task on the same core.
+struct TaskSwitchGuard {
+  TaskSwitchGuard();
+  ~TaskSwitchGuard();
+};
 int taskSelfPriority();
 void taskSetSelfPriority(int prio);
 uint32_t taskPc(Task *t);  // where a suspended task stopped (debugging); 0 if unknown

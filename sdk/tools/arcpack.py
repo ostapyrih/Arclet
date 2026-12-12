@@ -107,6 +107,8 @@ def pack_segment(elf_path):
         if where is None:
             continue  # reloc in a section we do not load
         if rtype == R_XTENSA_32:
+            if syms[sym_idx][0] == "__arc_writable_offset" and syms[sym_idx][2] == 0xfff1:
+                continue  # absolute byte count, not a pointer
             buf, local = (text_bytes, off) if where == "text" else (data_bytes, off - DATA_BASE)
             if local + 4 > len(buf):
                 die(f"R_XTENSA_32 at {off:#x} lies in bss")

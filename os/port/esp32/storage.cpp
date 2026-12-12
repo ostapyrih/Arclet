@@ -68,6 +68,9 @@ class LfsVolume : public Fs {
   FILE *openStage(const char *path) override {
     return mounted_ ? fopen(full(path).c_str(), "w+b") : nullptr;
   }
+  FILE *openRead(const char *path) override {
+    return mounted_ ? fopen(full(path).c_str(), "rb") : nullptr;
+  }
   bool writeStreamAtomic(const char *path, size_t len, Source source, void *ctx) override {
     if (!mounted_) return false;
     const std::string dst = full(path), tmp = dst + ".tmp";

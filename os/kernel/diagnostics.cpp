@@ -10,6 +10,7 @@ namespace arclet::diagnostics {
 namespace {
 std::atomic<bool> requested{false};
 std::atomic<bool> active{false};
+std::atomic<uint32_t> session{0};
 std::atomic<uint32_t> frames{0}, display_us{0};
 std::mutex profile_lock;
 uint64_t sample_start = 0;
@@ -26,10 +27,14 @@ void report(uint64_t now) {
            unsigned(count ? display_us.load() : 0), unsigned(ram.data_free), unsigned(ram.data_largest));
   previous_frames = total;
   sample_start = now;
+#ifdef ESP_PLATFORM
+  hal::profileTasksReport();
+#endif
 }
 }
 
 bool profiling() { return active.load(std::memory_order_relaxed); }
+uint32_t profileSession() { return active.load() ? session.load() : 0; }
 
 void frameRendered(uint32_t start_us) {
   display_us = hal::micros() - start_us;
@@ -57,13 +62,20 @@ bool command(int c) {
   std::lock_guard<std::mutex> lock(profile_lock);
   if (c == 'P') {
     if (!active) {
+#ifdef ESP_PLATFORM
+      hal::profileTasksBegin();
+#endif
       previous_frames = frames.load();
       sample_start = hal::micros64();
+      if (++session == 0) ++session;
       active = true;
     }
     hal::log("[profile] started\n");
   } else {
     if (active.exchange(false)) report(hal::micros64());
+#ifdef ESP_PLATFORM
+    hal::profileTasksEnd();
+#endif
     hal::log("[profile] stopped\n");
   }
   return true;

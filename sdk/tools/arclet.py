@@ -5,7 +5,7 @@
   ./arclet sim <game dir> [sim options]     build for the desktop simulator and run it
                                             (options: --window --display mono --frames N --snap 1,60 ...)
   ./arclet build <game dir>                 build the signed .arc module (build/games/<id>.arc)
-  ./arclet flash                            build the firmware with every game in games/ and flash
+  ./arclet flash                            build the console firmware and flash
                                             it over USB (PlatformIO; env: ARCLET_ENV, default
                                             breadboard-mono)
   ./arclet j2me <game.jar> [options]        convert and install a J2ME game over USB

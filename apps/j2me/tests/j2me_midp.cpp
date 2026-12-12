@@ -8,8 +8,10 @@
 //     --image FILE    also write the linked image
 //     --save FILE     keep MIDP RecordStore data here across invocations
 //     --heap KB       Java heap size (default 96 KB)
+//     --profile       report method time, allocations and Java heap statistics
 // Prints what the game prints; the exit code is the VM's.
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,6 +31,13 @@
 using namespace arclet::j2me;
 
 namespace {
+
+void profileLog(const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  vfprintf(stderr, format, args);
+  va_end(args);
+}
 
 std::vector<uint8_t> readFile(const std::string &p) {
   std::ifstream f(p, std::ios::binary);
@@ -52,7 +61,6 @@ std::deque<int> g_events;
 std::vector<uint8_t> g_frame;
 int g_fw = 0, g_fh = 0, g_frames = 0;
 bool g_color = false;
-bool g_invert_mono = false;
 std::string g_save;
 std::vector<uint8_t> g_rms;
 
@@ -113,14 +121,16 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: j2me_midp <lib classes dir> <game.jar> [options]\n");
     return 2;
   }
-  int sw = 128, sh = 64;
+  int sw = 0, sh = 0;
   uint32_t heap = 96;
+  bool profile = false;
   std::string shot, image_out;
   for (int i = 3; i < argc; i++) {
     const std::string o = argv[i];
     const char *v = i + 1 < argc ? argv[i + 1] : "";
     if (o == "--size") sscanf(v, "%dx%d", &sw, &sh), i++;
     else if (o == "--color") g_color = true;
+    else if (o == "--profile") profile = true;
     else if (o == "--ms") g_stop_ms = uint32_t(atoi(v)), i++;
     else if (o == "--shot") shot = v, i++;
     else if (o == "--image") image_out = v, i++;
@@ -170,10 +180,14 @@ int main(int argc, char **argv) {
   if (!p.open(reinterpret_cast<const uint8_t *>(aligned.data()), image.size())) return 2;
 
   MidpHost mh;
-  mh.width = sw;
-  mh.height = sh;
   mh.color = g_color;
+  if (g_color) mh.width = mh.height = 240;
   mh.configureDisplay(p);
+  if (sw > 0 && sh > 0) {  // explicit logical size for simulator tests
+    mh.width = sw;
+    mh.height = sh;
+  }
+  fprintf(stderr, "Java canvas %dx%d\n", mh.width, mh.height);
   mh.font = [](int s) -> const ArcFont * {
     return s == 0 ? &arclet::engine::kFontSmall : s == 2 ? &arclet::engine::kFontLarge : &arclet::engine::kFontMain;
   };
@@ -189,8 +203,7 @@ int main(int argc, char **argv) {
     return g_held;
   };
   mh.should_exit = [] { return now() >= g_stop_ms; };
-  mh.present = [](const uint8_t *px, int w, int h, bool invert) {
-    g_invert_mono = invert;
+  mh.present = [](const uint8_t *px, int w, int h) {
     g_frame.assign(px, px + size_t(w) * h);
     g_fw = w;
     g_fh = h;
@@ -209,6 +222,12 @@ int main(int argc, char **argv) {
     return int32_t(size);
   };
   Host h;
+  if (profile) {
+    h.profileSession = [] { return 1u; };
+    h.micros = [] { return uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count()); };
+    h.profileLog = profileLog;
+  }
   h.millis = now;
   h.idle = [](uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
   h.out = [](int fd, uint8_t b) { fputc(b, fd == 2 ? stderr : stdout); };
@@ -233,7 +252,7 @@ int main(int argc, char **argv) {
     const int width = g_color ? g_fw : 128, height = g_color ? g_fh : 64;
     std::vector<uint8_t> rgb(size_t(width) * s * height * s * 3);
     uint8_t mono[1024];
-    if (!g_color) rgb332ToMono(g_frame.data(), g_fw, g_fh, mono, g_invert_mono);
+    if (!g_color) rgb332ToMono(g_frame.data(), g_fw, g_fh, mono);
     for (int y = 0; y < height * s; y++)
       for (int x = 0; x < width * s; x++) {
         const int px = x / s, py = y / s;

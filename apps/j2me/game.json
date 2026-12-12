@@ -1,0 +1,17 @@
+{
+  "id": "j2me",
+  "kind": "system",
+  "type": "native",
+  "per_arch_download": true,
+  "name": {"en": "Java ME", "uk": "Java ME"},
+  "version": "0.1.0",
+  "min_system": "0.1.8",
+  "requires": {"buttons": []},
+  "uses": {"buttons": ["core"]},
+  "author": "Arclet",
+  "source_url": "https://github.com/ostapyrih/Arclet/tree/main/apps/j2me",
+  "license": "GPL-3.0-or-later",
+  "genre": "system",
+  "description": {"en": "Runtime for installed Java ME games.", "uk": "Середовище для встановлених ігор Java ME."},
+  "display": ["mono", "color"]
+}

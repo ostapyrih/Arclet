@@ -12,6 +12,7 @@ struct FrameRef {
   int w = 0, h = 0, bpp = 8;
   const uint16_t *palette = nullptr;   // 256 RGB565 entries
   const uint8_t *mono_levels = nullptr;  // 256 brightness levels 0..16
+  bool fit_to_panel = false;  // virtual handset frames can require fractional scaling
 };
 
 // Lifecycle (system side)

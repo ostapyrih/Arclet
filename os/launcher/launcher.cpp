@@ -1112,28 +1112,28 @@ bool storeInstallScreen(const StoreGame &g) {
 
 // The Store is a system app (apps/store), installed from the catalog like a game and
 // updated with it. Returns the id to start ("store") or "".
-std::string openStore() {
-  if (H->appInstalled("store")) return "store";
+std::string openSystemApp(const char *id, const char *title) {
+  if (H->appInstalled(id)) return id;
   bool refreshed = false;
   for (int frames = 0;; frames++) {
     const StoreInfo st = H->store();
     const StoreGame *app = nullptr;
     for (auto &g : st.games)
-      if (g.system && g.id == "store") app = &g;
-    if (app && app->missing.empty()) {
-      const StoreGame g = *app;
-      if (dialog(T(S_STORE), fmt(S_GET_STORE, kb(g.size)), {T(S_INSTALL), T(S_BACK)}, 0) != 0) return "";
-      return storeInstallScreen(g) ? std::string("store") : std::string();
-    }
-    if (app) {  // a Store for a newer system or another chip
-      notice(T(S_STORE), std::string(T(S_NEEDS)) + ": " + app->missing);
+      if (g.system && g.id == id) app = &g;
+    if (app && !app->missing.empty()) {
+      notice(title, std::string(T(S_NEEDS)) + ": " + app->missing);
       return "";
     }
     if (H->net().state != NetInfo::CONNECTED) {
-      if (dialog(T(S_STORE), T(S_STORE_NEEDS_WIFI), {T(S_WIFI), T(S_BACK)}, 0) != 0) return "";
+      if (dialog(title, T(S_NEED_WIFI), {T(S_WIFI), T(S_BACK)}, 0) != 0) return "";
       wifiScreen();
       if (H->net().state != NetInfo::CONNECTED) return "";
       continue;
+    }
+    if (app) {
+      const StoreGame g = *app;
+      if (dialog(title, fmt(S_GET_STORE, kb(g.size)), {T(S_INSTALL), T(S_BACK)}, 0) != 0) return "";
+      return storeInstallScreen(g) ? id : "";
     }
     if (!refreshed) {  // the catalog lists the Store app: fetch it
       H->storeRefresh();
@@ -1143,7 +1143,7 @@ std::string openStore() {
       notice(T(S_STORE_FAILED), st.error);
       return "";
     } else if (frames > 2 && st.state == StoreInfo::READY) {
-      notice(T(S_STORE), T(S_STORE_MISSING));
+      notice(title, T(S_STORE_MISSING));
       return "";
     }
     S->next_frame();
@@ -1354,7 +1354,7 @@ std::string home() {
         break;
       }
       case STORE: {
-        const std::string id = openStore();
+        const std::string id = openSystemApp("store", T(S_STORE));
         if (!id.empty()) return id;
         break;
       }
@@ -1535,6 +1535,13 @@ void showDashboard(const SystemApi *sys, LauncherHost &host) {
   H = &host;
   setupLook();
   dashboardScreen();
+}
+
+bool installJavaRuntime(const SystemApi *sys, LauncherHost &host) {
+  S = sys;
+  H = &host;
+  setupLook();
+  return !openSystemApp("j2me", "Java ME").empty();
 }
 
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host) {

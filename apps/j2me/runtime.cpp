@@ -1,0 +1,118 @@
+#include <arclet/java_host.h>
+#include <arclet/system_app.h>
+#include <algorithm>
+#include <new>
+#include <reent.h>
+#include "midp/midp.h"
+#include "vm/vm.h"
+
+using namespace arclet::j2me;
+// First words of the module data segment: a tag and the byte count that
+// stays mapped read-only in flash. The rest (and bss) is writable RAM.
+asm(".section .arc.xip,\"a\"\n.long 0x31504958\n.long __arc_writable_offset\n.previous");
+
+namespace {
+const ArcJavaHost *host;
+const SystemApi *sys;
+char output[202];
+size_t used;
+void flush() {
+  output[used] = 0;
+  host->log("[java] %s\n", output);
+  used = 0;
+}
+}
+
+// The module's C and C++ libraries use the game's allocator, never a second
+// libc heap. The OS can reclaim everything even when the game task is stopped.
+extern "C" void *malloc(size_t n) { return host->allocate(n); }
+extern "C" void free(void *p) { if (p) host->release(p); }
+extern "C" void *realloc(void *p, size_t n) { return host->resize(p, n); }
+extern "C" double strtod(const char *s, char **end) { return host->parse_double(s, end); }
+extern "C" int *__errno() { static int value; return &value; }
+extern "C" _reent *__getreent() { static _reent r = _REENT_INIT(r); return &r; }
+extern "C" void __assert_func(const char *, int, const char *, const char *) { abort(); }
+extern "C" void abort() { host->fail(); __builtin_unreachable(); }
+void *operator new(size_t n) { if (void *p = malloc(n ? n : 1)) return p; abort(); }
+void operator delete(void *p) noexcept { free(p); }
+void operator delete(void *p, size_t) noexcept { free(p); }
+
+// These libstdc++ failure paths normally construct and throw exceptions. The
+// freestanding runtime has no unwinder: leave the session through its host.
+namespace std {
+void __throw_bad_alloc() { abort(); }
+void __throw_bad_array_new_length() { abort(); }
+void __throw_length_error(const char *) { abort(); }
+void __throw_logic_error(const char *) { abort(); }
+void __throw_out_of_range(const char *) { abort(); }
+void __throw_out_of_range_fmt(const char *, ...) { abort(); }
+}
+
+extern "C" void *__cxa_allocate_exception(size_t) { abort(); }
+extern "C" void __cxa_throw(void *, void *, void (*)(void *)) { abort(); }
+extern "C" void *__cxa_begin_catch(void *) { abort(); }
+extern "C" void __cxa_end_catch() {}
+extern "C" void __cxa_rethrow() { abort(); }
+extern "C" void _Unwind_Resume(void *) { abort(); }
+extern "C" int __gxx_personality_v0(...) { abort(); }
+
+extern "C" int game_main(const SystemApi *api) {
+  sys = api;
+  const auto *app = static_cast<const ArcSystemApi *>(sys->system_app());
+  if (!app || app->size < sizeof(ArcSystemApi) || !app->java_host ||
+      app->java_host->size < sizeof(ArcJavaHost)) return -1;
+  host = app->java_host;
+  Program program;
+  if (!program.open(host->image, host->image_size)) return -1;
+  MidpHost midp;
+  const ArcCaps &caps = *sys->caps();
+  midp.color = caps.display_class == ARC_DISPLAY_COLOR;
+  midp.width = midp.color ? std::min<int>(240, caps.display_w) : 128;
+  midp.height = midp.color ? std::min<int>(240, caps.display_h) : 64;
+  midp.configureDisplay(program);
+  midp.font = [](int s) { return sys->font_builtin(s == 0 ? ARC_FONT_SMALL : s == 2 ? ARC_FONT_LARGE : ARC_FONT_MAIN); };
+  midp.next_event = host->next_event;
+  midp.buttons = host->buttons;
+  midp.should_exit = [] { return sys->should_exit() != 0; };
+  midp.present = host->present;
+  midp.vibrate = [](int ms) { if (sys->rumble) sys->rumble(ms); };
+  midp.rms_capacity = ARC_SAVE_QUOTA;
+  midp.rms_load = [](void *p, uint32_t n) { return sys->kv_get("rms", p, n); };
+  midp.rms_store = [](const void *p, uint32_t n) { return sys->kv_set("rms", p, n); };
+  Host h;
+  h.millis = sys->millis;
+  h.idle = sys->delay_ms;
+  h.micros = sys->micros;
+  h.profileSession = host->profile_session;
+  h.profileLog = host->log;
+  h.out = [](int, uint8_t c) {
+    if (c == '\n') flush();
+    else { output[used++] = char(c); if (used == sizeof(output) - 1) flush(); }
+  };
+  Vm::Options options;
+  options.heap_bytes = 0;
+  options.stack_slots = 1024;
+  uint32_t heap = 0;
+  if (void *reserve = malloc(16 * 1024)) {
+    uint32_t available, largest;
+    for (;;) {
+      host->memory(&available, &largest);
+      if (available <= 15 * 1024) break;
+      uint32_t size = std::min({available - 15 * 1024, largest, uint32_t(4 * 1024 * 1024) - heap}) & ~7u;
+      if (size < 2048) break;
+      auto *chunk = static_cast<uint8_t *>(malloc(size));
+      if (!chunk) break;
+      options.chunks.push_back({chunk, size});
+      heap += size;
+    }
+    free(reserve);
+  }
+  host->log("[java] heap %u KB in %u chunks, screen %dx%d %s\n", unsigned(heap / 1024),
+            unsigned(options.chunks.size()), midp.width, midp.height, midp.color ? "colour" : "mono");
+  Vm vm(program, h, options);
+  vm.user = &midp;
+  if (!vm.ready()) return -1;
+  const int result = vm.runMain("com/arclet/midp/Main");
+  if (used) flush();
+  return result;
+}

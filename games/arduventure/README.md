@@ -31,8 +31,9 @@ From the repository root:
 ```bash
 ./arclet sim games/arduventure --display mono --window   # desktop simulator
 ./arclet build games/arduventure                         # build/games/arduventure.arc
-./arclet flash                                           # firmware with embedded games
 ```
+
+Install Arduventure on the console from the Store.
 
 The game is a mono 128×64 Arduboy-class module. It uses only the six Arduboy buttons,
 needs no network or filesystem access, and requests no special features.

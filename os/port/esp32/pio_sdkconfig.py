@@ -12,7 +12,9 @@ os.environ["ARCLET_PIOENV"] = env["PIOENV"]  # noqa: F821  (CMakeLists.txt adds 
 if os.path.exists(cfg):
     sources = glob.glob(os.path.join(root, "os", "sdkconfig.*")) + [os.path.join(root, "CMakeLists.txt")]
     stale = any(os.path.getmtime(s) > os.path.getmtime(cfg) for s in sources)
-    stale = stale or "CONFIG_ARDUINO" in open(cfg, encoding="utf-8", errors="replace").read()
+    config = open(cfg, encoding="utf-8", errors="replace").read()
+    profile_expected = os.environ.get("ARCLET_RELEASE") != "1"
+    stale = stale or "CONFIG_ARDUINO" in config or ("CONFIG_HEAP_TASK_TRACKING=y" in config) != profile_expected
     if stale:
         print("sdkconfig: os/sdkconfig.* changed, making %s again" % os.path.basename(cfg))
         os.remove(cfg)

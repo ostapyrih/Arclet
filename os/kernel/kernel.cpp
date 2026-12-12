@@ -285,6 +285,16 @@ void printMemory(const char *when) {
 
 void verifyAll() {
   for (auto &g : library::games()) {
+    if (g.java) continue;
+    if (!g.builtin) {
+      FILE *file = hal::fsGames().openRead(g.path.c_str());
+      if (!file) continue;
+      loader::Info info;
+      auto e = loader::verifyInstall(file, g.size, caps::displayModes(), info);
+      fclose(file);
+      hal::log("[verify] %s: %s\n", g.id.c_str(), loader::errorName(e));
+      continue;
+    }
     std::vector<uint8_t> buf;
     size_t size = 0;
     const uint8_t *img = library::image(g, buf, size);
@@ -384,6 +394,15 @@ void launch(const std::string &id) {
   const std::string title = titleOf(g->manifest);
   const int lang = settings::get().language;
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
+    if (!g_host.appInstalled("j2me")) {
+      engine::beginGame();
+      const bool installed = launcher::installJavaRuntime(&engine::api(), g_host);
+      engine::endGame();
+      if (!installed) return;
+      library::scan();
+      g = library::find(id.c_str());
+      if (!g || !g->java) return;
+    }
     network::pause();
     printMemory("before java");
     settings::get().last_game = id;
@@ -398,6 +417,7 @@ void launch(const std::string &id) {
     while (input::update(), input::held()) hal::delayMs(10);
     return;
   }
+  if (id == "j2me") return;  // this app requires an open MIDlet session
   std::vector<uint8_t> buf;
   size_t size = 0;
   const uint8_t *img = library::image(*g, buf, size);
@@ -478,19 +498,27 @@ bool healthy() {
 }  // namespace
 
 void setup() {
+  hal::profileLoopHeap("entry");
   hal::delayMs(100);
   const BoardDesc &d = boardDesc();
   hal::log("\nArclet OS (%s) -- board %s, %s, %u KB flash\n", ARCLET_BUILD_ID, d.name, hal::chipName(),
            unsigned(hal::flashSize() / 1024));
   boardInit();
+  hal::profileLoopHeap("board_display");
   if (!board().display) hal::log("[display] display did not start\n");
   input::begin();
+  hal::profileLoopHeap("input");
   hal::fsBegin();
+  hal::profileLoopHeap("filesystems");
   saves::begin();
+  hal::profileLoopHeap("saves");
   settings::load();
+  hal::profileLoopHeap("settings_load");
   j2me_host::adoptLegacy();
+  hal::profileLoopHeap("java_legacy");
   hal::audioBegin(d.audio);
   settings::apply();
+  hal::profileLoopHeap("audio_settings");
   if (const char *crashed = hal::crashTake()) {
     hal::log("[crash] '%s' crashed during the previous run; it is not started automatically\n", crashed);
     library::scan();
@@ -500,6 +528,7 @@ void setup() {
   }
   library::scan();
   runner::bindEngine();
+  hal::profileLoopHeap("library_engine");
   hal::log("[library] %u games\n", unsigned(library::games().size()));
 
   // A fresh system update proves itself before it is kept (spec 8.1).
@@ -513,9 +542,13 @@ void setup() {
     g_message = launcher::uiText(lang, launcher::S_ROLLED_BACK);
   }
   hal::log("Arclet %s, %s\n", network::version(), hal::ota::runningSlot());
+  hal::profileLoopHeap("boot_status");
   gamepad::begin();  // before Wi-Fi: the radio's buffers then sit together, not between Wi-Fi's
+  hal::profileLoopHeap("bluetooth_gamepad");
   network::begin();
+  hal::profileLoopHeap("network_task");
   sysapp::begin(g_host);
+  hal::profileLoopHeap("system_apps");
   printMemory("boot");
 }
 
@@ -542,7 +575,9 @@ void loop() {
   const std::string id = g_launch;
   g_launch.clear();
   hal::log("[launcher] start %s\n", id.c_str());
+  hal::profileLoopHeap("since_boot_to_launch", true);
   launch(id);
+  hal::profileLoopHeap("return_to_launcher");
 }
 
 }  // namespace arclet::kernel

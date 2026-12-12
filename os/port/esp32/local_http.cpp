@@ -16,7 +16,8 @@ namespace arclet::hal::net {
 namespace {
 int listener = -1, client = -1;
 uint32_t connected_at;
-char header[2048];
+constexpr size_t kHeaderSize = 2048;
+char *header = nullptr;
 size_t used;
 
 void closeClient() {
@@ -116,7 +117,10 @@ bool localStart(const char *address) {
   int reuse = 1;
   setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
   if (!bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof addr) && !listen(listener, 2) &&
-      fcntl(listener, F_SETFL, O_NONBLOCK) >= 0) return true;
+      fcntl(listener, F_SETFL, O_NONBLOCK) >= 0) {
+    header = static_cast<char *>(malloc(kHeaderSize));
+    if (header) return true;
+  }
   localStop();
   return false;
 }
@@ -130,7 +134,7 @@ void localPoll(LocalHandler handler) {
     connected_at = hal::millis();
     if (fcntl(client, F_SETFL, O_NONBLOCK) < 0) return closeClient();
   }
-  const int n = recv(client, header + used, sizeof header - 1 - used, 0);
+  const int n = recv(client, header + used, kHeaderSize - 1 - used, 0);
   if (n <= 0) {
     if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK) || hal::millis() - connected_at > 2000)
       closeClient();
@@ -140,7 +144,7 @@ void localPoll(LocalHandler handler) {
   header[used] = 0;
   char *end = strstr(header, "\r\n\r\n");
   if (!end) {
-    if (used == sizeof header - 1) closeClient();
+    if (used == kHeaderSize - 1) closeClient();
     return;
   }
   const timeval timeout{2, 0};
@@ -154,5 +158,7 @@ void localStop() {
   closeClient();
   if (listener >= 0) close(listener);
   listener = -1;
+  free(header);
+  header = nullptr;
 }
 }  // namespace arclet::hal::net

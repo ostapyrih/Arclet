@@ -5,12 +5,19 @@
 #include <string.h>
 
 #include <algorithm>
+#include <new>
+#include <cstdlib>
 
 namespace arclet::j2me {
 
 namespace {
 constexpr uint32_t kFree = 0xFFFFFFFFu;  // class word of a free block
 constexpr uint32_t kMinBlock = 16;
+#if defined(ARCLET_DEV_MODE) && !ARCLET_DEV_MODE
+constexpr bool kProfile = false;
+#else
+constexpr bool kProfile = true;
+#endif
 
 inline uint32_t align8(uint32_t n) { return (n + 7) & ~7u; }
 
@@ -91,7 +98,6 @@ bool Heap::init(const std::vector<HeapChunk> &chunks) {
     for (uint32_t o = p.base; o < p.base + p.size; o += 1u << kPageShift)
       page_[o >> kPageShift] = reinterpret_cast<uintptr_t>(p.mem) - p.base;
   starts_.assign((vsize_ >> 8) + 1, 0);
-  marks_.assign((vsize_ >> 8) + 1, 0);
   // One free block per piece, listed in order.
   uint32_t last = 0;
   for (const Piece &p : chunks_) {
@@ -111,36 +117,212 @@ Heap::~Heap() {
   for (const Piece &p : chunks_) free(p.mem);
 }
 
+uint32_t Heap::largestBlock() const {
+  uint32_t largest = 0;
+  for (uint32_t b = free_; b;) {
+    uint32_t info[2];  // block size, next free block
+    memcpy(info, at(Ref(b)) + 4, sizeof info);
+    largest = std::max(largest, info[0]);
+    b = info[1];
+  }
+  return largest;
+}
+
+// Sparse, bounded method counters; keep the unlisted methods in one explicit
+// overflow bucket. All mutations and reporting happen on the VM thread.
+struct Vm::Profile {
+  int32_t imageClass = kNone, pixels = kNone, alpha = kNone, mutableFlag = kNone;
+  struct Row {
+    int32_t method = kNone;
+    uint32_t us = 0, bytes = 0, allocs = 0;
+  };
+  static constexpr unsigned capacity = 64;
+  Row rows[capacity], other;
+  struct Memory { uint32_t live = 0, objects = 0, allocated = 0; };
+  Memory memory[6]{};
+  static unsigned memoryGroup(char elem) {
+    switch (elem) {
+      case 0: return 0;
+      case 'B': return 1;
+      case 'C': return 2;
+      case 'I': return 3;
+      case 'L': return 4;
+      default: return 5;
+    }
+  }
+  Row *current = nullptr;
+  uint32_t start = 0, since = 0, reclaimed = 0, collections = 0, gc_us = 0;
+
+  Row *row(int32_t method) {
+    unsigned slot = unsigned(method) % capacity;
+    for (unsigned i = 0; i < capacity; i++, slot = (slot + 1) % capacity) {
+      if (rows[slot].method == method) return &rows[slot];
+      if (rows[slot].method == kNone) {
+        rows[slot].method = method;
+        return &rows[slot];
+      }
+    }
+    return &other;
+  }
+};
+
+void Vm::switchProfileMethod(int32_t method) {
+  const uint32_t now = host_.micros();
+  if (profile_->current) profile_->current->us += now - profile_->since;
+  profile_->since = now;
+  profile_method_ = method;
+  profile_->current = method == kNone ? nullptr : profile_->row(method);
+}
+
+void Vm::pollProfile(bool final) {
+  if (!kProfile || !host_.profileSession) return;
+  const uint32_t session = host_.profileSession();
+  if (session != profile_session_) {
+    if (profile_) profile_->~Profile();
+    std::free(profile_);
+    profile_ = nullptr;
+    profile_session_ = session;
+    profile_method_ = kNone;
+    if (session) {
+      if (void *storage = std::malloc(sizeof(Profile))) profile_ = new (storage) Profile;
+      if (profile_) {
+        const char *image = "javax/microedition/lcdui/Image";
+        profile_->imageClass = p_.findClass(image);
+        profile_->pixels = p_.fieldSlot(image, "pixels");
+        profile_->alpha = p_.fieldSlot(image, "alpha");
+        profile_->mutableFlag = p_.fieldSlot(image, "mutable");
+        profile_->start = host_.micros();
+      }
+      else host_.profileLog("[profile] java method counters unavailable: low RAM\n");
+    }
+  }
+  if (!profile_ || (!final && host_.micros() - profile_->start < 1000000)) return;
+  Profile &p = *profile_;
+  uint64_t total = p.other.us;
+  for (const auto &row : p.rows) total += row.us;
+  host_.profileLog("[profile] java used=%u free=%u largest=%u capacity=%u gc=%u gc_us=%u reclaimed=%u\n",
+                   heap_.size() - heap_.freeBytes(), heap_.freeBytes(), heap_.largestBlock(), heap_.size(),
+                   p.collections, p.gc_us, p.reclaimed);
+  // Walk between interpreter slices on the VM thread. These are occupied
+  // blocks (including unreachable objects not yet collected), not GC roots.
+  uint32_t mutablePixels = 0, immutablePixels = 0, masks = 0;
+  for (const auto &piece : heap_.chunks_) {
+    for (uint32_t b = piece.base ? piece.base : 8; b < piece.base + piece.size;) {
+      const auto cls = rd32(Ref(b));
+      if (cls == kFree) {
+        b += rd32(Ref(b + 4));
+      } else {
+        const uint32_t size = objectBytes(Ref(b));
+        auto &group = p.memory[Profile::memoryGroup(p_.cls(cls).elem)];
+        group.live += size;
+        group.objects++;
+        if (int32_t(cls) == p.imageClass && p.pixels != kNone && p.alpha != kNone && p.mutableFlag != kNone) {
+          const Ref pixels = field(Ref(b), p.pixels), alpha = field(Ref(b), p.alpha);
+          if (pixels) {
+            if (field(Ref(b), p.mutableFlag)) mutablePixels += length(pixels);
+            else immutablePixels += length(pixels);
+          }
+          if (alpha) masks += length(alpha);
+        }
+        b += size;
+      }
+    }
+  }
+  constexpr const char *groups[] = {"objects", "byte[]", "char[]", "int[]", "ref[]", "other_primitive[]"};
+  if (p.imageClass != kNone)
+    host_.profileLog("[profile] image_arrays mutable_pixel_bytes=%u immutable_pixel_bytes=%u alpha_bytes=%u\n",
+                     mutablePixels, immutablePixels, masks);
+  for (unsigned i = 0; i < 6; i++) {
+    auto &g = p.memory[i];
+    if (g.live || g.allocated)
+      host_.profileLog("[profile] java_type=%s occupied=%u blocks=%u alloc_bytes=%u\n",
+                       groups[i], g.live, g.objects, g.allocated);
+    g = {};
+  }
+  // List the most expensive methods by time AND allocation volume without
+  // flooding the UART with a line per allocation or bytecode instruction.
+  auto print = [&](const Profile::Row &row) {
+    unsigned tenth = total ? unsigned(row.us * 1000ULL / total) : 0;
+    const MethodRec *m = row.method == kNone ? nullptr : &p_.method(row.method);
+    host_.profileLog("[profile] method=%s%s%s%s vm_time=%u.%u%% us=%u alloc_bytes=%u allocs=%u\n",
+                     m ? p_.className(m->cls) : "(unlisted)", m ? "." : "", m ? p_.name(m->name) : "",
+                     m ? p_.name(m->desc) : "", tenth / 10, tenth % 10, row.us, row.bytes, row.allocs);
+  };
+  bool printed[Profile::capacity]{};
+  for (bool by_bytes : {false, true}) {
+    for (unsigned rank = 0; rank < 4; rank++) {
+      unsigned best = Profile::capacity, max = 0;
+      for (unsigned i = 0; i < Profile::capacity; i++) {
+        const unsigned value = by_bytes ? p.rows[i].bytes : p.rows[i].us;
+        if (!printed[i] && value > max) { best = i; max = value; }
+      }
+      if (!max) break;
+      print(p.rows[best]);
+      printed[best] = true;
+    }
+  }
+  if (p.other.us || p.other.allocs) print(p.other);
+  for (auto &row : p.rows) row = {};
+  p.other = {};
+  p.collections = p.reclaimed = p.gc_us = 0;
+  p.start = host_.micros();
+}
+
+void Vm::profileAllocation(int32_t cls, uint64_t bytes, Ref result) {
+  if (result) {
+    const uint32_t size = std::max(align8(uint32_t(bytes)), kMinBlock);
+    profile_->memory[Profile::memoryGroup(p_.cls(cls).elem)].allocated += size;
+    if (profile_->current) {
+      profile_->current->bytes += size;
+      profile_->current->allocs++;
+    }
+  } else if (!result) {
+    const MethodRec *m = profile_method_ == kNone ? nullptr : &p_.method(profile_method_);
+    host_.profileLog("[profile] java OOM type=%s request=%llu free=%u largest=%u at=%s.%s%s\n", p_.className(cls),
+                     (unsigned long long)bytes, heap_.freeBytes(), heap_.largestBlock(), m ? p_.className(m->cls) : "?",
+                     m ? p_.name(m->name) : "?", m ? p_.name(m->desc) : "");
+  }
+}
+
 Ref Heap::alloc(uint32_t bytes) {
   bytes = std::max(align8(bytes), kMinBlock);
   uint32_t prev = 0;
+  uint32_t best = 0, best_prev = 0, best_size = UINT32_MAX, best_next = 0;
   for (uint32_t b = free_; b;) {
     uint32_t hdr[3];
     memcpy(hdr, at(Ref(b)), 12);
     const uint32_t size = hdr[1], next = hdr[2];
-    if (size >= bytes) {
-      uint32_t rest = size - bytes, link = next;
-      if (rest >= kMinBlock) {  // split: the rest stays free
-        const uint32_t r = b + bytes;
-        const uint32_t h2[3] = {kFree, rest, next};
-        memcpy(at(Ref(r)), h2, 12);
-        link = r;
-      } else if (rest) {  // an 8-byte gap: marked free so the heap stays walkable, not listed
-        const uint32_t h2[2] = {kFree, rest};
-        memcpy(at(Ref(b + bytes)), h2, 8);
-        free_bytes_ -= rest;
-      }
-      if (prev) memcpy(at(Ref(prev)) + 8, &link, 4);
-      else free_ = link;
-      memset(at(Ref(b)), 0, bytes);
-      setBit(starts_, b, true);
-      free_bytes_ -= bytes;
-      return Ref(b);
+    if (size >= bytes && size < best_size) {
+      best = b;
+      best_prev = prev;
+      best_size = size;
+      best_next = next;
+      if (size == bytes) break;
     }
     prev = b;
     b = next;
   }
-  return 0;
+  // Leave the larger contiguous regions available for arrays and screen
+  // buffers, even if their chunks happen to come first in virtual memory.
+  if (!best) return 0;
+  const uint32_t b = best;
+  uint32_t rest = best_size - bytes, link = best_next;
+  if (rest >= kMinBlock) {  // split: the rest stays free
+    const uint32_t r = b + bytes;
+    const uint32_t h2[3] = {kFree, rest, best_next};
+    memcpy(at(Ref(r)), h2, 12);
+    link = r;
+  } else if (rest) {  // an 8-byte gap: marked free so the heap stays walkable, not listed
+    const uint32_t h2[2] = {kFree, rest};
+    memcpy(at(Ref(b + bytes)), h2, 8);
+    free_bytes_ -= rest;
+  }
+  if (best_prev) memcpy(at(Ref(best_prev)) + 8, &link, 4);
+  else free_ = link;
+  memset(at(Ref(b)), 0, bytes);
+  setStart(b, true);
+  free_bytes_ -= bytes;
+  return Ref(b);
 }
 
 uint32_t Vm::objectBytes(Ref r) const {
@@ -160,12 +342,16 @@ Ref Vm::alloc(uint32_t bytes) {
 }
 
 void Vm::markFrom(Ref r, std::vector<Ref> &stack) {
-  if (!heap_.isObject(r) || heap_.bit(heap_.marks_, uint32_t(r))) return;
-  heap_.setBit(heap_.marks_, uint32_t(r), true);
+  // During stop-the-world GC a set bit means a valid, not-yet-visited
+  // object. Sweep identifies allocated blocks by their headers independently.
+  if (!heap_.isObject(r)) return;
+  heap_.setStart(uint32_t(r), false);
   stack.push_back(r);
 }
 
 void Vm::collect() {
+  const uint32_t before = heap_.freeBytes();
+  const uint32_t start = kProfile && profile_ ? host_.micros() : 0;
   std::vector<Ref> stack;
   stack.reserve(256);
   for (const Thread &t : threads_) {
@@ -223,9 +409,8 @@ void Vm::collect() {
         is_free = true;
       } else {
         size = objectBytes(Ref(b));
-        is_free = !heap_.bit(heap_.marks_, b);
-        heap_.setBit(heap_.marks_, b, false);
-        if (is_free) heap_.setBit(heap_.starts_, b, false);
+        is_free = heap_.isObject(Ref(b));
+        heap_.setStart(b, !is_free);  // restore starts for survivors only
       }
       if (is_free) {
         if (!run_size) run = b;
@@ -239,12 +424,19 @@ void Vm::collect() {
   }
   heap_.free_ = free_head;
   heap_.free_bytes_ = total_free;
+  if (kProfile && profile_) {
+    profile_->collections++;
+    profile_->gc_us += host_.micros() - start;
+    profile_->reclaimed += total_free - before;
+  }
 }
 
 // ---------------------------------------------------------------- objects
 
 Ref Vm::newObject(int32_t cls) {
-  const Ref r = alloc(8 + p_.cls(cls).slots * 4);
+  const uint32_t bytes = 8 + p_.cls(cls).slots * 4;
+  const Ref r = alloc(bytes);
+  if (kProfile && profile_) profileAllocation(cls, bytes, r);
   if (!r) {
     throwNew("java/lang/OutOfMemoryError");
     return 0;
@@ -261,6 +453,7 @@ Ref Vm::newArray(int32_t cls, int32_t n) {
   }
   const uint64_t bytes = 8 + uint64_t(n) * elemSize(char(p_.cls(cls).elem));
   const Ref r = bytes < heap_.size() ? alloc(uint32_t(bytes)) : 0;
+  if (kProfile && profile_) profileAllocation(cls, bytes, r);
   if (!r) {
     throwNew("java/lang/OutOfMemoryError");
     return 0;
@@ -412,6 +605,8 @@ Vm::Vm(const Program &p, const Host &h, const Options &o) : p_(p), host_(h), opt
 }
 
 Vm::~Vm() {
+  if (profile_) profile_->~Profile();
+  std::free(profile_);
   for (Thread &t : threads_) free(t.stack);
 }
 
@@ -427,27 +622,24 @@ Ref Vm::threadObject(int32_t t) {
 }
 
 void Vm::startThread(Ref obj) {
-  if (threads_.size() >= kMaxThreads) {
+  size_t slot = 1;  // slot zero is reserved for main
+  while (slot < threads_.size() && threads_[slot].state != State::Done) ++slot;
+  if (slot >= kMaxThreads) {
     throwNew("java/lang/OutOfMemoryError", "too many threads");
     return;
   }
   const int32_t entry = p_.findMethod(thread_class_, "entry", "()V");
   Thread t;
-  t.stack = static_cast<int32_t *>(calloc(opt_.stack_slots, 4));
-  if (!t.stack || entry == kNone) {
-    free(t.stack);
-    throwNew("java/lang/OutOfMemoryError");
-    return;
-  }
-  t.object = obj;
-  t.stack[0] = obj;
-  t.sp = 1;
+  if (entry == kNone) { throwNew("java/lang/LinkageError", "Thread.entry"); return; }
   if (!pushFrame(t, entry, 0)) {
     free(t.stack);
     return;
   }
-  field(obj, thread_vm_) = int32_t(threads_.size()) + 1;
-  threads_.push_back(t);
+  t.object = obj;
+  t.stack[0] = obj;
+  field(obj, thread_vm_) = int32_t(slot) + 1;
+  if (slot == threads_.size()) threads_.push_back(std::move(t));
+  else threads_[slot] = std::move(t);
 }
 
 void Vm::sleep(uint32_t ms) {
@@ -537,6 +729,17 @@ bool Vm::pushFrame(Thread &t, int32_t method, uint32_t base) {
     throwNew("java/lang/StackOverflowError");
     return false;
   }
+  if (top > t.capacity || !t.stack) {
+    const uint32_t capacity = std::min(opt_.stack_slots, std::max(top, std::max<uint32_t>(64, t.capacity * 2)));
+    // Two scratch slots for native constructor chaining and exception delivery.
+    auto *stack = static_cast<int32_t *>(realloc(t.stack, (size_t(capacity) + 2) * sizeof(int32_t)));
+    if (!stack) {
+      throwNew("java/lang/OutOfMemoryError", "thread stack");
+      return false;
+    }
+    t.stack = stack;
+    t.capacity = capacity;
+  }
   for (uint32_t i = base + m.args; i < base + m.max_locals; i++) t.stack[i] = 0;
   t.frames.push_back({method, 0, base, 0, kNone});
   t.sp = base + std::max<uint32_t>(m.max_locals, m.args);
@@ -594,6 +797,7 @@ bool Vm::invoke(Thread &t, int32_t mid) {
       return false;
     }
     int32_t ret[2] = {0, 0};
+    if (kProfile && profile_) switchProfileMethod(mid);
     natives_[size_t(m.native)](*this, t.stack + base, ret);
     pins_.clear();
     if (pending_) return false;
@@ -671,20 +875,20 @@ int Vm::runMain(const std::string &cls) {
   const int32_t c = p_.findClass(cls.c_str());
   const int32_t m = c == kNone ? kNone : p_.findMethod(c, "main", "([Ljava/lang/String;)V");
   if (m == kNone) return 2;
+  pollProfile();
   Thread t;
-  t.stack = static_cast<int32_t *>(calloc(opt_.stack_slots, 4));
-  if (!t.stack) return 2;
   threads_.reserve(kMaxThreads);
   threads_.push_back(t);
   cur_ = 0;
   Thread &mt = threads_[0];
   const int32_t sarr = p_.findClass("[Ljava/lang/String;");
+  if (!pushFrame(mt, m, 0)) return 2;
+  mt.stack[0] = 0;
   mt.stack[0] = sarr == kNone ? 0 : newArray(sarr, 0);
-  mt.sp = 1;
-  pushFrame(mt, m, 0);
   initClass(mt, c);
 
   for (;;) {
+    pollProfile();
     if (exit_) break;
     // pick the next thread that can run
     const uint32_t now = host_.millis();
@@ -731,7 +935,15 @@ int Vm::runMain(const std::string &cls) {
     }
     cur_ = next;
     run(threads_[size_t(cur_)], opt_.slice);
+    Thread &ran = threads_[size_t(cur_)];
+    if (ran.state == State::Done) {
+      free(ran.stack);
+      ran = Thread{};
+      ran.state = State::Done;
+    }
+    if (kProfile && profile_) switchProfileMethod(kNone);
   }
+  pollProfile(true);
   for (Thread &th : threads_) free(th.stack);
   threads_.clear();
   return exit_code_;
@@ -752,6 +964,7 @@ void Vm::run(Thread &t, uint32_t budget) {
       return;
     }
     Frame &f = t.frames.back();
+    if (kProfile && profile_ && profile_method_ != f.method) switchProfileMethod(f.method);
     const MethodRec &m = p_.method(f.method);
     const uint32_t *ldc = p_.words(p_.cls(m.cls).ldc);
     const uint8_t *code = p_.code(m);

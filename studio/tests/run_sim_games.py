@@ -14,7 +14,10 @@ dirs = [os.path.join(ROOT, top, x) for top in ("games", "sdk/examples", "apps")
         for x in sorted(os.listdir(os.path.join(ROOT, top)))]
 for gdir in dirs:
     gid = os.path.basename(gdir)
-    if not os.path.isfile(os.path.join(gdir, "game.json")):  # e.g. apps/j2me before it is an app
+    if not os.path.isfile(os.path.join(gdir, "game.json")):
+        continue
+    if gdir == os.path.join(ROOT, "apps", "j2me"):
+        # Requires a selected MIDlet. `arclet test` runs Rock Rain and RMS via run_j2me.py.
         continue
     subprocess.run([sys.executable, os.path.join(ROOT, "studio", "sim_build.py"), gdir],
                    check=True, stdout=subprocess.DEVNULL)

@@ -1,12 +1,13 @@
 // Native methods of com.arclet.midp.Host and Raster: drawing into RGB332 arrays, text in
 // the console's fonts, PNG images, and the console's buttons and display.
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
-#include <string_view>
 
 #include "midp/midp.h"
+#include "manifest.h"
 #include "vm/vm.h"
 
 namespace arclet::j2me {
@@ -15,22 +16,23 @@ void MidpHost::configureDisplay(const Program &program) {
   uint32_t size = 0;
   const uint8_t *data = program.resource("META-INF/MANIFEST.MF", &size);
   if (!data) return;
-  const std::string_view manifest(reinterpret_cast<const char *>(data), size);
-  // Nokia Bounce paints its playfield and HUD at fixed phone coordinates.
-  if (manifest.find("com.nokia.mid.appl.boun.Bounce") != manifest.npos) {
-    width = height = 128;
-    return;
+  std::string_view manifest(reinterpret_cast<const char *>(data), size);
+  const std::string original = manifestValue(manifest, "Nokia-MIDlet-Original-Display-Size");
+  char *end;
+  const long w = strtol(original.c_str(), &end, 10);
+  while (*end == ' ') end++;
+  if (*end == ',' || *end == 'x' || *end == 'X') {
+    const long h = strtol(end + 1, &end, 10);
+    if (!*end && w > 0 && h > 0 && w <= 1024 && h <= 1024) {
+      width = int(w);
+      height = int(h);
+      return;
+    }
   }
-  if (color || width != 128 || height != 64) return;
-  if (manifest.find("MIDlet-Name: Gravity Defied") == manifest.npos ||
-      manifest.find("MIDlet-Vendor: Codebrew Software") == manifest.npos) return;
-  contrast_labels = true;
-  auto asset = [&](const char *name, uint32_t &id) {
-    program.resource((kPngResourcePrefix + std::string(name)).c_str(), &size, &id);
-  };
-  asset("logo.png", logo_asset);
-  asset("splash.png", splash_asset);
-  asset("raster.png", menu_tile_asset);
+  // MIDP itself declares no resolution. Offer early phone software a
+  // consistent virtual handset, even on a short landscape panel.
+  if (manifestValue(manifest, "MicroEdition-Profile") == "MIDP-1.0")
+    width = height = 128;
 }
 
 uint32_t rgb332ToRgb(uint8_t p) {
@@ -43,35 +45,45 @@ uint8_t rgb332Level(uint8_t p) {
   return uint8_t((y * 16 + 127) / 255);
 }
 
-void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024], bool invert) {
+void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024]) {
   static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
   static uint8_t level[256];
   static bool init = false;
   if (!init) {
-    for (int i = 0; i < 256; i++) level[i] = rgb332Level(uint8_t(i));
+    // Increase contrast on a one-bit panel: keep dithering around mid-grey
+    // but render shadows and highlights as solid areas for every MIDlet.
+    for (int i = 0; i < 256; i++)
+      level[i] = uint8_t(std::clamp(2 * int(rgb332Level(uint8_t(i))) - 8, 0, 16));
     init = true;
   }
   memset(out, 0, 1024);
-  if (w == 128 && h == 128) {
-    // Fit the square canvas on the OLED without stretching the ball. Average
-    // each 2x2 block before dithering so single-pixel details still contribute.
-    for (int y = 0; y < 64; y++) {
-      const uint8_t *row = px + 2 * y * w;
-      for (int x = 0; x < 64; x++) {
-        const uint8_t *p = row + 2 * x;
-        int sum = level[p[0]] + level[p[1]] + level[p[w]] + level[p[w + 1]];
-        if (((sum + 2) / 4 > bayer[y & 3][x & 3]) != invert)
-          out[(y >> 3) * 128 + 32 + x] |= uint8_t(1 << (y & 7));
-      }
-    }
+  if (w <= 0 || h <= 0) return;
+  if (w == 128 && h == 64) {
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        if (level[*px++] > bayer[y & 3][x & 3]) out[(y >> 3) * 128 + x] |= uint8_t(1 << (y & 7));
     return;
   }
-  const int cw = std::min<int>(w, 128), ch = std::min<int>(h, 64);
-  for (int y = 0; y < ch; y++)
-    for (int x = 0; x < cw; x++)
-      if (level[px[y * w + x]] > bayer[y & 3][x & 3]) out[(y >> 3) * 128 + x] |= uint8_t(1 << (y & 7));
-  if (invert)
-    for (int i = 0; i < 1024; i++) out[i] ^= 0xff;
+  int cw = std::min(w, 128), ch = std::min(h, 64);
+  if (int64_t(cw) * h > int64_t(ch) * w) cw = std::max<int64_t>(1, int64_t(ch) * w / h);
+  else ch = std::max<int64_t>(1, int64_t(cw) * h / w);
+  const int left = (128 - cw) / 2, top = (64 - ch) / 2;
+  // Average each source region so thin lines survive downsampling. Compute
+  // column boundaries once; no division in the inner pixel loop.
+  int columns[129];
+  for (int x = 0; x <= cw; x++) columns[x] = int(int64_t(x) * w / cw);
+  for (int y = 0; y < ch; y++) {
+    const int first = int(int64_t(y) * h / ch), end = int(int64_t(y + 1) * h / ch);
+    for (int x = 0; x < cw; x++) {
+      uint64_t sum = 0;
+      for (int sy = first; sy < end; sy++)
+        for (int sx = columns[x]; sx < columns[x + 1]; sx++)
+          sum += level[px[size_t(sy) * w + sx]];
+      const uint64_t count = uint64_t(end - first) * (columns[x + 1] - columns[x]);
+      if (sum > count * bayer[y & 3][x & 3])
+        out[((top + y) >> 3) * 128 + left + x] |= uint8_t(1 << ((top + y) & 7));
+    }
+  }
 }
 
 namespace {
@@ -287,40 +299,8 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   if (!src || rw <= 0 || rh <= 0 || sx0 < 0 || sy0 < 0 || rw > sw - sx0 || rh > image.height - sy0) return;
   const bool turn = tr == 4 || tr == 5 || tr == 6 || tr == 7;
   const int dw = turn ? rh : rw, dh = turn ? rw : rh;
-  MidpHost &display = host(vm);
-  if (asset && (asset == display.logo_asset || asset == display.splash_asset) && mode == 0 && tr == 0 &&
-      sx0 == 0 && sy0 == 0 && rw == image.width && rh == image.height &&
-      t.w == display.width && t.h == display.height && (rw > t.w || rh > t.h) &&
-      dx == t.w / 2 - rw / 2 && dy == t.h / 2 - rh / 2) {
-    display.dark_backdrop_frame = true;
-    const int w = std::min(t.w, rw), h = std::max(1, rh * w / rw);
-    const int left = (t.w - w) / 2, top = (t.h - h) / 2;
-    for (int y = std::max(t.y0, top); y < std::min(t.y1, top + h); y++) {
-      for (int x = std::max(t.x0, left); x < std::min(t.x1, left + w); x++) {
-        // Keep thin strokes when shrinking phone artwork. Transparent samples
-        // contribute the white paper colour used by the loading screen.
-        int ink = 0, count = 0;
-        for (int sy = (y - top) * rh / h; sy < (y - top + 1) * rh / h; sy++) {
-          for (int sx = (x - left) * rw / w; sx < (x - left + 1) * rw / w; sx++) {
-            const int i = sy * rw + sx;
-            if (!alpha || alpha[i]) ink += 16 - rgb332Level(src[i]);
-            count++;
-          }
-        }
-        t.px[y * t.w + x] = ink >= 3 * count ? 0 : 255;
-      }
-    }
-    return;
-  }
   const int x0 = std::max<int>(t.x0, dx), x1 = std::min<int>(t.x1, dx + dw);
   const int y0 = std::max<int>(t.y0, dy), y1 = std::min<int>(t.y1, dy + dh);
-  // The menu tiles a translucent checkerboard over the demo race before drawing its controls.
-  if (asset && asset == display.menu_tile_asset && mode == 0 && t.w == display.width && t.h == display.height) {
-    display.dark_backdrop_frame = true;
-    if (x1 > x0)
-      for (int y = y0; y < y1; y++) memset(t.px + y * t.w + x0, 255, size_t(x1 - x0));
-    return;
-  }
   for (int y = y0; y < y1; y++) {
     uint8_t *out = t.px + y * t.w;
     if (tr == 0 && !alpha && mode != 3) {
@@ -387,22 +367,12 @@ NATIVE(text) {
   const int id = a[12];
   const ArcFont *f = fontOf(vm, id);
   if (!f) return;
-  uint8_t c = uint8_t(a[13]);
+  const uint8_t c = uint8_t(a[13]);
   int x = a[10];
   const int y = a[11];
   const int w = width(f, s, id);
-  if (host(vm).contrast_labels && t.w == host(vm).width && t.h == host(vm).height && w > 0) {
-    c = rgb332Level(c) < 8 ? 0 : 255;
-    const int left = std::max<int64_t>(t.x0, int64_t(x) - 1);
-    const int right = std::min<int64_t>(t.x1, int64_t(x) + w + 1);
-    const int bottom = std::min<int64_t>(t.y1, int64_t(y) + f->h + 1);
-    if (right > left)
-      for (int row = std::max<int64_t>(t.y0, int64_t(y) - 1); row < bottom; row++)
-        memset(t.px + row * t.w + left, 255 - c, size_t(right - left));
-  }
   const int rb = (f->w + 7) / 8;
-  // A second stroke closes the counters of small Cyrillic glyphs on the mono display.
-  const bool bold = (id & 4) && !(host(vm).contrast_labels && (id & 3) == 0);
+  const bool bold = id & 4;
   for (char16_t ch : s) {
     const int g = glyph(f, ch);
     if (g >= 0) {
@@ -571,8 +541,7 @@ NATIVE(hostPresent) {
   }
   if (a[1] <= 0 || a[2] <= 0 || int64_t(a[1]) * a[2] > vm.length(a[0])) return;
   MidpHost &display = host(vm);
-  if (display.present) display.present(vm.data(a[0]), a[1], a[2], display.dark_backdrop_frame);
-  display.dark_backdrop_frame = false;
+  if (display.present) display.present(vm.data(a[0]), a[1], a[2]);
 }
 NATIVE(hostVibrate) {
   UNUSED;

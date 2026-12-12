@@ -66,7 +66,7 @@ bool safeId(const std::string &id) {  // it becomes a file name
   return true;
 }
 
-bool entry(const json::Value &g, const std::string &base, Entry &e) {
+bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e) {
   e.id = g["id"].asString();
   if (!safeId(e.id)) return false;
   e.version_text = g["version"].asString();
@@ -93,12 +93,15 @@ bool entry(const json::Value &g, const std::string &base, Entry &e) {
   e.uses = bits(g["uses"]["features"], kFeatures, ok) | e.needs;
   e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
   e.ram = uint32_t(g["ram"].asNumber(0));
-  e.url = update::resolveUrl(base, g["url"].asString());
+  const json::Value *download = &g;
+  for (const auto &a : kArchs)
+    if (a.bits == (1u << arch) && !g["downloads"][a.name].isNull()) download = &g["downloads"][a.name];
+  e.url = update::resolveUrl(base, (*download)["url"].asString());
   e.system = g["kind"].asString() == "system";
-  const double size = g["size"].asNumber(0);
+  const double size = (*download)["size"].asNumber(0);
   e.size = uint32_t(size);
   return ok && !e.id.empty() && e.id.size() < sizeof(ArcManifest{}.id) && e.version && e.archs && e.display_modes &&
-         !g["url"].asString().empty() && size > 0 && size < 16e6 && hex(g["sha512"].asString(), e.sha512, 64);
+         !(*download)["url"].asString().empty() && size > 0 && size < 16e6 && hex((*download)["sha512"].asString(), e.sha512, 64);
 }
 }  // namespace
 
@@ -119,7 +122,7 @@ const Entry *Catalog::find(const std::string &id) const {
   return nullptr;
 }
 
-Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std::string &url, Catalog &out) {
+Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std::string &url, Catalog &out, uint8_t arch) {
   out = Catalog{};
   const char *signer = nullptr;
   switch (loader::verifyDetached(reinterpret_cast<const uint8_t *>(text.data()), text.size(), sig.data(), sig.size(),
@@ -137,7 +140,7 @@ Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std:
   out.date = root["date"].asString();
   for (auto &g : root["games"].items) {
     Entry e;
-    if (entry(g, url, e) && !out.find(e.id)) out.games.push_back(e);
+    if (entry(g, url, arch, e) && !out.find(e.id)) out.games.push_back(e);
   }
   return Check::Ok;
 }

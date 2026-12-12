@@ -5,6 +5,13 @@ import com.arclet.midp.Host;
 public abstract class Screen extends Displayable {
   private boolean dirty = true;
 
+  // A square phone canvas can be letterboxed on the 128x64 mono OLED.
+  // High-level menus can lay out text directly in physical pixels instead.
+  public int getHeight() {
+    int h = super.getHeight();
+    return h == 128 && getWidth() == 128 && !Host.isColor() ? 64 : h;
+  }
+
   public void setTitle(String title) {
     super.setTitle(title);
     invalidate();
@@ -28,7 +35,7 @@ public abstract class Screen extends Displayable {
       top += 2;
     }
     paintContent(graphics, top);
-    Host.present(image.pixels, image.width, image.height);
+    Host.present(image.pixels, image.width, getHeight());
   }
 
   void paintContent(Graphics graphics, int top) {}

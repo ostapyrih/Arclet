@@ -11,6 +11,8 @@
 #include <time.h>
 
 #include <algorithm>
+#include <memory>
+#include <new>
 
 #include "hal/hal.h"
 #include "hal/net.h"
@@ -187,9 +189,15 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length) {
     }
     if (content_length) *content_length = int32_t(len);
     if (status != 200) break;
-    static uint8_t buf[2048];
+    constexpr size_t kChunk = 2048;
+    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kChunk]);
+    if (!buf) {
+      hal::log("[net] not enough RAM for HTTP body buffer\n");
+      status = -1;
+      break;
+    }
     for (;;) {
-      const int n = esp_http_client_read(c, reinterpret_cast<char *>(buf), sizeof buf);
+      const int n = esp_http_client_read(c, reinterpret_cast<char *>(buf.get()), kChunk);
       if (n < 0) {
         status = -4;
         break;
@@ -198,7 +206,7 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length) {
         if (!esp_http_client_is_complete_data_received(c)) status = -5;
         break;
       }
-      if (!sink(ctx, buf, size_t(n))) {
+      if (!sink(ctx, buf.get(), size_t(n))) {
         status = -6;
         break;
       }

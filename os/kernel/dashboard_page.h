@@ -73,7 +73,7 @@ async function refresh() {
   }
 }
 async function prepareJar(file) {
-  const root = 'https://cdn.jsdelivr.net/gh/ostapyrih/Arclet@6a5023837a5901b70a8617680ab1f989ff141be2/apps/j2me/web/';
+  const root = 'https://cdn.jsdelivr.net/gh/ostapyrih/Arclet@v0.1.8/apps/j2me/web/';
   status.textContent = 'Loading the Java ME converter…';
   const [module, archive] = await Promise.all([import(root + 'j2me.js'), fetch(root + 'j2me-classes.zip')]);
   if (!archive.ok) throw Error('Could not load the Java ME class library.');

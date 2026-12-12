@@ -106,6 +106,19 @@ if got.returncode != 0 or not frames or int(frames.group(1)) < 20 or got.stdout:
 else:
     print("ok   midp rockrain (%s frames)" % frames.group(1))
 
+# Check that profiling works for an ordinary linked game, including its
+# terminal partial interval, and that reported heap figures are byte counts.
+profiled = subprocess.run([midp, lib, jar, "--ms", "1250", "--profile"], capture_output=True, text=True, timeout=30)
+samples = re.findall(r"\[profile\] java used=(\d+) free=(\d+) largest=(\d+) capacity=(\d+)", profiled.stderr)
+if (profiled.returncode or len(samples) < 2 or
+        not all(int(u) + int(f) == int(c) and int(l) <= int(f) for u, f, l, c in samples) or
+        "[profile] method=" not in profiled.stderr or "[profile] java_type=byte[]" not in profiled.stderr or
+        "[profile]" in got.stderr):
+    failed = True
+    print("FAIL MIDP profiler\n" + profiled.stderr[-2000:])
+else:
+    print("ok   MIDP live and final profiler samples")
+
 # A new VM must see the records, next ID and updates written by the first VM.
 rms_classes = os.path.join(tmp, "rms")
 rms_jar = os.path.join(tmp, "rms.jar")

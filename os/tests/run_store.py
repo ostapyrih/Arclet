@@ -52,9 +52,14 @@ def game(gid, **kw):
     d = os.path.join(tmp, "src", gid)
     os.makedirs(d, exist_ok=True)
     json.dump({"id": gid, "name": {"en": gid.title(), "uk": "Гра " + gid}, "description": {"en": "A test"},
-               "genre": "test", "license": "MIT", "min_system": kw.pop("min_system", "0.1.0")},
+               "genre": "test", "license": "MIT", "min_system": kw.pop("min_system", "0.1.0"),
+               "per_arch_download": gid == "store"},
               open(os.path.join(d, "game.json"), "w"))
     open(os.path.join(d, gid + ".arc"), "wb").write(fake_arc(gid, **kw))
+    if gid == "store":
+        for arch in (1, 2):
+            name = f"{gid}.{arccatalog.ARCH_NAMES[arch]}.arc"
+            open(os.path.join(d, name), "wb").write(fake_arc(gid, archs=(arch,), **kw))
     return d, os.path.join(d, gid + ".arc")
 
 

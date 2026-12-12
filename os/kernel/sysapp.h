@@ -18,6 +18,7 @@ void begin(launcher::LauncherHost &host);
 
 // While a trusted system app runs: SystemApi::system_app() returns the API.
 void setActive(bool on);
+void setJavaHost(const ArcJavaHost *host);
 const void *api();  // the engine's system_app hook: nullptr unless active
 
 // The game the app asked to start after it returns ("Play"); "" = none. Clears it.

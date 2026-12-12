@@ -110,6 +110,7 @@ typedef struct ArcSystemApi {
   void (*store_install)(const char *id);       /* download, check and install (background) */
   /* Start this game once the app returns from game_main (the "Play" button). */
   void (*launch_after)(const char *id);
+  const struct ArcJavaHost *java_host; /* only while launching an installed MIDlet */
 } ArcSystemApi;
 
 #ifdef __cplusplus

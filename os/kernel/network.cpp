@@ -46,6 +46,7 @@ bool validUpdateUrl(const std::string &url) {
 }
 
 hal::Sem *g_lock = nullptr;
+hal::Sem *g_step_lock = nullptr;  // serializes network work and handing its RAM back to a game
 Status g_st;  // guarded by g_lock
 
 // requests from the launcher (guarded by g_lock)
@@ -234,7 +235,7 @@ void storeFail(const std::string &why) {
 bool useCatalog(const std::string &json, const std::string &sig, const std::string &url, bool cached) {
   auto c = std::make_shared<store::Catalog>();
   const std::vector<uint8_t> sigv(sig.begin(), sig.end());
-  const store::Check r = store::parse(json, sigv, url, *c);
+  const store::Check r = store::parse(json, sigv, url, *c, caps::current().arch);
   hal::log("[store] catalog %s%s: %s, %u games, %s\n", url.c_str(), cached ? " (cached)" : "", store::checkName(r),
            unsigned(c->games.size()), c->date.c_str());
   if (r != store::Check::Ok) return false;
@@ -349,6 +350,8 @@ void doInstallGame(const std::string &id) {
   const loader::Error le = loader::verifyInstall(g.file, g.got, caps::displayModes(), info);
   if (le != loader::Error::None) return jobFail(loader::errorName(le));
   if (id != info.manifest.id) return jobFail("the module is another game");
+  if (e->system && (!info.signer || info.manifest.kind != ARC_KIND_SYSTEM || !loader::systemTrusted(info)))
+    return jobFail("not a trusted system app");
   if (!g.close() || !fs.renameFile(kGameStage, path.c_str())) return jobFail("could not publish the game");
   hal::log("[store] installed %s %s, signed by %s\n", id.c_str(), e->version_text.c_str(),
            info.signer ? info.signer : "unsigned");
@@ -362,14 +365,14 @@ void doInstallGame(const std::string &id) {
 // ---- the task
 
 void step() {
-  bool want_scan, want_join, want_forget, paused, want_check, want_install, want_store;
+  bool want_scan, want_join, want_forget, want_check, want_install, want_store;
   std::string join_ssid, join_pass, want_game;
   {
     Locked l;
+    if (g_paused) return;  // keep pending requests for resume()
     want_scan = g_want_scan;
     want_join = g_want_join;
     want_forget = g_want_forget;
-    paused = g_paused;
     want_check = g_want_check;
     want_install = g_want_install;
     want_store = g_want_store;
@@ -387,10 +390,6 @@ void step() {
       s.saved = false;
       s.ssid.clear();
     });
-  }
-  if (paused) {
-    if (g_radio) radioOff();
-    return;
   }
   if (want_scan) {
     std::vector<hal::net::Seen> seen = hal::net::scan();
@@ -460,6 +459,15 @@ void step() {
   }
 
   if (want_check) doCheck();
+  {
+    Locked l;
+    if (g_paused) {
+      g_want_store |= want_store;
+      g_want_install |= want_install;
+      if (g_want_game.empty()) g_want_game.swap(want_game);
+      return;
+    }
+  }
   if (want_store) doStore();
   if (!want_game.empty()) doInstallGame(want_game);
   if (want_install) doInstall();
@@ -467,7 +475,9 @@ void step() {
 
 void task(void *) {
   for (;;) {
+    hal::semTake(g_step_lock, hal::kForever);
     step();
+    hal::semGive(g_step_lock);
     hal::delayMs(100);
   }
 }
@@ -504,6 +514,7 @@ bool setUpdateUrl(const std::string &url) {
 void begin() {
   hal::fsGames().remove(kGameStage);  // reclaim an interrupted download after power loss
   g_lock = hal::mutexNew();
+  g_step_lock = hal::mutexNew();
   g_st.saved = !hal::kv::getStr("wifi_ssid", "").empty();
   g_st.ssid = hal::kv::getStr("wifi_ssid", "");
   hal::taskSpawn("network", task, nullptr, 12 * 1024, 2, hal::kCoreSystem);
@@ -536,8 +547,11 @@ void pause() {
     Locked l;
     g_paused = true;
   }
-  // wait until the task has switched the radio off: the game gets that RAM
-  for (int i = 0; i < 50 && status().wifi != Wifi::Off; i++) hal::delayMs(20);
+  // An in-flight HTTPS request can hold TLS buffers well after a one-second
+  // delay. Wait for its cleanup before sizing the game's heap.
+  hal::semTake(g_step_lock, hal::kForever);
+  radioOff();
+  hal::semGive(g_step_lock);
 }
 void resume() {
   Locked l;

@@ -3,6 +3,7 @@
 #include <esp_partition.h>
 
 #include <atomic>
+#include <cstring>
 
 #include "hal/hal.h"
 #include "hal/ota.h"
@@ -84,6 +85,8 @@ bool rolledBack() { return esp_ota_get_last_invalid_partition() != nullptr; }
 namespace {
 esp_partition_mmap_handle_t g_map = 0;
 bool g_mapped = false;
+esp_partition_mmap_handle_t runtime_maps[2];
+bool runtime_mapped[2] = {};
 const esp_partition_t *spare() { return pending() ? nullptr : esp_ota_get_next_update_partition(nullptr); }
 }  // namespace
 
@@ -97,6 +100,10 @@ bool spareAcquire() {
 }
 
 void spareRelease() {
+  for (int i = 0; i < 2; ++i) {
+    if (runtime_mapped[i]) esp_partition_munmap(runtime_maps[i]);
+    runtime_mapped[i] = false;
+  }
   spareUnmap();
   g_cache = nullptr;
   g_slot_busy = false;
@@ -112,6 +119,28 @@ bool spareErase(uint32_t size) {
 bool spareWrite(uint32_t offset, const void *buf, size_t len) {
   return g_cache && offset <= g_cache->size && len <= g_cache->size - offset &&
          esp_partition_write(g_cache, offset, buf, len) == ESP_OK;
+}
+
+const void *spareMapRuntime(uint32_t offset, size_t len, bool instructions) {
+  const int i = instructions ? 1 : 0;
+  if (!g_cache || runtime_mapped[i] || offset > g_cache->size || len > g_cache->size - offset) return nullptr;
+  const void *ptr = nullptr;
+  runtime_mapped[i] = esp_partition_mmap(g_cache, offset, len,
+      instructions ? ESP_PARTITION_MMAP_INST : ESP_PARTITION_MMAP_DATA, &ptr, &runtime_maps[i]) == ESP_OK;
+  return runtime_mapped[i] ? ptr : nullptr;
+}
+
+bool spareReplaceSector(uint32_t offset, const void *sector) {
+  constexpr uint32_t size = 4096;
+  if (!g_cache || g_cache->erase_size != size || offset % size || offset > g_cache->size ||
+      size > g_cache->size - offset) return false;
+  uint8_t previous[256];
+  for (size_t i = 0; i < size; i += sizeof previous) {
+    if (esp_partition_read(g_cache, offset + i, previous, sizeof previous) != ESP_OK) return false;
+    if (memcmp(previous, static_cast<const uint8_t *>(sector) + i, sizeof previous) != 0)
+      return esp_partition_erase_range(g_cache, offset, size) == ESP_OK && spareWrite(offset, sector, size);
+  }
+  return true;
 }
 
 bool spareRead(uint32_t offset, void *buf, size_t len) {

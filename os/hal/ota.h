@@ -30,5 +30,8 @@ bool spareAcquire();
 void spareRelease();
 bool spareErase(uint32_t size);
 bool spareWrite(uint32_t offset, const void *buf, size_t len);
+// Page-aligned XIP mappings live until spareRelease, alongside the game data map.
+const void *spareMapRuntime(uint32_t offset, size_t len, bool instructions);
+bool spareReplaceSector(uint32_t offset, const void *sector);
 
 }  // namespace arclet::hal::ota

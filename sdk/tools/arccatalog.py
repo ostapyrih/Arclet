@@ -70,7 +70,8 @@ def read_arc(path):
 
 def entry(game_dir, arc_path, base_url, out):
     meta = json.load(open(os.path.join(game_dir, "game.json")))
-    arc = read_arc(arc_path or os.path.join(ROOT, "build", "games", meta["id"] + ".arc"))
+    arc_path = arc_path or os.path.join(ROOT, "build", "games", meta["id"] + ".arc")
+    arc = read_arc(arc_path)
     if arc["version"] == "0.0.0":
         sys.exit(f"arccatalog: {game_dir}: set \"version\" in game.json (the store needs one to offer updates)")
     if arc["id"] != meta["id"]:
@@ -86,6 +87,16 @@ def entry(game_dir, arc_path, base_url, out):
          "source_url": meta.get("source_url", ""), "min_system": meta.get("min_system", "0.0.0")}
     e.update(arc)
     e["url"] = (base_url.rstrip("/") + "/" if base_url else "") + "games/" + fname
+    if meta.get("per_arch_download"):
+        e["downloads"] = {}
+        for arch_name in arc["arch"]:
+            suffix = "." + arch_name + ".arc"
+            part = read_arc(os.path.splitext(arc_path)[0] + suffix)
+            if part["arch"] != [arch_name] or any(part[k] != arc[k] for k in ("id", "version", "abi")):
+                sys.exit(f"arccatalog: inconsistent {arch_name} module for {arc['id']}")
+            name = fname[:-4] + suffix
+            open(os.path.join(out, "games", name), "wb").write(part["blob"])
+            e["downloads"][arch_name] = {"url": e["url"][:-4] + suffix, "size": part["size"], "sha512": part["sha512"]}
     return e
 
 

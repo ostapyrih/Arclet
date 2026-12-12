@@ -110,6 +110,9 @@ uint32_t flashSize() {
 
 void reboot() { esp_restart(); }
 
+TaskSwitchGuard::TaskSwitchGuard() { vTaskSuspendAll(); }
+TaskSwitchGuard::~TaskSwitchGuard() { xTaskResumeAll(); }
+
 // ---- memory
 // ESP32: code goes to the IRAM heap (32-bit stores only). ESP32-S3: IRAM and DRAM
 // are one SRAM seen at two addresses; heap_caps returns the instruction-bus

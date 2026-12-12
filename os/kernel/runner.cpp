@@ -142,6 +142,7 @@ void gameTask(void *arg) {
 }  // namespace
 
 int run(const loader::Module &m, uint32_t stack_bytes) {
+  hal::profileLoopHeap("prepare_game_image");
   constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
 
   auto *ctx = new RunCtx{&m, -1, hal::semBinary(false)};
@@ -157,7 +158,9 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
   // never blocks starves it and HOME stops working. It sleeps 20 ms at a time.
   const int old_prio = hal::taskSelfPriority();
   hal::taskSetSelfPriority(hal::kPrioGame + 1);
+  hal::profileLoopHeap("runner_saves_engine");
   hal::Task *task = hal::taskSpawn("game", gameTask, ctx, stack_bytes, hal::kPrioGame, hal::kCoreGame);
+  hal::profileLoopHeap("create_game_task");
 
   uint32_t exit_since = 0;
   bool killed = false;

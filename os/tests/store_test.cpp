@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
     const std::vector<uint8_t> js = readFile(argv[i + 1]), sig = readFile(argv[i + 2]);
     store::Catalog c;
     const store::Check r =
-        store::parse(std::string(js.begin(), js.end()), sig, "https://example.org/store/catalog.json", c);
+        store::parse(std::string(js.begin(), js.end()), sig, "https://example.org/store/catalog.json", c, ARC_ARCH_XTENSA_ESP32);
     bool ok = int(r) == atoi(argv[i + 3]) && (r != store::Check::Ok || int(c.games.size()) == atoi(argv[i + 4]));
     char what[200];
     snprintf(what, sizeof what, "catalog %s: %s, %u games, signer %s", name, store::checkName(r),
@@ -76,6 +76,8 @@ int main(int argc, char **argv) {
     const store::Entry *b = c.find("bounce"), *s3 = c.find("s3only"), *fut = c.find("future");
     const store::Entry *app = c.find("store");
     expect(app && app->system && b && !b->system, "catalog: \"kind\": \"system\" marks the Store app, not the games");
+    expect(app && app->url == "https://example.org/store/games/store-0.1.0.esp32.arc",
+           "catalog: a per-chip download uses this ESP32's signed package");
     const std::vector<uint8_t> arc = readFile(argv[i + 5]);
     Sha512 h;
     uint8_t d[64];

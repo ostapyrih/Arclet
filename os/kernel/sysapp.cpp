@@ -61,13 +61,19 @@ void storeInstall(const char *id) { g_host->storeInstall(id ? id : ""); }
 void launchAfter(const char *id) { g_launch = id ? id : ""; }
 
 ArcSystemApi g_api;
+ArcSystemApi g_java;
 }  // namespace
 
 void begin(launcher::LauncherHost &host) { g_host = &host; }
 
 void setActive(bool on) { g_active = on; }
+void setJavaHost(const ArcJavaHost *host) {
+  g_java.size = sizeof(g_java);
+  g_java.java_host = host;
+}
 
 const void *api() {
+  if (g_java.java_host) return &g_java;
   if (!g_active || !g_host) return nullptr;
   g_api = ArcSystemApi{};
   g_api.size = sizeof(ArcSystemApi);

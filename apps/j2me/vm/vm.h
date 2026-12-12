@@ -22,6 +22,9 @@ struct Host {
   uint32_t (*millis)() = nullptr;
   void (*idle)(uint32_t ms) = nullptr;      // nothing to run for ms
   void (*out)(int fd, uint8_t b) = nullptr;  // System.out (1) and System.err (2)
+  uint32_t (*profileSession)() = nullptr;
+  uint32_t (*micros)() = nullptr;
+  void (*profileLog)(const char *format, ...) = nullptr;
 };
 
 using Ref = int32_t;  // heap offset, 0 = null
@@ -47,6 +50,7 @@ class Heap {
   }
   uint32_t size() const { return size_; }
   uint32_t freeBytes() const { return free_bytes_; }
+  uint32_t largestBlock() const;
   size_t chunks() const { return chunks_.size(); }
 
  private:
@@ -60,13 +64,12 @@ class Heap {
   std::vector<uintptr_t> page_;  // per 4 KB page: address of offset 0 as if the piece went there
   uint32_t size_ = 0, vsize_ = 0, free_bytes_ = 0;
   uint32_t free_ = 0;  // first free block, 0 = none
-  std::vector<uint32_t> starts_, marks_;  // one bit per 8 bytes
-  void setBit(std::vector<uint32_t> &b, uint32_t off, bool on) {
+  std::vector<uint32_t> starts_;  // one bit per 8 bytes; cleared temporarily on marking
+  void setStart(uint32_t off, bool on) {
     const uint32_t w = off >> 8, bit = 1u << ((off >> 3) & 31);
-    if (on) b[w] |= bit;
-    else b[w] &= ~bit;
+    if (on) starts_[w] |= bit;
+    else starts_[w] &= ~bit;
   }
-  bool bit(const std::vector<uint32_t> &b, uint32_t off) const { return b[off >> 8] >> ((off >> 3) & 31) & 1; }
 };
 
 class Vm {
@@ -134,6 +137,7 @@ class Vm {
   enum class State : uint8_t { Runnable, Sleeping, Waiting, Blocked, Done };
   struct Thread {
     int32_t *stack = nullptr;
+    uint32_t capacity = 0;
     uint32_t sp = 0;  // next free slot
     std::vector<Frame> frames;
     Ref object = 0;   // java.lang.Thread
@@ -179,6 +183,13 @@ class Vm {
   static void memcpy_(void *d, const void *s, size_t n);
   uint32_t objectBytes(Ref r) const;
   Ref alloc(uint32_t bytes);
+  struct Profile;
+  Profile *profile_ = nullptr;
+  uint32_t profile_session_ = 0;
+  int32_t profile_method_ = kNone;
+  void pollProfile(bool final = false);
+  void switchProfileMethod(int32_t method);
+  void profileAllocation(int32_t cls, uint64_t bytes, Ref result);
   Ref stringConstant(uint32_t i);
   bool pushFrame(Thread &t, int32_t method, uint32_t base);
   bool initClass(Thread &t, int32_t cls);  // true if frames were pushed (re-run the instruction)

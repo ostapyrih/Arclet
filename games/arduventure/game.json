@@ -5,7 +5,6 @@
   "en": "Arduventure"
  },
  "type": "arduboy",
- "embedded": true,
  "version": "1.0.1",
  "author": "TEAM a.r.g.",
  "license": "MIT code; assets (c) TEAM a.r.g.",

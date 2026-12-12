@@ -23,5 +23,5 @@ int atexit(void (*)(void)) { return 0; }  // modules never run global destructor
 void *__dso_handle = 0;
 }
 
-void operator delete(void *) noexcept {}
-void operator delete(void *, size_t) noexcept {}
+__attribute__((weak)) void operator delete(void *) noexcept {}
+__attribute__((weak)) void operator delete(void *, size_t) noexcept {}

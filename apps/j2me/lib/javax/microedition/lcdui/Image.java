@@ -8,10 +8,30 @@ import java.io.InputStream;
 public class Image {
   final int width, height;
   final byte[] pixels;
-  final byte[] alpha;
+  byte[] alpha;
   final boolean mutable;
   final int asset;
   private final boolean transparent;
+  private static int discardedMaskBytes;
+
+  // Drawing can cover transparent pixels, but cannot turn an opaque pixel
+  // transparent again. Small atlas tiles often become opaque on the first blit.
+  void discardOpaqueTileMask() {
+    byte[] mask = alpha;
+    if (mask == null || mask.length > 256) return;
+    for (int i = 0; i < mask.length; i++)
+      if (mask[i] == 0) return;
+    discardedMaskBytes += mask.length;
+    alpha = null;
+    mask = null;
+    // Reclaim batches while tiles are being built, before subsequent live
+    // allocations fragment the space needed for a contiguous framebuffer.
+    if (discardedMaskBytes >= 1024) {
+      discardedMaskBytes = 0;
+      Runtime runtime = Runtime.getRuntime();
+      if (runtime.freeMemory() < 64 * 1024) runtime.gc();
+    }
+  }
 
   private Image(int w, int h, byte[] px, byte[] a, boolean m) {
     this(w, h, px, a, m, 0, a != null);
@@ -73,7 +93,7 @@ public class Image {
     int dw = turn ? h : w, dh = turn ? w : h;
     byte[] px = new byte[dw * dh];
     byte[] a = null;
-    if (src.transparent) {
+    if (src.asset != 0 ? src.transparent : src.alpha != null) {
       a = new byte[dw * dh];
       Raster.blitImage(a, dw, dh, 0, 0, dw, dh, src.pixels, src.alpha, src.width, x, y, w, h,
                        transform, 0, 0, src.asset, 2);

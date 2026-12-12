@@ -37,7 +37,7 @@ SDK і Engine можна винести в окремі.
 ./arclet new games/my-game "Моя гра"   # нова гра з шаблону
 ./arclet sim games/my-game --window    # запустити в симуляторі (SDL2)
 ./arclet build games/my-game           # підписаний модуль build/games/my-game.arc
-./arclet flash                         # прошивка з усіма іграми з games/ по USB
+./arclet flash                         # прошити ОС по USB; ігри встановлюються окремо
 ./arclet test                          # підписи + усі ігри в симуляторі
 ```
 

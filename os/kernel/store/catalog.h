@@ -48,7 +48,8 @@ enum class Check { Ok, Unsigned, UntrustedKey, BadSignature, BadCatalog };
 const char *checkName(Check c);
 
 // Entries with a malformed field are skipped, not fatal: one bad game must not hide the rest.
-Check parse(const std::string &json, const std::vector<uint8_t> &sig, const std::string &catalog_url, Catalog &out);
+Check parse(const std::string &json, const std::vector<uint8_t> &sig, const std::string &catalog_url, Catalog &out,
+            uint8_t arch = 0);
 
 // Why this console cannot install the game, before looking at buttons and display
 // (those go through caps::check with manifestOf). nullptr = fine.

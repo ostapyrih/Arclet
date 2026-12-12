@@ -116,6 +116,12 @@ def main():
         incs.append("-I" + asset_dir)
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
     sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "runtime", "*.c*")))
+    java_runtime = os.path.realpath(game_dir) == os.path.join(ROOT, "apps", "j2me")
+    libraries = []
+    if java_runtime:
+        sources += [os.path.join(src_dir, name + ".cpp") for name in
+                    ("vm/link", "vm/vm", "vm/natives", "vm/inflate", "midp/png", "midp/natives")]
+        libraries = ["-Wl,--start-group", "-lstdc++", "-lm", "-lc", "-lgcc", "-lpthread_stubs", "-lnosys", "-Wl,--end-group"]
 
     if kind == "arduboy":
         lib = prepare_arduboy2()
@@ -143,7 +149,7 @@ def main():
         elf = os.path.join(BUILD, "games", f"{game_id}.{arch}.elf")
         run([tc + "gcc", "-nostdlib", "-T", os.path.join(ROOT, "sdk", "ld", "arc_module.ld"),
              "-Wl,--emit-relocs", "-Wl,--no-relax", "-Wl,--gc-sections", "-Wl,--no-undefined",
-             *objs, "-lgcc", "-o", elf])
+             *objs, *libraries, "-lgcc", "-o", elf])
         elfs += ["--elf", f"{arch}={elf}"]
     sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
     import arckeys
@@ -155,6 +161,12 @@ def main():
     if os.path.exists(meta_path):
         pack += ["--meta", meta_path]
     run(pack)
+    if meta.get("per_arch_download"):
+        for arch in arches:
+            out = os.path.join(BUILD, "games", f"{game_id}.{arch}.arc")
+            elf = os.path.join(BUILD, "games", f"{game_id}.{arch}.elf")
+            run([*pack[:2], out, game_id, "--elf", f"{arch}={elf}",
+                 *pack[pack.index("--key"):]])
 
 
 if __name__ == "__main__":

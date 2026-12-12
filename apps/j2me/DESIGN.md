@@ -1,7 +1,8 @@
 # J2ME on Arclet (spec Phase 6.5)
 
 Arclet has an experimental J2ME runtime for a subset of CLDC 1.1 and MIDP 2.0. The runtime
-is part of the firmware (GPL-3.0-or-later, like `apps/`).
+is a signed system app (`j2me.arc`, GPL-3.0-or-later). Opening a Java game offers to
+install the runtime from the catalog if it is missing. After installation, play is offline.
 
 ## Try it on the breadboard
 
@@ -32,17 +33,27 @@ a PNG screenshot.
 
 ## Where it lives
 
-- The interpreter and MIDP natives run from firmware flash. `os/kernel/j2me.cpp` maps the
-  converted image and runs it from the game library.
+- The Store serves the signed package for the console's chip. The interpreter and MIDP
+  natives execute from the inactive slot under the same lease as the game image.
+  `os/kernel/j2me.cpp` runs them with the selected suite's save identity.
 - `apps/j2me/vm/`: the portable core (C++17, no ESP-IDF): jar reader, class converter,
   interpreter, heap and the Java class library natives. `apps/j2me/midp/` contains the graphics
-  and PNG code. The firmware and headless host tests use the same runtime.
+  and PNG code. The system app and headless tests build the same interpreter.
 - The class library is written in Java where it can be (`java.util.Vector`, `Hashtable`,
   `StringBuffer`...), compiled by `javac` at build time and converted like a game; natives in
   C++ do the rest (`String`, `Object`, `System`, `Graphics`, `Image`...).
 
 JARs need a manifest with a `MIDlet-1` entry. Both installers link each JAR with the Arclet
 class library before uploading it.
+
+**Display compatibility:** all MIDlets use the same `Graphics`, font, clipping and
+frame presentation rules. Implement missing APIs or device capabilities in the
+runtime; do not select drawing behavior by suite name, vendor, main class,
+asset name or recognizable pixels. Use `Nokia-MIDlet-Original-Display-Size`
+when declared (up to 1024 pixels per dimension). MIDP does not require games to
+declare a resolution: without one, MIDP-1.0 gets a 128×128 virtual handset and
+other profiles use the board's normal Java canvas. Fit the complete game frame
+to the physical display, preserving its aspect ratio.
 
 ## Where converted games live
 
@@ -69,7 +80,9 @@ It sends the versioned `.j2p` package without accessing flash directly.
   a compatible image locally, without Wi-Fi or another upload. A future incompatible
   runtime format needs an explicit migration or reimport, not silent removal of the title.
 - **Capacity:** budget the compressed installation against free space on `games` and the
-  expanded image against the slot size. Gravity Defied uses 111,778 bytes on `games` before
+  expanded image against the slot space below the runtime cache. Code and read-only data
+  each occupy whole 64 KiB mapping pages at the top of the slot. The loader compares and
+  replaces sectors from the verified `.arc` before each launch. Gravity Defied uses 111,778 bytes on `games` before
   filesystem overhead, and expands to 417,296 bytes. Blocks are independently compressed
   so the console only needs two 8 KiB buffers to restore the image. An existing legacy
   USB game is copied over on boot if there is space; reinstalling it over USB produces

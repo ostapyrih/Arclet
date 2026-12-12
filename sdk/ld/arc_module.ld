@@ -15,7 +15,11 @@ SECTIONS
 
   .data 0x20000000 : ALIGN(4)
   {
-    *(.rodata .rodata.* .data .data.* .sdata .sdata.* .dram1 .dram1.*)
+    KEEP(*(.arc.xip))
+    *(.rodata .rodata.*)
+    . = ALIGN(8);
+    __arc_writable_offset = ABSOLUTE(. - 0x20000000);
+    *(.data .data.* .sdata .sdata.* .dram1 .dram1.*)
     . = ALIGN(4);
     /* C++ global constructors, run by __arc_entry (sdk/runtime/crt.cpp). */
     __init_array_start = .;

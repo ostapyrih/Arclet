@@ -24,6 +24,7 @@ class Fs {
   virtual bool writeAtomic(const char *path, const void *data, size_t len) = 0;
   // Truncate or create an unpublished staging file for incremental writes and verification.
   virtual FILE *openStage(const char *path) = 0;
+  virtual FILE *openRead(const char *path) = 0;
   using Source = bool (*)(void *ctx, uint8_t *data, size_t size);
   // Stream exactly len bytes into an unpublished temporary file, then rename.
   virtual bool writeStreamAtomic(const char *path, size_t len, Source source, void *ctx) = 0;

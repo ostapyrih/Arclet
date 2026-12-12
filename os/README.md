@@ -148,6 +148,7 @@ Use `sdk/tools/devconsole.py` with Python and pyserial. For example:
 ```sh
 python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --boot
 python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile on
+python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile live  # stream until Ctrl-C
 python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile off
 python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --screenshot screen.png
 ```
@@ -160,6 +161,41 @@ frame interval, last display time and current free/largest RAM block. Profiling
 continues across games until stopped or reset. `S` independently captures the next frame at panel
 resolution. A colour capture can briefly stall rendering during serial transfer;
 take screenshots outside an FPS measurement.
+
+Developer firmware also reports FreeRTOS tasks. `cpu` is the change in scheduled
+time divided by elapsed time across all cores (one fully occupied core on a
+dual-core chip is 50%). `new` means no previous counter. `heap` and `peak` are
+native heap bytes attributed to the allocating task; `heap_share` is its share of
+the tracked heap. `stack_min_free` is the task's lifetime stack low-water mark in
+bytes. Native allocation samples show size, whether freed in the trace window,
+and four caller PCs. Add `--elf .pio/build/<board>/firmware.elf` to `--profile live`
+to display function names and source lines from the matching firmware ELF. At most 16
+records are retained per interval (`overflow` signals incomplete call-site data).
+
+`core=0 busy=…` and `core=1 busy=…` use each core's own idle-task counter:
+100% means that particular core was fully busy. The first sample also replays
+`loop_stage` checkpoints from startup and the latest launch. `delta_bytes` is
+the change in outstanding allocations attributed to `loop` between checkpoints,
+including frees; `loop_heap_at_stage` is the measured total. These are historical
+net changes, not lifetime ownership labels. Each sample shows `loop_since_last_stage`
+so the checkpoint totals plus this remainder reconcile to the current `loop` heap.
+The task snapshot buffer is reserved in developer firmware (3,864 bytes on
+Heltec V3) so turning profiling on during a game does not require a large
+contiguous allocation. It is static RAM, not part of the `loop` heap.
+
+In J2ME, `vm_time` is a method's share of timed interpreter execution (wall
+time, including preemption and native calls attributed to their MIDP entry;
+excluding VM scheduler idle). Rows show successful allocation counts and aligned
+bytes allocated during the interval, **not** bytes still retained. Up to four
+time leaders and four additional allocation leaders are printed; methods beyond
+the 64 tracked in an interval share an overflow bucket. Java memory is inside
+the game task's native allocations; don't add those numbers together.
+`java_type` breaks down occupied bytes, block counts and newly allocated bytes
+by object/array kind. Occupied blocks include garbage until it is collected.
+`gc`, `gc_us` and `reclaimed` count collections, their duration and reclaimed bytes.
+An OOM record identifies the method, type, request size, free space and largest
+contiguous block at failure. These measurements and UART output themselves
+consume RAM and time.
 
 On `heltec-v3`, prefix each command with `arc:` (e.g. `arc:p`, `arc:0`, `arc:q`).
 Unframed serial input is ignored during navigation and gameplay.

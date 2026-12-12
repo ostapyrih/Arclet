@@ -7,5 +7,8 @@ set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.arclet;${CMAKE_CU
 if(DEFINED ENV{ARCLET_PIOENV} AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.$ENV{ARCLET_PIOENV}")
   list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.$ENV{ARCLET_PIOENV}")
 endif()
+if(NOT "$ENV{ARCLET_RELEASE}" STREQUAL "1")
+  list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.profiler")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(arclet)

@@ -1,10 +1,10 @@
-// Runs a J2ME game on the Java machine (apps/j2me/vm, apps/j2me/midp). The VM is part of
-// the firmware, so its code stays in flash; the game's linked image is mapped from the
-// spare system slot, so only the Java heap and thread stacks take RAM.
+// Package storage and launch bridge for the separately installed Java ME runtime.
 #include "kernel/j2me.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <setjmp.h>
+#include <arclet/java_host.h>
 
 #include <algorithm>
 #include <atomic>
@@ -15,7 +15,8 @@
 #include "apps/j2me/cache.h"
 #include "apps/j2me/midp/midp.h"
 #include "apps/j2me/vm/inflate.h"
-#include "apps/j2me/vm/vm.h"
+#include "kernel/loader/flash_module.h"
+#include "kernel/sysapp.h"
 #include "boards/board.h"
 #include "hal/devices.h"
 #include "engine/gfx.h"
@@ -23,6 +24,7 @@
 #include "hal/ota.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
+#include "kernel/diagnostics.h"
 #include "kernel/runner.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
@@ -154,7 +156,43 @@ std::vector<uint16_t> g_palette;  // RGB332 -> RGB565 for colour displays
 std::vector<uint8_t> g_levels;
 const uint8_t *g_image = nullptr;
 size_t g_image_size = 0;
-std::string g_out;  // System.out, a line at a time to the log
+GameMainFn g_runtime = nullptr;
+jmp_buf g_failed;
+
+struct alignas(8) Allocation { Allocation *prev, *next; };
+Allocation *g_allocations = nullptr;
+void *allocate(size_t n) {
+  if (n > SIZE_MAX - sizeof(Allocation)) return nullptr;
+  hal::TaskSwitchGuard guard;
+  auto *p = static_cast<Allocation *>(hal::allocData(n + sizeof(Allocation)));
+  if (!p) return nullptr;
+  p->prev = nullptr;
+  p->next = g_allocations;
+  if (p->next) p->next->prev = p;
+  g_allocations = p;
+  return p + 1;
+}
+void release(void *ptr) {
+  if (!ptr) return;
+  hal::TaskSwitchGuard guard;
+  auto *p = static_cast<Allocation *>(ptr) - 1;
+  if (p->next) p->next->prev = p->prev;
+  if (p->prev) p->prev->next = p->next;
+  else g_allocations = p->next;
+  hal::freeMem(p);
+}
+void *resize(void *ptr, size_t n) {
+  if (!ptr) return allocate(n);
+  if (!n) { release(ptr); return nullptr; }
+  if (n > SIZE_MAX - sizeof(Allocation)) return nullptr;
+  hal::TaskSwitchGuard guard;
+  auto *p = static_cast<Allocation *>(realloc(static_cast<Allocation *>(ptr) - 1, n + sizeof(Allocation)));
+  if (!p) return nullptr;
+  if (p->next) p->next->prev = p;
+  if (p->prev) p->prev->next = p;
+  else g_allocations = p;
+  return p + 1;
+}
 
 void poll() {
   g_api->input_update();
@@ -172,27 +210,29 @@ int gameMain(const SystemApi *api) {
   g_frames = 0;
   const ArcCaps &caps = *api->caps();
   const bool color = caps.display_class == ARC_DISPLAY_COLOR;
-  MidpHost mh;
-  mh.color = color;
-  mh.width = color ? 240 : 128;  // colour: a phone-like 240x240 at most, scaled by the display
-  mh.height = color ? 240 : 64;
-  if (color) {
-    mh.width = std::min<int>(mh.width, caps.display_w);
-    mh.height = std::min<int>(mh.height, caps.display_h);
-  }
-  mh.font = [](int s) { return g_api->font_builtin(s == 0 ? ARC_FONT_SMALL : s == 2 ? ARC_FONT_LARGE : ARC_FONT_MAIN); };
-  mh.next_event = [] {
+  ArcJavaHost h{};
+  h.size = sizeof(h);
+  h.image = g_image;
+  h.image_size = g_image_size;
+  h.allocate = allocate;
+  h.resize = resize;
+  h.release = release;
+  h.memory = [](uint32_t *available, uint32_t *largest) {
+    const auto m = hal::memInfo();
+    *available = m.data_free;
+    *largest = m.data_largest > 16 ? m.data_largest - 16 : 0;
+  };
+  h.next_event = [] {
     poll();
     if (g_events.empty()) return 0;
     const int e = g_events.front();
     g_events.pop_front();
     return e;
   };
-  mh.buttons = [] {
+  h.buttons = [] {
     poll();
     return g_last_buttons;
   };
-  mh.should_exit = [] { return g_api->should_exit() != 0; };
   if (color) {
     g_palette.resize(256);
     g_levels.resize(256);
@@ -201,12 +241,13 @@ int gameMain(const SystemApi *api) {
       g_palette[size_t(i)] = uint16_t(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F));
       g_levels[size_t(i)] = rgb332Level(uint8_t(i));
     }
-    mh.present = [](const uint8_t *px, int w, int h, bool) {
+    h.present = [](const uint8_t *px, int w, int h) {
       engine::FrameRef f;
       f.pixels = px;
       f.w = w;
       f.h = h;
       f.bpp = 8;
+      f.fit_to_panel = true;
       f.palette = g_palette.data();
       f.mono_levels = g_levels.data();
       if (board().display) board().display->presentFrame(f);
@@ -214,77 +255,20 @@ int gameMain(const SystemApi *api) {
     };
   } else {
     g_mono.assign(1024, 0);
-    mh.present = [](const uint8_t *px, int w, int h, bool invert) {
-      rgb332ToMono(px, w, h, g_mono.data(), invert);
+    h.present = [](const uint8_t *px, int w, int h) {
+      rgb332ToMono(px, w, h, g_mono.data());
       g_api->present_mono(g_mono.data());
       g_frames++;
     };
   }
-  mh.vibrate = [](int ms) {
-    if (g_api->rumble) g_api->rumble(uint32_t(ms));
-  };
-  mh.rms_capacity = ARC_SAVE_QUOTA;
-  mh.rms_load = [](void *data, uint32_t size) { return g_api->kv_get("rms", data, size); };
-  mh.rms_store = [](const void *data, uint32_t size) { return g_api->kv_set("rms", data, size); };
-
-  Program p;
-  if (!p.open(g_image, g_image_size)) {
-    api->log("j2me: bad image");
-    return -1;
-  }
-  mh.configureDisplay(p);
-  Host h;
-  h.millis = [] { return g_api->millis(); };
-  h.idle = [](uint32_t ms) { g_api->delay_ms(ms ? ms : 1); };
-  h.out = [](int fd, uint8_t b) {
-    (void)fd;
-    if (b == '\n' || g_out.size() > 200) {
-      hal::log("[java] %s\n", g_out.c_str());
-      g_out.clear();
-    } else {
-      g_out += char(b);
-    }
-  };
-  Vm::Options o;
-  // Use the separate free regions of ESP32 RAM. Hold one contiguous reserve while
-  // picking chunks so native scratch space and the Java thread stacks still fit.
-  constexpr uint32_t kContiguousReserve = 16 * 1024, kOtherReserve = 15 * 1024;
-  constexpr uint32_t kMinChunk = 2 * 1024, kMaxHeap = 4 * 1024 * 1024;
-  void *reserve = hal::allocData(kContiguousReserve);
-  uint32_t heap = 0;
-  if (reserve) {
-    for (hal::MemInfo m = hal::memInfo(); m.data_free > kOtherReserve; m = hal::memInfo()) {
-      const uint32_t size = std::min({m.data_free - kOtherReserve, m.data_largest, kMaxHeap - heap}) & ~7u;
-      if (size < kMinChunk) break;
-      auto *chunk = static_cast<uint8_t *>(hal::allocData(size));
-      if (!chunk) break;
-      o.chunks.push_back({chunk, size});
-      heap += size;
-    }
-    hal::freeMem(reserve);
-  }
-  o.heap_bytes = 0;
-  o.stack_slots = 1024;
-  hal::log("[java] heap %u KB in %u chunks, screen %dx%d %s\n", unsigned(heap / 1024), unsigned(o.chunks.size()),
-           mh.width, mh.height, color ? "colour" : "mono");
-  int code;
-  {
-    Vm vm(p, h, o);
-    vm.user = &mh;
-    if (!vm.ready()) {
-      api->log("j2me: not enough memory for the Java heap");
-      return -1;
-    }
-    code = vm.runMain("com/arclet/midp/Main");
-    hal::log("[java] exit %d, %u frames, heap free %u of %u\n", code, unsigned(g_frames),
-             unsigned(vm.heap().freeBytes()), unsigned(vm.heap().size()));
-  }
-  if (!g_out.empty()) hal::log("[java] %s\n", g_out.c_str());
-  g_out.clear();
-  std::vector<uint8_t>().swap(g_mono);
-  std::vector<uint16_t>().swap(g_palette);
-  std::vector<uint8_t>().swap(g_levels);
-  return code;
+#if ARCLET_DEV_MODE
+  h.profile_session = diagnostics::profileSession;
+#endif
+  h.log = hal::log;
+  h.parse_double = strtod;
+  h.fail = [] { longjmp(g_failed, 1); };
+  sysapp::setJavaHost(&h);
+  return setjmp(g_failed) ? -1 : g_runtime(api);
 }
 
 }  // namespace
@@ -493,10 +477,30 @@ int run(const library::Game &g) {
   g_image = img;
   g_image_size = h.image_size;
   loader::Module m;
+  const auto *runtime = library::find("j2me");
+  if (!runtime || runtime->manifest.kind != ARC_KIND_SYSTEM) return -1;
+  FILE *file = hal::fsGames().openRead(runtime->path.c_str());
+  if (!file) return -1;
+  const auto error = loader::loadJavaRuntime(file, runtime->size, caps::displayModes(),
+                                            kCacheImageOffset + h.image_size, m);
+  fclose(file);
+  if (error != loader::Error::None) {
+    hal::log("[java] runtime: %s\n", loader::errorName(error));
+    return -1;
+  }
+  g_runtime = m.entry;
   strncpy(m.name, g.id.c_str(), sizeof m.name - 1);
   m.entry = gameMain;
   m.info.manifest = g.manifest;
   const int code = runner::run(m, 12 * 1024);
+  hal::log("[java] exit %d, %u frames\n", code, unsigned(g_frames));
+  sysapp::setJavaHost(nullptr);
+  while (g_allocations) release(g_allocations + 1);
+  hal::freeMem(m.data);
+  g_runtime = nullptr;
+  std::vector<uint8_t>().swap(g_mono);
+  std::vector<uint16_t>().swap(g_palette);
+  std::vector<uint8_t>().swap(g_levels);
   g_image = nullptr;
   return code;
 }

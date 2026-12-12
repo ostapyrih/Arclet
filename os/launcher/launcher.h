@@ -146,5 +146,6 @@ const char *uiText(int lang, int id);
 // and the Wi-Fi screen, drawn with `sys` while the app runs.
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host);  // launcher strings for the kernel (Str ids from ui_text.h)
 void showDashboard(const SystemApi *sys, LauncherHost &host);
+bool installJavaRuntime(const SystemApi *sys, LauncherHost &host);
 
 }  // namespace arclet::launcher

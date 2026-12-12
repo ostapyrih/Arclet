@@ -12,7 +12,7 @@
  "genre": "rpg",
  "source_url": "https://github.com/Team-ARG-Museum/ID-46-Arduventure/tree/master/ARDU_AB",
  "description": {
-  "en": "Unofficial native port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g.: explore the world, talk to its people, fight monsters, find items and level up.",
-  "uk": "Неофіційний нативний порт повної action RPG Arduventure 1.0.1 від TEAM a.r.g.: досліджуй світ, говори з людьми, бий монстрів, знаходь предмети й зростай у рівнях."
+  "en": "Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.",
+  "uk": "Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень."
  }
 }

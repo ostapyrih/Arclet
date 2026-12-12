@@ -1,14 +1,15 @@
 # Arduventure for Arclet
 
-An unofficial native port of **Arduventure 1.0.1** (Arduboy, 2017–2018) by
-**TEAM a.r.g.** to the [Arclet](https://github.com/ostapyrih/Arclet) console.
+**Arduventure 1.0.1** is an Arduboy RPG by **TEAM a.r.g.** (2017–2018).
+This free, unofficial native port for [Arclet](https://github.com/ostapyrih/Arclet)
+uses the [original `ARDU_AB/` release sources](https://github.com/Team-ARG-Museum/ID-46-Arduventure/tree/master/ARDU_AB).
 
 This is the complete game, not the 2016 demo: all maps, story, characters, NPCs, items,
 enemies, bosses, music and sound effects from the Arduboy v1.0.1 release are included.
 
-Read [`NOTICE.md`](NOTICE.md) before redistributing anything from this directory. The code
-is MIT; the story, characters, sprites, tiles, art and music are copyrighted by TEAM a.r.g.
-and are **not** MIT.
+The original Arduventure code is licensed under MIT. The original story, characters,
+graphics and music remain copyrighted and are included only as part of Arduventure.
+See [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for attribution and licence terms.
 
 ## Controls
 
@@ -77,10 +78,8 @@ No story, map, sprite, tile, character, item, enemy or song data was rewritten.
 - Renders at the original 128×64 resolution; on a colour Arclet board it uses the mono
   compatibility mode.
 - No Arduboy FX chip is used or emulated; this game does not need one.
-- The breadboard-mono prototype has a piezo on the board's audio path, but that build has
-  no amplifier; the port's audio is verified in the simulator and on boards with audio.
-- The port is **not** published in the public Arclet Store: permission to redistribute the
-  copyrighted assets has not been confirmed. See [`NOTICE.md`](NOTICE.md).
+- Audio was verified in the simulator. The Heltec V3 used for hardware testing has
+  no audio output; breadboard-mono audio has not been verified.
 
 ## Credits
 

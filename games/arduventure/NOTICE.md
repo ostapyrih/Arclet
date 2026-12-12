@@ -31,15 +31,15 @@ are the upstream v1.0.1 files, with the small changes described in [`README.md`]
 
 | Part | Licence |
 | --- | --- |
-| Port changes, adapter code and build metadata | MIT |
+| Port changes to Arduventure and build metadata | MIT |
 | Original Arduventure code | MIT, Copyright (c) 2018 TEAM a.r.g. |
 | Story, characters, sprites, tiles, design and art | Copyright TEAM a.r.g.; not MIT |
 | Music and song data (`songs.h`) | Copyright TEAM a.r.g.; not MIT |
 | ATMlib player (`ATMlib.h`, `ATMlib.cpp`) | BSD-3-Clause, Copyright (c) TEAM a.r.g. and Davey Taylor |
 
-The MIT text in [`LICENSE`](LICENSE) covers the code only. Redistribution of the game
-assets is **not** granted by that licence. Do not assume that the MIT grant for the code
-also covers the art, story, characters or music.
+The MIT text in [`LICENSE`](LICENSE) applies to the Arduventure code. The original game
+assets are included only as part of Arduventure. This port grants no licence to extract,
+reuse or distribute them separately, and it does not change their copyright.
 
 ## ATMlib
 
@@ -58,10 +58,9 @@ mixer, build tools and the simulator come from Arclet and keep their own licence
 
 ## Redistribution status
 
-Permission to redistribute Arduventure's copyrighted assets has **not** been confirmed.
-This port is therefore not published in the public Arclet Store. It is kept in the Arclet
-source tree for development and for use by people who already have the right to run the
-original game. The game is free: no ads, DRM or monetisation of any kind.
+The upstream MIT licence does not grant permission to redistribute the copyrighted
+assets, including in a port. No separate permission for public Arclet Store
+distribution is documented here. This port is free, with no ads, DRM or monetisation.
 
 If you are a rights holder and want this port changed or removed, please open an issue in
 the Arclet repository.

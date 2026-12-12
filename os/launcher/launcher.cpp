@@ -278,7 +278,7 @@ void statusBar(const std::string &title) {
 
 // ---- icons, drawn with primitives so they scale to any screen
 
-enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS };
+enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_QR };
 
 void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
   cx += OX;
@@ -324,6 +324,22 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
       }
       S->gfx_clip(0, 0, 0, 0);
       S->gfx_fill_circle(cx, base, s / 14 + 1, c);
+      break;
+    }
+    case I_QR: {
+      const int unit = std::max(1, s / 11);
+      const int x = cx - 11 * unit / 2, y = cy - 11 * unit / 2;
+      auto marker = [&](int left, int top) {
+        S->gfx_fill_rect(left, top, 5 * unit, 5 * unit, c);
+        S->gfx_fill_rect(left + unit, top + unit, 3 * unit, 3 * unit, bg);
+        S->gfx_fill_rect(left + 2 * unit, top + 2 * unit, unit, unit, c);
+      };
+      marker(x, y);
+      marker(x + 6 * unit, y);
+      marker(x, y + 6 * unit);
+      S->gfx_fill_rect(x + 6 * unit, y + 6 * unit, 2 * unit, 3 * unit, c);
+      S->gfx_fill_rect(x + 8 * unit, y + 9 * unit, 3 * unit, 2 * unit, c);
+      S->gfx_fill_rect(x + 9 * unit, y + 6 * unit, 2 * unit, unit, c);
       break;
     }
     case I_SETTINGS: {  // a gear
@@ -1305,7 +1321,7 @@ std::string home() {
           add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
-          if (H->dashboardAvailable()) add(DASHBOARD, S_ADD_OVER_WIFI, I_NETWORK, 12, "QR");
+          if (H->dashboardAvailable()) add(DASHBOARD, S_ADD_OVER_WIFI, I_QR, 12, "QR");
           for (size_t i = 0; want >= 0 && i < tags.size(); i++)
             if (tags[i] == want) sel = int(i);
           want = -1;

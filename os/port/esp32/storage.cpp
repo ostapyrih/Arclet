@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <string>
 
 #include "hal/hal.h"
@@ -64,7 +65,27 @@ class LfsVolume : public Fs {
     // littlefs rename replaces the old file atomically: power loss leaves old or new.
     return ok && rename(tmp.c_str(), dst.c_str()) == 0;
   }
+  bool writeStreamAtomic(const char *path, size_t len, Source source, void *ctx) override {
+    if (!mounted_) return false;
+    const std::string dst = full(path), tmp = dst + ".tmp";
+    FILE *f = fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    bool ok = true;
+    uint8_t buf[kFileStreamChunk];
+    while (len && ok) {
+      const size_t n = std::min(len, sizeof buf);
+      ok = source(ctx, buf, n) && fwrite(buf, 1, n, f) == n;
+      len -= n;
+    }
+    ok = fclose(f) == 0 && ok;
+    if (ok && rename(tmp.c_str(), dst.c_str()) == 0) return true;
+    unlink(tmp.c_str());
+    return false;
+  }
   bool remove(const char *path) override { return mounted_ && unlink(full(path).c_str()) == 0; }
+  bool renameFile(const char *from, const char *to) override {
+    return mounted_ && rename(full(from).c_str(), full(to).c_str()) == 0;
+  }
   void mkdir(const char *path) override {
     if (mounted_) ::mkdir(full(path).c_str(), 0775);
   }

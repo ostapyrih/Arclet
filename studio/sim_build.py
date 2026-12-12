@@ -46,6 +46,8 @@ def main():
         sources += [os.path.join(launcher, "launcher.cpp"), os.path.join(launcher, "ui_text.cpp"),
                     os.path.join(launcher, "sim", "sim_sysapp.cpp"), os.path.join(ROOT, "os", "kernel", "sysapp.cpp")]
         incs.append("-I" + os.path.join(ROOT, "os"))
+    if game_id == "launcher" or meta.get("kind") == "system":
+        sources.append(os.path.join(ROOT, "third_party", "qrcodegen", "qrcodegen.c"))
     if kind == "arduboy":
         lib = bg.prepare_arduboy2()
         incs += ["-I" + os.path.join(ROOT, "sdk", "arduino"), "-I" + lib, "-I" + os.path.join(ROOT, "sdk", "arduboytones")]

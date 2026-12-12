@@ -46,8 +46,7 @@ void scan() {
       if (g_games[i].id == g.id) { g_games.erase(g_games.begin() + i); break; }
     g_games.push_back(g);
   }
-  Game java;
-  if (j2me_host::find(java)) g_games.push_back(java);
+  j2me_host::scan(g_games);
   for (auto &g : g_games) g.save_bytes = saves::bytesFor(g.id.c_str());
 }
 
@@ -60,6 +59,7 @@ const Game *find(const char *id) {
 }
 
 const uint8_t *image(const Game &g, std::vector<uint8_t> &buf, size_t &size) {
+  if (g.java) return nullptr;
   if (g.builtin) {
     size = g.size;
     return g.image;
@@ -71,7 +71,7 @@ const uint8_t *image(const Game &g, std::vector<uint8_t> &buf, size_t &size) {
 
 bool remove(const char *id) {
   const Game *g = find(id);
-  if (!g || g->java) return false;  // the spare slot is replaced, not deleted
+  if (!g || (g->java && g->path.empty())) return false;
   bool ok;
   if (g->builtin) {
     std::string &h = settings::get().hidden;
@@ -81,6 +81,7 @@ bool remove(const char *id) {
     ok = true;
   } else {
     ok = hal::fsGames().remove(g->path.c_str());
+    if (!ok) return false;
   }
   if (settings::get().last_game == id) {
     settings::get().last_game.clear();

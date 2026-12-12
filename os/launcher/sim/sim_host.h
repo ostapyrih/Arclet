@@ -165,6 +165,8 @@ class SimHost : public LauncherHost {
     printf("[launcher] gamepad forget\n");
   }
   NetInfo net() override { return n; }
+  bool dashboardAvailable() override { return true; }
+  std::string dashboardStart(const std::string &ip) override { return "http://" + ip + "/1234567"; }
   void netScan() override {
     n.scanning = true;
     net_at = frame;

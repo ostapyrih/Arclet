@@ -13,6 +13,7 @@
 #include "hal/ota.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
+#include "kernel/dashboard.h"
 #include "kernel/gamepad.h"
 #include "kernel/input.h"
 #include "kernel/j2me.h"
@@ -110,14 +111,17 @@ class FirmwareHost : public launcher::LauncherHost {
     e.size = g.size;
     e.save_bytes = g.save_bytes;
     e.builtin = g.builtin;
-    e.missing = missingText(g.manifest);
+    e.missing = g.incompatible ? (settings::get().language == ARC_LANG_UK ? "Перевстанови JAR" : "Reinstall JAR")
+                               : missingText(g.manifest);
     return e;
   }
   bool deleteGame(const std::string &id) override {
+    if (!library::remove(id.c_str())) return false;
     saves::eraseGame(id.c_str());
     online::eraseContent(id.c_str());
     online::setAllowed(id.c_str(), false);
-    return library::remove(id.c_str());
+    library::scan();
+    return true;
   }
   bool deleteSaves(const std::string &id) override {
     const bool ok = saves::eraseGame(id.c_str());
@@ -127,6 +131,10 @@ class FirmwareHost : public launcher::LauncherHost {
   std::string message() override { return g_message; }
   void clearMessage() override { g_message.clear(); }
   std::string launchRequest() override { return g_launch; }
+  bool dashboardAvailable() override { return true; }
+  std::string dashboardStart(const std::string &ip) override { return dashboard::start(ip); }
+  void dashboardPoll() override { dashboard::poll(); }
+  void dashboardStop() override { dashboard::stop(); }
 
   int setting(const char *key) override {
     const settings::Values &v = settings::get();
@@ -351,6 +359,14 @@ void devCommand(int c) {
   if (c == '?') network::checkUpdate();
   if (c == '!') network::installUpdate();
   if (c == '$') network::storeInstall(consoleLine());
+#if ARCLET_DEV_MODE
+  if (c == 'W') launcher::showDashboard(&engine::api(), g_host);
+#endif
+  if (c == 'J') {
+    const bool ok = j2me_host::installUsb();
+    if (ok) library::scan();
+    hal::log("[j2me-usb] %s\n", ok ? "installed" : "failed");
+  }
   if (c == 'c') {
     const ArcCaps &k = caps::current();
     hal::log("[caps] display %s %ux%u, buttons %04x, axes %u, audio %u, arch %u, ram %u\n",
@@ -361,7 +377,7 @@ void devCommand(int c) {
 
 void launch(const std::string &id) {
   const library::Game *g = library::find(id.c_str());
-  if (!g) return;
+  if (!g || g->incompatible) return;
   const std::string title = titleOf(g->manifest);
   const int lang = settings::get().language;
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
@@ -375,6 +391,7 @@ void launch(const std::string &id) {
       g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED);
     printMemory("after java");
     network::resume();
+    library::scan();
     while (input::update(), input::held()) hal::delayMs(10);
     return;
   }
@@ -468,6 +485,7 @@ void setup() {
   hal::fsBegin();
   saves::begin();
   settings::load();
+  j2me_host::adoptLegacy();
   hal::audioBegin(d.audio);
   settings::apply();
   if (const char *crashed = hal::crashTake()) {

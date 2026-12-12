@@ -107,6 +107,10 @@ class LauncherHost {
   virtual void netScan() {}
   virtual void netJoin(const std::string &ssid, const std::string &pass) { (void)ssid, (void)pass; }
   virtual void netForget() {}
+  virtual bool dashboardAvailable() { return false; }
+  virtual std::string dashboardStart(const std::string &ip) { (void)ip; return {}; }
+  virtual void dashboardPoll() {}
+  virtual void dashboardStop() {}
   virtual UpdateInfo update() { return {}; }
   virtual void updateCheck() {}
   virtual void updateInstall() {}  // the console restarts when it is done
@@ -141,5 +145,6 @@ const char *uiText(int lang, int id);
 // The launcher's widgets for a system app (arclet/system_app.h): its look, lists, dialogs
 // and the Wi-Fi screen, drawn with `sys` while the app runs.
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host);  // launcher strings for the kernel (Str ids from ui_text.h)
+void showDashboard(const SystemApi *sys, LauncherHost &host);
 
 }  // namespace arclet::launcher

@@ -8,8 +8,7 @@
   ./arclet flash                            build the firmware with every game in games/ and flash
                                             it over USB (PlatformIO; env: ARCLET_ENV, default
                                             breadboard-mono)
-  ./arclet j2me <game.jar> [options]        convert a J2ME game and write it into a console's spare
-                                            system slot over USB (it shows up in the library)
+  ./arclet j2me <game.jar> [options]        convert and install a J2ME game over USB
   ./arclet test                             host tests (signatures, simulator smoke run of every game)
   ./arclet release ["changes" ["зміни"]]     local release build of every board (no dev key; built-in
                                             games signed with the store key), firmware.json signed with

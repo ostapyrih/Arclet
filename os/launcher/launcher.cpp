@@ -4,10 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <functional>
 #include <vector>
 
 #include "launcher/ui_text.h"
+#include "third_party/qrcodegen/qrcodegen.h"
 
 namespace arclet::launcher {
 
@@ -1205,6 +1207,62 @@ void about() {
   }
 }
 
+void dashboardScreen() {
+  const bool ua = lang() == ARC_LANG_UK;
+  bool started = false, attempted = false;
+  std::string ip, url;
+  uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(2)]{};
+  for (;;) {
+    S->next_frame();
+    if (!H->launchRequest().empty() || (H->navigation() & ARC_BTN_B)) break;
+    const NetInfo n = H->net();
+    if (n.state != NetInfo::CONNECTED || n.ip != ip) {
+      if (started) H->dashboardStop();
+      started = attempted = false;
+      ip = n.state == NetInfo::CONNECTED ? n.ip : "";
+      qr[0] = 0;
+    }
+    if (!ip.empty() && !attempted) {
+      attempted = true;
+      url = H->dashboardStart(ip);
+      started = !url.empty();
+      uint8_t work[sizeof qr];
+      if (started && !qrcodegen_encodeText(url.c_str(), work, qr, qrcodegen_Ecc_LOW, 2, 2,
+                                           qrcodegen_Mask_AUTO, false)) {
+        H->dashboardStop();
+        started = false;
+      }
+    }
+    if (started) H->dashboardPoll();
+    S->gfx_clear(L.bg);
+    S->text_font(L.small);
+    const int modules = qr[0] ? qrcodegen_getSize(qr) : 0;
+    if (modules) {
+      const int scale = L.mono ? 2 : std::max(1, std::min(4, std::min(L.w, L.h - L.small->h - 2) / (modules + 8)));
+      const int width = (modules + 8) * scale;
+      const int x = (L.w - width) / 2;
+      const int height = std::min(width, L.h - L.small->h - 1);
+      const int y = (L.h - height - L.small->h - 1) / 2;
+      const int top = y + (height - modules * scale) / 2;
+      S->gfx_fill_rect(x, y, width, height, 7);
+      for (int row = 0; row < modules; row++)
+        for (int col = 0; col < modules; col++)
+          if (qrcodegen_getModule(qr, col, row))
+            S->gfx_fill_rect(x + (col + 4) * scale, top + row * scale, scale, scale, 0);
+      const int text_y = y + height + 1;
+      const std::string address = url.substr(strlen("http://"));
+      S->text_draw(address.c_str(), L.w / 2, text_y, L.fg, ARC_ALIGN_CENTER);
+    } else {
+      statusBar(ua ? "Додати через Wi-Fi" : "Add over Wi-Fi");
+      const char *msg = ip.empty() ? (ua ? "Підключи Wi-Fi в налаштуваннях" : "Connect Wi-Fi in Settings")
+                                   : (ua ? "Не вдалося відкрити дашборд" : "Dashboard could not start");
+      S->text_box(msg, 4, L.bar_h + 7, L.w - 8, L.fg, ARC_ALIGN_CENTER);
+    }
+    S->gfx_end_frame();
+  }
+  if (started) H->dashboardStop();
+}
+
 std::string home() {
   int sel = 0, want = -1;  // want: keep the cursor on this card when the set changes
   enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS };
@@ -1244,7 +1302,8 @@ std::string home() {
                 updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
             if (!games) v.back().sub = T(S_STORE_TEXT);
           }
-          add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
+          add(NETWORK, S_NETWORK, I_NETWORK, 3, H->dashboardAvailable() ? "Wi-Fi" : T(S_SOON));
+          if (H->dashboardAvailable()) v.back().title = lang() == ARC_LANG_UK ? "Додати через Wi-Fi" : "Add over Wi-Fi";
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
           for (size_t i = 0; want >= 0 && i < tags.size(); i++)
@@ -1269,6 +1328,10 @@ std::string home() {
         break;
       }
       case NETWORK: {
+        if (H->dashboardAvailable()) {
+          dashboardScreen();
+          break;
+        }
         Card c;
         c.title = T(S_NETWORK), c.icon = I_NETWORK, c.color = 3;
         comingSoon(c, T(S_NETWORK_TEXT));
@@ -1438,6 +1501,13 @@ bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &titl
 }
 
 const char *uiText(int lang, int id) { return tr(lang, Str(id)); }
+
+void showDashboard(const SystemApi *sys, LauncherHost &host) {
+  S = sys;
+  H = &host;
+  setupLook();
+  dashboardScreen();
+}
 
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host) {
   S = sys;

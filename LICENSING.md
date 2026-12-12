@@ -15,6 +15,7 @@ stays open while games can be released under any licence their authors choose.
 | `games/ardubreakout` | LGPL-2.1 | upstream licence |
 | `games/arduventure` | [MIT](games/arduventure/LICENSE) | upstream licence |
 | `third_party/arduboy2` | BSD-3-Clause | upstream licence, unchanged |
+| `third_party/qrcodegen` | MIT | Project Nayuki QR Code generator v1.8.0, licence in source headers |
 
 ## Games are not covered by the GPL
 

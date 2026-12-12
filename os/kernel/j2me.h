@@ -1,11 +1,16 @@
-// J2ME games (apps/j2me): a game converted into the spare system slot shows up in the
-// library and runs on our Java machine, through the same runner as native games.
+// J2ME games are installed on the games volume and restored into the spare system
+// slot as needed for memory-mapped execution through the normal game runner.
 #pragma once
 #include "kernel/library.h"
+#include "hal/storage.h"
 
 namespace arclet::j2me_host {
 
-bool find(library::Game &out);  // the converted game, if the spare slot holds one
+void scan(std::vector<library::Game> &out);
+void adoptLegacy();  // make a previous USB installation durable where there is room
+bool installUsb();  // receive a prepared package over the developer serial console
+enum class Install { Ok, Invalid, NoRoom, Interrupted, WriteFailed };
+Install installPackage(uint32_t size, hal::Fs::Source source, void *ctx);
 int run(const library::Game &g);  // exit code, -1 = stopped or could not start
 
 }  // namespace arclet::j2me_host

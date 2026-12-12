@@ -5,6 +5,7 @@ file(GLOB_RECURSE SRCS
      "${ROOT}/os/kernel/*.cpp" "${ROOT}/os/launcher/*.cpp" "${ROOT}/os/drivers/*.cpp" "${ROOT}/os/boards/*.cpp"
      "${ROOT}/os/port/esp32/*.cpp" "${ROOT}/engine/*.cpp" "${ROOT}/apps/j2me/vm/*.cpp" "${ROOT}/apps/j2me/midp/*.cpp")
 list(FILTER SRCS EXCLUDE REGEX "/os/launcher/sim/")
+list(APPEND SRCS "${ROOT}/third_party/qrcodegen/qrcodegen.c")
 idf_component_register(
   SRCS ${SRCS}
   INCLUDE_DIRS "${ROOT}" "${ROOT}/os" "${ROOT}/engine/include" "${ROOT}/sdk/include" "${ROOT}/build/generated"
@@ -14,7 +15,7 @@ idf_component_register(
 if(CONFIG_SOC_DAC_SUPPORTED)
   idf_component_optional_requires(PRIVATE esp_driver_dac)
 endif()
-target_compile_options(${COMPONENT_LIB} PRIVATE -std=gnu++17 -Wall)
+target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall)
 # The Java machine: Java float semantics (no fused multiply-add), and found as vm/... too.
 file(GLOB J2ME_SRCS "${ROOT}/apps/j2me/vm/*.cpp" "${ROOT}/apps/j2me/midp/*.cpp")
 set_source_files_properties(${J2ME_SRCS} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-O2")

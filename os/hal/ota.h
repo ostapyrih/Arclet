@@ -25,5 +25,10 @@ bool rolledBack();  // an update was rolled back since this slot was installed
 bool spareRead(uint32_t offset, void *buf, size_t len);
 const uint8_t *spareMap(uint32_t offset, size_t len);  // read-only, from flash; nullptr = failed
 void spareUnmap();
+// A cache lease excludes firmware updates until release, including while mapped.
+bool spareAcquire();
+void spareRelease();
+bool spareErase(uint32_t size);
+bool spareWrite(uint32_t offset, const void *buf, size_t len);
 
 }  // namespace arclet::hal::ota

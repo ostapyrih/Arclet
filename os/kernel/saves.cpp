@@ -212,6 +212,14 @@ bool eraseGame(const char *game_id) {
   return !hal::fsStorage().exists(p.c_str()) || hal::fsStorage().remove(p.c_str());
 }
 
+bool migrateGame(const std::string &old_id, const std::string &new_id) {
+  hal::Fs &fs = hal::fsStorage();
+  const std::string from = "/saves/" + old_id + ".sav";
+  const std::string to = "/saves/" + new_id + ".sav";
+  if (fs.exists(to.c_str()) || !fs.exists(from.c_str())) return true;
+  return fs.renameFile(from.c_str(), to.c_str());
+}
+
 uint32_t bytesFor(const char *game_id) {
   const std::string name = std::string(game_id) + ".sav";
   for (auto &e : hal::fsStorage().list("/saves"))

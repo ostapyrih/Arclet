@@ -8,6 +8,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string>
 
 namespace arclet::saves {
 
@@ -38,5 +39,7 @@ void list();
 // Library: a game's save file (not while it runs).
 bool eraseGame(const char *game_id);
 uint32_t bytesFor(const char *game_id);  // 0 = no saves
+// During library scan, before a game runs: carry an older ID's save forward.
+bool migrateGame(const std::string &old_id, const std::string &new_id);
 
 }  // namespace arclet::saves

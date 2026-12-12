@@ -12,7 +12,8 @@ To load a game, run this from the repository root (replace the serial port as ne
 ./arclet j2me path/to/game.jar --env breadboard-mono --port /dev/cu.usbserial-0001
 ```
 
-The installer needs a JDK, a C++17 compiler, and PlatformIO's ESP flashing tools. To build the
+The installer needs a JDK, a C++17 compiler, and pyserial (included with PlatformIO). Close
+the serial monitor and leave the console in the launcher. To build the
 bundled Rock Rain example first:
 
 ```sh
@@ -22,10 +23,8 @@ python3 apps/j2me/samples/rockrain/build.py build/j2me/lib build/j2me/rockrain.j
 ```
 
 Open **Rock Rain** in the console's game library. Press A to start and use Left/Right to dodge
-the rocks. The installer checks the board's partition layout and requires a confirmed system
-slot. It writes one converted game into the inactive slot, replacing its previous contents
-(including any older firmware). A later system update can overwrite the game. Use `--no-flash`
-to convert a JAR locally without touching the console.
+the rocks. The installer adds the game to the library or replaces the same suite, leaving
+other games and saves in place. Use `--no-flash` to build the `.j2p` package locally.
 
 `python3 apps/j2me/tests/run_j2me.py` runs the parser and VM tests with sanitizers, compares Java
 program output against a desktop JVM, and runs Rock Rain from its JAR with scripted keys and
@@ -42,8 +41,8 @@ a PNG screenshot.
   `StringBuffer`...), compiled by `javac` at build time and converted like a game; natives in
   C++ do the rest (`String`, `Object`, `System`, `Graphics`, `Image`...).
 
-JARs are loaded locally over USB. They need a manifest with a `MIDlet-1` entry. The host
-converter links each JAR with the Arclet class library before uploading it.
+JARs need a manifest with a `MIDlet-1` entry. Both installers link each JAR with the Arclet
+class library before uploading it.
 
 ## Where converted games live
 
@@ -51,36 +50,49 @@ The converted image must be one contiguous, memory-mapped piece of flash; little
 not contiguous, and a 4 MB board has no free flash for a new partition
 (1.5 + 1.5 MB system slots, 768 KB games, 192 KB storage).
 
-**The inactive system slot holds the J2ME cache.** The current installer writes one image with
-a versioned header containing its title, size and CRC. The firmware checks the CRC and maps
-the image directly from flash. The following multi-game cache is a future design:
+**The installed game lives on `games`; the inactive system slot is only a launch cache.**
+The USB installer sends the versioned `.j2p` package without accessing flash directly.
 
-- The jar itself is kept in the games partition (`j2me/<id>.jar`, compressed, the smallest form).
-- Converting writes the image into the free slot (`esp_partition_write`, then
-  `esp_partition_mmap`): 1.5 MB on 4 MB boards, 2 MB on the Heltec V3, 3 MB on the H1.
-  Several games fit; the least recently played is dropped when space runs out.
-- A header at the start of the slot (magic, J2ME app version, list of images with their jar's
-  CRC) says what is there. A system update erases the slot first, as it does now; afterwards
-  the cache is empty and a game is converted again when it is next started (a few seconds,
-  shown on screen). The same happens after a J2ME app update that changes the format.
-- Never touched while the running system is pending verification, so rollback is never at risk.
-- Flash wear: a conversion is one erase of the pages it uses; even daily it is far below the
-  100 000 cycles flash is rated for.
+- **Install:** store a compressed, prepared game file on the same `games` LittleFS volume
+  as native titles. The `.j2p` header contains its format version, stable game ID, expanded
+  size and CRC. The library scans these files regardless of the cache contents.
+  Keeping just the original JAR would require a Java linker on the console or the phone
+  to be present again after an update; the current firmware has no on-device importer.
+- **Launch:** for J2ME, reuse a matching verified image in the spare slot. On a miss,
+  stream-decompress the installed file in bounded chunks into the slot, verify it, then
+  publish the cache header last and map the image. A power loss only invalidates the cache.
+  Emulators that can read ordinary files need not use this slot at all.
+- **System update:** may overwrite the launch cache. Installed games remain on `games`
+  and saves on `storage`. Once the new firmware confirms itself, the next launch restores
+  a compatible image locally, without Wi-Fi or another upload. A future incompatible
+  runtime format needs an explicit migration or reimport, not silent removal of the title.
+- **Capacity:** budget the compressed installation against free space on `games` and the
+  expanded image against the slot size. Gravity Defied uses 111,778 bytes on `games` before
+  filesystem overhead, and expands to 417,296 bytes. Blocks are independently compressed
+  so the console only needs two 8 KiB buffers to restore the image. An existing legacy
+  USB game is copied over on boot if there is space; reinstalling it over USB produces
+  the smaller compressed package.
 
 The bootloader does not care what is in the inactive slot: it boots only the slot `otadata`
 names, and checks its image.
 
-## Uploading jars over Wi-Fi (planned)
+## Uploading emulated games over Wi-Fi
 
-The J2ME app has an "Add games" screen. It shows the console's address
-(`http://192.168.x.x/`) and a 4-digit code; the console listens only while that screen is open.
-On a phone or computer in the same network, the page served by the console takes `.jar`
-(and `.jad`) files and the code; the console stores each jar in the games partition, converts
-it, and the game appears in the library with a J2ME mark. The page shows free space.
+Connect the console to Wi-Fi in Settings. On the home screen choose **Add over Wi-Fi**.
+Scan the QR with a phone on the same LAN, or type the IP address **and the pairing code**
+printed below the QR. Leave this screen open while transferring; B closes the listener
+and reopening the screen generates a new code.
 
-The firmware gives system apps a minimal TCP listener (accept, read, write, close on lwIP
-sockets, a few KB of code); the HTTP handling and the page are in the app, so the firmware
-slot hardly grows.
+The console serves the dashboard, lists installed emulated games by emulator, and reports
+free space on `games`. Select Java ME, choose a `.jar` or `.j2p`, and press **Install**.
+An update replaces the same suite; removing a game leaves its save intact.
+
+For a `.jar`, the browser downloads the converter and class library from the revision
+pinned in `os/kernel/dashboard_page.h` (jsDelivr); the game stays on the LAN. These
+assets total about 150 KB before HTTP compression. To regenerate them, run
+`python3 sdk/tools/build_j2me_web.py` with Emscripten 4.0.23 and a JDK on PATH.
+For a LAN without Internet, upload a `.j2p` prepared with `./arclet j2me game.jar --no-flash`.
+Installed games launch without a network connection.
 
 ## Install-time conversion
 
@@ -95,7 +107,9 @@ parsing or constant-pool lookups:
 4. Rewrite bytecode into our own instruction set ("quickened"): typed, with resolved operands,
    no constant-pool indirection.
 5. Write one read-only, position-independent image: classes, methods, code, constants,
-   strings, and resources. PNGs are decoded by the runtime when the game loads them.
+   strings, and resources. Supported PNGs are also decoded by the converter, so
+   `Image.createImage(String)` can draw immutable pixels straight from mapped flash.
+   Images created from byte arrays, streams, or mutable pixel buffers still use RAM.
 
 At run time the image is read in place from flash (memory-mapped), so RAM holds only the
 game's objects, stacks and its frame buffer. This is what lets games run without PSRAM.
@@ -125,9 +139,10 @@ automatically (the game is shown whole; a zoom mode that follows the centre is a
 
 ## Memory without PSRAM
 
-- Object heap: one block taken at start, as big as the console can give (~100 KB on ESP32
-  with Wi-Fi off). Objects have an 8-byte header; mark-sweep, non-moving, size-class free
-  lists. Arrays of primitives are the bulk and are allocated from the same heap.
+- The object heap uses multiple free regions of byte-addressable RAM, keeping a reserve for
+  native buffers, saves and thread stacks. Each Java object fits in one region. Objects
+  have an 8-byte header and use a non-moving mark-sweep collector. File streams read
+  directly from the linked image without copying whole JAR entries onto the Java heap.
 - Java threads are green threads inside the interpreter (games use `Thread` for the loop):
   switched every N instructions and on `sleep`/`wait`; one native task.
 - A game that does not fit says so in the launcher ("needs more memory") instead of crashing:
@@ -149,9 +164,15 @@ left soft key; R1 and SELECT map to the right soft key. X and Y map to `*` and `
   with the real JVM line by line (arithmetic edge cases, objects, strings, collections,
   exceptions, threads, a 64 KB heap that must be collected).
 - Done: a flat flash image, USB installer, library launch, input and display integration, and
-  a basic MIDP layer (`Canvas`, `GameCanvas`, graphics, PNG, fonts and timers).
-- Still planned: Wi-Fi install, a persistent multi-game JAR library, `RecordStore`, audio
-  and broader phone API coverage.
+  a basic MIDP layer (`Canvas`, `GameCanvas`, graphics, PNG, fonts and timers). Basic
+  `RecordStore` persists named stores and records in Arclet saves, with a 4 KiB encoded
+  quota per game. Like native games, RMS uses the game's `/saves/<id>.sav` on the storage
+  volume; the runner flushes it during play and on exit, and the launcher can erase it.
+  A suite with the same `MIDlet-Vendor` and `MIDlet-Name` keeps its save across JAR
+  updates. Reinstalling a previously converted JAR adopts its existing CRC-named save.
+  The tests verify reads after a second VM starts.
+- Still planned: Wi-Fi install, a persistent multi-game JAR library, audio and broader
+  phone API coverage.
 
 ## Order of work
 

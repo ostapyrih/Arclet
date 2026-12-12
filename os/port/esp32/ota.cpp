@@ -2,6 +2,8 @@
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 
+#include <atomic>
+
 #include "hal/hal.h"
 #include "hal/ota.h"
 
@@ -13,6 +15,8 @@ namespace arclet::hal::ota {
 namespace {
 esp_ota_handle_t g_handle = 0;
 const esp_partition_t *g_target = nullptr;
+std::atomic<bool> g_slot_busy{false};
+const esp_partition_t *g_cache = nullptr;  // only accessed by the cache lease holder
 }  // namespace
 
 uint32_t slotSize() {
@@ -21,11 +25,16 @@ uint32_t slotSize() {
 }
 
 bool begin(uint32_t size) {
+  if (g_slot_busy.exchange(true)) return false;
   g_target = esp_ota_get_next_update_partition(nullptr);
-  if (!g_target || size > g_target->size) return false;
-  const esp_err_t e = esp_ota_begin(g_target, size, &g_handle);
-  if (e != ESP_OK) hal::log("[ota] begin: %s\n", esp_err_to_name(e));
-  return e == ESP_OK;
+  if (g_target && size <= g_target->size) {
+    const esp_err_t e = esp_ota_begin(g_target, size, &g_handle);
+    if (e == ESP_OK) return true;
+    hal::log("[ota] begin: %s\n", esp_err_to_name(e));
+  }
+  g_target = nullptr;
+  g_slot_busy = false;
+  return false;
 }
 
 bool write(const uint8_t *data, size_t len) { return g_handle && esp_ota_write(g_handle, data, len) == ESP_OK; }
@@ -34,16 +43,27 @@ bool end() {
   if (!g_handle) return false;
   const esp_err_t e = esp_ota_end(g_handle);
   g_handle = 0;
-  if (e != ESP_OK) hal::log("[ota] end: %s\n", esp_err_to_name(e));
+  if (e != ESP_OK) {
+    hal::log("[ota] end: %s\n", esp_err_to_name(e));
+    abort();
+  }
   return e == ESP_OK;
 }
 
 void abort() {
+  if (!g_target) return;
   if (g_handle) esp_ota_abort(g_handle);
   g_handle = 0;
+  g_target = nullptr;
+  g_slot_busy = false;
 }
 
-bool activate() { return g_target && esp_ota_set_boot_partition(g_target) == ESP_OK; }
+bool activate() {
+  if (!g_target) return false;
+  if (esp_ota_set_boot_partition(g_target) == ESP_OK) return true;  // held until reboot
+  abort();
+  return false;
+}
 
 const char *runningSlot() {
   const esp_partition_t *p = esp_ota_get_running_partition();
@@ -67,6 +87,33 @@ bool g_mapped = false;
 const esp_partition_t *spare() { return pending() ? nullptr : esp_ota_get_next_update_partition(nullptr); }
 }  // namespace
 
+bool spareAcquire() {
+  if (g_slot_busy.exchange(true)) return false;
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  if (running && esp_ota_get_boot_partition() == running) g_cache = spare();
+  if (g_cache) return true;
+  g_slot_busy = false;
+  return false;
+}
+
+void spareRelease() {
+  spareUnmap();
+  g_cache = nullptr;
+  g_slot_busy = false;
+}
+
+bool spareErase(uint32_t size) {
+  if (!g_cache || !size || size > g_cache->size) return false;
+  const uint32_t erase = g_cache->erase_size;
+  const uint32_t rounded = ((size - 1) / erase + 1) * erase;
+  return rounded <= g_cache->size && esp_partition_erase_range(g_cache, 0, rounded) == ESP_OK;
+}
+
+bool spareWrite(uint32_t offset, const void *buf, size_t len) {
+  return g_cache && offset <= g_cache->size && len <= g_cache->size - offset &&
+         esp_partition_write(g_cache, offset, buf, len) == ESP_OK;
+}
+
 bool spareRead(uint32_t offset, void *buf, size_t len) {
   const esp_partition_t *p = spare();
   return p && offset + len <= p->size && esp_partition_read(p, offset, buf, len) == ESP_OK;
@@ -74,8 +121,8 @@ bool spareRead(uint32_t offset, void *buf, size_t len) {
 
 const uint8_t *spareMap(uint32_t offset, size_t len) {
   spareUnmap();
-  const esp_partition_t *p = spare();
-  if (!p || offset + len > p->size) return nullptr;
+  const esp_partition_t *p = g_cache;
+  if (!p || offset > p->size || len > p->size - offset) return nullptr;
   const void *ptr = nullptr;
   const esp_err_t e = esp_partition_mmap(p, offset, len, ESP_PARTITION_MMAP_DATA, &ptr, &g_map);
   if (e != ESP_OK) {

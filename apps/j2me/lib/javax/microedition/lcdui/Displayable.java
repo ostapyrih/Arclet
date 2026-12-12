@@ -48,4 +48,6 @@ public abstract class Displayable {
   void shown() {}
   void hidden() {}
   void paintNow() {}
+  void servicePending() {}
+  public void key(int code, boolean down) {}
 }

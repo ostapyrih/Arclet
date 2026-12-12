@@ -26,10 +26,15 @@ public class Image {
     this.transparent = transparent;
   }
   public static Image createImage(int w, int h) {
+    return createMutableImage(w, h, 0xFFFFFFFF);
+  }
+  public static Image createMutableImage(int w, int h, int argb) {
     if (w <= 0 || h <= 0) throw new IllegalArgumentException();
     byte[] px = new byte[w * h];
-    for (int i = 0; i < px.length; i++) px[i] = (byte) 0xFF;  // white
-    return new Image(w, h, px, null, true);
+    byte color = (byte) Graphics.pack(argb);
+    if (color != 0)
+      for (int i = 0; i < px.length; i++) px[i] = color;
+    return new Image(w, h, px, (argb >>> 24) < 128 ? new byte[px.length] : null, true);
   }
   public static Image createImage(Image src) {
     if (!src.mutable) return src;

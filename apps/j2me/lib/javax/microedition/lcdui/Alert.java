@@ -10,4 +10,5 @@ public class Alert extends Screen {
   public void setString(String s) {}
   public void setImage(Image i) {}
   public void setType(AlertType t) {}
+  void servicePending() {}
 }

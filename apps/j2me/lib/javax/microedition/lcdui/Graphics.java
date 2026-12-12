@@ -84,7 +84,10 @@ public class Graphics {
   }
 
   public void fillRect(int x, int y, int rw, int rh) {
-    if (rw > 0 && rh > 0) Raster.fillRect(px, w, h, cx0, cy0, cx1, cy1, x + tx, y + ty, rw, rh, c);
+    if (rw <= 0 || rh <= 0) return;
+    Raster.fillRect(px, w, h, cx0, cy0, cx1, cy1, x + tx, y + ty, rw, rh, c);
+    if (img.alpha != null)
+      Raster.fillRect(img.alpha, w, h, cx0, cy0, cx1, cy1, x + tx, y + ty, rw, rh, 1);
   }
   public void drawLine(int x0, int y0, int x1, int y1) {
     Raster.line(px, w, h, cx0, cy0, cx1, cy1, x0 + tx, y0 + ty, x1 + tx, y1 + ty, c, stroke == DOTTED);
@@ -168,8 +171,11 @@ public class Graphics {
     else if ((anchor & RIGHT) != 0) x -= dw;
     if ((anchor & VCENTER) != 0) y -= dh / 2;
     else if ((anchor & BOTTOM) != 0) y -= dh;
-    Raster.blitImage(px, w, h, cx0, cy0, cx1, cy1, i.pixels, i.alpha, i.width, sx, sy, rw, rh, transform,
-                     x + tx, y + ty, i.asset, 0);
+     Raster.blitImage(px, w, h, cx0, cy0, cx1, cy1, i.pixels, i.alpha, i.width, sx, sy, rw, rh, transform,
+                      x + tx, y + ty, i.asset, 0);
+    if (img.alpha != null)
+      Raster.blitImage(img.alpha, w, h, cx0, cy0, cx1, cy1, i.pixels, i.alpha, i.width, sx, sy, rw, rh,
+                       transform, x + tx, y + ty, i.asset, 3);
   }
   public void copyArea(int sx, int sy, int rw, int rh, int x, int y, int anchor) {
     if (!img.mutable) throw new IllegalStateException();

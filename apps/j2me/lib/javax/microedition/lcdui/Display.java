@@ -51,6 +51,6 @@ public class Display {
   // Called by the event thread: paints a canvas that asked for it.
   public static void servicePending() {
     Displayable d = current;
-    if (d instanceof Canvas) ((Canvas) d).servicePending();
+    if (d != null) d.servicePending();
   }
 }

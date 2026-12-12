@@ -264,7 +264,7 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   const int sw = a[9], sx0 = a[10], sy0 = a[11], rw = a[12], rh = a[13], tr = a[14] & 7, dx = a[15], dy = a[16];
   const ImageSource image = imageSource(vm, a[7], a[8], sw, asset);
   const uint8_t *src = mode == 2 ? image.alpha : image.pixels;
-  const uint8_t *alpha = mode == 0 ? image.alpha : nullptr;
+  const uint8_t *alpha = (mode == 0 || mode == 3) ? image.alpha : nullptr;
   if (!src || rw <= 0 || rh <= 0 || sx0 < 0 || sy0 < 0 || rw > sw - sx0 || rh > image.height - sy0) return;
   const bool turn = tr == 4 || tr == 5 || tr == 6 || tr == 7;
   const int dw = turn ? rh : rw, dh = turn ? rw : rh;
@@ -304,7 +304,7 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   }
   for (int y = y0; y < y1; y++) {
     uint8_t *out = t.px + y * t.w;
-    if (tr == 0 && !alpha) {
+    if (tr == 0 && !alpha && mode != 3) {
       if (x1 > x0) memmove(out + x0, src + (sy0 + y - dy) * sw + sx0 + (x0 - dx), size_t(x1 - x0));
       continue;
     }
@@ -312,7 +312,7 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
       int sx, sy;
       mapTransform(tr, x - dx, y - dy, rw, rh, sx, sy);
       const int o = (sy0 + sy) * sw + sx0 + sx;
-      if (!alpha || alpha[o]) out[x] = src[o];
+      if (!alpha || alpha[o]) out[x] = mode == 3 ? 1 : src[o];
     }
   }
 }

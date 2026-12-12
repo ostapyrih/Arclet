@@ -84,7 +84,7 @@ public final class Main {
           if (d != null) {
             Command cmd = down && (code == -6 || code == -7) ? d.softCommand(code == -6) : null;
             if (cmd != null) d.fire(cmd);
-            else if (d instanceof Canvas) ((Canvas) d).key(code, down);
+            else d.key(code, down);
           }
         }
       }

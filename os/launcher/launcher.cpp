@@ -521,7 +521,21 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
         fg = 7;
       }
       const int bob = (!L.mono && on) ? int(sinf(g_frame * 0.12f) * 1.6f) : 0;
-      const int icy = cy0 + (L.mono ? 16 : 32) + bob;
+      S->text_font(L.font);
+      const int label_w = cw - 8;
+      std::string first, last = c.title;
+      if (S->text_width(c.title.c_str()) > label_w) {
+        for (size_t space = c.title.rfind(' '); space != std::string::npos && space > 0;
+             space = c.title.rfind(' ', space - 1)) {
+          const std::string prefix = c.title.substr(0, space);
+          if (S->text_width(prefix.c_str()) <= label_w) {
+            first = prefix;
+            last = c.title.substr(space + 1);
+            break;
+          }
+        }
+      }
+      const int icy = cy0 + (L.mono ? 16 : 32) + bob - (first.empty() ? 0 : L.font->h / 2);
       if (!c.glyph.empty()) {
         S->text_font(L.large);
         text(c.glyph, x + cw / 2, icy - L.large->h / 2, fg, ARC_ALIGN_CENTER);
@@ -530,7 +544,8 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
       }
       S->text_font(L.font);
       const int ty = cy0 + ch - (L.mono ? 12 : (c.sub.empty() ? 20 : 25));
-      text(fit(c.title, cw - 8), x + cw / 2, ty, fg, ARC_ALIGN_CENTER);
+      if (!first.empty()) text(first, x + cw / 2, ty - L.font->h - 1, fg, ARC_ALIGN_CENTER);
+      text(fit(last, label_w), x + cw / 2, ty, fg, ARC_ALIGN_CENTER);
       if (!c.sub.empty() && !L.mono) {
         S->text_font(L.small);
         text(fit(c.sub, cw - 8), x + cw / 2, ty + L.font->h + 2, 6, ARC_ALIGN_CENTER);

@@ -112,6 +112,7 @@ On the first start the console asks the player whether the game may go online. E
 | Function | Description |
 |---|---|
 | `net_status()` | `ARC_NET_ONLINE`, `ARC_NET_CONNECTING`, `ARC_NET_OFF`, or `ARC_NET_DENIED` (no `net` in game.json, or the player said no) |
+| `arc_network_status(sys)` / `arc::networkStatus()` | With Wi-Fi, returns ARC_NET_ONLINE for a ready service or ARC_NETWORK_UNAVAILABLE. Studio supports ARCLET_SIM_NETWORK=online, unavailable, connecting, denied, off. |
 | `time_unix()` | UTC seconds from the network; 0 until the console has synced its clock. Works for every game |
 | `http_get(url, buf, n, &status)` | HTTPS GET into `buf`; returns the body's length or `ARC_NET_E*`. Only `https://` to a listed host. Blocks up to ~20 s: draw a "loading" frame first |
 | `content_save(name, data, n)` / `content_load(name, offset, buf, n)` / `content_size` / `content_erase` | the game's own downloaded files (levels, pictures), 256 KB in all, deleted with the game. Names: 1..24 of `a-z 0-9 _ . -` |

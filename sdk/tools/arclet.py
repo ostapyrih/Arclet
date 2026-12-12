@@ -89,6 +89,7 @@ def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_loader.py"))
     py(os.path.join("..", "..", "os", "tests", "run_hid.py"))
     py(os.path.join("..", "..", "os", "tests", "run_profiles.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_network.py"))
     py(os.path.join("..", "..", "apps", "j2me", "tests", "run_j2me.py"))
     py(os.path.join("..", "..", "os", "tests", "run_update.py"))
     py(os.path.join("..", "..", "os", "tests", "run_store.py"))

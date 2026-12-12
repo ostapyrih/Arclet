@@ -159,9 +159,20 @@ uint16_t pButtons() {
 }
 uint32_t pSources() { return ARC_INPUT_BUTTONS; }
 int16_t pStick(uint32_t) { return 0; }
+int pNetStatus() {
+  const char *mode = getenv("ARCLET_SIM_NETWORK");
+  if (!mode) return ARC_NET_OFF;
+  if (!strcmp(mode, "denied")) return ARC_NET_DENIED;
+  if (!strcmp(mode, "connecting")) return ARC_NET_CONNECTING;
+  if (!strcmp(mode, "online") || !strcmp(mode, "unavailable")) return ARC_NET_ONLINE;
+  return ARC_NET_OFF;
+}
 const ArcCaps *pCaps() {
   static ArcCaps c;
   c.size = sizeof c;
+  const char *mode = getenv("ARCLET_SIM_NETWORK");
+  c.flags = ARC_CAP_NET;
+  if (mode && !strcmp(mode, "online")) c.flags |= ARC_CAP_ARCLET_NETWORK;
   c.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
   c.display_w = uint16_t(g_w);
   c.display_h = uint16_t(g_h);
@@ -240,7 +251,7 @@ int pLanguage() { return O.lang; }
 int pBattery() { return 100; }
 
 // ---- online (spec 7.4): real time; no network (games see "offline"); content in <saves>/content/
-int pNetStatus() { return ARC_NET_OFF; }
+
 uint32_t pTimeUnix() { return uint32_t(time(nullptr)); }
 int32_t pHttpGet(const char *, void *, uint32_t, int32_t *) { return ARC_NET_EOFFLINE; }
 bool contentName(const char *n) {

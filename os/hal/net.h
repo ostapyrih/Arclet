@@ -35,7 +35,7 @@ int64_t unixTime();
 // HTTPS checks the server with the built-in CA bundle. Follows redirects.
 // Returns the HTTP status (200...), or a negative number on a network error.
 using Sink = bool (*)(void *ctx, const uint8_t *data, size_t len);
-int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length = nullptr);
+int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length = nullptr, bool probe = false);
 
 // One short-lived LAN listener for the library dashboard. All calls (including
 // its callbacks) are made by the launcher task. A request body is streamed.

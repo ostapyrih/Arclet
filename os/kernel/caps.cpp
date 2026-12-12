@@ -1,4 +1,5 @@
 #include "kernel/caps.h"
+#include "kernel/network.h"
 
 #include "boards/board.h"
 #include "hal/hal.h"
@@ -22,7 +23,9 @@ const ArcCaps &current() {
   for (int i = 0; i < board().input_count; i++) c.axes = uint8_t(c.axes + board().inputs[i]->axesAvailable());
   if (c.axes < gamepad::axes()) c.axes = gamepad::axes();
   c.arch = uint8_t(hal::arch());
-  c.flags = hal::fsCard().mounted() ? ARC_CAP_SD : 0;
+  c.flags = ARC_CAP_NET;
+  if (hal::fsCard().mounted()) c.flags |= ARC_CAP_SD;
+  if (network::serviceAvailable()) c.flags |= ARC_CAP_ARCLET_NETWORK;
   const hal::MemInfo m = hal::memInfo();
   c.ram_free = m.data_largest;
   c.psram_free = m.psram_free;

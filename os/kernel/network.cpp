@@ -1,5 +1,6 @@
 #include "kernel/volumes.h"
 #include "kernel/network.h"
+#include "kernel/arclet_network.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +59,7 @@ std::string g_want_game;
 
 // task-only state
 uint32_t g_connect_started = 0, g_failed_at = 0;
+Service service;
 bool g_radio = false, g_time_requested = false, g_auto_checked = false, g_cache_loaded = false;
 update::Release g_release;
 bool g_release_ok = false;
@@ -74,6 +76,7 @@ void edit(F f) {
 }
 
 void radioOff() {
+  service.disconnect();
   if (g_radio) hal::net::stop();
   g_radio = false;
   g_time_requested = false;
@@ -432,6 +435,7 @@ void step() {
   }
 
   const hal::net::State ns = hal::net::state();
+  if (ns != hal::net::State::Connected || want_join) service.disconnect();
   if (ns == hal::net::State::Connected) {
     const std::string ip = hal::net::ip();
     bool was;
@@ -474,6 +478,9 @@ void step() {
   if (want_store) doStore();
   if (!want_game.empty()) doInstallGame(want_game);
   if (want_install) doInstall();
+  if (!want_install && !want_check && !want_store && want_game.empty() &&
+      ns == hal::net::State::Connected && hal::net::timeValid())
+    service.poll(hal::millis());
 }
 
 void task(void *) {
@@ -485,6 +492,8 @@ void task(void *) {
   }
 }
 }  // namespace
+
+bool serviceAvailable() { return service.ready(); }
 
 const char *version() { return ARCLET_VERSION; }
 

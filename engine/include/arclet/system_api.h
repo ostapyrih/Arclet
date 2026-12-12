@@ -133,7 +133,8 @@ enum { ARC_SAVE_ENOGAME = -1, ARC_SAVE_EBADNAME = -2, ARC_SAVE_EQUOTA = -3 };
 
 /* What this device can do right now. Buttons and axes include
    connected gamepads, so they can change while the game runs. */
-enum { ARC_CAP_NET = 1 << 0, ARC_CAP_SD = 1 << 1, ARC_CAP_BLE = 1 << 2, ARC_CAP_PSRAM = 1 << 3, ARC_CAP_RUMBLE = 1 << 4 };
+enum { ARC_CAP_NET = 1 << 0, ARC_CAP_SD = 1 << 1, ARC_CAP_BLE = 1 << 2, ARC_CAP_PSRAM = 1 << 3, ARC_CAP_RUMBLE = 1 << 4,
+       ARC_CAP_ARCLET_NETWORK = 1 << 5 };
 typedef struct ArcCaps {
   uint16_t size;           /* sizeof(ArcCaps): size of this struct */
   uint8_t display_class;   /* ARC_DISPLAY_* */
@@ -291,6 +292,14 @@ typedef struct SystemApi {
   /* The privileged ArcSystemApi (arclet/system_app.h) for a trusted system app; NULL for a game. */
   const void *(*system_app)(void);
 } SystemApi;
+
+/* No new table entries, so games can also query older firmware. */
+enum { ARC_NETWORK_UNAVAILABLE = 4 };
+static inline int arc_network_status(const SystemApi *sys) {
+  int state = sys->net_status();
+  if (state != ARC_NET_ONLINE) return state;
+  return (sys->caps()->flags & ARC_CAP_ARCLET_NETWORK) ? state : ARC_NETWORK_UNAVAILABLE;
+}
 
 /* Every module exports exactly this entry point. Return value is the exit code. */
 typedef int (*GameMainFn)(const SystemApi *sys);

@@ -209,11 +209,11 @@ void timeSync() {
 bool timeValid() { return time(nullptr) > 1700000000; }
 int64_t unixTime() { return int64_t(time(nullptr)); }
 
-int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length) {
+int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool probe) {
   esp_http_client_config_t cfg = {};
   cfg.url = url;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
-  cfg.timeout_ms = 20000;
+  cfg.timeout_ms = probe ? 3000 : 20000;
   cfg.buffer_size = 2048;
   cfg.buffer_size_tx = 2048;  // GitHub download redirects carry long urls
   cfg.user_agent = "Arclet";
@@ -233,7 +233,7 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length) {
       hal::log("[net] HTTP %s failed at hop %d: %ld\n", opened == ESP_OK ? "headers" : "open", hop,
                long(opened == ESP_OK ? len : opened));
       // The request is a GET and nothing has reached the sink yet.
-      if (retried || !g_connected) break;
+      if (probe || retried || !g_connected) break;
       retried = true;
       esp_http_client_close(c);
       esp_http_client_clear_response_buffer(c);
@@ -241,6 +241,7 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length) {
     }
     status = esp_http_client_get_status_code(c);
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+      if (probe) break;
       // Discard the redirect response with its socket; a peer may close it even
       // when the next URL has the same host. No redirect body is needed.
       esp_http_client_close(c);
@@ -254,6 +255,10 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length) {
       status = -2;
       hop++;
       continue;
+    }
+    if (probe) {
+      const auto m = hal::memInfo();
+      hal::log("[network] TLS free=%u largest=%u\n", unsigned(m.data_free), unsigned(m.data_largest));
     }
     if (content_length) *content_length = int32_t(len);
     if (status != 200) break;

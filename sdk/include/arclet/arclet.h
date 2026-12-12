@@ -20,6 +20,7 @@ extern const SystemApi *arc_sys;
 
 namespace arc {
 inline const SystemApi &sys() { return *arc_sys; }
+inline int networkStatus() { return arc_network_status(arc_sys); }
 // frame loop
 inline void frameRate(uint32_t fps) { arc_sys->set_frame_rate(fps); }
 inline uint32_t nextFrame() { return arc_sys->next_frame(); }

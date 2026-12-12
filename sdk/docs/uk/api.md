@@ -111,6 +111,7 @@
 | Функція | Опис |
 |---|---|
 | `net_status()` | `ARC_NET_ONLINE`, `ARC_NET_CONNECTING`, `ARC_NET_OFF` або `ARC_NET_DENIED` (немає `net` у game.json, або гравець не дозволив) |
+| `arc_network_status(sys)` / `arc::networkStatus()` | З Wi-Fi повертає ARC_NET_ONLINE для готового сервера або ARC_NETWORK_UNAVAILABLE. Studio підтримує ARCLET_SIM_NETWORK=online, unavailable, connecting, denied, off. |
 | `time_unix()` | секунди UTC з мережі; 0, поки консоль не синхронізувала годинник. Працює для всіх ігор |
 | `http_get(url, buf, n, &status)` | HTTPS GET у `buf`; повертає довжину відповіді або `ARC_NET_E*`. Лише `https://` до вказаних адрес. Блокує до ~20 с: спершу намалюй кадр «завантаження» |
 | `content_save(name, data, n)` / `content_load(name, offset, buf, n)` / `content_size` / `content_erase` | власні завантажені файли гри (рівні, картинки), разом 256 КБ, видаляються з грою. Імена: 1..24 символи з `a-z 0-9 _ . -` |

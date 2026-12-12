@@ -68,6 +68,7 @@ void storeInstall(const std::string &id);  // download, check and install (or up
 std::string storeUrl();
 void setStoreUrl(const std::string &url);  // dev console; "" = the default
 
+bool serviceAvailable();
 const char *version();  // this firmware, "0.1.0"
 std::string updateUrl();
 bool setUpdateUrl(const std::string &url);  // dev console; "" = the default, false for an invalid override

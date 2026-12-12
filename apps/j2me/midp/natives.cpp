@@ -17,7 +17,12 @@ void MidpHost::configureDisplay(const Program &program) {
   const uint8_t *data = program.resource("META-INF/MANIFEST.MF", &size);
   if (!data) return;
   std::string_view manifest(reinterpret_cast<const char *>(data), size);
-  const std::string original = manifestValue(manifest, "Nokia-MIDlet-Original-Display-Size");
+  std::string original = manifestValue(manifest, "Nokia-MIDlet-Original-Display-Size");
+  if (original.empty()) {
+    data = program.resource(kScreenProfile, &size);
+    if (!data) return;
+    original.assign(reinterpret_cast<const char *>(data), size);
+  }
   char *end;
   const long w = strtol(original.c_str(), &end, 10);
   while (*end == ' ') end++;
@@ -29,10 +34,6 @@ void MidpHost::configureDisplay(const Program &program) {
       return;
     }
   }
-  // MIDP itself declares no resolution. Offer early phone software a
-  // consistent virtual handset, even on a short landscape panel.
-  if (manifestValue(manifest, "MicroEdition-Profile") == "MIDP-1.0")
-    width = height = 128;
 }
 
 uint32_t rgb332ToRgb(uint8_t p) {

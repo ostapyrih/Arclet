@@ -12,7 +12,7 @@
 namespace arclet::j2me {
 
 bool convertJar(const std::vector<ClassFile> &lib, const uint8_t *jar, size_t size, std::vector<uint8_t> &image,
-                JarInfo &info, std::string &err) {
+                JarInfo &info, std::string &err, const std::string &screen) {
   Zip z;
   if (!z.open(jar, size)) {
     err = "not a jar (zip) file";
@@ -21,7 +21,7 @@ bool convertJar(const std::vector<ClassFile> &lib, const uint8_t *jar, size_t si
   std::vector<ClassFile> classes = lib;
   std::vector<Resource> resources;
   for (const ZipEntry &e : z.entries()) {
-    if (e.name.empty() || e.name.back() == '/') continue;
+    if (e.name.empty() || e.name.back() == '/' || e.name == kScreenProfile) continue;
     std::vector<uint8_t> data;
     if (!z.read(e, data)) {
       err = "damaged jar entry " + e.name;
@@ -62,6 +62,7 @@ bool convertJar(const std::vector<ClassFile> &lib, const uint8_t *jar, size_t si
       resources.push_back({e.name, std::move(data)});
     }
   }
+  if (!screen.empty()) resources.push_back({kScreenProfile, {screen.begin(), screen.end()}});
   return link(classes, resources, image, err);
 }
 

@@ -31,6 +31,12 @@ bool consoleEnabled() { return console_on; }
 
 void consoleBoot() {
 #if ARCLET_DEV_MODE
+#ifdef ARCLET_STUDIO_QEMU
+  // Studio owns this virtual UART. Boot directly in developer mode rather
+  // than buffering host key presses during the S3's PSRAM initialisation.
+  console_on = uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
+  if (console_on) log("[dev] ready\n");
+#else
   constexpr char flag[] = "--arclet-dev\n";
   size_t matched = 0;
   const uint32_t start = millis();
@@ -49,6 +55,7 @@ void consoleBoot() {
     }
   }
 #endif
+#endif
   if (!console_on) esp_log_level_set("*", ESP_LOG_NONE);
 }
 
@@ -65,6 +72,16 @@ void log(const char *fmt, ...) {
 int consoleRead() {
   uint8_t c;
   return console_on && uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? c : -1;
+}
+
+bool consoleReadExact(uint8_t *data, size_t len) {
+  while (len) {
+    const int got = uart_read_bytes(UART_NUM_0, data, len, pdMS_TO_TICKS(5000));
+    if (got <= 0) return false;
+    data += got;
+    len -= size_t(got);
+  }
+  return true;
 }
 
 int consoleCommand() {

@@ -16,8 +16,8 @@
 using namespace arclet::j2me;
 
 int main(int argc, char **argv) {
-  if (argc != 4) {
-    fprintf(stderr, "usage: j2me_convert <library classes dir> <game.jar> <out.bin>\n");
+  if (argc != 4 && argc != 5) {
+    fprintf(stderr, "usage: j2me_convert <library classes dir> <game.jar> <out.bin> [WIDTHxHEIGHT]\n");
     return 2;
   }
   std::vector<ClassFile> lib;
@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
   std::vector<uint8_t> image;
   JarInfo info;
   std::string err;
-  if (!convertJar(lib, jar.data(), jar.size(), image, info, err)) {
+  if (!convertJar(lib, jar.data(), jar.size(), image, info, err, argc == 5 ? argv[4] : "")) {
     fprintf(stderr, "%s: %s\n", argv[2], err.c_str());
     return 1;
   }

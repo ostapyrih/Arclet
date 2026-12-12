@@ -27,6 +27,11 @@ const Format kFormats[] = {
 
 std::string origin, session;
 
+extern const char converterJs[] asm("_binary_j2me_js_start");
+extern const char converterJsEnd[] asm("_binary_j2me_js_end");
+extern const char converterWasm[] asm("_binary_j2me_wasm_start");
+extern const char converterWasmEnd[] asm("_binary_j2me_wasm_end");
+
 void text(const LocalRequest &r, const char *status, const char *message) {
   r.reply(r.ctx, status, "text/plain; charset=utf-8", message, strlen(message));
 }
@@ -103,6 +108,10 @@ void handle(const LocalRequest &r) {
     if (!*path || strcmp(path, "/") == 0)
       return r.reply(r.ctx, "200 OK", "text/html; charset=utf-8", kPage, sizeof kPage - 1);
     if (strcmp(path, "/api") == 0) return list(r);
+    if (strcmp(path, "/j2me.js") == 0)
+      return r.reply(r.ctx, "200 OK", "text/javascript", converterJs, converterJsEnd - converterJs);
+    if (strcmp(path, "/j2me.wasm") == 0)
+      return r.reply(r.ctx, "200 OK", "application/wasm", converterWasm, converterWasmEnd - converterWasm);
   } else if (!*r.origin || origin == r.origin) {
     if (strncmp(path, "/install/", 9) == 0) return install(r, path + 9);
     if (strncmp(path, "/remove/", 8) == 0 && r.size == 0) {

@@ -1,4 +1,7 @@
 #include "kernel/input.h"
+#ifdef ARCLET_STUDIO_QEMU
+#include "drivers/qemu_input.h"
+#endif
 
 #include "hal/hal.h"
 
@@ -97,6 +100,16 @@ bool sourceConnected(Source src) { return g_source_on[size_t(src)]; }
 void inject(uint32_t buttons, uint32_t ms) {
   g_inject_until = hal::micros64() + uint64_t(ms) * 1000;
   g_inject = buttons;
+}
+
+void consoleKey(int c) {
+#ifdef ARCLET_STUDIO_QEMU
+  drivers::qemuInput().key(c);
+#else
+  constexpr char keys[] = "UDLRAB";
+  for (int i = 0; keys[i]; ++i)
+    if (c == keys[i]) inject(1u << i, 150);
+#endif
 }
 
 uint32_t available() {

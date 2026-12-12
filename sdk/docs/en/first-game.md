@@ -4,7 +4,7 @@
 
 ```bash
 ./arclet new games/jumper "Jumper"
-./arclet sim games/jumper --window
+./arclet run games/jumper
 ```
 
 The template already draws a sprite, reads buttons, plays a sound and music, and saves a high score. The rest of this page walks through `games/jumper/main.cpp`.

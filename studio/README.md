@@ -1,19 +1,77 @@
 # Arclet Studio
 
-Desktop tools for making Arclet games. Today: the simulator. Later: a GUI around it
-(asset preview, input recording, profiling).
+`./arclet run` builds a game's Xtensa `.arc`, sends it to the target, and starts
+the firmware profiler before launching the game. Use a source directory or an
+already built `.arc`. Both targets stream console output, FPS, memory, task and
+allocation samples to the terminal.
 
-| Path | What |
-| --- | --- |
-| `simulator/` | runs a game on macOS / Linux on the same engine as the console |
-| `sim_build.py` | builds one game for the simulator: `build/sim/<id>` |
-| `tests/run_sim_games.py` | CI smoke test: games, SDK examples and apps on both display types |
-
-```bash
-./arclet sim sdk/examples/engine-demo --window              # window, keyboard, sound
-build/sim/engine-demo --frames 300 --snap 60 --out shots     # headless: deterministic frames for CI
+```sh
+./arclet run                                         # boot Arclet OS without launching a game
+./arclet run sdk/examples/engine-demo                 # open the emulated display
+./arclet run --profiles                               # list emulator boards
+./arclet run sdk/examples/engine-demo --profile h1    # future H1 rev 1
+./arclet run sdk/examples/engine-demo --headless      # same ESP32 without a window
+./arclet run --devices                                # list serial ports
+./arclet run sdk/examples/engine-demo --port /dev/ttyUSB0
+./arclet run --installed engine-demo --port /dev/ttyUSB0  # launch by ID without uploading
 ```
 
-The window needs SDL2 (`sdl2-config` on PATH, in `~/.local/bin`, or from Homebrew); without it the
-simulator builds headless only. All options: [sdk/docs/en/simulator.md](../sdk/docs/en/simulator.md).
-To populate the simulated launcher's library, set `ARCLET_SIM_GAMES` to a directory of `.arc` files.
+Without a game, Studio opens a native SDL2 system window (`sdl2-config` and
+the SDL2 development libraries are required). The panel targets 60 Hz and reads
+RGB565 video RAM independently of the firmware's frame rate. Click the
+console buttons there or use the arrow keys, Enter (A), Escape (B) and Q
+(HOME). You can open games from the library and return to the menu in the
+same session. Close the window to stop the emulator. In Wi-Fi settings,
+`Arclet Studio NAT` uses the host's network through QEMU's Ethernet adapter;
+it does not scan nearby access points.
+
+**Emulator (macOS/Linux).** Install PlatformIO and
+[Espressif QEMU for Xtensa](https://github.com/espressif/qemu/releases).
+Put `qemu-system-xtensa` on PATH or in `build/studio/bin`, or set `ARCLET_QEMU` to its executable. Use a build
+with display support for windowed mode. Select a board with `--profile`:
+
+| Profile | Chip / flash / PSRAM | Display and controls |
+| --- | --- | --- |
+| `breadboard-mono` (default) | ESP32-WROOM-32 / 4 MiB / none | SH1106 128×64, D-pad + A/B, no speaker |
+| `breadboard-color` | Same as mono | Color 128×64, same buttons and no speaker |
+| `h1` | ESP32-S3 / 16 MiB / 8 MiB octal | Color 320×240, 16 buttons, HOME and two sticks |
+| `esp32` | ESP32 / 4 MiB / none | Original Studio 160×120 color profile |
+
+The two breadboards use the physical board's ESP-IDF settings and flash partition
+table. The ESP32 has 520 KiB on-chip SRAM split between data and instruction
+regions; 320 KiB is **not** a free heap guarantee. `[memory]` reports the actual
+free internal heap and largest block after the OS and drivers have started.
+The mono profile runs the SH1106 driver, including its page buffers, display task
+and changed-page transfers. Its virtual I²C panel presents those writes to QEMU.
+GPIO contacts come from the keyboard. Hardware FPS and electrical bus timing
+still need a physical board.
+
+While the emulator is running, ESP timers follow elapsed host time. A busy
+host can still cause missed frames. Studio disables QEMU's timer-group
+watchdogs because host scheduling delays can otherwise reset a healthy guest;
+test watchdog behavior on hardware.
+
+Each board keeps its installed games and saves in `build/studio/<profile>.bin`.
+Existing `esp32.bin` installs are available with `--profile esp32`.
+H1 needs an Espressif QEMU build supporting `esp32s3` and octal `ssi_psram`.
+It runs the mixer silently (no I²S amplifier). Its stick keys emulate centre or
+full deflection: F/H and T/G for left X/Y, J/; and I/K for right X/Y.
+X/Y, 1–4, 5/6 and 7/8 operate X/Y, shoulder buttons, Start/Select and stick clicks.
+
+**Device.** Flash a developer build from this checkout once (e.g.
+`pio run -e heltec-v3 -t upload --upload-port /dev/cu.usbserial-3` for a Heltec V3).
+Close other serial monitors. Run needs pyserial (the CLI also looks in PlatformIO's
+Python environment). It resets the board into the temporary dev console, detects
+the board's command framing and installs or replaces the package by manifest ID.
+Interrupted uploads leave the previously installed game intact. Run does not
+reflash the OS. The public 0.1.8 firmware does not have the Studio upload command.
+
+Use **U/D/L/R**, **A/B**, and **Q** (HOME) in the terminal; the physical controls
+also work on a device. Ctrl-C stops the session. The emulator resolves native
+allocation addresses using its build's ELF. On hardware, pass
+`--elf .pio/build/<board>/firmware.elf` from the build flashed onto that board.
+`--installed` also accepts an installed Java game's `java-…` ID. With J2ME
+installed, its method, allocation and GC samples use the same console stream.
+
+The [host simulator](../sdk/docs/en/simulator.md) is still available via
+`./arclet sim` for deterministic snapshots and the existing CI tests.

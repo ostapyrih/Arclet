@@ -2,6 +2,7 @@
 """Prepare a JAR and install it on the console's games volume over USB."""
 import argparse
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -104,8 +105,13 @@ def main():
     parser.add_argument("--port", default="/dev/cu.usbserial-0001")
     parser.add_argument("--env", default=os.environ.get("ARCLET_ENV", "breadboard-mono"))
     parser.add_argument("--no-flash", action="store_true")
+    parser.add_argument("--screen", metavar="WIDTHxHEIGHT", help="Virtual phone screen when the JAR declares no size")
     parser.add_argument("--dev-boot", action="store_true", help="Reset and enable the developer console before USB install")
     args = parser.parse_args()
+    if args.screen:
+        dims = re.fullmatch(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})", args.screen)
+        if not dims or max(map(int, dims.groups())) > 1024:
+            parser.error("--screen expects WIDTHxHEIGHT, each from 1 to 1024")
     if not args.no_flash:
         try:
             import serial
@@ -117,7 +123,7 @@ def main():
     jar = os.path.abspath(args.jar)
     lib, conv = build_tools()
     blob = os.path.join(OUT, os.path.splitext(os.path.basename(jar))[0] + ".slot.bin")
-    subprocess.run([conv, lib, jar, blob], check=True)
+    subprocess.run([conv, lib, jar, blob] + ([args.screen] if args.screen else []), check=True)
     with open(blob, "rb") as f:
         package = make_package(f.read())
     path = blob[:-len(".slot.bin")] + ".j2p"

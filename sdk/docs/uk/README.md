@@ -8,10 +8,11 @@
 
 ```bash
 ./arclet new games/my-game "Моя гра"   # нова гра з шаблону
-./arclet sim games/my-game --window     # запустити в симуляторі (потрібен SDL2)
+./arclet run games/my-game              # емулятор ESP32 із профайлером
+./arclet run games/my-game --port /dev/ttyUSB0  # запуск на платі через USB
 ./arclet sim games/my-game --frames 90 --snap 90 --out shots   # без вікна: знімок кадру 90
 ./arclet build games/my-game            # підписаний модуль build/games/my-game.arc
-./arclet flash                          # прошивка з усіма іграми з games/ на консоль по USB
+./arclet flash                          # запис dev-прошивки на консоль по USB
 ./arclet test                           # тести SDK: підписи і прогін усіх ігор у симуляторі
 ```
 

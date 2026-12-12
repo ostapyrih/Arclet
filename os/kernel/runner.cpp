@@ -176,9 +176,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
     for (int c; (c = hal::consoleCommand()) >= 0;) {
       if (diagnostics::command(c)) continue;
       if (c == 'q') serial_q = true;
-      const char *keys = "UDLRAB";
-      for (int i = 0; keys[i]; i++)
-        if (c == keys[i]) input::inject(1u << i, 150);
+      input::consoleKey(c);
     }
     if (!engine::exitRequested() && (input::homeRequested() || serial_q)) {
       engine::requestExit();  // ask nicely first: should_exit() turns true, EXIT event

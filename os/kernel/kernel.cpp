@@ -41,6 +41,10 @@ namespace {
 
 std::string g_message;  // shown by the launcher next time it opens
 std::string g_launch;   // dev console: start this game
+#if ARCLET_DEV_MODE
+bool g_studio_launch = false;
+constexpr const char *kStudioHome = ":home";  // cannot be a manifest ID
+#endif
 
 const char *kButtonNames[16] = {"UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y",
                                 "L1", "R1", "L2", "R2", "START", "SELECT", "L3", "R3"};
@@ -327,16 +331,75 @@ std::string consoleLine() {
   return s;
 }
 
+#if ARCLET_DEV_MODE
+bool startStudioGame(const std::string &id) {
+  const auto *game = library::find(id.c_str());
+  if (!game || game->incompatible || id == "j2me") {
+    hal::log("[studio] rejected: not a runnable library ID\n");
+    return false;
+  }
+  diagnostics::command('P');
+  g_studio_launch = true;
+  g_launch = id;
+  hal::log("[studio] launch %s\n", id.c_str());
+  return true;
+}
+
+// One acknowledged UART chunk at a time fits the console RX buffer on every board.
+bool receiveStudioGame() {
+  unsigned size = 0;
+  if (sscanf(consoleLine().c_str(), "%u", &size) != 1 || !size) return false;
+  auto &fs = hal::fsGames();
+  constexpr char stage[] = "/.studio-upload.tmp";
+  fs.remove(stage);
+  if (uint64_t(fs.usedBytes()) + size + 8192 > fs.totalBytes()) {
+    hal::log("[studio] error: games volume full\n");
+    return false;
+  }
+  FILE *file = fs.openStage(stage);
+  if (!file) return false;
+  uint8_t block[hal::kFileStreamChunk];
+  uint32_t received = 0;
+  while (received < size) {
+    const size_t n = size - received < sizeof block ? size - received : sizeof block;
+    hal::log("[studio] send %u %u\n", unsigned(received), unsigned(n));
+    if (!hal::consoleReadExact(block, n) || fwrite(block, 1, n, file) != n) break;
+    received += n;
+  }
+  loader::Info info;
+  auto error = loader::Error::Truncated;
+  if (received == size && fflush(file) == 0)
+    error = loader::verifyInstall(file, size, caps::displayModes(), info);
+  const bool closed = fclose(file) == 0;
+  const std::string id = error == loader::Error::None ? info.manifest.id : "";
+  bool ok = closed && error == loader::Error::None && !id.empty() &&
+            id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") == std::string::npos &&
+            (info.manifest.kind != ARC_KIND_SYSTEM || loader::systemTrusted(info)) && id != "j2me";
+  if (ok) ok = fs.renameFile(stage, ("/" + id + ".arc").c_str());
+  if (!ok) {
+    fs.remove(stage);
+    hal::log("[studio] rejected: %s\n", error == loader::Error::None ?
+             "invalid game ID, system app or file publication" : loader::errorName(error));
+    return false;
+  }
+  library::scan();
+  return startStudioGame(id);
+}
+#endif
+
 // Serial dev console in the launcher. U D L R A B = press for 150 ms; 0-9 start game n;
 // v = verify signatures, l = list saves, m = memory, c = capabilities,
 // w = network status, @<url> = where to look for system updates (@ alone = default),
 // #<url> = the store catalog (# alone = default), ? = check for a system update,
 // ! = install it, $<id> = install a game from the store.
 void devCommand(int c) {
+#if ARCLET_DEV_MODE
+  if (c == 'q') g_launch = kStudioHome;  // unwind nested launcher menus
+  if (c == 'I') startStudioGame(consoleLine());
+  if (c == 'T' && !receiveStudioGame()) hal::log("[studio] upload failed\n");
+#endif
   if (diagnostics::command(c)) return;
-  const char *keys = "UDLRAB";
-  for (int i = 0; keys[i]; i++)
-    if (c == keys[i]) input::inject(1u << i, 150);
+  input::consoleKey(c);
   if (c >= '0' && c <= '9' && size_t(c - '0') < library::games().size()) g_launch = library::games()[c - '0'].id;
   if (c == 'v') verifyAll();
   if (c == 'l') saves::list();
@@ -389,9 +452,9 @@ void devCommand(int c) {
   }
 }
 
-void launch(const std::string &id) {
+int launch(const std::string &id) {
   const library::Game *g = library::find(id.c_str());
-  if (!g || g->incompatible) return;
+  if (!g || g->incompatible) return -1;
   const std::string title = titleOf(g->manifest);
   const int lang = settings::get().language;
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
@@ -399,10 +462,10 @@ void launch(const std::string &id) {
       engine::beginGame();
       const bool installed = launcher::installJavaRuntime(&engine::api(), g_host);
       engine::endGame();
-      if (!installed) return;
+      if (!installed) return -1;
       library::scan();
       g = library::find(id.c_str());
-      if (!g || !g->java) return;
+      if (!g || !g->java) return -1;
     }
     network::pause();
     printMemory("before java");
@@ -418,12 +481,9 @@ void launch(const std::string &id) {
     network::resume();
     library::scan();
     while (input::update(), input::held()) hal::delayMs(10);
-    return;
+    return code;
   }
-  if (id == "j2me") return;  // this app requires an open MIDlet session
-  std::vector<uint8_t> buf;
-  size_t size = 0;
-  const uint8_t *img = library::image(*g, buf, size);
+  if (id == "j2me") return -1;  // this app requires an open MIDlet session
   // A game that goes online keeps the radio, once the player allowed it (spec 7.4).
   // Every other game gets the radio's RAM (spec 4.5).
   // A system app (the Store) keeps the radio and asks nothing: it uses the store's own calls.
@@ -439,14 +499,20 @@ void launch(const std::string &id) {
   printMemory("before load");
   loader::Module m;
   const uint32_t t0 = hal::micros();
-  const loader::Error err = img ? loader::load(img, size, m, caps::displayModes()) : loader::Error::Truncated;
+  const size_t size = g->size;
+  loader::Error err = loader::Error::Truncated;
+  if (g->builtin) {
+    err = loader::load(g->image, size, m, caps::displayModes());
+  } else if (FILE *file = hal::fsGames().openRead(g->path.c_str())) {
+    err = loader::loadFile(file, size, m, caps::displayModes());
+    fclose(file);
+  }
   const uint32_t t1 = hal::micros();
-  std::vector<uint8_t>().swap(buf);  // the image is copied into RAM now
   if (err != loader::Error::None) {
     hal::log("[loader] %s: %s\n", id.c_str(), loader::errorName(err));
     g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED) + "\n" + loader::errorName(err);
     network::resume();
-    return;
+    return -1;
   }
   hal::log("[loader] '%s' %u B image: text %u B @%p, data+bss %u B @%p, loaded in %u us\n", m.name,
            unsigned(size), unsigned(m.text_size), m.text, unsigned(m.data_size + m.bss_size), m.data,
@@ -459,7 +525,7 @@ void launch(const std::string &id) {
     g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED) + "\nnot a trusted system app";
     loader::unload(m);
     network::resume();
-    return;
+    return -1;
   }
   if (!app) {  // Continue on the home screen is for games
     settings::get().last_game = id;
@@ -477,6 +543,7 @@ void launch(const std::string &id) {
   network::resume();
   library::scan();  // save sizes changed
   while (input::update(), input::held()) hal::delayMs(10);  // wait until HOME buttons are released
+  return code;
 }
 
 // The self-check of a fresh update: the display works, files are there, a game loads.
@@ -512,6 +579,9 @@ void setup() {
   input::begin();
   hal::profileLoopHeap("input");
   hal::fsBegin();
+#if ARCLET_DEV_MODE
+  hal::fsGames().remove("/.studio-upload.tmp");
+#endif
   hal::profileLoopHeap("filesystems");
   saves::begin();
   hal::profileLoopHeap("saves");
@@ -553,6 +623,14 @@ void setup() {
   sysapp::begin(g_host);
   hal::profileLoopHeap("system_apps");
   printMemory("boot");
+#if ARCLET_DEV_MODE
+  const ArcCaps &profile = caps::current();
+  hal::log("[caps] %s: %s %ux%u, buttons %04x, axes %u, free PSRAM %u B\n",
+           d.name, profile.display_class == ARC_DISPLAY_COLOR ? "colour" : "mono",
+           profile.display_w, profile.display_h, unsigned(profile.buttons), profile.axes,
+           unsigned(profile.psram_free));
+  hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
+#endif
 }
 
 void loop() {
@@ -577,9 +655,21 @@ void loop() {
   engine::endGame();  // frees the launcher's canvas before the game needs RAM
   const std::string id = g_launch;
   g_launch.clear();
+#if ARCLET_DEV_MODE
+  if (id == kStudioHome) return;
+#endif
   hal::log("[launcher] start %s\n", id.c_str());
   hal::profileLoopHeap("since_boot_to_launch", true);
-  launch(id);
+  const int code = launch(id);
+#if ARCLET_DEV_MODE
+  if (g_studio_launch) {
+    g_studio_launch = false;
+    diagnostics::command('O');
+    hal::log("[studio] exit %d\n", code);
+  }
+#else
+  (void)code;
+#endif
   hal::profileLoopHeap("return_to_launcher");
 }
 

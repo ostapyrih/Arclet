@@ -23,7 +23,7 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 | **Arclet OS** | [`os/`](os/) | the console firmware: drivers, game loader, saves, launcher, updates |
 | **Arclet Engine** | [`engine/`](engine/) | the game engine and the API contract games are built against; runs inside the OS and the simulator |
 | **Arclet SDK** | [`sdk/`](sdk/) | what game makers get: headers, build and asset tools, template, Arduboy compatibility, docs |
-| **Arclet Studio** | [`studio/`](studio/) | desktop tools: the simulator (window or headless for CI) |
+| **Arclet Studio** | [`studio/`](studio/) | run and profile games in an ESP32 emulator or on a USB console |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | the game catalogue: a separate repository that builds, signs and publishes games to GitHub Pages; consoles install them over Wi-Fi |
 
 ```
@@ -31,7 +31,7 @@ a compatibility layer. The same game runs on every board build and in a desktop 
              /                                      \
    SDK: games are built against it       Engine: implements it
                                           /                \
-                                   OS (console)      Studio (simulator)
+                                   OS (console)      Studio (emulator / USB)
    Store: serves signed .arc modules built with the SDK
 ```
 
@@ -47,7 +47,10 @@ once it reaches 1.0, Studio, SDK and Engine can move to repositories of their ow
 
 ```bash
 ./arclet new games/my-game "My Game"   # a new game from the template
-./arclet sim games/my-game --window    # run it in the simulator (SDL2)
+./arclet run games/my-game             # emulated ESP32, live firmware profiler
+./arclet run --profiles                # default: breadboard-mono; select with --profile
+./arclet run games/my-game --profile h1 # emulated H1 rev 1
+./arclet run games/my-game --port /dev/ttyUSB0  # USB developer console, same profiler
 ./arclet build games/my-game           # signed module: build/games/my-game.arc
 ./arclet flash                         # flash the OS over USB; install games separately
 ./arclet test                          # signatures + every game in the simulator
@@ -55,7 +58,7 @@ once it reaches 1.0, Studio, SDK and Engine can move to repositories of their ow
 
 You need Python 3 and a C++ compiler; the console build needs [PlatformIO](https://platformio.org/)
 on Python 3.10+ (ESP-IDF 6.1 through pioarduino's platform; the first build downloads the toolchain
-and ESP-IDF, about 15 minutes). The simulator window needs SDL2.
+and ESP-IDF, about 15 minutes). The emulator needs Espressif QEMU; see [Studio setup](studio/README.md).
 
 ```bash
 pio run -e breadboard-mono            # build the firmware

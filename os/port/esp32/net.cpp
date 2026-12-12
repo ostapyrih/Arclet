@@ -6,6 +6,10 @@
 #include <esp_netif.h>
 #include <esp_sntp.h>
 #include <esp_wifi.h>
+#ifdef ARCLET_STUDIO_QEMU
+#include <esp_eth.h>
+#include <esp_eth_mac_openeth.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -25,6 +29,56 @@ bool g_join = false;     // connect() asked for a network: reconnect when it dro
 esp_netif_t *g_netif = nullptr;
 volatile bool g_connected = false;
 volatile bool g_failed = false;  // the last attempt found no such network or the password was wrong
+#ifdef ARCLET_STUDIO_QEMU
+constexpr char kStudioNetwork[] = "Arclet Studio NAT";
+esp_eth_handle_t ethernet = nullptr;
+esp_eth_mac_t *mac = nullptr;
+esp_eth_phy_t *phy = nullptr;
+esp_eth_netif_glue_handle_t glue = nullptr;
+
+bool openEthernet() {
+  if (esp_netif_init() != ESP_OK) return false;
+  const auto event = esp_event_loop_create_default();
+  if (event != ESP_OK && event != ESP_ERR_INVALID_STATE) return false;
+  eth_mac_config_t mc = ETH_MAC_DEFAULT_CONFIG();
+  eth_phy_config_t pc = ETH_PHY_DEFAULT_CONFIG();
+  pc.reset_gpio_num = -1;
+  mac = esp_eth_mac_new_openeth(&mc);
+  phy = esp_eth_phy_new_generic(&pc);
+  if (!mac || !phy) return false;
+  esp_eth_config_t config = ETH_DEFAULT_CONFIG(mac, phy);
+  if (esp_eth_driver_install(&config, &ethernet) != ESP_OK) return false;
+  esp_netif_config_t nc = ESP_NETIF_DEFAULT_ETH();
+  g_netif = esp_netif_new(&nc);
+  glue = esp_eth_new_netif_glue(ethernet);
+  return g_netif && glue && esp_netif_attach(g_netif, glue) == ESP_OK && esp_eth_start(ethernet) == ESP_OK;
+}
+}  // namespace
+
+void stop() {
+  if (g_started && !g_failed && ethernet) esp_eth_stop(ethernet);
+  if (glue) esp_eth_del_netif_glue(glue);
+  if (g_netif) esp_netif_destroy(g_netif);
+  if (ethernet) esp_eth_driver_uninstall(ethernet);
+  if (phy) phy->del(phy);
+  if (mac) mac->del(mac);
+  glue = nullptr;
+  g_netif = nullptr;
+  ethernet = nullptr;
+  phy = nullptr;
+  mac = nullptr;
+  g_started = g_join = g_failed = g_connected = false;
+}
+
+void connect(const char *ssid, const char *) {
+  stop();
+  if (strcmp(ssid, kStudioNetwork) != 0 || !openEthernet()) {
+    stop();
+    g_failed = true;
+  }
+  g_started = g_join = true;
+}
+#else
 
 void onEvent(void *, esp_event_base_t base, int32_t id, void *data) {
   if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -90,9 +144,15 @@ void stop() {
   }
   g_started = g_connected = g_failed = false;
 }
+#endif
 
 State state() {
   if (!g_started || !g_join) return State::Off;
+#ifdef ARCLET_STUDIO_QEMU
+  esp_netif_ip_info_t addr{};
+  g_connected = g_netif && esp_netif_is_netif_up(g_netif) &&
+                esp_netif_get_ip_info(g_netif, &addr) == ESP_OK && addr.ip.addr != 0;
+#endif
   if (g_connected) return State::Connected;
   return g_failed ? State::Failed : State::Connecting;
 }
@@ -106,11 +166,18 @@ std::string ip() {
 }
 
 int rssi() {
+#ifdef ARCLET_STUDIO_QEMU
+  return 0;  // virtual Ethernet has no radio signal strength
+#else
   wifi_ap_record_t ap;
   return g_connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+#endif
 }
 
 std::vector<Seen> scan() {
+#ifdef ARCLET_STUDIO_QEMU
+  return {{kStudioNetwork, 0, true}};
+#else
   std::vector<Seen> out;
   if (!start()) return out;
   if (esp_wifi_scan_start(nullptr, true) != ESP_OK) return out;
@@ -129,6 +196,7 @@ std::vector<Seen> scan() {
   }
   std::sort(out.begin(), out.end(), [](const Seen &a, const Seen &b) { return a.rssi > b.rssi; });
   return out;
+#endif
 }
 
 void timeSync() {

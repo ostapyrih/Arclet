@@ -7,6 +7,10 @@
 #include "drivers/oled_i2c.h"
 #include "drivers/pca9555.h"
 #include "hal/bus.h"
+#ifdef ARCLET_STUDIO_QEMU
+#include "drivers/qemu_display.h"
+#include "drivers/qemu_input.h"
+#endif
 
 namespace arclet {
 
@@ -14,6 +18,22 @@ namespace {
 Board g_board;
 
 hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
+#if defined(ARCLET_STUDIO_BREADBOARD_MONO)
+  static drivers::QemuOledBus bus(d.i2c.addr, d.i2c.hz);
+  auto *oled = new drivers::OledI2c(&bus, d.i2c.addr, true);
+  if (oled->begin()) return oled;
+  delete oled;
+  return nullptr;
+#elif defined(ARCLET_STUDIO_QEMU)
+#if defined(ARCLET_BOARD_H1_S3_R1)
+  static drivers::QemuDisplay display(d.spi.width, d.spi.height);
+#elif defined(ARCLET_STUDIO_BREADBOARD_COLOR)
+  static drivers::QemuDisplay display(hal::kMonoW, hal::kMonoH);
+#else
+  static drivers::QemuDisplay display(160, 120);
+#endif
+  return &display;
+#else
   if (isSpiColor(d.display)) {
     const SpiDisplay &s = d.spi;
     drivers::DcsConfig c = {};
@@ -52,12 +72,16 @@ hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
   if (oled->begin()) return oled;
   delete oled;
   return nullptr;
+#endif
 }
 }  // namespace
 
 Board &boardInit() {
   const BoardDesc &d = boardDesc();
   g_board.display = makeDisplay(d);
+#ifdef ARCLET_STUDIO_QEMU
+  g_board.inputs[g_board.input_count++] = &drivers::qemuInput();
+#else
   if (d.button_count) g_board.inputs[g_board.input_count++] = new drivers::GpioButtons(d.buttons, d.button_count);
   if (d.expander.addr) {
     const I2cExpander &e = d.expander;
@@ -68,6 +92,7 @@ Board &boardInit() {
     else hal::log("[input] I2C expander at 0x%02x not answering\n", e.addr);
   }
   if (d.sticks.count) g_board.inputs[g_board.input_count++] = new drivers::AnalogSticks(d.sticks);
+#endif
   return g_board;
 }
 

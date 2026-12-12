@@ -31,6 +31,9 @@ int main(int argc, char **argv) {
     if (size < 0 || fseek(f, 0, SEEK_SET) != 0) return 1;
     loader::Info staged;
     const auto staged_error = loader::verifyInstall(f, size_t(size), ARC_MODE_MONO, staged);
+    loader::Module streamed;
+    const auto file_error = loader::loadFile(f, size_t(size), streamed, ARC_MODE_MONO);
+    loader::unload(streamed);
     rewind(f);
     std::vector<uint8_t> b(static_cast<size_t>(size));
     if (fread(b.data(), 1, b.size(), f) != b.size()) return 1;
@@ -39,7 +42,7 @@ int main(int argc, char **argv) {
     const loader::Error e = loader::load(b.data(), b.size(), m, ARC_MODE_MONO);
     const char last = argv[i + 1][strlen(argv[i + 1]) - 1];
     const bool sys_ok = last == 's' ? loader::systemTrusted(m.info) : last == 'n' ? !loader::systemTrusted(m.info) : true;
-    const bool ok = int(e) == atoi(argv[i + 1]) && staged_error == e && sys_ok;
+    const bool ok = int(e) == atoi(argv[i + 1]) && staged_error == e && file_error == e && sys_ok;
     const char *name = strrchr(argv[i], '/') ? strrchr(argv[i], '/') + 1 : argv[i];
     printf("%s %s: %s%s%s%s\n", ok ? "ok  " : "FAIL", name, loader::errorName(e), m.info.signer ? ", signer " : "",
            m.info.signer ? m.info.signer : "", last == 's' ? ", may be a system app" : last == 'n' ? ", not a system app" : "");

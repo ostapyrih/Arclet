@@ -2,6 +2,10 @@
 """Arclet SDK command line.
 
   ./arclet new <games/my-game> ["My Game"]  new game from the template
+  ./arclet run                             open Arclet OS with clickable controls
+  ./arclet run <game dir | .arc> [--port PORT]  run and profile in QEMU or on a USB console
+  ./arclet run --devices                   list connected serial ports
+  ./arclet run --profiles                  list emulator boards; select with --profile NAME
   ./arclet sim <game dir> [sim options]     build for the desktop simulator and run it
                                             (options: --window --display mono --frames N --snap 1,60 ...)
   ./arclet build <game dir>                 build the signed .arc module (build/games/<id>.arc)
@@ -48,7 +52,7 @@ def cmd_new(args):
     meta = os.path.join(dst, "game.json")
     text = open(meta, encoding="utf-8").read().replace("__ID__", gid).replace("__NAME__", name)
     open(meta, "w", encoding="utf-8").write(text)
-    print(f"arclet: new game in {dst}\n  run it:   ./arclet sim {os.path.relpath(dst, os.getcwd())} --window")
+    print(f"arclet: new game in {dst}\n  run it:   ./arclet run {os.path.relpath(dst, os.getcwd())}")
 
 
 def cmd_sim(args):
@@ -57,6 +61,11 @@ def cmd_sim(args):
     py(os.path.join("..", "..", "studio", "sim_build.py"), args[0])
     exe = os.path.join(ROOT, "build", "sim", game_id(args[0]))
     os.execv(exe, [exe, *args[1:]])
+
+
+def cmd_run(args):
+    script = os.path.join(ROOT, "studio", "run.py")
+    os.execv(sys.executable, [sys.executable, script, *args])
 
 
 def cmd_build(args):
@@ -112,7 +121,7 @@ def cmd_release(args):
 
 
 def main():
-    cmds = {"new": cmd_new, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
+    cmds = {"new": cmd_new, "run": cmd_run, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
             "release": cmd_release}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)

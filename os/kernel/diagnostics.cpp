@@ -50,12 +50,11 @@ void pollProfile() {
 
 bool command(int c) {
   if (!hal::consoleEnabled() || (c != 'P' && c != 'O' && c != 'S')) return false;
-  const auto *display = board().display;
-  if (!display) {
-    hal::log("[dev] no display\n");
-    return true;
-  }
   if (c == 'S') {
+    if (!board().display) {
+      hal::log("[dev] no display\n");
+      return true;
+    }
     requested = true;
     return true;
   }

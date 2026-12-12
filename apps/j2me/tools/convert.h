@@ -20,7 +20,7 @@ struct JarInfo {
 
 // lib: the parsed library classes (copied, the linker rewrites them).
 bool convertJar(const std::vector<ClassFile> &lib, const uint8_t *jar, size_t size, std::vector<uint8_t> &image,
-                JarInfo &info, std::string &err);
+                JarInfo &info, std::string &err, const std::string &screen = {});
 
 // Without the padding before the image; shared by the USB and browser converters.
 std::vector<uint8_t> preparedGame(const JarInfo &info, const uint8_t *jar, size_t jar_size,

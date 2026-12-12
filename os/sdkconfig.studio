@@ -1,0 +1,2 @@
+# Espressif QEMU emulates an OpenCores Ethernet adapter instead of an RF modem.
+CONFIG_ETH_USE_OPENETH=y

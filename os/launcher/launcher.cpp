@@ -108,8 +108,12 @@ int list(const std::function<std::string()> &title, const std::function<void(std
         if (selectable(i)) { sel = i; return; }
       }
     };
-    if (n && (nav & ARC_BTN_DOWN)) step(1);
-    if (n && (nav & ARC_BTN_UP)) step(-1);
+    // A horizontal press edits the current setting; a diagonal must not
+    // move to another row, even if its vertical contact arrives a frame later.
+    if (!adjust || !(S->buttons_held() & (ARC_BTN_LEFT | ARC_BTN_RIGHT))) {
+      if (n && (nav & ARC_BTN_DOWN)) step(1);
+      if (n && (nav & ARC_BTN_UP)) step(-1);
+    }
     if (n && selectable(sel) && items[sel].adjustable && adjust) {
       if (nav & ARC_BTN_RIGHT) adjust(sel, 1);
       if (nav & ARC_BTN_LEFT) adjust(sel, -1);
@@ -481,10 +485,17 @@ struct Card {
 int carousel(const std::string &head, const std::function<std::vector<Card>()> &build, int &sel,
              bool back_allowed) {
   float pos = sel - 0.7f;  // cards glide in from the right
+  std::vector<Card> cards;
+  uint32_t refreshed = 0;
   for (;;) {
     S->next_frame();
     g_frame++;
-    const std::vector<Card> cards = build();
+    // Library and catalog metadata change independently of the animation.
+    const uint32_t now = S->millis();
+    if (cards.empty() || now - refreshed >= 500) {
+      cards = build();
+      refreshed = now;
+    }
     const int n = int(cards.size());
     if (sel >= n) sel = n - 1;
     if (sel < 0) sel = 0;
@@ -883,14 +894,14 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
 // After a network was chosen: wait for the result, then say how it went.
 void joinScreen(const std::string &ssid) {
   Enter enter;
-  for (int frames = 0;; frames++) {
+  for (;;) {
     S->next_frame();
     g_frame++;
     if (!H->launchRequest().empty()) return;
-    H->navigation();
+    if (H->navigation() & ARC_BTN_B) return;
     const NetInfo n = H->net();
-    if (frames > 20 && n.state == NetInfo::CONNECTED) return notice(T(S_WIFI), netLine(n));
-    if (frames > 20 && (n.state == NetInfo::FAILED || n.state == NetInfo::OFF))
+    if (n.state == NetInfo::CONNECTED && n.ssid == ssid) return notice(T(S_WIFI), netLine(n));
+    if (n.state == NetInfo::FAILED)
       return notice(T(S_WIFI), std::string(T(S_CONNECT_FAILED)) + " " + ssid + ".\n" + T(S_WRONG_PASSWORD));
     S->gfx_clear(L.bg);
     statusBar(T(S_WIFI));

@@ -6,6 +6,8 @@
 
 namespace arclet::j2me {
 
+inline constexpr char kScreenProfile[] = "\001screen";
+
 // Read a main-section JAR attribute, including folded continuation lines.
 inline std::string manifestValue(std::string_view text, std::string_view key) {
   bool found = false;

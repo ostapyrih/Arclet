@@ -131,21 +131,6 @@ struct CacheLease {
   ~CacheLease() { if (held) hal::ota::spareRelease(); }
 };
 
-bool serialRead(uint8_t *data, size_t len) {
-  uint32_t last = hal::millis();
-  for (size_t i = 0; i < len;) {
-    const int c = hal::consoleRead();
-    if (c >= 0) {
-      data[i++] = uint8_t(c);
-      last = hal::millis();
-    } else {
-      if (hal::millis() - last >= 5000) return false;
-      hal::delayMs(1);
-    }
-  }
-  return true;
-}
-
 // ---- the game task's state (one game at a time)
 const SystemApi *g_api = nullptr;
 std::deque<int> g_events;
@@ -440,14 +425,14 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx) {
 bool installUsb() {
   hal::log("[j2me-usb] ready %s %u\n", ARCLET_BOARD_ID, unsigned(hal::kFileStreamChunk));
   PackageHeader pkg;
-  if (!serialRead(reinterpret_cast<uint8_t *>(&pkg), sizeof pkg)) return false;
+  if (!hal::consoleReadExact(reinterpret_cast<uint8_t *>(&pkg), sizeof pkg)) return false;
   struct Usb { const PackageHeader &pkg; uint32_t pos = 0; } usb{pkg};
   return installPackage(pkg.size, [](void *ctx, uint8_t *data, size_t len) {
     auto &s = *static_cast<Usb *>(ctx);
     if (!s.pos) memcpy(data, &s.pkg, len);
     else {
       hal::log("[j2me-usb] send %u\n", unsigned(s.pos));
-      if (!serialRead(data, len)) return false;
+      if (!hal::consoleReadExact(data, len)) return false;
     }
     s.pos += len;
     return true;

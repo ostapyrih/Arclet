@@ -6,10 +6,11 @@ Arclet games are written in C/C++ and built into an `.arc` module: code, data, a
 
 ```bash
 ./arclet new games/my-game "My Game"    # new game from the template
-./arclet sim games/my-game --window     # run in the simulator (needs SDL2)
+./arclet run games/my-game              # ESP32 emulator and live profiler
+./arclet run games/my-game --port /dev/ttyUSB0  # developer board via USB
 ./arclet sim games/my-game --frames 90 --snap 90 --out shots   # no window: snapshot of frame 90
 ./arclet build games/my-game            # signed module build/games/my-game.arc
-./arclet flash                          # firmware with every game in games/, flashed over USB
+./arclet flash                          # flash developer firmware over USB
 ./arclet test                           # SDK tests: signatures, every game in the simulator
 ```
 

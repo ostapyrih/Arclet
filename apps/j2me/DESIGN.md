@@ -51,8 +51,9 @@ frame presentation rules. Implement missing APIs or device capabilities in the
 runtime; do not select drawing behavior by suite name, vendor, main class,
 asset name or recognizable pixels. Use `Nokia-MIDlet-Original-Display-Size`
 when declared (up to 1024 pixels per dimension). MIDP does not require games to
-declare a resolution: without one, MIDP-1.0 gets a 128×128 virtual handset and
-other profiles use the board's normal Java canvas. Fit the complete game frame
+declare a resolution: without one the board's normal Java canvas is used, unless
+a virtual phone screen was selected at conversion (`./arclet j2me GAME.jar --screen 128x128`).
+Fit the complete game frame
 to the physical display, preserving its aspect ratio.
 
 ## Where converted games live
@@ -102,7 +103,9 @@ The console serves the dashboard, lists installed emulated games by emulator, an
 free space on `games`. Select Java ME, choose a `.jar` or `.j2p`, and press **Install**.
 An update replaces the same suite; removing a game leaves its save intact.
 
-For a `.jar`, the browser downloads the converter and class library from the revision
+For a Java ME `.jar`, leave **Virtual phone screen** on Auto or enter a fallback
+size such as `128x128`. A `.j2p` retains the profile it was prepared with.
+The browser loads the converter from the console and the class library from the revision
 pinned in `os/kernel/dashboard_page.h` (jsDelivr); the game stays on the LAN. These
 assets total about 150 KB before HTTP compression. To regenerate them, run
 `python3 sdk/tools/build_j2me_web.py` with Emscripten 4.0.23 and a JDK on PATH.

@@ -449,7 +449,8 @@ void step() {
       want_check = true;
       want_store = true;
     }
-  } else if (g_connect_started && hal::millis() - g_connect_started > kConnectTimeoutMs) {
+  } else if (ns == hal::net::State::Failed ||
+             (g_connect_started && hal::millis() - g_connect_started > kConnectTimeoutMs)) {
     hal::log("[net] could not join '%s'\n", saved.c_str());
     g_connect_started = 0;
     hal::net::stop();

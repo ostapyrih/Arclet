@@ -1,5 +1,5 @@
 // A new Arclet game: graphics, input, sound and saves in one small file.
-// Build and run:  ./arclet sim games/<id> --window   (desktop simulator)
+// Build and run:  ./arclet run games/<id>            (emulator; add --port for USB)
 //                 ./arclet build games/<id>          (.arc module for the console)
 #include <arclet/arclet.h>
 #include <stdio.h>

@@ -72,6 +72,7 @@ struct Module {
 
 // Verifies, copies and relocates a module image. On success the module is ready to call.
 Error load(const uint8_t *image, size_t size, Module &out, uint32_t display_modes);
+Error loadFile(FILE *file, size_t size, Module &out, uint32_t display_modes);
 void unload(Module &m);
 
 }  // namespace arclet::loader

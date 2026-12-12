@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 
 #include "arc_keys.h"  // generated from keys/*.pub by sdk/tools/arckeys.py
 #include "hal/hal.h"
@@ -168,8 +169,8 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   }
   const ArcSegment &s = info.segment;
   if (!s.arch) return Error::WrongArch;
-  const size_t body = size_t(s.text_size) + s.data_size + size_t(s.reloc_count) * 4;
-  if (!in(s.offset, body, signed_len)) return Error::Truncated;
+  const uint64_t body = uint64_t(s.text_size) + s.data_size + uint64_t(s.reloc_count) * 4;
+  if (uint64_t(s.offset) + body > signed_len) return Error::Truncated;
 
   if (!(m.display_modes & display_modes)) return Error::WrongDisplay;
   const size_t need = size_t(s.data_size) + s.bss_size + m.ram_min;
@@ -211,17 +212,16 @@ Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info)
   return verifyImage(read, signature, size, display_modes, false, info);
 }
 
-Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes) {
-  m = Module{};
-  if (const Error e = verify(image, size, display_modes, m.info); e != Error::None) return e;
+template <class Read>
+static Error loadSegment(Read read, Module &m) {
   const ArcSegment &s = m.info.segment;
   // Pre-release: only modules built against exactly this ABI (rules start at 1.0).
   if (s.abi_major != ARCLET_ABI_MAJOR || s.abi_minor != ARCLET_ABI_MINOR) return Error::AbiMismatch;
   if ((s.text_size & 3) || s.entry >= s.text_size) return Error::BadHeader;
 
-  const uint8_t *src_text = image + s.offset;
-  const uint8_t *src_data = src_text + s.text_size;
-  const uint8_t *src_rel = src_data + s.data_size;
+  const size_t data_at = size_t(s.offset) + s.text_size;
+  const size_t reloc_at = data_at + s.data_size;
+  if (uint64_t(s.data_size) + s.bss_size + 4 > SIZE_MAX) return Error::BadHeader;
 
   m.text = static_cast<uint32_t *>(hal::allocExec(s.text_size));
   if (!m.text) return Error::NoExecMemory;
@@ -233,19 +233,27 @@ Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes)
   memcpy(m.name, m.info.manifest.id, sizeof(m.name));
   m.name[sizeof(m.name) - 1] = 0;
 
-  memcpy(m.data, src_data, s.data_size);
+  if (!read(data_at, m.data, s.data_size)) { unload(m); return Error::Truncated; }
   memset(m.data + s.data_size, 0, s.bss_size);
 
-  // Relocate text in a scratch copy (plain RAM), then write it to executable RAM in one go.
-  uint32_t *text = static_cast<uint32_t *>(hal::allocData(s.text_size));
-  if (!text) { unload(m); return Error::NoDataMemory; }
-  memcpy(text, src_text, s.text_size);
+  uint32_t chunk[128];
+  for (size_t pos = 0; pos < s.text_size;) {
+    const size_t n = std::min<size_t>(sizeof(chunk), s.text_size - pos);
+    if (!read(s.offset + pos, chunk, n)) { unload(m); return Error::Truncated; }
+    hal::writeExec(m.text + pos / 4, chunk, n);
+    pos += n;
+  }
   const uint32_t text_base = reinterpret_cast<uintptr_t>(m.text);
   const uint32_t data_base = reinterpret_cast<uintptr_t>(m.data);
   Error err = Error::None;
   for (uint32_t i = 0; i < s.reloc_count && err == Error::None; i++) {
-    uint32_t r;
-    memcpy(&r, src_rel + i * 4, 4);
+    constexpr size_t count = sizeof(chunk) / sizeof(chunk[0]);
+    if (i % count == 0 && !read(reloc_at + size_t(i) * 4, chunk,
+                                std::min<size_t>(s.reloc_count - i, count) * 4)) {
+      err = Error::Truncated;
+      break;
+    }
+    const uint32_t r = chunk[i % count];
     const uint32_t off = r & ARC_RELOC_OFFSET_MASK;
     const uint32_t base = (r & ARC_RELOC_TO_DATA) ? data_base : text_base;
     if (r & ARC_RELOC_IN_DATA) {
@@ -256,15 +264,35 @@ Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes)
       memcpy(m.data + off, &v, 4);
     } else {
       if ((off & 3) || off + 4 > s.text_size) { err = Error::BadReloc; break; }
-      text[off / 4] += base;
+      uint32_t *word = m.text + off / 4;
+      const uint32_t value = hal::readExecWord(word) + base;
+      hal::writeExec(word, &value, sizeof(value));
     }
   }
-  if (err == Error::None) hal::writeExec(m.text, text, s.text_size);
-  hal::freeMem(text);
   if (err != Error::None) { unload(m); return err; }
 
   m.entry = reinterpret_cast<GameMainFn>(text_base + s.entry);
   return Error::None;
+}
+
+Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes) {
+  m = Module{};
+  if (const Error e = verify(image, size, display_modes, m.info); e != Error::None) return e;
+  return loadSegment([&](size_t at, void *dst, size_t n) {
+    memcpy(dst, image + at, n);
+    return true;
+  }, m);
+}
+
+Error loadFile(FILE *file, size_t size, Module &m, uint32_t display_modes) {
+  m = Module{};
+  if (const Error e = verifyInstall(file, size, display_modes, m.info); e != Error::None) return e;
+  const auto &s = m.info.segment;
+  if (uint64_t(s.data_size) + s.bss_size + m.info.manifest.ram_min > hal::memInfo().data_largest)
+    return Error::NoRamBudget;
+  return loadSegment([&](size_t at, void *dst, size_t n) {
+    return fseek(file, long(at), SEEK_SET) == 0 && fread(dst, 1, n, file) == n;
+  }, m);
 }
 
 void unload(Module &m) {

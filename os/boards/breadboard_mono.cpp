@@ -11,8 +11,16 @@ static const ButtonPin kButtons[] = {
 };
 
 static const BoardDesc kBoard = {
+#if defined(ARCLET_STUDIO_BREADBOARD_COLOR)
+  .id = "breadboard-color",
+  .name = "Breadboard (ESP32 + 128x64 color)",
+#elif defined(ARCLET_STUDIO_QEMU) && !defined(ARCLET_STUDIO_BREADBOARD_MONO)
+  .id = "studio-esp32",
+  .name = "Studio ESP32 (QEMU RGB)",
+#else
   .id = "breadboard-mono",
   .name = "Breadboard (ESP32 + SH1106)",
+#endif
   .display = DisplayKind::SH1106_I2C,
   // 1 MHz: ~81 FPS full frames (400 kHz gives only ~37)
   .i2c = {.sda = 21, .scl = 22, .hz = 1000000, .addr = 0x3C, .rst = -1, .power_pin = -1, .power_on_level = false},

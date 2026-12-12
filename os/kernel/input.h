@@ -26,6 +26,7 @@ enum class Source : uint8_t { Gamepad, Console, Count };  // Console = the seria
 void setSource(Source s, uint32_t buttons, bool connected = true);
 bool sourceConnected(Source s);
 void inject(uint32_t buttons, uint32_t ms);  // dev aid: act as if held for ms
+void consoleKey(int c);  // translate a Studio/dev-console key if recognised
 
 // What can be pressed right now: board devices plus connected sources.
 uint32_t available();

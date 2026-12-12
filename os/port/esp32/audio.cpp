@@ -79,6 +79,11 @@ void pcmTask(void *) {
   for (;;) {
     mixer::render(pcm, kN);
     size_t written = 0;
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_H1_S3_R1)
+    // The S3 machine has no I2S peripheral. Consume the mixer's PCM at
+    // its normal rate so games still run their sample and music timelines.
+    hal::delayMs(kN * 1000 / mixer::kRate);
+#endif
     if (g_i2s) {
       for (int i = 0; i < kN; i++) stereo[2 * i] = stereo[2 * i + 1] = pcm[i];
       i2s_channel_write(g_i2s, stereo, sizeof stereo, &written, portMAX_DELAY);
@@ -153,7 +158,14 @@ bool audioBegin(const AudioOutput &o) {
       if (ok) { piezoTone(0); g_pin = o.pin; g_name = "piezo"; }
       break;
     case AudioKind::DAC_INTERNAL: ok = beginDac(o); if (ok) g_name = "DAC"; break;
-    case AudioKind::I2S: ok = beginI2s(o); if (ok) g_name = "I2S"; break;
+    case AudioKind::I2S:
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_H1_S3_R1)
+      g_name = "Studio mixer (silent)";
+#else
+      ok = beginI2s(o);
+      if (ok) g_name = "I2S";
+#endif
+      break;
   }
   g_kind = ok ? o.kind : AudioKind::NONE;
   if (!ok) hal::log("[audio] output failed to start, sound is off\n");
@@ -164,7 +176,7 @@ bool audioBegin(const AudioOutput &o) {
   esp_timer_create(&args, &g_timer);
   esp_timer_start_periodic(g_timer, 1000);
   // Spec 2.6: on core 0 sound comes first.
-  if (g_i2s || dacOn()) xTaskCreatePinnedToCore(pcmTask, "audio", 3072, nullptr, 7, nullptr, 0);
+  if (g_kind == AudioKind::I2S || dacOn()) xTaskCreatePinnedToCore(pcmTask, "audio", 3072, nullptr, 7, nullptr, 0);
   hal::log("[audio] output: %s\n", g_name);
   return ok;
 }

@@ -4,7 +4,7 @@
 
 ```bash
 ./arclet new games/jumper "Стрибун"
-./arclet sim games/jumper --window
+./arclet run games/jumper
 ```
 
 Шаблон уже вміє все потрібне: малює спрайт, читає кнопки, грає звук і музику, зберігає рекорд. Далі розберемо `games/jumper/main.cpp`.

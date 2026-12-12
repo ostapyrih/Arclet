@@ -15,6 +15,7 @@ void delayMs(uint32_t ms);
 uint32_t random32();
 void log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));  // serial console, no newline added
 int consoleRead();  // next byte from the console, -1 if none
+bool consoleReadExact(uint8_t *data, size_t len);  // binary upload; fails after 5s without data
 int consoleCommand();  // next command byte; arguments and binary transfers use consoleRead
 void consoleBoot();  // sample the one-boot developer flag before starting the kernel
 bool consoleEnabled();

@@ -232,6 +232,7 @@ int gameMain(const SystemApi *api) {
     api->log("j2me: bad image");
     return -1;
   }
+  mh.configureDisplay(p);
   Host h;
   h.millis = [] { return g_api->millis(); };
   h.idle = [](uint32_t ms) { g_api->delay_ms(ms ? ms : 1); };

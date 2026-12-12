@@ -172,6 +172,7 @@ int main(int argc, char **argv) {
   mh.width = sw;
   mh.height = sh;
   mh.color = g_color;
+  mh.configureDisplay(p);
   mh.font = [](int s) -> const ArcFont * {
     return s == 0 ? &arclet::engine::kFontSmall : s == 2 ? &arclet::engine::kFontLarge : &arclet::engine::kFontMain;
   };

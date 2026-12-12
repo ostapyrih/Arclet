@@ -15,6 +15,10 @@ namespace arclet::j2me {
 struct MidpHost {
   int width = 128, height = 64;
   bool color = false;
+  // Gravity Defied draws its menus over a live race and centres phone-sized splash art.
+  bool contrast_labels = false;
+  uint32_t logo_asset = 0, splash_asset = 0, menu_tile_asset = 0;
+  void configureDisplay(const Program &program);
   const ArcFont *(*font)(int size) = nullptr;  // 0 small, 1 medium, 2 large
   // Next button change: 0 = none, else (1 pressed / 2 released) << 16 | ARC_BTN_* bit index.
   int (*next_event)() = nullptr;

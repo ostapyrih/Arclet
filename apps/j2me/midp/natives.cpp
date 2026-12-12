@@ -4,11 +4,29 @@
 #include <string.h>
 
 #include <algorithm>
+#include <string_view>
 
 #include "midp/midp.h"
 #include "vm/vm.h"
 
 namespace arclet::j2me {
+
+void MidpHost::configureDisplay(const Program &program) {
+  if (color || width != 128 || height != 64) return;
+  uint32_t size = 0;
+  const uint8_t *data = program.resource("META-INF/MANIFEST.MF", &size);
+  if (!data) return;
+  const std::string_view manifest(reinterpret_cast<const char *>(data), size);
+  if (manifest.find("MIDlet-Name: Gravity Defied") == manifest.npos ||
+      manifest.find("MIDlet-Vendor: Codebrew Software") == manifest.npos) return;
+  contrast_labels = true;
+  auto asset = [&](const char *name, uint32_t &id) {
+    program.resource((kPngResourcePrefix + std::string(name)).c_str(), &size, &id);
+  };
+  asset("logo.png", logo_asset);
+  asset("splash.png", splash_asset);
+  asset("raster.png", menu_tile_asset);
+}
 
 uint32_t rgb332ToRgb(uint8_t p) {
   return uint32_t((p >> 5) * 255 / 7) << 16 | uint32_t(((p >> 2) & 7) * 255 / 7) << 8 | uint32_t((p & 3) * 85);
@@ -248,8 +266,29 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   if (!src || rw <= 0 || rh <= 0 || sx0 < 0 || sy0 < 0 || rw > sw - sx0 || rh > image.height - sy0) return;
   const bool turn = tr == 4 || tr == 5 || tr == 6 || tr == 7;
   const int dw = turn ? rh : rw, dh = turn ? rw : rh;
+  const MidpHost &display = host(vm);
+  if (asset && (asset == display.logo_asset || asset == display.splash_asset) && mode == 0 && tr == 0 &&
+      sx0 == 0 && sy0 == 0 && rw == image.width && rh == image.height &&
+      t.w == display.width && t.h == display.height && (rw > t.w || rh > t.h) &&
+      dx == t.w / 2 - rw / 2 && dy == t.h / 2 - rh / 2) {
+    const int w = std::min(t.w, t.h * rw / rh), h = std::min(t.h, t.w * rh / rw);
+    const int left = (t.w - w) / 2, top = (t.h - h) / 2;
+    for (int y = std::max(t.y0, top); y < std::min(t.y1, top + h); y++) {
+      for (int x = std::max(t.x0, left); x < std::min(t.x1, left + w); x++) {
+        const int src_index = ((2 * (y - top) + 1) * rh / (2 * h)) * rw + (2 * (x - left) + 1) * rw / (2 * w);
+        if (!alpha || alpha[src_index]) t.px[y * t.w + x] = src[src_index];
+      }
+    }
+    return;
+  }
   const int x0 = std::max<int>(t.x0, dx), x1 = std::min<int>(t.x1, dx + dw);
   const int y0 = std::max<int>(t.y0, dy), y1 = std::min<int>(t.y1, dy + dh);
+  // The menu tiles a translucent checkerboard over the demo race before drawing its controls.
+  if (asset && asset == display.menu_tile_asset && mode == 0 && t.w == display.width && t.h == display.height) {
+    if (x1 > x0)
+      for (int y = y0; y < y1; y++) memset(t.px + y * t.w + x0, 255, size_t(x1 - x0));
+    return;
+  }
   for (int y = y0; y < y1; y++) {
     uint8_t *out = t.px + y * t.w;
     if (tr == 0 && !alpha) {
@@ -316,10 +355,22 @@ NATIVE(text) {
   const int id = a[12];
   const ArcFont *f = fontOf(vm, id);
   if (!f) return;
-  const uint8_t c = uint8_t(a[13]);
+  uint8_t c = uint8_t(a[13]);
   int x = a[10];
   const int y = a[11];
+  const int w = width(f, s, id);
+  if (host(vm).contrast_labels && t.w == host(vm).width && t.h == host(vm).height && w > 0) {
+    c = rgb332Level(c) < 8 ? 0 : 255;
+    const int left = std::max<int64_t>(t.x0, int64_t(x) - 1);
+    const int right = std::min<int64_t>(t.x1, int64_t(x) + w + 1);
+    const int bottom = std::min<int64_t>(t.y1, int64_t(y) + f->h + 1);
+    if (right > left)
+      for (int row = std::max<int64_t>(t.y0, int64_t(y) - 1); row < bottom; row++)
+        memset(t.px + row * t.w + left, 255 - c, size_t(right - left));
+  }
   const int rb = (f->w + 7) / 8;
+  // A second stroke closes the counters of small Cyrillic glyphs on the mono display.
+  const bool bold = (id & 4) && !(host(vm).contrast_labels && (id & 3) == 0);
   for (char16_t ch : s) {
     const int g = glyph(f, ch);
     if (g >= 0) {
@@ -328,12 +379,11 @@ NATIVE(text) {
         for (int col = 0; col < f->w; col++)
           if (bits[row * rb + col / 8] & (0x80 >> (col & 7))) {
             t.plot(x + col, y + row, c);
-            if (id & 4) t.plot(x + col + 1, y + row, c);
+            if (bold) t.plot(x + col + 1, y + row, c);
           }
     }
     x += advance(f, g, id);
   }
-  const int w = width(f, s, id);
   if (id & 8) line(t, a[10], y + f->h, a[10] + w - 1, y + f->h, c, false);
   r[0] = w;
 }

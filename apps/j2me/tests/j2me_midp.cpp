@@ -52,6 +52,7 @@ std::deque<int> g_events;
 std::vector<uint8_t> g_frame;
 int g_fw = 0, g_fh = 0, g_frames = 0;
 bool g_color = false;
+bool g_invert_mono = false;
 std::string g_save;
 std::vector<uint8_t> g_rms;
 
@@ -188,7 +189,8 @@ int main(int argc, char **argv) {
     return g_held;
   };
   mh.should_exit = [] { return now() >= g_stop_ms; };
-  mh.present = [](const uint8_t *px, int w, int h) {
+  mh.present = [](const uint8_t *px, int w, int h, bool invert) {
+    g_invert_mono = invert;
     g_frame.assign(px, px + size_t(w) * h);
     g_fw = w;
     g_fh = h;
@@ -230,7 +232,7 @@ int main(int argc, char **argv) {
     const int s = 4;
     std::vector<uint8_t> rgb(size_t(g_fw) * s * g_fh * s * 3);
     uint8_t mono[1024];
-    if (!g_color) rgb332ToMono(g_frame.data(), g_fw, g_fh, mono);
+    if (!g_color) rgb332ToMono(g_frame.data(), g_fw, g_fh, mono, g_invert_mono);
     for (int y = 0; y < g_fh * s; y++)
       for (int x = 0; x < g_fw * s; x++) {
         const int px = x / s, py = y / s;

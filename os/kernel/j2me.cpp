@@ -201,7 +201,7 @@ int gameMain(const SystemApi *api) {
       g_palette[size_t(i)] = uint16_t(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F));
       g_levels[size_t(i)] = rgb332Level(uint8_t(i));
     }
-    mh.present = [](const uint8_t *px, int w, int h) {
+    mh.present = [](const uint8_t *px, int w, int h, bool) {
       engine::FrameRef f;
       f.pixels = px;
       f.w = w;
@@ -214,8 +214,8 @@ int gameMain(const SystemApi *api) {
     };
   } else {
     g_mono.assign(1024, 0);
-    mh.present = [](const uint8_t *px, int w, int h) {
-      rgb332ToMono(px, w, h, g_mono.data());
+    mh.present = [](const uint8_t *px, int w, int h, bool invert) {
+      rgb332ToMono(px, w, h, g_mono.data(), invert);
       g_api->present_mono(g_mono.data());
       g_frames++;
     };

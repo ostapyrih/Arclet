@@ -38,7 +38,7 @@ uint8_t rgb332Level(uint8_t p) {
   return uint8_t((y * 16 + 127) / 255);
 }
 
-void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024]) {
+void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024], bool invert) {
   static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
   static uint8_t level[256];
   static bool init = false;
@@ -51,6 +51,8 @@ void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024]) {
   for (int y = 0; y < ch; y++)
     for (int x = 0; x < cw; x++)
       if (level[px[y * w + x]] > bayer[y & 3][x & 3]) out[(y >> 3) * 128 + x] |= uint8_t(1 << (y & 7));
+  if (invert)
+    for (int i = 0; i < 1024; i++) out[i] ^= 0xff;
 }
 
 namespace {
@@ -266,17 +268,27 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   if (!src || rw <= 0 || rh <= 0 || sx0 < 0 || sy0 < 0 || rw > sw - sx0 || rh > image.height - sy0) return;
   const bool turn = tr == 4 || tr == 5 || tr == 6 || tr == 7;
   const int dw = turn ? rh : rw, dh = turn ? rw : rh;
-  const MidpHost &display = host(vm);
+  MidpHost &display = host(vm);
   if (asset && (asset == display.logo_asset || asset == display.splash_asset) && mode == 0 && tr == 0 &&
       sx0 == 0 && sy0 == 0 && rw == image.width && rh == image.height &&
       t.w == display.width && t.h == display.height && (rw > t.w || rh > t.h) &&
       dx == t.w / 2 - rw / 2 && dy == t.h / 2 - rh / 2) {
-    const int w = std::min(t.w, t.h * rw / rh), h = std::min(t.h, t.w * rh / rw);
+    display.dark_backdrop_frame = true;
+    const int w = std::min(t.w, rw), h = std::max(1, rh * w / rw);
     const int left = (t.w - w) / 2, top = (t.h - h) / 2;
     for (int y = std::max(t.y0, top); y < std::min(t.y1, top + h); y++) {
       for (int x = std::max(t.x0, left); x < std::min(t.x1, left + w); x++) {
-        const int src_index = ((2 * (y - top) + 1) * rh / (2 * h)) * rw + (2 * (x - left) + 1) * rw / (2 * w);
-        if (!alpha || alpha[src_index]) t.px[y * t.w + x] = src[src_index];
+        // Keep thin strokes when shrinking phone artwork. Transparent samples
+        // contribute the white paper colour used by the loading screen.
+        int ink = 0, count = 0;
+        for (int sy = (y - top) * rh / h; sy < (y - top + 1) * rh / h; sy++) {
+          for (int sx = (x - left) * rw / w; sx < (x - left + 1) * rw / w; sx++) {
+            const int i = sy * rw + sx;
+            if (!alpha || alpha[i]) ink += 16 - rgb332Level(src[i]);
+            count++;
+          }
+        }
+        t.px[y * t.w + x] = ink >= 3 * count ? 0 : 255;
       }
     }
     return;
@@ -285,6 +297,7 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   const int y0 = std::max<int>(t.y0, dy), y1 = std::min<int>(t.y1, dy + dh);
   // The menu tiles a translucent checkerboard over the demo race before drawing its controls.
   if (asset && asset == display.menu_tile_asset && mode == 0 && t.w == display.width && t.h == display.height) {
+    display.dark_backdrop_frame = true;
     if (x1 > x0)
       for (int y = y0; y < y1; y++) memset(t.px + y * t.w + x0, 255, size_t(x1 - x0));
     return;
@@ -538,7 +551,9 @@ NATIVE(hostPresent) {
     return;
   }
   if (a[1] <= 0 || a[2] <= 0 || int64_t(a[1]) * a[2] > vm.length(a[0])) return;
-  if (host(vm).present) host(vm).present(vm.data(a[0]), a[1], a[2]);
+  MidpHost &display = host(vm);
+  if (display.present) display.present(vm.data(a[0]), a[1], a[2], display.dark_backdrop_frame);
+  display.dark_backdrop_frame = false;
 }
 NATIVE(hostVibrate) {
   UNUSED;

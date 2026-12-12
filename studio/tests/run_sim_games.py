@@ -65,7 +65,7 @@ for display in ("color", "mono"):
 
     menu = "RIGHT RIGHT RIGHT RIGHT A "
     ok = (players(menu + "DOWN A A UP UP LEFT A " + menu + "UP A", ["2 q", "1 Player 1"])
-          and players("DOWN A " + menu + "DOWN DOWN A RIGHT A UP UP LEFT A", ["2 q", "2 w"])
+          and players("DOWN A " + menu + "DOWN DOWN DOWN A RIGHT A UP UP LEFT A", ["2 q", "2 w"])
           and players("DOWN A", ["2 w"]))
     print(f"{'ok  ' if ok else 'FAIL'} launcher profile creation, switching and reboot ({display})")
     fails += not ok

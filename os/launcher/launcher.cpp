@@ -1253,7 +1253,7 @@ void dashboardScreen() {
       const std::string address = url.substr(strlen("http://"));
       S->text_draw(address.c_str(), L.w / 2, text_y, L.fg, ARC_ALIGN_CENTER);
     } else {
-      statusBar(ua ? "Додати через Wi-Fi" : "Add over Wi-Fi");
+      statusBar(T(S_ADD_OVER_WIFI));
       const char *msg = ip.empty() ? (ua ? "Підключи Wi-Fi в налаштуваннях" : "Connect Wi-Fi in Settings")
                                    : (ua ? "Не вдалося відкрити дашборд" : "Dashboard could not start");
       S->text_box(msg, 4, L.bar_h + 7, L.w - 8, L.fg, ARC_ALIGN_CENTER);
@@ -1265,7 +1265,7 @@ void dashboardScreen() {
 
 std::string home() {
   int sel = 0, want = -1;  // want: keep the cursor on this card when the set changes
-  enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS };
+  enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS, DASHBOARD };
   for (;;) {
     std::vector<int> tags;
     GameEntry last;
@@ -1302,10 +1302,10 @@ std::string home() {
                 updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
             if (!games) v.back().sub = T(S_STORE_TEXT);
           }
-          add(NETWORK, S_NETWORK, I_NETWORK, 3, H->dashboardAvailable() ? "Wi-Fi" : T(S_SOON));
-          if (H->dashboardAvailable()) v.back().title = lang() == ARC_LANG_UK ? "Додати через Wi-Fi" : "Add over Wi-Fi";
+          add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
+          if (H->dashboardAvailable()) add(DASHBOARD, S_ADD_OVER_WIFI, I_NETWORK, 12, "QR");
           for (size_t i = 0; want >= 0 && i < tags.size(); i++)
             if (tags[i] == want) sel = int(i);
           want = -1;
@@ -1328,16 +1328,13 @@ std::string home() {
         break;
       }
       case NETWORK: {
-        if (H->dashboardAvailable()) {
-          dashboardScreen();
-          break;
-        }
         Card c;
         c.title = T(S_NETWORK), c.icon = I_NETWORK, c.color = 3;
         comingSoon(c, T(S_NETWORK_TEXT));
         break;
       }
       case SETTINGS: settings(); break;
+      case DASHBOARD: dashboardScreen(); break;
     }
   }
 }

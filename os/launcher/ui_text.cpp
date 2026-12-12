@@ -37,6 +37,7 @@ const char *const kEn[S_COUNT] = {
     "Looking for a gamepad...", "Hold its pair button.",
     "Connected: %s", "Turn on the paired gamepad.", "No gamepad is paired.", "Connecting...",
     "Gamepad lost", "The game is paused.\nTurn the gamepad on.", "The game is paused.\nTurn the gamepad on\nor press a button.",
+    "Add over Wi-Fi",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -69,6 +70,7 @@ const char *const kUk[S_COUNT] = {
     "Шукаю геймпад...", "Затисни на ньому парування.",
     "Підключено: %s", "Увімкни підключений раніше геймпад.", "Геймпад не підключено.", "Підключаюсь...",
     "Геймпад відключився", "Гра на паузі.\nУвімкни геймпад.", "Гра на паузі.\nУвімкни геймпад\nабо натисни кнопку.",
+    "Додати через Wi-Fi",
 };
 }  // namespace
 

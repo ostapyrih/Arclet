@@ -152,16 +152,20 @@ The buffer format depends on the console:
 copy. The frame is scaled to the screen; on mono screens it is scaled and dithered to 128x64
 automatically (the game is shown whole; a zoom mode that follows the centre is a later option).
 
-## Memory without PSRAM
+## Java heap and allocation failures
 
 - The object heap uses multiple free regions of byte-addressable RAM, keeping a reserve for
-  native buffers, saves and thread stacks. Each Java object fits in one region. Objects
+  native buffers, saves and thread stacks. It takes the largest spans first, without
+  reserving and freeing a temporary buffer in the middle of a span. On PSRAM-equipped
+  systems the runtime can use up to 4 MiB of external RAM for the Java heap.
+  Each Java object fits in one region. Objects
   have an 8-byte header and use a non-moving mark-sweep collector. File streams read
   directly from the linked image without copying whole JAR entries onto the Java heap.
 - Java threads are green threads inside the interpreter (games use `Thread` for the loop):
   switched every N instructions and on `sleep`/`wait`; one native task.
-- A game that does not fit says so in the launcher ("needs more memory") instead of crashing:
-  the converter estimates the frame buffer and image sizes at install.
+- A failed Java allocation throws `OutOfMemoryError`. The VM keeps one instance rooted
+  so it can deliver the exception even on a full heap. If the game does not catch it,
+  the launcher explains the RAM shortage in the selected language.
 
 ## Input
 

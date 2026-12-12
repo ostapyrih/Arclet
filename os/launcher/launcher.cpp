@@ -8,6 +8,7 @@
 #include <functional>
 #include <vector>
 
+#include "engine/gfx.h"
 #include "launcher/ui_text.h"
 #include "third_party/qrcodegen/qrcodegen.h"
 
@@ -20,7 +21,7 @@ LauncherHost *H = nullptr;
 
 struct Look {
   int w, h, bar_h, row_h, pad;
-  bool mono;
+  bool mono, compact;
   uint32_t bg, fg, bar, bar_fg, sel_bg, sel_fg, dim, warn;
   const ArcFont *font, *small, *large;
 } L;
@@ -33,9 +34,15 @@ const char *T(Str s) { return tr(lang(), s); }
 
 void setupLook() {
   L.mono = S->display_class() != ARC_DISPLAY_COLOR;
-  S->gfx_begin(L.mono ? ARC_GFX_MONO : ARC_GFX_COLOR16);
+  if (L.mono) {
+    S->gfx_begin(ARC_GFX_MONO);
+  } else {
+    const ArcCaps *caps = S->caps();
+    engine::gfxBeginUi(caps->display_w ? caps->display_w : 160, caps->display_h ? caps->display_h : 120);
+  }
   L.w = S->gfx_width();
   L.h = S->gfx_height();
+  L.compact = L.w < 160 || L.h < 120;
   L.font = S->font_builtin(ARC_FONT_MAIN);
   L.small = S->font_builtin(ARC_FONT_SMALL);
   L.large = S->font_builtin(ARC_FONT_LARGE);
@@ -45,8 +52,8 @@ void setupLook() {
     L.row_h = L.font->h + 1;
     L.bg = 0, L.fg = 7, L.bar = 7, L.bar_fg = 0, L.sel_bg = 7, L.sel_fg = 0, L.dim = 7, L.warn = 7;
   } else {
-    L.bar_h = L.small->h + 5;
-    L.row_h = L.font->h + 2;
+    L.bar_h = L.small->h + (L.compact ? 3 : 5);
+    L.row_h = L.font->h + (L.compact ? 1 : 2);
     L.bg = 0, L.fg = 7, L.bar = 0, L.bar_fg = 6, L.sel_bg = 12, L.sel_fg = 7, L.dim = 5, L.warn = 8;
   }
   S->set_frame_rate(30);
@@ -228,7 +235,7 @@ float approach(float cur, float target, float k = 0.3f) {
 // A screen slides up into place over its first frames.
 struct Enter {
   float off;
-  Enter() : off(L.mono ? 10.0f : 18.0f) {}
+  Enter() : off(L.compact ? 10.0f : 18.0f) {}
   void step() {
     OY = int(off + 0.5f);
     off = approach(off, 0, 0.45f);
@@ -273,7 +280,7 @@ void statusBar(const std::string &title) {
   // Not offset: the bar stays put while the screen below slides in.
   if (!L.mono) S->gfx_fill_rect(0, 0, L.w, L.bar_h, 0);
   S->text_font(L.small);
-  const int y = L.mono ? 1 : 3;
+  const int y = L.compact ? 1 : 3;
   S->text_draw(fit(title, L.w * 2 / 3).c_str(), L.pad, y, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
   wifiIcon(battery(L.w - L.pad, y) - 4, y);
   if (L.mono) S->gfx_fill_rect(0, L.bar_h - 2, L.w, 1, 7);
@@ -462,13 +469,13 @@ int dialog(const std::string &title, const std::string &message, const std::vect
     S->gfx_clear(L.bg);
     statusBar(title);
     enter.step();
-    const int m = L.mono ? 4 : 10;
-    const int bx = m, by = L.bar_h + (L.mono ? 1 : 6), bw = L.w - 2 * m, bh = L.h - by - (L.mono ? 1 : 8);
+    const int m = L.compact ? 4 : 10;
+    const int bx = m, by = L.bar_h + (L.compact ? 1 : 6), bw = L.w - 2 * m, bh = L.h - by - (L.compact ? 1 : 8);
     if (L.mono) rframe(bx, by, bw, bh, 4, 1, 7, 0);
     else rbox(bx, by, bw, bh, 6, 1);
     S->text_font(L.font);
-    S->text_box(message.c_str(), bx + 6 + OX, by + (L.mono ? 3 : 8) + OY, bw - 12, 7, ARC_ALIGN_CENTER);
-    const int py = by + bh - L.font->h - (L.mono ? 5 : 9);
+    S->text_box(message.c_str(), bx + 6 + OX, by + (L.compact ? 3 : 8) + OY, bw - 12, 7, ARC_ALIGN_CENTER);
+    const int py = by + bh - L.font->h - (L.compact ? 5 : 9);
     for (int i = 0; i < n; i++) pill(buttons[i], bx + bw * (2 * i + 1) / (2 * n), py, i == sel);
     OY = 0;
     S->gfx_end_frame();
@@ -516,8 +523,8 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
 
     S->gfx_clear(L.bg);
     statusBar(head);
-    const int cw = L.mono ? 84 : 108, ch = L.mono ? 44 : 84, cy0 = L.mono ? 10 : 15;
-    const int step = cw + (L.mono ? 8 : 10), isz = L.mono ? 20 : 38;
+    const int cw = L.compact ? 84 : 108, ch = L.compact ? 44 : 84, cy0 = L.compact ? 10 : 15;
+    const int step = cw + (L.compact ? 8 : 10), isz = L.compact ? 20 : 38;
     for (int i = 0; i < n; i++) {
       const float d = i - pos;
       const int x = L.w / 2 - cw / 2 + int(d * step);
@@ -532,9 +539,9 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
         fg = focus ? 0 : 7;
       } else {
         // the focused card is a little taller
-        const int grow = focus ? 3 : 0;
-        if (on) rbox(x - 2, cy0 - 2 - grow, cw + 4, ch + 4 + 2 * grow, 9, 7);
-        rbox(x, cy0 - grow, cw, ch + 2 * grow, 8, focus ? c.color : 5);
+        const int grow = focus && !L.compact ? 3 : 0, radius = L.compact ? 5 : 8;
+        if (on) rbox(x - 2, cy0 - 2 - grow, cw + 4, ch + 4 + 2 * grow, radius + 1, 7);
+        rbox(x, cy0 - grow, cw, ch + 2 * grow, radius, focus ? c.color : 5);
         fill(x + 8, cy0 - grow + 1, cw - 16, 1, 7);
         fg = 7;
       }
@@ -553,7 +560,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
           }
         }
       }
-      const int icy = cy0 + (L.mono ? 16 : 32) + bob - (first.empty() ? 0 : L.font->h / 2);
+      const int icy = cy0 + (L.compact ? 16 : 32) + bob - (first.empty() ? 0 : L.font->h / 2);
       if (!c.glyph.empty()) {
         S->text_font(L.large);
         text(c.glyph, x + cw / 2, icy - L.large->h / 2, fg, ARC_ALIGN_CENTER);
@@ -561,17 +568,17 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
         icon(c.icon, x + cw / 2 + OX, icy, isz, fg, L.mono ? (focus ? 7 : 0) : (focus ? c.color : 5));
       }
       S->text_font(L.font);
-      const int ty = cy0 + ch - (L.mono ? 12 : (c.sub.empty() ? 20 : 25));
+      const int ty = cy0 + ch - (L.compact ? 12 : (c.sub.empty() ? 20 : 25));
       if (!first.empty()) text(first, x + cw / 2, ty - L.font->h - 1, fg, ARC_ALIGN_CENTER);
       text(fit(last, label_w), x + cw / 2, ty, fg, ARC_ALIGN_CENTER);
-      if (!c.sub.empty() && !L.mono) {
+      if (!c.sub.empty() && !L.compact) {
         S->text_font(L.small);
         text(fit(c.sub, cw - 8), x + cw / 2, ty + L.font->h + 2, 6, ARC_ALIGN_CENTER);
         S->text_font(L.font);
       }
     }
     // page dots
-    const int dy = L.mono ? L.h - 4 : L.h - 9, gap = L.mono ? 5 : 8;
+    const int dy = L.h - (L.compact ? 4 : 9), gap = L.compact ? 5 : 8;
     for (int i = 0; i < n; i++) {
       const int dx = L.w / 2 + (2 * i - (n - 1)) * gap / 2;
       if (i == sel) S->gfx_fill_rect(dx - (L.mono ? 2 : 3), dy - 1, L.mono ? 4 : 6, 3, 7);
@@ -648,28 +655,28 @@ std::string gameScreen(const std::string &id) {
     S->gfx_clear(L.bg);
     statusBar(T(S_GAMES));
     enter.step();
-    const int ts = L.mono ? 30 : 52, tx = L.mono ? 2 : 8, ty = L.bar_h + (L.mono ? 1 : 6);
+    const int ts = L.compact ? 30 : 52, tx = L.compact ? 2 : 8, ty = L.bar_h + (L.compact ? 1 : 6);
     gameTile(g, tx, ty, ts, !L.mono);
-    const int rx = tx + ts + (L.mono ? 5 : 8), rw = L.w - rx - 3;
+    const int rx = tx + ts + (L.compact ? 5 : 8), rw = L.w - rx - 3;
     S->text_font(L.font);
     text(fit(g.title, rw), rx, ty, 7);
     S->text_font(L.small);
     std::string meta = g.version ? versionText(g.version) : "";
     if (!g.author.empty()) meta += (meta.empty() ? "" : " ") + std::string(T(S_BY)) + " " + g.author;
-    if (!L.mono) {
+    if (!L.compact) {
       text(fit(meta, rw), rx, ty + L.font->h + 2, 6);
       text(kb(g.size) + (g.save_bytes ? std::string(", ") + T(S_SAVES) + " " + kb(g.save_bytes) : ""), rx,
            ty + L.font->h + 2 + L.small->h + 2, 6);
     }
     if (!g.missing.empty()) {
-      const int my = L.mono ? ty + ts - L.small->h : ty + ts + 6;
-      const int mx = L.mono ? rx : tx;
+      const int my = L.compact ? ty + ts - L.small->h : ty + ts + 6;
+      const int mx = L.compact ? rx : tx;
       text(fit(std::string(T(S_NEEDS)) + ": " + g.missing, L.w - mx - 3), mx, my, L.mono ? 7 : 8);
     }
     S->text_font(L.font);
     // actions
-    const int ay = L.mono ? ty + 11 : ty + ts + (g.missing.empty() ? 8 : 16);
-    const int ax = L.mono ? rx : tx, aw = L.mono ? rw : L.w - 2 * tx, rh = L.font->h + (L.mono ? 1 : 3);
+    const int ay = L.compact ? ty + 11 : ty + ts + (g.missing.empty() ? 8 : 16);
+    const int ax = L.compact ? rx : tx, aw = L.compact ? rw : L.w - 2 * tx, rh = L.font->h + (L.compact ? 1 : 3);
     const int rows = (L.h - ay) / rh;
     const int top = sel >= rows ? sel - rows + 1 : 0;
     for (int i = top; i < n && i - top < rows; i++) {
@@ -694,9 +701,9 @@ std::string library() {
     g_frame++;
     if (!H->launchRequest().empty()) return "";
     const int n = H->gameCount();
-    const int cols = L.mono ? 4 : 3, ts = L.mono ? 26 : 40, gap = L.mono ? 5 : 8;
+    const int cols = L.compact ? 4 : 3, ts = L.compact ? 26 : 40, gap = L.compact ? 5 : 8;
     const int pitch = ts + gap, x0 = (L.w - (cols * ts + (cols - 1) * gap)) / 2;
-    const int y0 = L.bar_h + (L.mono ? 1 : 4), vis_rows = L.mono ? 1 : 2;
+    const int y0 = L.bar_h + (L.compact ? 1 : 4), vis_rows = L.compact ? 1 : 2;
     if (sel >= n) sel = n - 1;
     if (sel < 0) sel = 0;
 
@@ -728,8 +735,8 @@ std::string library() {
     statusBar(std::string(T(S_GAMES)) + (n ? "  " + std::to_string(sel + 1) + "/" + std::to_string(n) : ""));
     enter.step();
     if (!n) {
-      icon(I_GAMES, L.w / 2, L.h / 2 - 6, L.mono ? 22 : 40, L.mono ? 7 : 5, L.bg);
-      text(T(S_NO_GAMES), L.w / 2, L.h / 2 + (L.mono ? 10 : 20), 7, ARC_ALIGN_CENTER);
+      icon(I_GAMES, L.w / 2, L.h / 2 - 6, L.compact ? 22 : 40, L.mono ? 7 : 5, L.bg);
+      text(T(S_NO_GAMES), L.w / 2, L.h / 2 + (L.compact ? 10 : 20), 7, ARC_ALIGN_CENTER);
     }
     const int area_bottom = y0 + vis_rows * pitch - gap + 3;
     S->gfx_clip(0, L.bar_h, L.w, area_bottom - L.bar_h);
@@ -752,9 +759,9 @@ std::string library() {
     if (n) {
       const GameEntry g = H->game(sel);
       S->text_font(L.font);
-      const int ny = L.mono ? L.h - L.font->h - 1 : area_bottom + 2;
+      const int ny = L.compact ? L.h - L.font->h - 1 : area_bottom + 2;
       text(fit(g.title, L.w - 8), L.w / 2, ny, 7, ARC_ALIGN_CENTER);
-      if (!L.mono) {
+      if (!L.compact) {
         S->text_font(L.small);
         const std::string sub = g.missing.empty() ? g.author : std::string(T(S_NEEDS)) + ": " + g.missing;
         text(fit(sub, L.w - 8), L.w / 2, ny + L.font->h + 1, g.missing.empty() ? 6 : 8, ARC_ALIGN_CENTER);
@@ -777,13 +784,13 @@ void comingSoon(const Card &c, const char *what) {
     statusBar(c.title);
     enter.step();
     const int bob = L.mono ? 0 : int(sinf(g_frame * 0.1f) * 2.0f);
-    const int cy = L.mono ? 24 : 44;
-    if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, 28, c.color);
-    icon(c.icon, L.w / 2, cy + bob, L.mono ? 22 : 34, 7, L.mono ? 0 : c.color);
+    const int cy = L.compact ? 24 : 44;
+    if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 14 : 28, c.color);
+    icon(c.icon, L.w / 2, cy + bob, L.compact ? 22 : 34, 7, L.mono ? 0 : c.color);
     S->text_font(L.font);
-    text(T(S_SOON), L.w / 2, L.mono ? 38 : 80, 7, ARC_ALIGN_CENTER);
+    text(T(S_SOON), L.w / 2, L.compact ? 38 : 80, 7, ARC_ALIGN_CENTER);
     S->text_font(L.small);
-    S->text_box(what, 4 + OX, (L.mono ? 49 : 93) + OY, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    S->text_box(what, 4 + OX, (L.compact ? 49 : 93) + OY, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
     S->text_font(L.font);
     OY = 0;
     S->gfx_end_frame();
@@ -859,7 +866,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     statusBar(title);
     const ArcFont *kf = L.font;  // the small font has no lowercase: passwords need it
     // the field: prompt, then the end of the text with a blinking cursor
-    const int fy = L.bar_h + (L.mono ? -1 : 3), fh = L.font->h + (L.mono ? 0 : 5);
+    const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
     if (!L.mono) rbox(2, fy, L.w - 4, fh, 4, 1);
     S->text_font(L.small);
     const int pw = S->text_width(prompt.c_str()) + 4;
@@ -869,12 +876,12 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     const int room = L.w - 10 - pw - 6;
     while (!shown.empty() && S->text_width(shown.c_str()) > room) shown.erase(0, 1);
     const int tx = 5 + pw;
-    const int tw = S->text_draw(shown.c_str(), tx, fy + (L.mono ? 0 : 3), 7, ARC_ALIGN_LEFT);
-    if ((g_frame / 12) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.mono ? 1 : 3), 1, L.font->h - 1, 7);
+    const int tw = S->text_draw(shown.c_str(), tx, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
+    if ((g_frame / 12) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
     if (L.mono) S->gfx_fill_rect(0, fy + fh, L.w, 1, 7);
     // the keys
     S->text_font(kf);
-    const int ky = fy + fh + (L.mono ? 1 : 4), kw = (L.w - 4) / 10, kh = L.mono ? 9 : 13;
+    const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kh = L.compact ? 9 : 13;
     const int kx = (L.w - kw * 10) / 2;
     for (int r = 0; r < 5; r++) {
       const int n = r == 4 ? 5 : 10;
@@ -913,11 +920,11 @@ void joinScreen(const std::string &ssid) {
     S->gfx_clear(L.bg);
     statusBar(T(S_WIFI));
     enter.step();
-    const int cy = L.mono ? 26 : 46, bob = L.mono ? 0 : int(sinf(g_frame * 0.15f) * 2.0f);
-    if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, 22, 3);
-    icon(I_NETWORK, L.w / 2, cy + bob, L.mono ? 18 : 28, 7, L.mono ? 0 : 3);
+    const int cy = L.compact ? 26 : 46, bob = L.mono ? 0 : int(sinf(g_frame * 0.15f) * 2.0f);
+    if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 12 : 22, 3);
+    icon(I_NETWORK, L.w / 2, cy + bob, L.compact ? 18 : 28, 7, L.mono ? 0 : 3);
     S->text_font(L.font);
-    S->text_box((std::string(T(S_CONNECTING)) + " " + ssid + "...").c_str(), 4 + OX, (L.mono ? 40 : 76) + OY, L.w - 8, 7,
+    S->text_box((std::string(T(S_CONNECTING)) + " " + ssid + "...").c_str(), 4 + OX, (L.compact ? 40 : 76) + OY, L.w - 8, 7,
                 ARC_ALIGN_CENTER);
     OY = 0;
     S->gfx_end_frame();
@@ -1078,7 +1085,7 @@ void updateScreen() {
             case UpdateInfo::CHECKING: return m + T(S_CHECKING);
             case UpdateInfo::UP_TO_DATE: return m + T(S_UP_TO_DATE);
             case UpdateInfo::AVAILABLE:  // the mono screen has no room for the changes and the buttons
-              return m + fmt(S_UPDATE_AVAILABLE, u.version) + (u.changes.empty() || L.mono ? "" : "\n" + u.changes);
+              return m + fmt(S_UPDATE_AVAILABLE, u.version) + (u.changes.empty() || L.compact ? "" : "\n" + u.changes);
             case UpdateInfo::FAILED: return m + T(S_UPDATE_FAILED) + ": " + u.error;
             default: return m;
           }
@@ -1314,8 +1321,9 @@ void about() {
                          line(S_BOARD, s.board);
                          line(S_CHIP, s.chip);
                          line(S_STORAGE, kbOf(s.storage_used, s.storage_total));
-                         if (s.card_total) line(S_GAMES_SPACE, kbOf(s.card_used, s.card_total));
-                         line(S_MEMORY, kb(s.ram_free));
+                          if (s.card_total) line(S_GAMES_SPACE, kbOf(s.card_used, s.card_total));
+                          line(S_MEMORY, kb(s.ram_free));
+                          if (s.psram_total) line(S_PSRAM, kb(s.psram_free));
                          v.push_back({T(S_LICENSE)});
                          back = int(v.size());
                          v.push_back({T(S_BACK)});
@@ -1439,7 +1447,7 @@ std::string home() {
           };
           if (!last.id.empty() && last.missing.empty()) {
             add(CONTINUE, S_CONTINUE, I_PLAY, 8, last.title);
-            if (L.mono) v.back().title = last.title;  // no room for a second line
+            if (L.compact) v.back().title = last.title;  // no room for a second line
           }
           add(GAMES, S_GAMES, I_GAMES, 12, countText(H->gameCount()));
           {

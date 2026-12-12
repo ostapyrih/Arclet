@@ -46,6 +46,7 @@ void *allocDma(size_t bytes);   // reachable by peripheral DMA
 void freeMem(void *p);
 struct MemInfo {
   uint32_t exec_free, data_free, data_largest, psram_free;
+  uint32_t psram_total = 0;
 };
 MemInfo memInfo();
 void profileTasksBegin();

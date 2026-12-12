@@ -196,7 +196,7 @@ void mountCard() {
   constexpr int pins[] = {ARCLET_SD_SCK, ARCLET_SD_MOSI, ARCLET_SD_MISO, ARCLET_SD_CS};
 #elif defined(ARCLET_BOARD_BREADBOARD_MONO) && !defined(ARCLET_STUDIO_QEMU)
   constexpr int pins[] = {14, 13, 27, 26};
-#elif defined(ARCLET_BOARD_H1_S3_R1)
+#elif defined(ARCLET_BOARD_H1_S3_R1) && !defined(ARCLET_STUDIO_QEMU)
   constexpr int pins[] = {39, 40, 41, 42};
 #else
   constexpr int pins[] = {-1, -1, -1, -1};

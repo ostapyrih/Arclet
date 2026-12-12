@@ -324,7 +324,10 @@ class FirmwareHost : public launcher::LauncherHost {
     s.storage_total = uint32_t(hal::fsStorage().totalBytes());
     s.card_used = hal::fsCard().usedBytes();
     s.card_total = hal::fsCard().totalBytes();
-    s.ram_free = hal::memInfo().data_free;
+    const hal::MemInfo memory = hal::memInfo();
+    s.ram_free = memory.data_free;
+    s.psram_free = memory.psram_free;
+    s.psram_total = memory.psram_total;
     s.color = caps::current().display_class == ARC_DISPLAY_COLOR;
     return s;
   }

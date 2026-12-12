@@ -17,6 +17,7 @@ struct FrameRef {
 
 // Lifecycle (system side)
 int gfxBegin(uint32_t mode, uint32_t display_class);  // allocates both buffers
+int gfxBeginUi(int panel_w, int panel_h);              // indexed canvas at native or half resolution
 void gfxShutdown();                                   // frees; called after a game exits
 bool gfxActive();
 // End of frame, two steps: gfxSwap() returns the finished frame; present it

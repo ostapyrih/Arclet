@@ -133,8 +133,9 @@ TaskSwitchGuard::~TaskSwitchGuard() { xTaskResumeAll(); }
 // ---- memory
 // ESP32: code goes to the IRAM heap (32-bit stores only). ESP32-S3: IRAM and DRAM
 // are one SRAM seen at two addresses; heap_caps returns the instruction-bus
-// address, and writes go through the data-bus alias.
-#if CONFIG_IDF_TARGET_ESP32S3
+// address, and writes go through the data-bus alias on hardware.
+// QEMU's S3 maps separate IRAM and DRAM, so write directly to its IRAM.
+#if CONFIG_IDF_TARGET_ESP32S3 && !defined(ARCLET_STUDIO_QEMU)
 static inline uint32_t *dataAlias(const void *iram) {
   return reinterpret_cast<uint32_t *>(reinterpret_cast<uintptr_t>(iram) - SOC_I_D_OFFSET);
 }
@@ -166,7 +167,8 @@ void freeMem(void *p) { heap_caps_free(p); }
 MemInfo memInfo() {
   return {uint32_t(heap_caps_get_free_size(MALLOC_CAP_EXEC)), uint32_t(heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
           uint32_t(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
-          uint32_t(heap_caps_get_free_size(MALLOC_CAP_SPIRAM))};
+          uint32_t(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+          uint32_t(heap_caps_get_total_size(MALLOC_CAP_SPIRAM))};
 }
 
 // ---- tasks

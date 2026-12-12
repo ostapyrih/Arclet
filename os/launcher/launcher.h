@@ -27,6 +27,7 @@ struct SystemInfo {
   uint32_t storage_used = 0, storage_total = 0;  // bytes
   uint64_t card_used = 0, card_total = 0;
   uint32_t ram_free = 0;
+  uint32_t psram_free = 0, psram_total = 0;
   bool color = false;  // colour display: theme setting is shown
 };
 

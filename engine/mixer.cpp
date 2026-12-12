@@ -1,7 +1,7 @@
 #include "engine/mixer.h"
 
-#include <atomic>
 #include <math.h>
+#include <mutex>
 
 namespace arclet::engine::mixer {
 
@@ -31,11 +31,10 @@ uint32_t g_row = 0, g_next_row_ms = 0;
 bool g_paused = false;
 uint32_t g_paused_at = 0;
 
-std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
-struct Lock {
-  Lock() { while (g_lock.test_and_set(std::memory_order_acquire)) {} }
-  ~Lock() { g_lock.clear(std::memory_order_release); }
-};
+// The control timer can preempt the PCM task on the same core. A waiting
+// timer must block so the task can finish rendering and release the mutex.
+std::mutex g_lock;
+using Lock = std::lock_guard<std::mutex>;
 
 uint32_t stepFor(uint32_t hz) { return uint32_t((uint64_t(hz) << 32) / kRate); }
 
@@ -92,14 +91,14 @@ void musicRow() {
 }  // namespace
 
 void reset() {
-  Lock l;
+  Lock l(g_lock);
   for (auto &c : g_ch) c = Channel{};
   g_song = nullptr;
   g_paused = false;
 }
 
 void setPaused(bool on, uint32_t now_ms) {
-  Lock l;
+  Lock l(g_lock);
   if (on == g_paused) return;
   g_paused = on;
   if (on) { g_paused_at = now_ms; return; }
@@ -113,7 +112,7 @@ void setPaused(bool on, uint32_t now_ms) {
 void setVolume(uint8_t v) { g_master = v > 15 ? 15 : v; }
 
 void control(uint32_t now_ms) {
-  Lock l;
+  Lock l(g_lock);
   if (g_paused) return;
   g_now = now_ms;
   for (auto &c : g_ch) {
@@ -130,7 +129,7 @@ void control(uint32_t now_ms) {
 }
 
 void render(int16_t *out, int n) {
-  Lock l;
+  Lock l(g_lock);
   if (g_paused) {
     for (int i = 0; i < n; i++) out[i] = 0;
     return;
@@ -174,14 +173,14 @@ void render(int16_t *out, int n) {
 }
 
 Voice channel0() {
-  Lock l;
+  Lock l(g_lock);
   const Channel &c = g_ch[0];
   return Voice{c.hz, c.wave, uint8_t(c.volume * g_master / 15), c.on && g_master && c.wave != ARC_WAVE_SAMPLE};
 }
 
 void note(uint32_t ch, uint32_t wave, uint32_t hz, uint32_t volume, uint32_t ms) {
   if (ch >= ARC_SND_CHANNELS || wave > ARC_WAVE_NOISE) return;
-  Lock l;
+  Lock l(g_lock);
   Channel &c = g_ch[ch];
   c.seq = nullptr;
   c.from_music = false;
@@ -190,7 +189,7 @@ void note(uint32_t ch, uint32_t wave, uint32_t hz, uint32_t volume, uint32_t ms)
 
 void sample(uint32_t ch, const ArcSample *s, uint32_t volume) {
   if (ch >= ARC_SND_CHANNELS || !s) return;
-  Lock l;
+  Lock l(g_lock);
   Channel &c = g_ch[ch];
   c = Channel{};
   c.smp = s; c.wave = ARC_WAVE_SAMPLE; c.volume = uint8_t(volume > 15 ? 15 : volume); c.on = true;
@@ -199,20 +198,20 @@ void sample(uint32_t ch, const ArcSample *s, uint32_t volume) {
 
 void stop(uint32_t ch) {
   if (ch >= ARC_SND_CHANNELS) return;
-  Lock l;
+  Lock l(g_lock);
   g_ch[ch].on = false;
   g_ch[ch].seq = nullptr;
 }
 
 void musicPlay(const ArcSong *song) {
-  Lock l;
+  Lock l(g_lock);
   g_song = song;
   g_row = 0;
   g_next_row_ms = g_now;
 }
 
 void musicStop() {
-  Lock l;
+  Lock l(g_lock);
   g_song = nullptr;
   for (auto &c : g_ch) if (c.from_music) { c.on = false; c.from_music = false; }
 }
@@ -220,7 +219,7 @@ void musicStop() {
 bool musicPlaying() { return g_song != nullptr; }
 
 void sequence(const uint16_t *seq) {
-  Lock l;
+  Lock l(g_lock);
   Channel &c = g_ch[0];
   c = Channel{};
   c.seq = c.seq_start = seq;

@@ -123,24 +123,38 @@ FrameRef gfxSystemEnd() {
   return f;
 }
 
-int gfxBegin(uint32_t mode, uint32_t display_class) {
+namespace {
+int allocateCanvas(int w, int h, int bpp) {
   gfxShutdown();
+  const int stride = bpp == 8 ? w : (w + 1) / 2;
+  for (auto &buffer : g.buf) {
+    buffer = static_cast<uint8_t *>(calloc(size_t(stride), h));
+    if (!buffer) { gfxShutdown(); return -1; }
+  }
+  setup(w, h, bpp, stride);
+  return 0;
+}
+}  // namespace
+
+int gfxBegin(uint32_t mode, uint32_t display_class) {
   int w, h, bpp;
   switch (mode) {
     case ARC_GFX_COLOR16: w = 160; h = 120; bpp = 4; break;
     case ARC_GFX_COLOR256: w = 160; h = 120; bpp = 8; break;
     case ARC_GFX_MONO: w = 128; h = 64; bpp = 4; break;
-    default: return -2;
+    default: gfxShutdown(); return -2;
   }
   // Colour games run on a mono display only if they declare the mono mode (spec 2.5).
-  if (display_class == ARC_DISPLAY_MONO && mode != ARC_GFX_MONO) return -2;
-  const int stride = bpp == 8 ? w : (w + 1) / 2;
-  for (int i = 0; i < 2; i++) {
-    g.buf[i] = static_cast<uint8_t *>(calloc(1, size_t(stride) * h));
-    if (!g.buf[i]) { gfxShutdown(); return -1; }
+  if (display_class == ARC_DISPLAY_MONO && mode != ARC_GFX_MONO) {
+    gfxShutdown();
+    return -2;
   }
-  setup(w, h, bpp, stride);
-  return 0;
+  return allocateCanvas(w, h, bpp);
+}
+
+int gfxBeginUi(int panel_w, int panel_h) {
+  const int scale = panel_w > 160 || panel_h > 120 ? 2 : 1;
+  return allocateCanvas(std::max(1, panel_w / scale), std::max(1, panel_h / scale), 4);
 }
 
 void gfxShutdown() {

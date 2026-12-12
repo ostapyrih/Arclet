@@ -61,16 +61,17 @@ bool installScreen(const char *id, const char *title) {
       notice(T("Not installed", "Не встановлено"), st.job_error);
       return false;
     }
-    const int W = S->gfx_width(), H = S->gfx_height(), mono = U->mono();
+    const int W = S->gfx_width(), H = S->gfx_height();
+    const bool compact = W < 160 || H < 120;
     S->gfx_clear(U->color(ARC_UI_BG));
     U->status_bar(kStore());
     S->text_font(S->font_builtin(ARC_FONT_MAIN));
-    const int cy = H / 2 - (mono ? 4 : 8);
+    const int cy = H / 2 - (compact ? 4 : 8);
     snprintf(msg, sizeof msg, "%s %s", T("Installing", "Встановлюю"), title);
     char fitted[160];
     S->text_draw(U->fit(msg, W - 8, fitted, sizeof fitted), W / 2, cy - S->font_builtin(ARC_FONT_MAIN)->h - 4,
                  U->color(ARC_UI_FG), ARC_ALIGN_CENTER);
-    const int bw = W - (mono ? 16 : 30);
+    const int bw = W - (compact ? 16 : 30);
     U->progress((W - bw) / 2, cy, bw, mine ? st.progress : 0);
     S->gfx_end_frame();
   }
@@ -111,19 +112,20 @@ void gameScreen(const char *id) {
       continue;
     }
 
-    const int W = S->gfx_width(), H = S->gfx_height(), mono = U->mono();
+    const int W = S->gfx_width(), H = S->gfx_height();
+    const bool compact = W < 160 || H < 120;
     const ArcFont *main = S->font_builtin(ARC_FONT_MAIN), *small = S->font_builtin(ARC_FONT_SMALL);
     const uint32_t fg = U->color(ARC_UI_FG), dim = U->color(ARC_UI_DIM);
     char buf[200], fitted[200];
     S->gfx_clear(U->color(ARC_UI_BG));
     U->status_bar(kStore());
-    const int ts = mono ? 30 : 52, tx = mono ? 2 : 8, ty = U->metric(ARC_UI_BAR_H) + (mono ? 1 : 6);
-    U->game_tile(g.id, g.title, tx, ty, ts, !mono, g.missing[0] != 0);
-    const int rx = tx + ts + (mono ? 5 : 8), rw = W - rx - 3;
+    const int ts = compact ? 30 : 52, tx = compact ? 2 : 8, ty = U->metric(ARC_UI_BAR_H) + (compact ? 1 : 6);
+    U->game_tile(g.id, g.title, tx, ty, ts, !U->mono(), g.missing[0] != 0);
+    const int rx = tx + ts + (compact ? 5 : 8), rw = W - rx - 3;
     S->text_font(main);
     S->text_draw(U->fit(g.title, rw, fitted, sizeof fitted), rx, ty, fg, ARC_ALIGN_LEFT);
     S->text_font(small);
-    if (!mono) {
+    if (!compact) {
       if (g.author[0]) snprintf(buf, sizeof buf, "%s %s %s", g.version, T("by", "від"), g.author);
       else snprintf(buf, sizeof buf, "%s", g.version);
       S->text_draw(U->fit(buf, rw, fitted, sizeof fitted), rx, ty + main->h + 2, dim, ARC_ALIGN_LEFT);
@@ -135,13 +137,13 @@ void gameScreen(const char *id) {
     } else {
       S->text_draw(U->fit(g.version, rw, fitted, sizeof fitted), rx, ty + main->h + 1, fg, ARC_ALIGN_LEFT);
     }
-    int y = mono ? H - small->h - 1 : ty + ts + 6;
+    int y = compact ? H - small->h - 1 : ty + ts + 6;
     if (g.missing[0]) {
-      const int mx = mono ? rx : tx;
+      const int mx = compact ? rx : tx;
       snprintf(buf, sizeof buf, "%s: %s", T("Needs", "Потрібно"), g.missing);
       S->text_draw(U->fit(buf, W - mx - 3, fitted, sizeof fitted), mx, y, U->color(ARC_UI_WARN), ARC_ALIGN_LEFT);
       y += small->h + 3;
-    } else if (!mono && g.description[0]) {  // the main font: the small one is capitals only
+    } else if (!compact && g.description[0]) {  // the main font: the small one is capitals only
       S->text_font(main);
       const int box = 2 * (main->h + main->line_gap + 1);
       S->gfx_clip(0, y, W, box);
@@ -150,15 +152,15 @@ void gameScreen(const char *id) {
       y += (h < box ? h : box) + 3;
     }
     S->text_font(main);
-    const int ay = mono ? ty + 11 + main->h : y + 2;
-    const int ax = mono ? rx : tx, aw = mono ? rw : W - 2 * tx, rh = main->h + (mono ? 1 : 3);
+    const int ay = compact ? ty + 11 + main->h : y + 2;
+    const int ax = compact ? rx : tx, aw = compact ? rw : W - 2 * tx, rh = main->h + (compact ? 1 : 3);
     const int rows = (H - ay) / rh;
     const int top = sel >= rows ? sel - rows + 1 : 0;
     for (int i = top; i < n && i - top < rows; i++) {
       const int yy = ay + (i - top) * rh;
       const bool on = i == sel;
-      if (on) U->box(ax - 2, yy - 1, aw + 2, rh, mono ? 2 : 4, U->color(ARC_UI_SEL_BG));
-      S->text_draw(U->fit(names[i], aw - 4, fitted, sizeof fitted), ax + 2, yy + (mono ? 0 : 1),
+      if (on) U->box(ax - 2, yy - 1, aw + 2, rh, compact ? 2 : 4, U->color(ARC_UI_SEL_BG));
+      S->text_draw(U->fit(names[i], aw - 4, fitted, sizeof fitted), ax + 2, yy + (compact ? 0 : 1),
                    on ? U->color(ARC_UI_SEL_FG) : fg, ARC_ALIGN_LEFT);
     }
     S->gfx_end_frame();

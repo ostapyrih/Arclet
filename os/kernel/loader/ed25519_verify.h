@@ -10,4 +10,6 @@ namespace arclet::ed25519 {
 using Sha512Fn = void (*)(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const uint8_t *c,
                           size_t cn, uint8_t out[64]);
 bool verify(const uint8_t pub[32], const uint8_t *msg, size_t len, const uint8_t sig[64], Sha512Fn sha512);
+// challenge must be SHA-512(R || pub || message). Reduced in place.
+bool verifyChallenge(const uint8_t pub[32], const uint8_t sig[64], uint8_t challenge[64]);
 }

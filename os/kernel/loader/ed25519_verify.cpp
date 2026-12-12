@@ -153,6 +153,12 @@ void init() {
 }  // namespace
 
 bool verify(const uint8_t pub[32], const uint8_t *msg, size_t len, const uint8_t sig[64], Sha512Fn sha512) {
+  u8 h[64];
+  sha512(sig, 32, pub, 32, msg, len, h);
+  return verifyChallenge(pub, sig, h);
+}
+
+bool verifyChallenge(const uint8_t pub[32], const uint8_t sig[64], uint8_t h[64]) {
   init();
   // s must be < L
   for (int i = 31; i >= 0; i--) {
@@ -162,8 +168,6 @@ bool verify(const uint8_t pub[32], const uint8_t *msg, size_t len, const uint8_t
   }
   gf p[4], q[4], b[4], qb[4];
   if (unpackneg(q, pub)) return false;  // q = -A
-  u8 h[64];
-  sha512(sig, 32, pub, 32, msg, len, h);
   reduce(h);
   // p = h*(-A) + s*B, both scalars in one pass (Straus): 256 doublings, about 190 additions.
   set(b[0], X); set(b[1], Y); set(b[2], gf1); M(b[3], X, Y);

@@ -4,6 +4,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include <arclet/arc_format.h>
 #include <arclet/system_api.h>
@@ -49,6 +50,8 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &out);
 // Checks signature, certificate and manifest without loading anything.
 // display_modes: ARC_MODE_* of this console.
 Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info);
+// Same package checks, using bounded reads. Runtime RAM is checked when launching.
+Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info);
 
 // A detached signature (an ArcSignature, 72 bytes) over msg by a root key: the project
 // key, or the dev key in developer builds. Used for the firmware manifest and the store

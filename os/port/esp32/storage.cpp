@@ -65,6 +65,9 @@ class LfsVolume : public Fs {
     // littlefs rename replaces the old file atomically: power loss leaves old or new.
     return ok && rename(tmp.c_str(), dst.c_str()) == 0;
   }
+  FILE *openStage(const char *path) override {
+    return mounted_ ? fopen(full(path).c_str(), "w+b") : nullptr;
+  }
   bool writeStreamAtomic(const char *path, size_t len, Source source, void *ctx) override {
     if (!mounted_) return false;
     const std::string dst = full(path), tmp = dst + ".tmp";

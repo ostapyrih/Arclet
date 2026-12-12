@@ -109,22 +109,23 @@ bool systemTrusted(const Info &info) {
   return !strcmp(info.cert_name, "system") || !strcmp(info.cert_name, "store");
 }
 
-Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info) {
+template <class Read, class CheckSignature>
+static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, uint32_t display_modes,
+                         bool check_ram, Info &info) {
   info = Info{};
   ArcHeader h;
-  if (size < sizeof(h)) return Error::Truncated;
-  memcpy(&h, image, sizeof(h));
+  if (size < sizeof(h) || !read(0, &h, sizeof(h))) return Error::Truncated;
   if (h.magic != ARC_MAGIC || h.format_version != ARC_FORMAT_VERSION) return Error::BadHeader;
 
   // ---- signature (and an optional publisher certificate right before it)
   size_t signed_len = size;
   ArcSignature sig;
-  if (size >= sizeof(h) + sizeof(sig)) memcpy(&sig, image + size - sizeof(sig), sizeof(sig));
+  if (size >= sizeof(h) + sizeof(sig) && !read(size - sizeof(sig), &sig, sizeof(sig))) return Error::Truncated;
   if (size >= sizeof(h) + sizeof(sig) && sig.magic == ARC_SIG_MAGIC) {
     signed_len = size - sizeof(sig);
     ArcCert cert;
-    const bool has_cert = signed_len >= sizeof(cert) &&
-                          (memcpy(&cert, image + signed_len - sizeof(cert), sizeof(cert)), cert.magic == ARC_CERT_MAGIC);
+    if (signed_len >= sizeof(cert) && !read(signed_len - sizeof(cert), &cert, sizeof(cert))) return Error::Truncated;
+    const bool has_cert = signed_len >= sizeof(cert) && cert.magic == ARC_CERT_MAGIC;
     if (has_cert) {
       const TrustedKey *root = rootKey(cert.root_key_id);
       if (!root) return Error::UntrustedKey;
@@ -133,7 +134,7 @@ Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &in
       uint32_t pid;
       memcpy(&pid, cert.pub, 4);
       if (pid != sig.key_id) return Error::UntrustedKey;
-      if (!ed25519::verify(cert.pub, image, signed_len, sig.sig, sha512parts)) return Error::BadSignature;
+      if (!checkSignature(cert.pub, signed_len, sig.sig)) return Error::BadSignature;
       cert.name[sizeof cert.name - 1] = 0;
       memcpy(info.cert_name, cert.name, sizeof info.cert_name);
       snprintf(info.signer_buf, sizeof info.signer_buf, "%s (via %s)", cert.name, root->name);
@@ -142,7 +143,7 @@ Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &in
     } else {
       const TrustedKey *key = rootKey(sig.key_id);
       if (!key) return Error::UntrustedKey;
-      if (!ed25519::verify(key->pub, image, signed_len, sig.sig, sha512parts)) return Error::BadSignature;
+      if (!checkSignature(key->pub, signed_len, sig.sig)) return Error::BadSignature;
       info.signer = key->name;
     }
   }
@@ -152,7 +153,7 @@ Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &in
   ArcManifest &m = info.manifest;
   if (!in(h.manifest_offset, sizeof(ArcManifest), signed_len) || h.manifest_size < sizeof(ArcManifest))
     return Error::Truncated;
-  memcpy(&m, image + h.manifest_offset, sizeof(m));
+  if (!read(h.manifest_offset, &m, sizeof(m))) return Error::Truncated;
   if (m.magic != ARC_MANIFEST_MAGIC) return Error::BadHeader;
   m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = 0;
   m.title_uk[sizeof m.title_uk - 1] = m.author[sizeof m.author - 1] = 0;
@@ -162,7 +163,7 @@ Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &in
     return Error::Truncated;
   for (uint32_t i = 0; i < h.segment_count; i++) {
     ArcSegment s;
-    memcpy(&s, image + h.segment_offset + i * sizeof(s), sizeof(s));
+    if (!read(h.segment_offset + i * sizeof(s), &s, sizeof(s))) return Error::Truncated;
     if (s.arch == hal::arch()) info.segment = s;
   }
   const ArcSegment &s = info.segment;
@@ -172,8 +173,42 @@ Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &in
 
   if (!(m.display_modes & display_modes)) return Error::WrongDisplay;
   const size_t need = size_t(s.data_size) + s.bss_size + m.ram_min;
-  if (hal::memInfo().data_largest < need) return Error::NoRamBudget;
+  if (check_ram && hal::memInfo().data_largest < need) return Error::NoRamBudget;
   return Error::None;
+}
+
+Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info) {
+  auto read = [&](size_t offset, void *out, size_t len) {
+    memcpy(out, image + offset, len);
+    return true;
+  };
+  auto signature = [&](const uint8_t *pub, size_t len, const uint8_t *sig) {
+    return ed25519::verify(pub, image, len, sig, sha512parts);
+  };
+  return verifyImage(read, signature, size, display_modes, true, info);
+}
+
+Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info) {
+  auto read = [&](size_t offset, void *out, size_t len) {
+    return fseek(file, long(offset), SEEK_SET) == 0 && fread(out, 1, len, file) == len;
+  };
+  auto signature = [&](const uint8_t *pub, size_t len, const uint8_t *sig) {
+    if (fseek(file, 0, SEEK_SET) != 0) return false;
+    Sha512 hash;
+    hash.init();
+    hash.update(sig, 32);
+    hash.update(pub, 32);
+    uint8_t chunk[512], digest[64];
+    while (len) {
+      const size_t n = len < sizeof(chunk) ? len : sizeof(chunk);
+      if (fread(chunk, 1, n, file) != n) return false;
+      hash.update(chunk, n);
+      len -= n;
+    }
+    hash.final(digest);
+    return ed25519::verifyChallenge(pub, sig, digest);
+  };
+  return verifyImage(read, signature, size, display_modes, false, info);
 }
 
 Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes) {

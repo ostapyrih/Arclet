@@ -32,7 +32,7 @@ const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/d
 constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 60000, kTimeWaitMs = 30000;
 const char *kDefaultStoreUrl = "https://ostapyrih.github.io/Arclet-Store/catalog.json";
 constexpr size_t kManifestMax = 16 * 1024, kCatalogMax = 96 * 1024, kSigMax = 256;
-constexpr uint32_t kGameMax = 512 * 1024;
+constexpr char kGameStage[] = "/.store-download.tmp";
 const char *kCacheJson = "/store/catalog.json", *kCacheSig = "/store/catalog.sig";
 
 hal::Sem *g_lock = nullptr;
@@ -276,15 +276,33 @@ void jobFail(const std::string &why) {
   });
 }
 
-struct GameBuf {
-  uint8_t *data = nullptr;
-  uint32_t got = 0, total = 0;
-  ~GameBuf() { free(data); }
+struct GameDownload {
+  hal::Fs &fs;
+  uint32_t total, got = 0;
+  FILE *file;
+  Sha512 hash;
+  bool write_failed = false;
+  GameDownload(hal::Fs &volume, uint32_t size) : fs(volume), total(size), file(fs.openStage(kGameStage)) {
+    hash.init();
+  }
+  ~GameDownload() {
+    if (file) fclose(file);
+    fs.remove(kGameStage);
+  }
+  bool close() {
+    const bool ok = fclose(file) == 0;
+    file = nullptr;
+    return ok;
+  }
 };
 bool toGame(void *ctx, const uint8_t *d, size_t n) {
-  auto *g = static_cast<GameBuf *>(ctx);
-  if (g->got + n > g->total) return false;
-  memcpy(g->data + g->got, d, n);
+  auto *g = static_cast<GameDownload *>(ctx);
+  if (n > g->total - g->got) return false;
+  if (fwrite(d, 1, n, g->file) != n) {
+    g->write_failed = true;
+    return false;
+  }
+  g->hash.update(d, n);
   g->got += uint32_t(n);
   const int pct = int(uint64_t(g->got) * 100 / g->total);
   edit([&](Status &s) { s.job_progress = pct; });
@@ -302,34 +320,28 @@ void doInstallGame(const std::string &id) {
   const store::Entry *e = cat ? cat->find(id) : nullptr;
   if (!e) return jobFail("not in the catalog");
   if (hal::net::state() != hal::net::State::Connected) return jobFail("no Wi-Fi");
-  if (e->size > kGameMax) return jobFail("too big");
-  // room on the games volume (an update replaces the old file)
   hal::Fs &fs = hal::fsGames();
   const std::string path = "/" + id + ".arc";
-  uint32_t old = 0;
-  for (auto &f : fs.list("/"))
-    if ("/" + f.name == path) old = f.size;
-  if (fs.usedBytes() - old + e->size + 8192 > fs.totalBytes()) return jobFail("no room");
-  GameBuf g;
-  g.total = e->size;
-  g.data = static_cast<uint8_t *>(malloc(e->size));
-  if (!g.data) return jobFail("not enough memory");
+  // An update needs room for the staged copy alongside the installed version.
+  if (!e->size || uint64_t(fs.usedBytes()) + e->size + 8192 > fs.totalBytes()) return jobFail("no room");
+  GameDownload g(fs, e->size);
+  if (!g.file) return jobFail("could not create the download file");
   hal::log("[store] downloading %s %s (%u B)\n", id.c_str(), e->version_text.c_str(), unsigned(e->size));
   const int st = hal::net::httpGet(e->url.c_str(), toGame, &g);
+  if (g.write_failed) return jobFail("could not write the game");
   if (st != 200 || g.got != g.total)
     return jobFail("download: " + std::to_string(st) + ", " + std::to_string(g.got) + " of " + std::to_string(g.total));
-  Sha512 h;
   uint8_t digest[64];
-  h.init();
-  h.update(g.data, g.got);
-  h.final(digest);
+  g.hash.final(digest);
   if (memcmp(digest, e->sha512, 64)) return jobFail("the download does not match the catalog (SHA-512)");
   loader::Info info;
-  const loader::Error le = loader::verify(g.data, g.got, caps::displayModes(), info);
+  if (fflush(g.file) != 0) return jobFail("could not write the game");
+  const loader::Error le = loader::verifyInstall(g.file, g.got, caps::displayModes(), info);
   if (le != loader::Error::None) return jobFail(loader::errorName(le));
   if (id != info.manifest.id) return jobFail("the module is another game");
-  if (!fs.writeAtomic(path.c_str(), g.data, g.got)) return jobFail("could not write the game");
-  hal::log("[store] installed %s %s, signed by %s\n", id.c_str(), e->version_text.c_str(), info.signer);
+  if (!g.close() || !fs.renameFile(kGameStage, path.c_str())) return jobFail("could not publish the game");
+  hal::log("[store] installed %s %s, signed by %s\n", id.c_str(), e->version_text.c_str(),
+           info.signer ? info.signer : "unsigned");
   edit([](Status &s) {
     s.job = Job::Installed;
     s.job_progress = 100;
@@ -472,6 +484,7 @@ std::string updateUrl() { return hal::kv::getStr("upd_url", kDefaultUrl); }
 void setUpdateUrl(const std::string &url) { hal::kv::setStr("upd_url", url.empty() ? kDefaultUrl : url.c_str()); }
 
 void begin() {
+  hal::fsGames().remove(kGameStage);  // reclaim an interrupted download after power loss
   g_lock = hal::mutexNew();
   g_st.saved = !hal::kv::getStr("wifi_ssid", "").empty();
   g_st.ssid = hal::kv::getStr("wifi_ssid", "");

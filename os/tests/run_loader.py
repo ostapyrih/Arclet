@@ -62,6 +62,11 @@ def case(name, blob, expect, system=""):
 
 
 case("root_signed", sign(module(), root), OK, "s")
+large = sign(module() + bytes(2 * 1024 * 1024 + 1), root)
+case("streamed_signed", large, OK, "s")
+damaged = bytearray(large)
+damaged[-73] ^= 1  # last signed byte, just before the signature trailer
+case("streamed_damaged_tail", damaged, BAD_SIG)
 case("publisher_with_cert", sign(module() + cert(root, pk["pub"]), pub), OK, "n")
 case("store_key_with_cert", sign(module() + cert(root, pk["pub"], b"store"), pub), OK, "s")
 case("system_key_with_cert", sign(module() + cert(root, pk["pub"], b"system"), pub), OK, "s")

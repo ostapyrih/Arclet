@@ -103,10 +103,10 @@ void MipiDcs::taskEntry(void *self) { static_cast<MipiDcs *>(self)->loop(); }
 void MipiDcs::loop() {
   for (;;) {
     hal::semTake(ready_, hal::kForever);
-    const uint32_t start = hal::micros();
+    const bool profile = diagnostics::profiling();
+    const uint32_t start = profile ? hal::micros() : 0;
     render(work_);
-    last_send_us_ = hal::micros() - start;
-    frames_sent_++;
+    if (profile && diagnostics::profiling()) diagnostics::frameRendered(start);
     hal::semGive(slot_free_);
   }
 }

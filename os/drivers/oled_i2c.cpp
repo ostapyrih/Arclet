@@ -94,10 +94,10 @@ void OledI2c::loop() {
       command(c, 2);
       contrast_request_ = -1;
     }
-    const uint32_t t0 = hal::micros();
+    const bool profile = diagnostics::profiling();
+    const uint32_t t0 = profile ? hal::micros() : 0;
     sendFrame(sending_);
-    last_send_us_ = hal::micros() - t0;
-    frames_sent_ = frames_sent_ + 1;
+    if (profile && diagnostics::profiling()) diagnostics::frameRendered(t0);
     if (diagnostics::beginCapture(128, 64, "mono-pages")) {
       diagnostics::captureBytes(sending_, sizeof sending_);
       diagnostics::endCapture();

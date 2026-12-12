@@ -22,10 +22,6 @@ class DisplayDevice {
   virtual void setTheme(uint16_t fg, uint16_t bg) {}  // RGB565 for mono frames on colour panels
   virtual void setBrightness(uint8_t level) {}        // 0..255
   virtual void setBusClock(uint32_t hz) {}
-  struct Stats {
-    uint32_t frames_sent, last_send_us;
-  };
-  virtual Stats stats() const { return {0, 0}; }
 };
 
 // One source of buttons (and axes): GPIO buttons, an I2C expander, a gamepad.

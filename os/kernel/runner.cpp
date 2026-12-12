@@ -167,6 +167,7 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
 
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
     bool serial_q = false;
+    diagnostics::pollProfile();
     for (int c; (c = hal::consoleCommand()) >= 0;) {
       if (diagnostics::command(c)) continue;
       if (c == 'q') serial_q = true;

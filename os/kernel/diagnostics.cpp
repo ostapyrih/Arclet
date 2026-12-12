@@ -2,16 +2,49 @@
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 
 #include "boards/board.h"
 
 namespace arclet::diagnostics {
 namespace {
 std::atomic<bool> requested{false};
+std::atomic<bool> active{false};
+std::atomic<uint32_t> frames{0}, display_us{0};
+std::mutex profile_lock;
+uint64_t sample_start = 0;
+uint32_t previous_frames = 0;
+
+void report(uint64_t now) {
+  const uint32_t total = frames.load();
+  const uint32_t count = total - previous_frames;
+  const uint64_t us = std::max<uint64_t>(1, now - sample_start);
+  const auto ram = hal::memInfo();
+  hal::log("[profile] frames=%u elapsed_ms=%llu fps_x100=%llu mean_frame_us=%llu last_display_us=%u "
+           "free_ram=%u largest_block=%u\n", unsigned(count), (unsigned long long)(us / 1000),
+           (unsigned long long)(count * 100000000ULL / us), (unsigned long long)(count ? us / count : 0),
+           unsigned(count ? display_us.load() : 0), unsigned(ram.data_free), unsigned(ram.data_largest));
+  previous_frames = total;
+  sample_start = now;
+}
+}
+
+bool profiling() { return active.load(std::memory_order_relaxed); }
+
+void frameRendered(uint32_t start_us) {
+  display_us = hal::micros() - start_us;
+  frames++;
+}
+
+void pollProfile() {
+  if (!profiling()) return;
+  std::lock_guard<std::mutex> lock(profile_lock);
+  const uint64_t now = hal::micros64();
+  if (active && now - sample_start >= 1000000) report(now);
 }
 
 bool command(int c) {
-  if (!hal::consoleEnabled() || (c != 'P' && c != 'S')) return false;
+  if (!hal::consoleEnabled() || (c != 'P' && c != 'O' && c != 'S')) return false;
   const auto *display = board().display;
   if (!display) {
     hal::log("[dev] no display\n");
@@ -21,25 +54,18 @@ bool command(int c) {
     requested = true;
     return true;
   }
-  static bool measuring = false;
-  static uint32_t first_frame;
-  static uint64_t start;
-  const auto stats = display->stats();
-  const uint64_t now = hal::micros64();
-  if (!measuring) {
-    first_frame = stats.frames_sent;
-    start = now;
+  std::lock_guard<std::mutex> lock(profile_lock);
+  if (c == 'P') {
+    if (!active) {
+      previous_frames = frames.load();
+      sample_start = hal::micros64();
+      active = true;
+    }
     hal::log("[profile] started\n");
   } else {
-    const uint32_t frames = stats.frames_sent - first_frame;
-    const uint64_t us = std::max<uint64_t>(1, now - start);
-    const auto ram = hal::memInfo();
-    hal::log("[profile] frames=%u elapsed_ms=%llu fps_x100=%llu mean_frame_us=%llu last_display_us=%u "
-             "free_ram=%u largest_block=%u\n", unsigned(frames), (unsigned long long)(us / 1000),
-             (unsigned long long)(frames * 100000000ULL / us), (unsigned long long)(frames ? us / frames : 0),
-             unsigned(stats.last_send_us), unsigned(ram.data_free), unsigned(ram.data_largest));
+    if (active.exchange(false)) report(hal::micros64());
+    hal::log("[profile] stopped\n");
   }
-  measuring = !measuring;
   return true;
 }
 

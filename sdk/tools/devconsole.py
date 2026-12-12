@@ -78,10 +78,8 @@ def main():
     p.add_argument("--boot", action="store_true", help="Reset the board and send the developer boot flag")
     actions = p.add_mutually_exclusive_group()
     actions.add_argument("--screenshot", type=Path, metavar="FILE.png")
-    actions.add_argument("--profile", type=float, metavar="SECONDS")
+    actions.add_argument("--profile", choices=("on", "off"), help="Enable or disable live serial profiling")
     args = p.parse_args()
-    if args.profile is not None and not (0 < args.profile <= 3600):
-        p.error("--profile must be between 0 (exclusive) and 3600 seconds")
     if not args.boot and args.profile is None and not args.screenshot:
         p.error("Specify --boot, --profile or --screenshot")
     cmd = b"arc:" if args.env == "heltec-v3" else b""
@@ -96,12 +94,14 @@ def main():
             screenshot(conn, cmd, args.screenshot)
             print(args.screenshot)
         if args.profile is not None:
-            conn.write(cmd + b"P")
-            if message(conn, b"[profile] ", time.monotonic() + 15) != b"started":
-                raise ValueError("Previous profile ended; repeat the command for a fresh measurement.")
-            time.sleep(args.profile)
-            conn.write(cmd + b"P")
-            print(message(conn, b"[profile] ", time.monotonic() + 10).decode("ascii"))
+            enabled = args.profile == "on"
+            conn.write(cmd + (b"P" if enabled else b"O"))
+            deadline = time.monotonic() + 15
+            while True:
+                line = message(conn, b"[profile] ", deadline)
+                print(line.decode("ascii"))
+                if line == (b"started" if enabled else b"stopped"):
+                    break
 
 
 if __name__ == "__main__":

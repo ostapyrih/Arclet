@@ -146,14 +146,17 @@ Use `sdk/tools/devconsole.py` with Python and pyserial. For example:
 
 ```sh
 python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --boot
-python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile 5
+python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile on
+python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile off
 python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --screenshot screen.png
 ```
 
 `--boot` resets via RTS; it can be combined with either action. The USB J2ME
-installer also needs an enabled session. `P` starts a frame profile; `P` again
-prints elapsed time, frames, FPS ×100, mean frame interval, last display time
-and current free/largest RAM block. `S` captures the next frame at panel
+installer also needs an enabled session. In a serial terminal `P` enables live
+profiling and `O` disables it (`arc:P` / `arc:O` on Heltec). While enabled, the
+console prints a sample each second: elapsed time, frames, FPS ×100, mean
+frame interval, last display time and current free/largest RAM block. Profiling
+continues across games until stopped or reset. `S` independently captures the next frame at panel
 resolution. A colour capture can briefly stall rendering during serial transfer;
 take screenshots outside an FPS measurement.
 

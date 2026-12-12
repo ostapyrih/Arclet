@@ -35,7 +35,6 @@ class MipiDcs : public hal::DisplayDevice {
   void recoverAfterKill() override;
   void setTheme(uint16_t fg, uint16_t bg) override;
   void setBrightness(uint8_t level) override;
-  Stats stats() const override { return {frames_sent_, last_send_us_}; }
 
  private:
   struct Job {
@@ -61,7 +60,6 @@ class MipiDcs : public hal::DisplayDevice {
   Job work_;
   uint32_t band_hash_[kMaxBands];
   bool hash_valid_ = false;
-  volatile uint32_t frames_sent_ = 0, last_send_us_ = 0;
 };
 
 }  // namespace arclet::drivers

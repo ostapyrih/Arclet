@@ -1,4 +1,5 @@
 #include "drivers/mipi_dcs.h"
+#include "kernel/diagnostics.h"
 
 #include <string.h>
 
@@ -66,6 +67,7 @@ bool MipiDcs::begin(hal::SpiPanelBus *bus) {
 
 void MipiDcs::render(const Job &j) {
   const int w = cfg_.width, h = cfg_.height;
+  const bool capture = diagnostics::beginCapture(w, h, "rgb565-be");
   int buf = 0;
   for (int band = 0; band * kBandRows < h; band++) {
     const int y0 = band * kBandRows, rows = (h - y0) < kBandRows ? h - y0 : kBandRows;
@@ -83,6 +85,7 @@ void MipiDcs::render(const Job &j) {
       for (int x = 0; x < w; x++) row[x] = uint16_t((row[x] >> 8) | (row[x] << 8));  // panel wants big-endian
     }
     const uint32_t hh = hashBand(dst, rows * w);
+    if (capture) diagnostics::captureBytes(reinterpret_cast<const uint8_t *>(dst), rows * w * 2);
     if (hash_valid_ && band < kMaxBands && band_hash_[band] == hh) {
       hal::semGive(dma_free_);  // unchanged: nothing to send
       continue;
@@ -92,6 +95,7 @@ void MipiDcs::render(const Job &j) {
     buf ^= 1;
   }
   hash_valid_ = true;
+  if (capture) diagnostics::endCapture();
 }
 
 void MipiDcs::taskEntry(void *self) { static_cast<MipiDcs *>(self)->loop(); }
@@ -99,7 +103,10 @@ void MipiDcs::taskEntry(void *self) { static_cast<MipiDcs *>(self)->loop(); }
 void MipiDcs::loop() {
   for (;;) {
     hal::semTake(ready_, hal::kForever);
+    const uint32_t start = hal::micros();
     render(work_);
+    last_send_us_ = hal::micros() - start;
+    frames_sent_++;
     hal::semGive(slot_free_);
   }
 }

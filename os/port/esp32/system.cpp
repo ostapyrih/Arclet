@@ -7,6 +7,8 @@
 #include <esp_random.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_rom_serial_output.h>
+#include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -24,7 +26,34 @@ uint64_t micros64() { return uint64_t(esp_timer_get_time()); }
 void delayMs(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1); }
 uint32_t random32() { return esp_random(); }
 
+static bool console_on = false;
+bool consoleEnabled() { return console_on; }
+
+void consoleBoot() {
+#if ARCLET_DEV_MODE
+  constexpr char flag[] = "--arclet-dev\n";
+  size_t matched = 0;
+  const uint32_t start = millis();
+  while (millis() - start < 700) {
+    uint8_t c;
+    if (esp_rom_output_rx_one_char(&c) != 0) {
+      delayMs(5);
+      continue;
+    }
+    if (c == '\r') continue;
+    matched = c == flag[matched] ? matched + 1 : size_t(c == '-');
+    if (matched == sizeof(flag) - 1) {
+      console_on = uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
+      if (console_on) log("[dev] ready\n");
+      break;
+    }
+  }
+#endif
+  if (!console_on) esp_log_level_set("*", ESP_LOG_NONE);
+}
+
 void log(const char *fmt, ...) {
+  if (!console_on) return;
   char buf[256];
   va_list ap;
   va_start(ap, fmt);
@@ -35,7 +64,7 @@ void log(const char *fmt, ...) {
 
 int consoleRead() {
   uint8_t c;
-  return uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? c : -1;
+  return console_on && uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? c : -1;
 }
 
 int consoleCommand() {

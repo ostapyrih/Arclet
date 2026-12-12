@@ -16,6 +16,8 @@ uint32_t random32();
 void log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));  // serial console, no newline added
 int consoleRead();  // next byte from the console, -1 if none
 int consoleCommand();  // next command byte; arguments and binary transfers use consoleRead
+void consoleBoot();  // sample the one-boot developer flag before starting the kernel
+bool consoleEnabled();
 
 // ---- chip
 enum Arch : uint8_t {  // must match ARC_ARCH_* in arc_format.h

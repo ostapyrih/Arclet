@@ -138,6 +138,25 @@ about 1.25 MB of the 1.5 MB slot.
 
 ## Developer serial commands (115200 baud)
 
+Arclet's UART driver, commands and logs are off by default. A developer build
+accepts the exact flag `--arclet-dev` followed by a newline in the first 700 ms
+of application startup. It enables UART for this boot only; release builds do
+not accept it. ROM/bootloader output before Arclet starts is separate.
+Use `sdk/tools/devconsole.py` with Python and pyserial. For example:
+
+```sh
+python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --boot
+python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile 5
+python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --screenshot screen.png
+```
+
+`--boot` resets via RTS; it can be combined with either action. The USB J2ME
+installer also needs an enabled session. `P` starts a frame profile; `P` again
+prints elapsed time, frames, FPS ×100, mean frame interval, last display time
+and current free/largest RAM block. `S` captures the next frame at panel
+resolution. A colour capture can briefly stall rendering during serial transfer;
+take screenshots outside an FPS measurement.
+
 On `heltec-v3`, prefix each command with `arc:` (e.g. `arc:p`, `arc:0`, `arc:q`).
 Unframed serial input is ignored during navigation and gameplay.
 

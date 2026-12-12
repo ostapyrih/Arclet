@@ -1,4 +1,5 @@
 #include "kernel/runner.h"
+#include "kernel/diagnostics.h"
 
 #include "boards/board.h"
 #include "engine/api.h"
@@ -167,6 +168,7 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
     bool serial_q = false;
     for (int c; (c = hal::consoleCommand()) >= 0;) {
+      if (diagnostics::command(c)) continue;
       if (c == 'q') serial_q = true;
       const char *keys = "UDLRAB";
       for (int i = 0; keys[i]; i++)

@@ -1,6 +1,6 @@
 // Entry point of the ESP32 port (ESP-IDF app_main): NVS, the serial console, then the
 // kernel's loop in its own task on core 1 (core 0 is for display, sound and the radio).
-#include <driver/uart.h>
+#include "hal/hal.h"
 #include <esp_err.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -21,8 +21,7 @@ extern "C" void app_main() {
     nvs_flash_erase();
     nvs_flash_init();
   }
-  // Serial console on UART0: the log goes out, developer commands come in (hal::consoleRead).
-  uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0);
+  arclet::hal::consoleBoot();
 #if CONFIG_FREERTOS_UNICORE
   const int core = 0;
 #else

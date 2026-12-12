@@ -1,4 +1,5 @@
 #include "kernel/kernel.h"
+#include "kernel/diagnostics.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -320,6 +321,7 @@ std::string consoleLine() {
 // #<url> = the store catalog (# alone = default), ? = check for a system update,
 // ! = install it, $<id> = install a game from the store.
 void devCommand(int c) {
+  if (diagnostics::command(c)) return;
   const char *keys = "UDLRAB";
   for (int i = 0; keys[i]; i++)
     if (c == keys[i]) input::inject(1u << i, 150);

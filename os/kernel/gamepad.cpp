@@ -73,7 +73,7 @@ struct Events : hal::bt::Events {
       g_decoded++;
 #if defined(ARCLET_DEV_MODE) && ARCLET_DEV_MODE
       static uint32_t shown = 0;  // dev builds: every change of the buttons goes to the log
-      if (g_pad.buttons != shown) {
+      if (hal::consoleEnabled() && g_pad.buttons != shown) {
         shown = g_pad.buttons;
         char hex[3 * sizeof g_last + 1] = "";
         for (size_t i = 0; i < n; i++) snprintf(hex + 3 * i, 4, "%02x ", data[i]);

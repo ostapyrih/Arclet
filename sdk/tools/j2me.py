@@ -58,11 +58,14 @@ def make_package(blob):
     return struct.pack("<4sIII", b"J2PK", 1, size, image_version) + cache + blocks
 
 
-def send_package(port, env, package, serial):
+def send_package(port, env, package, serial, dev_boot=False):
     with serial.Serial(port=None, baudrate=115200, timeout=0.2, write_timeout=5) as conn:
         conn.port = port
         conn.dtr = conn.rts = False
         conn.open()
+        if dev_boot:
+            from devconsole import boot
+            boot(conn)
 
         def wait_for(expected, timeout, prefix_match=False):
             deadline = time.monotonic() + timeout
@@ -76,7 +79,7 @@ def send_package(port, env, package, serial):
                     raise ValueError("console rejected the package (check free space in Games)")
                 if status == expected or (prefix_match and status.startswith(expected)):
                     return status
-            raise ValueError("no response from the console; open the launcher and check its firmware supports USB install")
+            raise ValueError("no response from the console; enable the developer boot flag and open the launcher")
 
         conn.reset_input_buffer()
         conn.write(b"arc:J" if env == "heltec-v3" else b"J")
@@ -101,6 +104,7 @@ def main():
     parser.add_argument("--port", default="/dev/cu.usbserial-0001")
     parser.add_argument("--env", default=os.environ.get("ARCLET_ENV", "breadboard-mono"))
     parser.add_argument("--no-flash", action="store_true")
+    parser.add_argument("--dev-boot", action="store_true", help="Reset and enable the developer console before USB install")
     args = parser.parse_args()
     if not args.no_flash:
         try:
@@ -122,7 +126,7 @@ def main():
     print(f"j2me: {os.path.relpath(path, ROOT)} ({len(package)} bytes)", flush=True)
     if not args.no_flash:
         try:
-            send_package(args.port, args.env, package, serial)
+            send_package(args.port, args.env, package, serial, args.dev_boot)
         except (ValueError, OSError) as e:
             sys.exit(f"j2me: {e}")
         print("j2me: installed; open the game library")

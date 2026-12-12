@@ -1,4 +1,5 @@
 #include "drivers/oled_i2c.h"
+#include "kernel/diagnostics.h"
 
 #include <string.h>
 
@@ -97,6 +98,10 @@ void OledI2c::loop() {
     sendFrame(sending_);
     last_send_us_ = hal::micros() - t0;
     frames_sent_ = frames_sent_ + 1;
+    if (diagnostics::beginCapture(128, 64, "mono-pages")) {
+      diagnostics::captureBytes(sending_, sizeof sending_);
+      diagnostics::endCapture();
+    }
   }
 }
 

@@ -51,7 +51,9 @@ not contiguous, and a 4 MB board has no free flash for a new partition
 (1.5 + 1.5 MB system slots, 768 KB games, 192 KB storage).
 
 **The installed game lives on `games`; the inactive system slot is only a launch cache.**
-The USB installer sends the versioned `.j2p` package without accessing flash directly.
+The USB installer requires the [developer serial boot flag](../../os/README.md#developer-serial-commands-115200-baud);
+pass `--dev-boot` to reset and enable it in the same connection.
+It sends the versioned `.j2p` package without accessing flash directly.
 
 - **Install:** store a compressed, prepared game file on the same `games` LittleFS volume
   as native titles. The `.j2p` header contains its format version, stable game ID, expanded

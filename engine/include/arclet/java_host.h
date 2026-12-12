@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include "system_api.h"
 
+enum { ARC_JAVA_NO_MEMORY = -3 };
+
 struct ArcJavaHost {
   uint32_t size;
   const uint8_t *image;
@@ -19,4 +21,5 @@ struct ArcJavaHost {
   void (*log)(const char *, ...);
   double (*parse_double)(const char *, char **);
   void (*fail)(); /* abort the runtime invocation, returning control to the runner */
+  void (*fail_memory)(); /* optional on the original 0.1.8 host */
 };

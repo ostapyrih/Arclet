@@ -141,6 +141,8 @@ uint32_t readExecWord(const void *at) { return *dataAlias(at); }
 
 void freeExec(void *p) { heap_caps_free(p); }
 void *allocData(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL); }
+void *allocExternal(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM); }
+uint32_t largestExternal() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM); }
 void *allocDma(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_DMA); }
 void freeMem(void *p) { heap_caps_free(p); }
 

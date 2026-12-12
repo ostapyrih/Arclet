@@ -136,5 +136,19 @@ for action in ("wrote", "read"):
         print("FAIL RMS %s (exit %d)\n%s%s" % (action, got.returncode, got.stdout, got.stderr[-2000:]))
     else:
         print("ok   RMS %s records" % action)
+probe = os.path.join(tmp, "probe")
+probe_jar = probe + ".jar"
+with open(probe + ".mf", "w") as f:
+    f.write("MIDlet-1: Memory Probe, , memory.MemoryProbe\n")
+subprocess.run(["javac", "-Xlint:-options", "-source", "8", "-target", "8", "-bootclasspath", lib,
+                "-d", probe, os.path.join(src, "memory", "MemoryProbe.java")], check=True)
+subprocess.run(["jar", "cfm", probe_jar, probe + ".mf", "-C", probe, "."], check=True)
+for kb, status in [(96, 253), (1024, 0)]:  # POSIX exit byte for ARC_JAVA_NO_MEMORY (-3)
+    got = subprocess.run([midp, lib, probe_jar, "--heap", str(kb)], capture_output=True, text=True, timeout=30)
+    if got.returncode != status or "caught OOM" not in got.stdout or ("512 KiB OK" in got.stdout) != (status == 0):
+        failed = True
+        print("FAIL %d KiB memory probe: %d\n%s%s" % (kb, got.returncode, got.stdout, got.stderr))
+    else:
+        print("ok   %d KiB memory probe" % kb)
 print("j2me: FAILED" if failed else "j2me: all ok")
 sys.exit(1 if failed else 0)

@@ -38,6 +38,7 @@ const char *const kEn[S_COUNT] = {
     "Connected: %s", "Turn on the paired gamepad.", "No gamepad is paired.", "Connecting...",
     "Gamepad lost", "The game is paused.\nTurn the gamepad on.", "The game is paused.\nTurn the gamepad on\nor press a button.",
     "Add over Wi-Fi",
+    "Not enough RAM for this Java game.",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -71,6 +72,7 @@ const char *const kUk[S_COUNT] = {
     "Підключено: %s", "Увімкни підключений раніше геймпад.", "Геймпад не підключено.", "Підключаюсь...",
     "Геймпад відключився", "Гра на паузі.\nУвімкни геймпад.", "Гра на паузі.\nУвімкни геймпад\nабо натисни кнопку.",
     "Додати через Wi-Fi",
+    "Бракує RAM для цієї Java-гри.",
 };
 }  // namespace
 

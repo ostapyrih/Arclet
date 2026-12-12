@@ -172,6 +172,7 @@ class Vm {
   Ref chain_arg_ = 0;
   bool yield_ = false, exit_ = false;
   int exit_code_ = 0;
+  Ref oom_ = 0;  // reusable throwable even when the heap is exhausted
   uint32_t string_value_ = 0, throwable_message_ = 0, class_id_ = 0, thread_vm_ = 0;
   int32_t string_class_ = kNone, class_class_ = kNone, thread_class_ = kNone;
 

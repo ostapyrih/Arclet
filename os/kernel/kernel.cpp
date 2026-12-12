@@ -1,4 +1,5 @@
 #include "kernel/kernel.h"
+#include <arclet/java_host.h>
 #include "kernel/diagnostics.h"
 
 #include <stdio.h>
@@ -409,7 +410,9 @@ void launch(const std::string &id) {
     settings::save();
     const int code = j2me_host::run(*g);
     hal::log("[java] game exited with code %d\n", code);
-    if (code < 0 && !input::homeRequested())
+    if (code == ARC_JAVA_NO_MEMORY)
+      g_message = launcher::uiText(lang, launcher::S_JAVA_NO_MEMORY);
+    else if (code < 0 && !input::homeRequested())
       g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED);
     printMemory("after java");
     network::resume();

@@ -4,7 +4,7 @@
   "type": "native",
   "per_arch_download": true,
   "name": {"en": "Java ME", "uk": "Java ME"},
-  "version": "0.1.0",
+  "version": "0.1.1",
   "min_system": "0.1.8",
   "requires": {"buttons": []},
   "uses": {"buttons": ["core"]},

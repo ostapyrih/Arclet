@@ -33,15 +33,19 @@ extern "C" int *__errno() { static int value; return &value; }
 extern "C" _reent *__getreent() { static _reent r = _REENT_INIT(r); return &r; }
 extern "C" void __assert_func(const char *, int, const char *, const char *) { abort(); }
 extern "C" void abort() { host->fail(); __builtin_unreachable(); }
-void *operator new(size_t n) { if (void *p = malloc(n ? n : 1)) return p; abort(); }
+[[noreturn]] static void noMemory() {
+  if (host->size >= sizeof(ArcJavaHost) && host->fail_memory) host->fail_memory();
+  abort();
+}
+void *operator new(size_t n) { if (void *p = malloc(n ? n : 1)) return p; noMemory(); }
 void operator delete(void *p) noexcept { free(p); }
 void operator delete(void *p, size_t) noexcept { free(p); }
 
 // These libstdc++ failure paths normally construct and throw exceptions. The
 // freestanding runtime has no unwinder: leave the session through its host.
 namespace std {
-void __throw_bad_alloc() { abort(); }
-void __throw_bad_array_new_length() { abort(); }
+void __throw_bad_alloc() { noMemory(); }
+void __throw_bad_array_new_length() { noMemory(); }
 void __throw_length_error(const char *) { abort(); }
 void __throw_logic_error(const char *) { abort(); }
 void __throw_out_of_range(const char *) { abort(); }
@@ -60,7 +64,7 @@ extern "C" int game_main(const SystemApi *api) {
   sys = api;
   const auto *app = static_cast<const ArcSystemApi *>(sys->system_app());
   if (!app || app->size < sizeof(ArcSystemApi) || !app->java_host ||
-      app->java_host->size < sizeof(ArcJavaHost)) return -1;
+      app->java_host->size < offsetof(ArcJavaHost, fail_memory)) return -1;
   host = app->java_host;
   Program program;
   if (!program.open(host->image, host->image_size)) return -1;
@@ -93,22 +97,25 @@ extern "C" int game_main(const SystemApi *api) {
   options.heap_bytes = 0;
   options.stack_slots = 1024;
   uint32_t heap = 0;
-  if (void *reserve = malloc(16 * 1024)) {
+  {
     uint32_t available, largest;
     for (;;) {
       host->memory(&available, &largest);
-      if (available <= 15 * 1024) break;
-      uint32_t size = std::min({available - 15 * 1024, largest, uint32_t(4 * 1024 * 1024) - heap}) & ~7u;
+      // Give Java arrays the largest spans first. Taking a temporary 16 KiB
+      // allocation here used to bisect one of the few spans left after TLS.
+      constexpr uint32_t nativeBudget = 31 * 1024;
+      if (available <= nativeBudget) break;
+      uint32_t size = std::min({available - nativeBudget, largest, uint32_t(4 * 1024 * 1024) - heap}) & ~7u;
       if (size < 2048) break;
       auto *chunk = static_cast<uint8_t *>(malloc(size));
       if (!chunk) break;
       options.chunks.push_back({chunk, size});
       heap += size;
     }
-    free(reserve);
   }
   host->log("[java] heap %u KB in %u chunks, screen %dx%d %s\n", unsigned(heap / 1024),
             unsigned(options.chunks.size()), midp.width, midp.height, midp.color ? "colour" : "mono");
+  if (!heap) return ARC_JAVA_NO_MEMORY;
   Vm vm(program, h, options);
   vm.user = &midp;
   if (!vm.ready()) return -1;

@@ -1,4 +1,5 @@
 #include "vm/vm.h"
+#include <arclet/java_host.h>
 
 #include <math.h>
 #include <stdlib.h>
@@ -337,6 +338,9 @@ Ref Vm::alloc(uint32_t bytes) {
   if (!r) {
     collect();
     r = heap_.alloc(bytes);
+    if (!r && host_.profileLog)
+      host_.profileLog("[java] allocation %u B failed: %u B free, largest %u B\n",
+                       unsigned(bytes), unsigned(heap_.freeBytes()), unsigned(heap_.largestBlock()));
   }
   return r;
 }
@@ -367,6 +371,7 @@ void Vm::collect() {
   for (Ref r : pins_) markFrom(r, stack);
   for (const Monitor &m : monitors_) markFrom(m.obj, stack);
   markFrom(pending_, stack);
+  markFrom(oom_, stack);
   while (!stack.empty()) {
     const Ref r = stack.back();
     stack.pop_back();
@@ -551,6 +556,11 @@ Ref Vm::classObject(int32_t cls) {
 }
 
 void Vm::throwNew(const char *cls, const char *msg) {
+  if (strcmp(cls, "java/lang/OutOfMemoryError") == 0) {
+    if (oom_) pending_ = oom_;
+    else exit(ARC_JAVA_NO_MEMORY);
+    return;
+  }
   const int32_t c = p_.findClass(cls);
   if (c == kNone) {
     if (host_.out)
@@ -558,13 +568,12 @@ void Vm::throwNew(const char *cls, const char *msg) {
     exit(1);
     return;
   }
-  // Allocation may fail for OutOfMemoryError itself: collect first, give up quietly.
   Ref m = msg ? newStringUtf8(msg) : 0;
+  if (pending_ || exit_) return;
   pins_.push_back(m);
   const Ref e = newObject(c);
   pins_.pop_back();
   if (!e) {
-    exit(1);
     return;
   }
   field(e, throwable_message_) = m;
@@ -601,6 +610,8 @@ Vm::Vm(const Program &p, const Host &h, const Options &o) : p_(p), host_(h), opt
   throwable_message_ = uint32_t(tm);
   class_id_ = uint32_t(ci);
   thread_vm_ = tv == kNone ? 0 : uint32_t(tv);
+  const int32_t oom = p.findClass("java/lang/OutOfMemoryError");
+  if (oom != kNone) oom_ = newObject(oom);
   ok_ = true;
 }
 
@@ -866,7 +877,8 @@ void Vm::unwind(Thread &t) {
   }
   pending_ = 0;
   uncaught(t, e);
-  if (&t == &threads_[0]) exit_code_ = 1;
+  if (oom_ && p_.isSubclass(ec, classOf(oom_))) exit(ARC_JAVA_NO_MEMORY);
+  else if (&t == &threads_[0]) exit_code_ = 1;
   t.state = State::Done;
 }
 

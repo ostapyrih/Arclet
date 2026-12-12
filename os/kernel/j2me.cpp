@@ -164,7 +164,9 @@ Allocation *g_allocations = nullptr;
 void *allocate(size_t n) {
   if (n > SIZE_MAX - sizeof(Allocation)) return nullptr;
   hal::TaskSwitchGuard guard;
-  auto *p = static_cast<Allocation *>(hal::allocData(n + sizeof(Allocation)));
+  const size_t bytes = n + sizeof(Allocation);
+  auto *p = static_cast<Allocation *>(n >= 2048 ? hal::allocExternal(bytes) : nullptr);
+  if (!p) p = static_cast<Allocation *>(hal::allocData(bytes));
   if (!p) return nullptr;
   p->prev = nullptr;
   p->next = g_allocations;
@@ -219,8 +221,10 @@ int gameMain(const SystemApi *api) {
   h.release = release;
   h.memory = [](uint32_t *available, uint32_t *largest) {
     const auto m = hal::memInfo();
-    *available = m.data_free;
-    *largest = m.data_largest > 16 ? m.data_largest - 16 : 0;
+    const bool external = m.psram_free > 0;
+    *available = external ? m.psram_free : m.data_free;
+    const uint32_t block = external ? hal::largestExternal() : m.data_largest;
+    *largest = block > 16 ? block - 16 : 0;
   };
   h.next_event = [] {
     poll();
@@ -267,8 +271,13 @@ int gameMain(const SystemApi *api) {
   h.log = hal::log;
   h.parse_double = strtod;
   h.fail = [] { longjmp(g_failed, 1); };
+  h.fail_memory = [] { longjmp(g_failed, 2); };
   sysapp::setJavaHost(&h);
-  return setjmp(g_failed) ? -1 : g_runtime(api);
+  switch (setjmp(g_failed)) {
+    case 0: return g_runtime(api);
+    case 2: return ARC_JAVA_NO_MEMORY;
+    default: return -1;
+  }
 }
 
 }  // namespace
@@ -486,13 +495,14 @@ int run(const library::Game &g) {
   fclose(file);
   if (error != loader::Error::None) {
     hal::log("[java] runtime: %s\n", loader::errorName(error));
+    if (error == loader::Error::NoDataMemory) return ARC_JAVA_NO_MEMORY;
     return -1;
   }
   g_runtime = m.entry;
   strncpy(m.name, g.id.c_str(), sizeof m.name - 1);
   m.entry = gameMain;
   m.info.manifest = g.manifest;
-  const int code = runner::run(m, 12 * 1024);
+  const int code = runner::run(m, 12 * 1024, ARC_JAVA_NO_MEMORY);
   hal::log("[java] exit %d, %u frames\n", code, unsigned(g_frames));
   sysapp::setJavaHost(nullptr);
   while (g_allocations) release(g_allocations + 1);

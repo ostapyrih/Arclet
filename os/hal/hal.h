@@ -39,6 +39,8 @@ void writeExec(void *dst, const void *src, size_t bytes);  // bytes % 4 == 0
 uint32_t readExecWord(const void *at);
 void freeExec(void *p);
 void *allocData(size_t bytes);  // internal RAM, byte-addressable
+void *allocExternal(size_t bytes);
+uint32_t largestExternal();
 void *allocDma(size_t bytes);   // reachable by peripheral DMA
 void freeMem(void *p);
 struct MemInfo {

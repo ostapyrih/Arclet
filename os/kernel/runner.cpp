@@ -141,11 +141,12 @@ void gameTask(void *arg) {
 }
 }  // namespace
 
-int run(const loader::Module &m, uint32_t stack_bytes) {
+int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
   hal::profileLoopHeap("prepare_game_image");
   constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
 
-  auto *ctx = new RunCtx{&m, -1, hal::semBinary(false)};
+  RunCtx ctx{&m, -1, hal::semBinary(false)};
+  if (!ctx.done) return no_task_memory;
   bindEngine();
   engine::beginGame();
   g_paused_ms = 0;
@@ -159,13 +160,14 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
   const int old_prio = hal::taskSelfPriority();
   hal::taskSetSelfPriority(hal::kPrioGame + 1);
   hal::profileLoopHeap("runner_saves_engine");
-  hal::Task *task = hal::taskSpawn("game", gameTask, ctx, stack_bytes, hal::kPrioGame, hal::kCoreGame);
+  hal::Task *task = hal::taskSpawn("game", gameTask, &ctx, stack_bytes, hal::kPrioGame, hal::kCoreGame);
   hal::profileLoopHeap("create_game_task");
 
   uint32_t exit_since = 0;
   bool killed = false;
-  for (;;) {
-    if (hal::semTake(ctx->done, 20)) break;  // game returned
+  if (!task) ctx.result = no_task_memory;
+  while (task) {
+    if (hal::semTake(ctx.done, 20)) break;  // game returned
     saves::poll();  // deferred save writes happen here, never in the game task
 
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
@@ -191,20 +193,19 @@ int run(const loader::Module &m, uint32_t stack_bytes) {
         hal::log("[runner] game did not exit in time, stopped at text+%x\n", unsigned(pc - text));
       else
         hal::log("[runner] game did not exit in time, stopped in system code at %08x\n", unsigned(pc));
-      ctx->result = -1;
+      ctx.result = -1;
       killed = true;
       break;
     }
   }
-  hal::taskDelete(task);  // suspended after returning, or stuck
+  if (task) hal::taskDelete(task);  // suspended after returning, or stuck
   if (killed && board().display) board().display->recoverAfterKill();  // it may have died inside present()
   online::endGame();
   engine::endGame();  // stops sound (sequences may point into the game) and frees the canvas
   hal::crashClear();
   saves::close();  // a stopped game keeps everything it stored before HOME
-  const int result = ctx->result;
-  hal::semDelete(ctx->done);
-  delete ctx;
+  const int result = ctx.result;
+  hal::semDelete(ctx.done);
   input::clearHome();
   hal::taskSetSelfPriority(old_prio);
   hal::delayMs(1);  // let the idle task reclaim the game task's stack

@@ -5,6 +5,7 @@
 // Games never see it: the radio is off while a game runs (spec 4.5).
 #pragma once
 #include <stdint.h>
+#include "identity.h"
 
 #include <memory>
 #include <string>
@@ -69,6 +70,9 @@ std::string storeUrl();
 void setStoreUrl(const std::string &url);  // dev console; "" = the default
 
 bool serviceAvailable();
+bool submitIdentity(int slot, const identity::Request &request);
+bool takeIdentity(identity::Reply &reply);
+identity::Reply runIdentity(int slot, const identity::Request &request);
 const char *version();  // this firmware, "0.1.0"
 std::string updateUrl();
 bool setUpdateUrl(const std::string &url);  // dev console; "" = the default, false for an invalid override

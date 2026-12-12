@@ -9,7 +9,7 @@ saves and Delete game. Store lists the catalog with Install / Update / Installed
 a game's page with its description and what this console lacks, and a download progress bar;
 the list stays readable offline. Settings: language, volume, brightness, theme on colour
 screens, Wi-Fi (network list and an on-screen keyboard), System update, About, factory reset.
-Arclet Network says "coming soon". English by default,
+Arclet Network opens Arclet ID for the active player. Players → Arclet ID opens the same menu. English by default,
 Ukrainian on choice; the language is asked at first start.
 
 Players lets you create up to four local profiles, switch players or rename the current
@@ -33,3 +33,17 @@ implements it in `os/kernel/kernel.cpp`, the simulator in `sim/sim_launcher.cpp`
 Reuse the same `--saves DIR` to test the player picker across simulator restarts.
 The launcher simulator logs game launches. Standalone game simulations still use
 their own `--saves DIR`.
+
+## Arclet ID
+
+Connect to Wi-Fi and choose Network. Register or sign in with the keyboard,
+or choose Use browser and visit https://arclet.ostapyrih.com/id/ to enter the
+five-minute code. Check the nickname before confirming on the device.
+When registering directly, write down both halves of the recovery code in order.
+Recovery rotates the code and signs out other sessions. Email is optional.
+Sign-out keeps the association between the local slot and its Arclet ID.
+The first linked account owns the console. Local play and saves still work offline.
+
+Studio's full firmware emulator uses Arclet Studio NAT. The launcher-only
+simulator uses a synthetic account when ARCLET_SIM_NETWORK=online.
+Never enter real credentials in the stub or copy emulator images to other players.

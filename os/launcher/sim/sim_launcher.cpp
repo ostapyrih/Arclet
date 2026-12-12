@@ -25,6 +25,34 @@ struct PlayerHost : SimHost {
     players.load(read);
     if (!getenv("ARCLET_SIM_LAST")) last = read("last");
   }
+  // The headless simulator uses synthetic identities only. Never persist passwords.
+  arclet::identity::Reply result;
+  std::string idKey() const { return Profiles::key("sim_id", players.active); }
+  bool idLinked() override { return !read(idKey()).empty(); }
+  bool idSubmit(const arclet::identity::Request &q) override {
+    using arclet::identity::Op;
+    auto mode = getenv("ARCLET_SIM_NETWORK");
+    if (!mode || strcmp(mode, "online")) return false;
+    result = {};
+    result.status = 200;
+    result.owner = players.active == 0;
+    switch (q.op) {
+      case Op::Start:
+        result.code = "0123abcd";
+        result.ticket = "test";
+        break;
+      case Op::Poll: result.nick = "Studio"; break;
+      case Op::Me: result.nick = read(idKey()); break;
+      case Op::Logout: write(idKey(), ""); break;
+      default:
+        if (q.op == Op::Register || q.op == Op::Recover) result.recovery = std::string(32, 'a');
+        result.nick = q.nick;
+        write(idKey(), q.nick);
+        printf("[launcher] Arclet ID linked to player %d\n", players.active + 1);
+    }
+    return true;
+  }
+  bool idTake(arclet::identity::Reply &reply) override { reply = result; return true; }
   Profiles *profiles() override { return &players; }
   bool saveName(int slot, const std::string &name) override {
     return write(Profiles::key("player", slot), name);
@@ -41,6 +69,7 @@ struct PlayerHost : SimHost {
     for (int i = 0; i < players.count; ++i) {
       write(Profiles::key("player", i), "");
       write(Profiles::key("last", i), "");
+      write(Profiles::key("sim_id", i), "");
       savedByPlayer[i].clear();
     }
     players = Profiles{};

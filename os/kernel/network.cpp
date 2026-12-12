@@ -60,6 +60,12 @@ std::string g_want_game;
 // task-only state
 uint32_t g_connect_started = 0, g_failed_at = 0;
 Service service;
+// One modal request at a time. HTTPS runs on the network worker, not the UI stack.
+enum class IdState { Idle, Queued, Busy, Done };
+IdState idState = IdState::Idle;
+int idSlot;
+identity::Request idRequest(identity::Op::Me);
+identity::Reply idResult;
 bool g_radio = false, g_time_requested = false, g_auto_checked = false, g_cache_loaded = false;
 update::Release g_release;
 bool g_release_ok = false;
@@ -370,6 +376,22 @@ void doInstallGame(const std::string &id) {
 // ---- the task
 
 void step() {
+  bool identityJob = false;
+  {
+    Locked l;
+    if (idState == IdState::Queued) {
+      idState = IdState::Busy;
+      identityJob = true;
+    }
+  }
+  if (identityJob) {
+    auto result = runIdentity(idSlot, idRequest);
+    Locked l;
+    idRequest = identity::Request(identity::Op::Me);
+    idResult = std::move(result);
+    idState = IdState::Done;
+    return;
+  }
   bool want_scan, want_join, want_forget, want_check, want_install, want_store;
   std::string join_ssid, join_pass, want_game;
   {
@@ -492,6 +514,22 @@ void task(void *) {
   }
 }
 }  // namespace
+
+bool submitIdentity(int slot, const identity::Request &request) {
+  Locked l;
+  if (g_paused || idState != IdState::Idle) return false;
+  idSlot = slot;
+  idRequest = request;
+  idState = IdState::Queued;
+  return true;
+}
+bool takeIdentity(identity::Reply &reply) {
+  Locked l;
+  if (idState != IdState::Done) return false;
+  reply = std::move(idResult);
+  idState = IdState::Idle;
+  return true;
+}
 
 bool serviceAvailable() { return service.ready(); }
 

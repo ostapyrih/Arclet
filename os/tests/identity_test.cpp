@@ -1,0 +1,61 @@
+#include <cassert>
+#include <map>
+#include "kernel/network.h"
+#include "kernel/json.h"
+#include "hal/net.h"
+#include "hal/storage.h"
+
+static std::map<std::string,std::string> nvs;
+static arclet::json::Value sent;
+static int status = 200;
+static std::string answer;
+static bool connected = true;
+namespace arclet::hal {
+uint32_t random32() { return 123456; }
+namespace kv {
+std::string getStr(const char *k, const char *fallback) { return nvs.count(k) ? nvs.at(k) : fallback; }
+void setStr(const char *k, const char *v) { nvs[k] = v; }
+}
+namespace net {
+State state() { return connected ? State::Connected : State::Off; }
+bool timeValid() { return true; }
+int postJson(const char *url, const std::string &body, std::string &response) {
+  assert(std::string(url).find("https://") == 0);
+  assert(json::parse(body, sent));
+  response = answer;
+  return status;
+}
+}
+}
+
+int main() {
+  using namespace arclet;
+  using identity::Op;
+  auto call = [](int slot, Op op) { return network::runIdentity(slot,identity::Request(op)); };
+  identity::Request q(Op::Register);
+  q.nick = "Player1";
+  q.password = "pass\\word\"123";
+  q.email = "player@example.org";
+  std::string a(64, 'a'), b(64, 'b');
+  answer = "{\"nick\":\"Player1\",\"owner\":true,\"token\":\"" + a + "\"}";
+  auto first = network::runIdentity(0,q);
+  assert(first.owner && first.nick == q.nick && sent["password"].asString() == q.password);
+  auto device = sent["device"].asString();
+  assert(device.size() == 64 && nvs.at("aid_token") == a);
+  answer = "{\"nick\":\"Player2\",\"token\":\"" + b + "\"}";
+  assert(!call(1, Op::Finish).owner && nvs.at("aid_token2") == b);
+  assert(sent["device"].asString() == device && sent["slot"].asNumber() == 1);
+  status = 503;
+  call(0,Op::Me);
+  assert(sent["token"].asString() == a && nvs.at("aid_token") == a);
+  status = 401;
+  call(1,Op::Me);
+  assert(sent["token"].asString() == b && nvs.at("aid_token2").empty() && nvs.at("aid_token") == a);
+  connected = false;
+  assert(call(0,Op::Logout).status == 0 && nvs.at("aid_token") == a);
+  connected = true;
+  status = 200;
+  answer = "{}";
+  assert(call(0,Op::Logout).status == 200 && nvs.at("aid_token").empty());
+  puts("ok   Arclet ID request encoding, device identity, per-profile storage, offline and revocation");
+}

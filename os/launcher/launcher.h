@@ -9,6 +9,7 @@
 
 #include <arclet/system_api.h>
 #include "profiles.h"
+#include "identity.h"
 #include "storage_types.h"
 #include <arclet/system_app.h>
 
@@ -102,6 +103,9 @@ class LauncherHost {
   virtual int themeCount() = 0;
   virtual const char *themeName(int i) = 0;
   // Only the launcher, between games, may change the active player.
+  virtual bool idLinked() { return false; }
+  virtual bool idSubmit(const identity::Request &) { return false; }
+  virtual bool idTake(identity::Reply &) { return false; }
   virtual Profiles *profiles() { return nullptr; }
   virtual bool saveName(int, const std::string &) { return false; }
   virtual void selectPlayer(int) {}

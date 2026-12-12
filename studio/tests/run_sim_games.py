@@ -70,6 +70,20 @@ for display in ("color", "mono"):
     print(f"{'ok  ' if ok else 'FAIL'} launcher profile creation, switching and reboot ({display})")
     fails += not ok
 
+    # Confirm a web pairing from the Network card, including the final nickname check.
+    id_script = os.path.join(tmp, "id_input.txt")
+    with open(id_script, "w") as f:
+        for i, key in enumerate("RIGHT RIGHT A A A A LEFT A A".split()):
+            f.write(f"{10 + 9*i} {key}\n{12 + 9*i} -\n")
+    for mode in ("unavailable", "online"):
+        result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,
+                                 "--frames", "120", "--input", id_script, "--saves", os.path.join(tmp, "id-" + display)],
+                                capture_output=True, text=True, timeout=60, cwd=ROOT,
+                                env=dict(env, ARCLET_SIM_LANG="0", ARCLET_SIM_NETWORK=mode, ARCLET_SIM_LAST=""))
+        ok = result.returncode == 0 and result.stdout.count("Arclet ID linked to player 1") == int(mode == "online")
+        print(f"{'ok  ' if ok else 'FAIL'} Arclet ID {mode} ({display})")
+        fails += not ok
+
     # Settings → Storage → Saves → Move, then change the default for new games.
     storage_script = os.path.join(tmp, "storage_input.txt")
     keys = "RIGHT RIGHT RIGHT A UP UP UP UP A DOWN DOWN A A A B DOWN A A B B B"

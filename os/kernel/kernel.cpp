@@ -167,6 +167,14 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   int themeCount() override { return settings::themeCount(); }
   const char *themeName(int i) override { return settings::theme(i).name; }
+  bool idLinked() override {
+    auto key = Profiles::key("aid_token", settings::get().players.active);
+    return !hal::kv::getStr(key.c_str(), "").empty();
+  }
+  bool idSubmit(const identity::Request &q) override {
+    return network::submitIdentity(settings::get().players.active, q);
+  }
+  bool idTake(identity::Reply &r) override { return network::takeIdentity(r); }
   Profiles *profiles() override { return &settings::get().players; }
   bool saveName(int slot, const std::string &name) override {
     auto key = Profiles::key("player", slot);

@@ -773,30 +773,6 @@ std::string library() {
   }
 }
 
-void comingSoon(const Card &c, const char *what) {
-  Enter enter;
-  for (;;) {
-    S->next_frame();
-    g_frame++;
-    if (!H->launchRequest().empty()) return;
-    if (H->navigation() & (ARC_BTN_A | ARC_BTN_B)) return;
-    S->gfx_clear(L.bg);
-    statusBar(c.title);
-    enter.step();
-    const int bob = L.mono ? 0 : int(sinf(g_frame * 0.1f) * 2.0f);
-    const int cy = L.compact ? 24 : 44;
-    if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 14 : 28, c.color);
-    icon(c.icon, L.w / 2, cy + bob, L.compact ? 22 : 34, 7, L.mono ? 0 : c.color);
-    S->text_font(L.font);
-    text(T(S_SOON), L.w / 2, L.compact ? 38 : 80, 7, ARC_ALIGN_CENTER);
-    S->text_font(L.small);
-    S->text_box(what, 4 + OX, (L.compact ? 49 : 93) + OY, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text_font(L.font);
-    OY = 0;
-    S->gfx_end_frame();
-  }
-}
-
 void about();
 
 std::string fmt(Str s, const std::string &arg) {
@@ -816,7 +792,7 @@ std::string netLine(const NetInfo &n) {
 
 // On-screen keyboard (gamepad: d-pad moves, A types, B deletes; B on an empty
 // field cancels). Three pages: abc, ABC, symbols. Returns false if cancelled.
-bool keyboard(const std::string &title, const std::string &prompt, std::string &out, size_t limit = 63) {
+bool keyboard(const std::string &title, const std::string &prompt, std::string &out, size_t limit = 63, bool hidden = false) {
   static const char *const kPages[3][4] = {
       {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-_."},
       {"1234567890", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM-_."},
@@ -872,7 +848,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     const int pw = S->text_width(prompt.c_str()) + 4;
     S->text_draw(prompt.c_str(), 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
     S->text_font(L.font);
-    std::string shown = text_;
+    std::string shown = hidden ? std::string(text_.size(), '*') : text_;
     const int room = L.w - 10 - pw - 6;
     while (!shown.empty() && S->text_width(shown.c_str()) > room) shown.erase(0, 1);
     const int tx = 5 + pw;
@@ -1389,6 +1365,107 @@ void dashboardScreen() {
   if (started) H->dashboardStop();
 }
 
+bool idCall(const identity::Request &q, identity::Reply &reply) {
+  const bool ua = lang() == ARC_LANG_UK;
+  reply = {};
+  if (H->idSubmit(q)) {
+    while (!H->idTake(reply)) {
+      S->next_frame();
+      showText(S, *H, "Arclet ID", ua ? "Зачекай..." : "Connecting...");
+    }
+  }
+  if (reply.recovery.size() == 32) {
+    // Eight characters per line even on the 128x64 display.
+    for (size_t i = 0; i < 32; i += 16) {
+      auto code = reply.recovery.substr(i, 8) + "\n" + reply.recovery.substr(i + 8, 8);
+      notice(std::string(ua ? "Запиши код " : "Save code ") + (i ? "2/2" : "1/2"), code);
+    }
+  }
+  if (reply.status == 200) return true;
+  const char *error = ua ? "Немає зв'язку" : "Service offline";
+  switch (reply.status) {
+    case 401: error = ua ? "Перевір дані або код" : "Check login or code"; break;
+    case 409: error = ua ? "Нік чи профіль зайнято" : "Nick or profile taken"; break;
+    case 429: error = ua ? "Спробуй за хвилину" : "Try in one minute"; break;
+    case 507: error = ua ? "Помилка запису" : "Session write failed"; break;
+  }
+  notice("Arclet ID", error);
+  return false;
+}
+
+void accountMenu() {
+  using identity::Op;
+  const bool ua = lang() == ARC_LANG_UK;
+  const auto *players = H->profiles();
+  if (!players) return;
+  const auto title = "ID - " + players->names[players->active];
+  identity::Reply reply;
+  int sel = 0;
+  if (H->idLinked()) {
+    if (!idCall(identity::Request(Op::Me), reply)) return;
+    int action = 1;
+    int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
+      rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, false, true});
+      rows.push_back({ua ? "Вийти з ID" : "Sign out", ""});
+      rows.push_back({T(S_BACK), ""});
+    }, action);
+    if (pick == 1 && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
+      idCall(identity::Request(Op::Logout), reply);
+    return;
+  }
+  int choice = list([&] { return title; }, [&](std::vector<Item> &rows) {
+    rows.push_back({ua ? "Через браузер" : "Use browser", ">"});
+    rows.push_back({ua ? "Увійти" : "Sign in", ">"});
+    rows.push_back({ua ? "Реєстрація" : "Register", ">"});
+    rows.push_back({ua ? "Відновлення" : "Recover", ">"});
+    rows.push_back({T(S_BACK), ""});
+  }, sel);
+  if (choice < 0 || choice >= 4) return;
+  if (choice == 0) {
+    if (!idCall(identity::Request(Op::Start), reply)) return;
+    identity::Request poll(Op::Poll);
+    poll.ticket = reply.ticket;
+    const auto code = reply.code;
+    // Keep the address and the short code readable on mono.
+    notice("Arclet ID", "arclet.ostapyrih.com/id/");
+    do {
+      if (dialog("Arclet ID", code, {ua ? "Перевірити" : "Check", T(S_BACK)}, 0) != 0) return;
+      if (!idCall(poll, reply)) return;
+      if (reply.nick.empty()) notice("Arclet ID", ua ? "Введи код на сайті" : "Enter code on site");
+    } while (reply.nick.empty());
+    if (dialog(title, reply.nick + "?", {T(S_YES), T(S_NO)}, 1) != 0) return;
+    poll.nick = reply.nick;
+    poll.op = Op::Finish;
+    if (!idCall(poll, reply)) return;
+  } else {
+    identity::Request q(choice == 1 ? Op::Login : choice == 2 ? Op::Register : Op::Recover);
+    if (!keyboard(title, ua ? "Нік" : "Nick", q.nick, 20)) return;
+    if (q.nick.size() < 3 || q.nick.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) {
+      notice(title, "3-20: A-Z a-z 0-9 _");
+      return;
+    }
+    if (choice == 3 && !keyboard(title, ua ? "Код" : "Code", q.recovery, 32, true)) return;
+    if (!keyboard(title, choice == 3 ? (ua ? "Новий" : "New") : T(S_PASSWORD), q.password, 63, true)) return;
+    if (q.password.size() < 10) {
+      notice(title, ua ? "Пароль: 10+ знаків" : "Password: 10+ chars");
+      return;
+    }
+    if (choice != 1) {
+      std::string confirm;
+      if (!keyboard(title, ua ? "Повтори" : "Repeat", confirm, 63, true)) return;
+      if (confirm != q.password) {
+        notice(title, ua ? "Паролі різні" : "Passwords differ");
+        return;
+      }
+    }
+    if (choice == 2 && dialog(title, ua ? "Додати пошту?" : "Add email?", {T(S_YES), T(S_NO)}, 1) == 0 &&
+        !keyboard(title, "Email", q.email, 96)) return;
+    if (dialog(title, q.nick + "?", {T(S_YES), T(S_NO)}, 1) != 0) return;
+    if (!idCall(q, reply)) return;
+  }
+  notice(reply.owner ? (ua ? "Власник" : "Owner") : "Arclet ID", reply.nick);
+}
+
 void playerMenu(Profiles &players, bool boot) {
   int sel = players.active;
   for (;;) {
@@ -1398,9 +1475,14 @@ void playerMenu(Profiles &players, bool boot) {
           for (int i = 0; i < players.count; ++i)
             items.push_back({players.names[i], !boot && i == players.active ? "*" : ""});
           if (players.count < Profiles::limit) items.push_back({T(S_ADD_PLAYER), ""});
+          if (!boot) items.push_back({"Arclet ID", ">"});
           if (!boot) items.push_back({T(S_RENAME_PLAYER), ""});
         }, sel, nullptr, nullptr, !boot);
     if (r < 0) return;
+    if (!boot && r == players.count + int(players.count < Profiles::limit)) {
+      accountMenu();
+      continue;
+    }
     int slot = r;
     if (r >= players.count) {
       const bool add = r == players.count && r < Profiles::limit;
@@ -1463,7 +1545,7 @@ std::string home() {
                 updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
             if (!games) v.back().sub = T(S_STORE_TEXT);
           }
-          add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
+          add(NETWORK, S_NETWORK, I_NETWORK, 3, "Arclet ID");
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
           if (auto *p = H->profiles()) add(PLAYERS, S_PLAYERS, I_PLAYER, 11, p->names[p->active]);
@@ -1490,9 +1572,7 @@ std::string home() {
         break;
       }
       case NETWORK: {
-        Card c;
-        c.title = T(S_NETWORK), c.icon = I_NETWORK, c.color = 3;
-        comingSoon(c, T(S_NETWORK_TEXT));
+        accountMenu();
         break;
       }
       case PLAYERS:

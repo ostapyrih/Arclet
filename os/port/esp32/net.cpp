@@ -209,6 +209,34 @@ void timeSync() {
 bool timeValid() { return time(nullptr) > 1700000000; }
 int64_t unixTime() { return int64_t(time(nullptr)); }
 
+// Fixed-origin identity requests. No redirect, retry, body logging or game access.
+int postJson(const char *url, const std::string &body, std::string &response) {
+  esp_http_client_config_t cfg = {};
+  cfg.url = url;
+  cfg.crt_bundle_attach = esp_crt_bundle_attach;
+  cfg.timeout_ms = 6000;
+  cfg.disable_auto_redirect = true;
+  cfg.method = HTTP_METHOD_POST;
+  auto c = esp_http_client_init(&cfg);
+  if (!c) return 0;
+  int status = 0;
+  if (esp_http_client_set_header(c, "Content-Type", "application/json") == ESP_OK &&
+      esp_http_client_open(c, body.size()) == ESP_OK &&
+      esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
+      esp_http_client_fetch_headers(c) >= 0) {
+    status = esp_http_client_get_status_code(c);
+    if (status == 200) {
+      response.resize(768);
+      int n = esp_http_client_read_response(c, response.data(), response.size());
+      if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
+      else response.resize(n);
+    }
+  }
+  esp_http_client_close(c);
+  esp_http_client_cleanup(c);
+  return status;
+}
+
 int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool probe) {
   esp_http_client_config_t cfg = {};
   cfg.url = url;

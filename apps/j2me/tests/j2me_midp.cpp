@@ -230,19 +230,20 @@ int main(int argc, char **argv) {
           vm.heap().size());
   if (!shot.empty() && g_fw) {
     const int s = 4;
-    std::vector<uint8_t> rgb(size_t(g_fw) * s * g_fh * s * 3);
+    const int width = g_color ? g_fw : 128, height = g_color ? g_fh : 64;
+    std::vector<uint8_t> rgb(size_t(width) * s * height * s * 3);
     uint8_t mono[1024];
     if (!g_color) rgb332ToMono(g_frame.data(), g_fw, g_fh, mono, g_invert_mono);
-    for (int y = 0; y < g_fh * s; y++)
-      for (int x = 0; x < g_fw * s; x++) {
+    for (int y = 0; y < height * s; y++)
+      for (int x = 0; x < width * s; x++) {
         const int px = x / s, py = y / s;
         uint32_t c;
         if (g_color) c = rgb332ToRgb(g_frame[size_t(py) * g_fw + px]);
         else c = (px < 128 && py < 64 && (mono[(py >> 3) * 128 + px] >> (py & 7) & 1)) ? 0xE8F0FF : 0x101418;
-        uint8_t *o2 = &rgb[(size_t(y) * g_fw * s + x) * 3];
+        uint8_t *o2 = &rgb[(size_t(y) * width * s + x) * 3];
         o2[0] = uint8_t(c >> 16), o2[1] = uint8_t(c >> 8), o2[2] = uint8_t(c);
       }
-    writePng(shot, rgb, g_fw * s, g_fh * s);
+    writePng(shot, rgb, width * s, height * s);
   }
   return code;
 }

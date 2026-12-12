@@ -12,11 +12,16 @@
 namespace arclet::j2me {
 
 void MidpHost::configureDisplay(const Program &program) {
-  if (color || width != 128 || height != 64) return;
   uint32_t size = 0;
   const uint8_t *data = program.resource("META-INF/MANIFEST.MF", &size);
   if (!data) return;
   const std::string_view manifest(reinterpret_cast<const char *>(data), size);
+  // Nokia Bounce paints its playfield and HUD at fixed phone coordinates.
+  if (manifest.find("com.nokia.mid.appl.boun.Bounce") != manifest.npos) {
+    width = height = 128;
+    return;
+  }
+  if (color || width != 128 || height != 64) return;
   if (manifest.find("MIDlet-Name: Gravity Defied") == manifest.npos ||
       manifest.find("MIDlet-Vendor: Codebrew Software") == manifest.npos) return;
   contrast_labels = true;
@@ -47,6 +52,20 @@ void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024], bool inver
     init = true;
   }
   memset(out, 0, 1024);
+  if (w == 128 && h == 128) {
+    // Fit the square canvas on the OLED without stretching the ball. Average
+    // each 2x2 block before dithering so single-pixel details still contribute.
+    for (int y = 0; y < 64; y++) {
+      const uint8_t *row = px + 2 * y * w;
+      for (int x = 0; x < 64; x++) {
+        const uint8_t *p = row + 2 * x;
+        int sum = level[p[0]] + level[p[1]] + level[p[w]] + level[p[w + 1]];
+        if (((sum + 2) / 4 > bayer[y & 3][x & 3]) != invert)
+          out[(y >> 3) * 128 + 32 + x] |= uint8_t(1 << (y & 7));
+      }
+    }
+    return;
+  }
   const int cw = std::min<int>(w, 128), ch = std::min<int>(h, 64);
   for (int y = 0; y < ch; y++)
     for (int x = 0; x < cw; x++)

@@ -16,6 +16,7 @@ struct Field {
   uint16_t usage = 0;     // a variable's usage; an array's first usage
   uint16_t usage_max = 0; // arrays: the last usage
   uint16_t bit = 0;       // offset in the report, after the id byte
+  uint16_t report_bytes = 0;  // includes padding and fields the mapper ignores
   uint8_t size = 0;       // bits, 1..32
   bool array = false;     // the value is an index into usage..usage_max, not a level
   int32_t lmin = 0, lmax = 0;

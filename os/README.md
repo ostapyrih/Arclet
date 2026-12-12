@@ -138,6 +138,9 @@ about 1.25 MB of the 1.5 MB slot.
 
 ## Developer serial commands (115200 baud)
 
+On `heltec-v3`, prefix each command with `arc:` (e.g. `arc:p`, `arc:0`, `arc:q`).
+Unframed serial input is ignored during navigation and gameplay.
+
 In the launcher: `U D L R A B` press a button;
 `0`–`9` start a game by its library position; `v` verify signatures; `l` list saves; `m` memory;
 `c` capabilities; `w` network, update and store status; `s` scan for Wi-Fi networks; `g` pair a gamepad, `G` forget gamepads, `p` gamepad status; `@<url>` set the update manifest URL

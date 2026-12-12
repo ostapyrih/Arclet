@@ -79,7 +79,7 @@ def send_package(port, env, package, serial):
             raise ValueError("no response from the console; open the launcher and check its firmware supports USB install")
 
         conn.reset_input_buffer()
-        conn.write(b"J")
+        conn.write(b"arc:J" if env == "heltec-v3" else b"J")
         _, board, packet = wait_for(b"ready ", 6, prefix_match=True).decode("ascii").split()
         if board != env:
             raise ValueError(f"console runs {board}; use --env {board}")

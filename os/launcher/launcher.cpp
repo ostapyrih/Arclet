@@ -1175,7 +1175,7 @@ void settings() {
           add(S_LANGUAGE, lang() == ARC_LANG_UK ? "Українська" : "English", LANG, true);
           add(S_VOLUME, std::to_string(H->setting("volume")), VOL, true);
           add(S_BRIGHTNESS, std::to_string(H->setting("bright")), BRIGHT, true);
-          if (H->info().color && H->themeCount() > 1) add(S_THEME, H->themeName(H->setting("theme")), THEME, true);
+          if (!L.mono && H->themeCount() > 1) add(S_THEME, H->themeName(H->setting("theme")), THEME, true);
           const NetInfo n = H->net();
           add(S_WIFI, n.state == NetInfo::CONNECTED ? n.ssid : n.state == NetInfo::CONNECTING ? "..." : "-", WIFI, false);
           const PadInfo p = H->pad();

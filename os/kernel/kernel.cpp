@@ -96,7 +96,7 @@ void updateApps(const network::Status &st) {
 class FirmwareHost : public launcher::LauncherHost {
  public:
   uint32_t navigation() override {
-    for (int c; (c = hal::consoleRead()) >= 0;) devCommand(c);
+    for (int c; (c = hal::consoleCommand()) >= 0;) devCommand(c);
     return input::navigation();  // input::update() already ran in next_frame()
   }
 
@@ -526,7 +526,7 @@ void loop() {
     engine::beginGame();
     launcher::showText(&engine::api(), g_host, "Arclet",
                        launcher::uiText(settings::get().language, launcher::S_CONNECT_GAMEPAD));
-    for (int c; (c = hal::consoleRead()) >= 0;) devCommand(c);
+    for (int c; (c = hal::consoleCommand()) >= 0;) devCommand(c);
     hal::delayMs(100);
     if (g_launch.empty()) return;
   } else {

@@ -29,6 +29,7 @@ std::mutex g_mu;  // g_mapper, g_layout
 hid::Mapper g_mapper;
 hid::Pad g_pad;
 const char *g_layout = "";
+std::string g_name;
 std::atomic<int16_t> g_axis[4];
 std::atomic<uint32_t> g_decoded{0}, g_ignored{0};
 uint8_t g_last[20];
@@ -41,9 +42,11 @@ struct Events : hal::bt::Events {
     const bool ok = hid::parse(d.report_map.data(), d.report_map.size(), fields);
     {
       std::lock_guard<std::mutex> l(g_mu);
+      if (!ok) fields.clear();
       g_mapper.setup(fields, d.vendor, d.product);
       g_pad = hid::Pad{};
       g_layout = g_mapper.layout();
+      g_name = d.name;
     }
     hal::log("[pad] %s (%04x:%04x): %u fields, %s layout%s\n", d.name.c_str(), d.vendor, d.product,
              unsigned(fields.size()), g_layout, ok ? "" : ", report map not understood");
@@ -129,8 +132,8 @@ Status status() {
   s.connected = s.on && l == hal::bt::Link::Ready;
   s.paired = g_paired;
   if (s.connected) {
-    s.name = hal::bt::device().name;
     std::lock_guard<std::mutex> lock(g_mu);
+    s.name = g_name;
     s.layout = g_layout;
   }
   return s;

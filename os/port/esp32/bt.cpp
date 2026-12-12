@@ -371,9 +371,9 @@ int gapEvent(ble_gap_event *e, void *) {
       if (g_link != Link::Ready || !g_events) return 0;
       for (const Report &r : g_reports)
         if (r.val == e->notify_rx.attr_handle) {
-          uint8_t b[64];
+          static uint8_t b[512];  // HID parser limit; only used by the NimBLE callback
           uint16_t n = 0;
-          if (ble_hs_mbuf_to_flat(e->notify_rx.om, b, sizeof b, &n) == 0 || n) g_events->report(r.id, b, n);
+          if (ble_hs_mbuf_to_flat(e->notify_rx.om, b, sizeof b, &n) == 0) g_events->report(r.id, b, n);
           break;
         }
       return 0;

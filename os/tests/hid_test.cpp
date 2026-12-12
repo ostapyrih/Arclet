@@ -109,6 +109,19 @@ int main() {
   m.decode(0, g, sizeof g, pad);
   check(pad.buttons == BTN_SELECT, "generic: button 9 is Select, hat 8 is centred");
 
+  // A composite controller's mouse click uses HID Button 1 too; it must not activate a card.
+  std::vector<uint8_t> composite(kGenericMap, kGenericMap + sizeof kGenericMap);
+  const uint8_t mouse[] = {0x05,1, 0x09,2, 0xa1,1, 0x85,2, 0x05,9, 0x09,1, 0x75,1, 0x95,1, 0x81,2, 0xc0};
+  composite.insert(composite.end(), mouse, mouse + sizeof mouse);
+  check(hid::parse(composite.data(), composite.size(), f), "composite: descriptor parses");
+  m.setup(f, 0, 0);
+  const uint8_t click = 1;
+  check(!m.decode(2, &click, 1, pad) && pad.buttons == BTN_SELECT, "mouse click does not press A");
+  g[4] = 2;
+  check(!m.decode(0, g, 5, pad) && pad.buttons == BTN_SELECT, "short notification does not release held buttons");
+  g[6] = 0;
+  check(m.decode(0, g, sizeof g, pad) && pad.buttons == BTN_RIGHT, "full report moves right without activating");
+
   const uint8_t broken[] = {0x05, 0x01, 0x75};
   check(!hid::parse(broken, sizeof broken, f), "a cut descriptor is refused");
 

@@ -38,6 +38,25 @@ int consoleRead() {
   return uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? c : -1;
 }
 
+int consoleCommand() {
+#if defined(ARCLET_BOARD_HELTEC_V3)
+  // On gamepad-first Heltec boards, unsolicited UART RX must not act as a
+  // button or launch a game. Consume only commands introduced by "arc:".
+  static constexpr char prefix[] = "arc:";
+  static size_t matched = 0;
+  for (int c; (c = consoleRead()) >= 0;) {
+    if (matched == sizeof(prefix) - 1) {
+      matched = 0;
+      return c;
+    }
+    matched = c == prefix[matched] ? matched + 1 : size_t(c == prefix[0]);
+  }
+  return -1;
+#else
+  return consoleRead();
+#endif
+}
+
 Arch arch() {
 #if CONFIG_IDF_TARGET_ESP32S3
   return kArchXtensaEsp32s3;

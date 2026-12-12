@@ -33,6 +33,8 @@ bool parse(const uint8_t *d, size_t len, std::vector<Field> &out) {
   out.clear();
   Globals g;
   std::vector<Globals> stack;
+  enum Collection { Other, PadControls, ConsumerControls };
+  std::vector<Collection> collections;
   std::vector<uint32_t> usages;  // page << 16 | usage
   uint32_t umin = 0, umax = 0;
   bool range = false, have_min = false;
@@ -78,7 +80,19 @@ bool parse(const uint8_t *d, size_t len, std::vector<Field> &out) {
       if (tag == 1) umin = full, have_min = true;
       if (tag == 2) umax = full, range = have_min;
     } else if (type == 0) {  // main
-      if (tag == 8) {  // input
+      if (tag == 10) {  // nested physical collections inherit their application's controls
+        Collection group = collections.empty() ? Other : collections.back();
+        if (u == 1) {  // Application
+          const uint32_t app = usages.empty() ? 0 : usages.front();
+          if (app == 0x10004 || app == 0x10005 || app == 0x10008) group = PadControls;
+          else if ((app >> 16) == 0x0c || app == 0x10080) group = ConsumerControls;
+          else group = Other;
+        }
+        collections.push_back(group);
+      } else if (tag == 12) {
+        if (collections.empty()) return false;
+        collections.pop_back();
+      } else if (tag == 8) {  // input
         if (g.size == 0 || g.size > 32 || g.count > 1024) return false;
         uint32_t &at = pos[g.id];
         const bool constant = u & 1, variable = u & 2;
@@ -112,7 +126,11 @@ bool parse(const uint8_t *d, size_t len, std::vector<Field> &out) {
             }
             f.page = uint16_t(us >> 16);
             f.usage = uint16_t(us);
-            if (f.page || f.usage) out.push_back(f);
+            const Collection group = collections.empty() ? Other : collections.back();
+            if (group == PadControls || (group == ConsumerControls &&
+                (f.page == 0x0c || (f.page == 1 && f.usage == 0x85)))) {
+              if (f.page || f.usage) out.push_back(f);
+            }
           }
         }
         at += g.size * g.count;
@@ -123,9 +141,11 @@ bool parse(const uint8_t *d, size_t len, std::vector<Field> &out) {
       umin = umax = 0;
     }
   }
-  if (!any_id)
-    for (Field &f : out) f.report_id = 0;
-  return !out.empty();
+  for (Field &f : out) {
+    if (!any_id) f.report_id = 0;
+    f.report_bytes = uint16_t((pos[f.report_id] + 7) / 8);
+  }
+  return collections.empty() && !out.empty();
 }
 
 int32_t value(const Field &f, const uint8_t *data, size_t len) {
@@ -235,6 +255,7 @@ bool Mapper::decode(uint8_t id, const uint8_t *data, size_t len, Pad &pad) const
   bool any = false, sticks = false;
   for (const Use &u : uses_) {
     if (u.f.report_id != id) continue;
+    if (len < u.f.report_bytes) return false;
     any = true;
     const int32_t v = value(u.f, data, len);
     switch (u.role) {

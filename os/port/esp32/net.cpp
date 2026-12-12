@@ -148,18 +148,41 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length) {
   cfg.buffer_size_tx = 2048;  // GitHub download redirects carry long urls
   cfg.user_agent = "Arclet";
   esp_http_client_handle_t c = esp_http_client_init(&cfg);
-  if (!c) return -1;
+  if (!c) {
+    const auto ram = hal::memInfo();
+    hal::log("[net] HTTP init failed: free=%u largest=%u\n", unsigned(ram.data_free), unsigned(ram.data_largest));
+    return -1;
+  }
   int status = -2;
-  for (int hop = 0; hop < 6; hop++) {
-    if (esp_http_client_open(c, 0) != ESP_OK) {
-      status = -3;
-      break;
+  bool retried = false;
+  for (int hop = 0; hop < 6;) {
+    const esp_err_t opened = esp_http_client_open(c, 0);
+    const int64_t len = opened == ESP_OK ? esp_http_client_fetch_headers(c) : -1;
+    if (len < 0) {
+      status = opened == ESP_OK ? -7 : -3;
+      hal::log("[net] HTTP %s failed at hop %d: %ld\n", opened == ESP_OK ? "headers" : "open", hop,
+               long(opened == ESP_OK ? len : opened));
+      // The request is a GET and nothing has reached the sink yet.
+      if (retried || !g_connected) break;
+      retried = true;
+      esp_http_client_close(c);
+      esp_http_client_clear_response_buffer(c);
+      continue;
     }
-    const int64_t len = esp_http_client_fetch_headers(c);
     status = esp_http_client_get_status_code(c);
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-      esp_http_client_flush_response(c, nullptr);
-      esp_http_client_set_redirection(c);
+      // Discard the redirect response with its socket; a peer may close it even
+      // when the next URL has the same host. No redirect body is needed.
+      esp_http_client_close(c);
+      esp_http_client_clear_response_buffer(c);
+      const esp_err_t redirected = esp_http_client_set_redirection(c);
+      if (redirected != ESP_OK) {
+        hal::log("[net] HTTP redirect failed at hop %d: %s\n", hop, esp_err_to_name(redirected));
+        status = -8;
+        break;
+      }
+      status = -2;
+      hop++;
       continue;
     }
     if (content_length) *content_length = int32_t(len);

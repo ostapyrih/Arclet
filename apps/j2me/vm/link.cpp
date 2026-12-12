@@ -380,7 +380,6 @@ class Linker {
     p_.classes[cls].ldc.assign(cf.cp.size(), 0);
     for (const Member &m : cf.methods) {
       const int32_t mid = p_.findMethod(cls, m.name, m.desc);
-      BMethod &me = p_.methods[mid];
       for (const Handler &h : m.handlers) {
         BHandler h2{h.start, h.end, h.handler, kNone};
         if (h.type) {
@@ -393,6 +392,7 @@ class Linker {
       std::vector<uint8_t> code = m.code;
       if (!rewrite(cf, cls, code, cf.name + "." + m.name)) return false;
       while (p_.code.size() % 4) p_.code.push_back(0);
+      BMethod &me = p_.methods[mid];
       me.code = uint32_t(p_.code.size());
       me.code_len = uint32_t(code.size());
       p_.code.insert(p_.code.end(), code.begin(), code.end());
@@ -406,7 +406,6 @@ class Linker {
       c[at] = uint8_t(v >> 8);
       c[at + 1] = uint8_t(v);
     };
-    std::vector<uint32_t> &ldc = p_.classes[cls].ldc;
     for (size_t pc = 0; pc < c.size();) {
       const size_t len = insnLength(c, pc);
       if (!len || pc + len > c.size()) return fail("bad bytecode in " + where);
@@ -417,17 +416,17 @@ class Linker {
           if (i >= cf.cp.size()) return fail("bad ldc in " + where);
           const CpEntry &e = cf.cp[i];
           if (e.tag == CP_INTEGER || e.tag == CP_FLOAT) {
-            ldc[i] = e.a;
+            p_.classes[cls].ldc[i] = e.a;
           } else if (e.tag == CP_LONG || e.tag == CP_DOUBLE) {
-            ldc[i] = e.a;
-            ldc[i + 1] = e.b;
+            p_.classes[cls].ldc[i] = e.a;
+            p_.classes[cls].ldc[i + 1] = e.b;
           } else if (e.tag == CP_STRING) {
-            ldc[i] = stringNumber(cf.utf8(e.a));
+            p_.classes[cls].ldc[i] = stringNumber(cf.utf8(e.a));
             c[pc] = op == 0x12 ? Q_LDC_STRING : Q_LDC_W_STRING;
           } else if (e.tag == CP_CLASS) {
             const int32_t k = classByName(cf.utf8(e.a));
             if (k == kNone) return false;
-            ldc[i] = uint32_t(k);
+            p_.classes[cls].ldc[i] = uint32_t(k);
             c[pc] = op == 0x12 ? Q_LDC_CLASS : Q_LDC_W_CLASS;
           } else {
             return fail("unsupported ldc in " + where);
@@ -692,16 +691,24 @@ const char16_t *Program::string(uint32_t i, uint32_t *len) const {
   return reinterpret_cast<const char16_t *>(base_ + h_->u16pool) + s.text;
 }
 
-const uint8_t *Program::resource(const char *path, uint32_t *size) const {
+const uint8_t *Program::resource(const char *path, uint32_t *size, uint32_t *id) const {
   while (*path == '/') path++;
   const ResourceRec *r = reinterpret_cast<const ResourceRec *>(base_ + h_->resources);
   for (uint32_t i = 0; i < h_->n_resources; i++) {
     if (strcmp(name(r[i].name), path) == 0) {
+      if (id) *id = i + 1;
       *size = r[i].size;
       return bytes(r[i].data);
     }
   }
   return nullptr;
+}
+
+const uint8_t *Program::resource(uint32_t id, uint32_t *size) const {
+  if (!id || id > h_->n_resources) return nullptr;
+  const auto &r = reinterpret_cast<const ResourceRec *>(base_ + h_->resources)[id - 1];
+  *size = r.size;
+  return bytes(r.data);
 }
 
 int32_t Program::findClass(const char *n) const {

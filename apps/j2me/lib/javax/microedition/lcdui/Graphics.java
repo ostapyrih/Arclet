@@ -168,7 +168,8 @@ public class Graphics {
     else if ((anchor & RIGHT) != 0) x -= dw;
     if ((anchor & VCENTER) != 0) y -= dh / 2;
     else if ((anchor & BOTTOM) != 0) y -= dh;
-    Raster.blit(px, w, h, cx0, cy0, cx1, cy1, i.pixels, i.alpha, i.width, sx, sy, rw, rh, transform, x + tx, y + ty);
+    Raster.blitImage(px, w, h, cx0, cy0, cx1, cy1, i.pixels, i.alpha, i.width, sx, sy, rw, rh, transform,
+                     x + tx, y + ty, i.asset, 0);
   }
   public void copyArea(int sx, int sy, int rw, int rh, int x, int y, int anchor) {
     if (!img.mutable) throw new IllegalStateException();

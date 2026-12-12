@@ -6,6 +6,8 @@
 //     --keys SCRIPT   "ms:+B,ms:-B,..." press (+) / release (-) button B (U D L R A B X Y S=START E=SELECT)
 //     --shot FILE     the last frame as PNG, 4x: mono dithered, or colour
 //     --image FILE    also write the linked image
+//     --save FILE     keep MIDP RecordStore data here across invocations
+//     --heap KB       Java heap size (default 96 KB)
 // Prints what the game prints; the exit code is the VM's.
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +52,8 @@ std::deque<int> g_events;
 std::vector<uint8_t> g_frame;
 int g_fw = 0, g_fh = 0, g_frames = 0;
 bool g_color = false;
+std::string g_save;
+std::vector<uint8_t> g_rms;
 
 void pump() {
   while (!g_script.empty() && g_script.front().at <= now()) {
@@ -109,6 +113,7 @@ int main(int argc, char **argv) {
     return 2;
   }
   int sw = 128, sh = 64;
+  uint32_t heap = 96;
   std::string shot, image_out;
   for (int i = 3; i < argc; i++) {
     const std::string o = argv[i];
@@ -118,6 +123,8 @@ int main(int argc, char **argv) {
     else if (o == "--ms") g_stop_ms = uint32_t(atoi(v)), i++;
     else if (o == "--shot") shot = v, i++;
     else if (o == "--image") image_out = v, i++;
+    else if (o == "--save") g_save = v, i++;
+    else if (o == "--heap") heap = uint32_t(atoi(v)), i++;
     else if (o == "--keys") {
       i++;
       const char *names = "UDLRABXY";
@@ -186,12 +193,24 @@ int main(int argc, char **argv) {
     g_fh = h;
     g_frames++;
   };
+  if (!g_save.empty()) g_rms = readFile(g_save);
+  mh.rms_capacity = ARC_SAVE_QUOTA;
+  mh.rms_load = [](void *data, uint32_t size) -> int32_t {
+    if (g_rms.size() > size) return -1;
+    if (!g_rms.empty()) memcpy(data, g_rms.data(), g_rms.size());
+    return int32_t(g_rms.size());
+  };
+  mh.rms_store = [](const void *data, uint32_t size) -> int32_t {
+    const auto *bytes = static_cast<const uint8_t *>(data);
+    g_rms.assign(bytes, bytes + size);
+    return int32_t(size);
+  };
   Host h;
   h.millis = now;
   h.idle = [](uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
   h.out = [](int fd, uint8_t b) { fputc(b, fd == 2 ? stderr : stdout); };
   Vm::Options o;
-  o.heap_bytes = 96 * 1024;
+  o.heap_bytes = heap * 1024;
   o.stack_slots = 1024;
   t0 = 0;
   t0 = now();
@@ -199,6 +218,10 @@ int main(int argc, char **argv) {
   vm.user = &mh;
   if (!vm.ready()) return 2;
   const int code = vm.runMain("com/arclet/midp/Main");
+  if (!g_save.empty() && !g_rms.empty()) {
+    std::ofstream save(g_save, std::ios::binary);
+    if (!save.write(reinterpret_cast<const char *>(g_rms.data()), std::streamsize(g_rms.size()))) return 2;
+  }
   fflush(stdout);
   fprintf(stderr, "%d frames in %u ms, heap %u of %u bytes free\n", g_frames, now(), vm.heap().freeBytes(),
           vm.heap().size());

@@ -10,13 +10,20 @@ public class Image {
   final byte[] pixels;
   final byte[] alpha;
   final boolean mutable;
+  final int asset;
+  private final boolean transparent;
 
   private Image(int w, int h, byte[] px, byte[] a, boolean m) {
+    this(w, h, px, a, m, 0, a != null);
+  }
+  private Image(int w, int h, byte[] px, byte[] a, boolean m, int asset, boolean transparent) {
     width = w;
     height = h;
     pixels = px;
     alpha = a;
     mutable = m;
+    this.asset = asset;
+    this.transparent = transparent;
   }
   public static Image createImage(int w, int h) {
     if (w <= 0 || h <= 0) throw new IllegalArgumentException();
@@ -29,6 +36,9 @@ public class Image {
     return createImage(src, 0, 0, src.width, src.height, 0);
   }
   public static Image createImage(String name) throws IOException {
+    int[] info = new int[3];
+    int asset = Raster.pngResourceInfo(name, info);
+    if (asset != 0) return new Image(info[0], info[1], null, null, false, asset, info[2] != 0);
     InputStream in = Image.class.getResourceAsStream(name.startsWith("/") ? name : "/" + name);
     if (in == null) throw new IOException(name);
     byte[] b = new byte[in.available()];
@@ -58,12 +68,13 @@ public class Image {
     int dw = turn ? h : w, dh = turn ? w : h;
     byte[] px = new byte[dw * dh];
     byte[] a = null;
-    if (src.alpha != null) {
+    if (src.transparent) {
       a = new byte[dw * dh];
-      for (int i = 0; i < a.length; i++) a[i] = 1;
-      Raster.blit(a, dw, dh, 0, 0, dw, dh, src.alpha, null, src.width, x, y, w, h, transform, 0, 0);
+      Raster.blitImage(a, dw, dh, 0, 0, dw, dh, src.pixels, src.alpha, src.width, x, y, w, h,
+                       transform, 0, 0, src.asset, 2);
     }
-    Raster.blit(px, dw, dh, 0, 0, dw, dh, src.pixels, null, src.width, x, y, w, h, transform, 0, 0);
+    Raster.blitImage(px, dw, dh, 0, 0, dw, dh, src.pixels, src.alpha, src.width, x, y, w, h,
+                     transform, 0, 0, src.asset, 1);
     return new Image(dw, dh, px, a, false);
   }
   public static Image createRGBImage(int[] rgb, int w, int h, boolean processAlpha) {
@@ -83,7 +94,7 @@ public class Image {
   public boolean isMutable() { return mutable; }
   public void getRGB(int[] rgb, int off, int scan, int x, int y, int w, int h) {
     if (x < 0 || y < 0 || x + w > width || y + h > height) throw new IllegalArgumentException();
-    Raster.getRGB(pixels, alpha, width, rgb, off, scan, x, y, w, h);
+    Raster.getImageRGB(pixels, alpha, width, rgb, off, scan, x, y, w, h, asset);
   }
   public byte[] pixelsForHost() { return pixels; }
 }

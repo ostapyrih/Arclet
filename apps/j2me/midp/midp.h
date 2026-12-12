@@ -22,6 +22,9 @@ struct MidpHost {
   bool (*should_exit)() = nullptr;
   void (*present)(const uint8_t *rgb332, int w, int h) = nullptr;
   void (*vibrate)(int ms) = nullptr;
+  uint32_t rms_capacity = 0;
+  int32_t (*rms_load)(void *data, uint32_t size) = nullptr;
+  int32_t (*rms_store)(const void *data, uint32_t size) = nullptr;
 };
 
 const std::vector<NativeEntry> &midpNatives();
@@ -33,6 +36,10 @@ uint8_t rgb332Level(uint8_t p);
 void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024]);
 
 // PNG -> RGB332 (+ 0/1 alpha mask). png.cpp
+// Cooked PNG resources: width and height as little-endian u16, one byte for alpha
+// presence, RGB332 pixels, and (if present) a byte per pixel of alpha.
+constexpr char kPngResourcePrefix[] = "\001png/";
+constexpr uint32_t kPngResourceHeader = 5;
 bool pngInfo(const uint8_t *data, uint32_t len, int *w, int *h, bool *transparent);
 bool pngDecode(const uint8_t *data, uint32_t len, uint8_t *px, uint8_t *alpha);
 

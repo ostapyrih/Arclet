@@ -12,4 +12,7 @@ public final class Host {
   public static native boolean shouldExit();
   public static native void present(byte[] pixels, int w, int h);
   public static native void vibrate(int ms);
+  public static native int rmsCapacity();
+  public static native int rmsLoad(byte[] data);
+  public static native int rmsStore(byte[] data);
 }

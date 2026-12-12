@@ -188,21 +188,64 @@ inline void mapTransform(int tr, int i, int j, int rw, int rh, int &sx, int &sy)
   }
 }
 
-NATIVE(blit) {
-  (void)r;
+struct ImageSource {
+  const uint8_t *pixels = nullptr;
+  const uint8_t *alpha = nullptr;
+  int width = 0, height = 0, length = 0;
+};
+
+ImageSource pngResource(const uint8_t *data, uint32_t size) {
+  if (!data || size < kPngResourceHeader || data[4] > 1) return {};
+  const int w = data[0] | data[1] << 8, h = data[2] | data[3] << 8;
+  const int64_t len = int64_t(w) * h;
+  if (!w || !h || len * (1 + data[4]) != size - kPngResourceHeader) return {};
+  const uint8_t *px = data + kPngResourceHeader;
+  return {px, data[4] ? px + len : nullptr, w, h, int(len)};
+}
+
+NATIVE(pngResourceInfo) {
+  r[0] = 0;
+  if (!a[0] || !a[1] || vm.length(a[1]) < 3) return;
+  const std::string name = vm.stringUtf8(a[0]);
+  const size_t start = name.find_first_not_of('/');
+  if (start == std::string::npos) return;
+  const std::string path = kPngResourcePrefix + name.substr(start);
+  uint32_t len = 0, id = 0;
+  const uint8_t *bytes = vm.program().resource(path.c_str(), &len, &id);
+  const ImageSource src = pngResource(bytes, len);
+  if (!src.pixels) return;
+  auto *info = reinterpret_cast<int32_t *>(vm.data(a[1]));
+  info[0] = src.width;
+  info[1] = src.height;
+  info[2] = src.alpha != nullptr;
+  r[0] = int32_t(id);
+}
+
+ImageSource imageSource(Vm &vm, Ref pixels, Ref alpha, int width, uint32_t asset) {
+  if (asset) {
+    uint32_t len = 0;
+    const uint8_t *bytes = vm.program().resource(asset, &len);
+    const ImageSource src = pngResource(bytes, len);
+    return src.width == width ? src : ImageSource{};
+  }
+  if (!pixels || width <= 0) return {};
+  const int len = vm.length(pixels);
+  if (alpha && vm.length(alpha) < len) return {};
+  return {vm.data(pixels), alpha ? vm.data(alpha) : nullptr, width, len / width, len};
+}
+
+void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   const Target t = target(vm, a);
   if (!t.ok) return;
-  if (!a[7]) {
+  if (!a[7] && !asset) {
     vm.throwNew("java/lang/NullPointerException");
     return;
   }
-  const uint8_t *src = vm.data(a[7]);
-  const uint8_t *alpha = a[8] ? vm.data(a[8]) : nullptr;
   const int sw = a[9], sx0 = a[10], sy0 = a[11], rw = a[12], rh = a[13], tr = a[14] & 7, dx = a[15], dy = a[16];
-  const int64_t slen = vm.length(a[7]);
-  if (sw <= 0 || rw <= 0 || rh <= 0 || sx0 < 0 || sy0 < 0 || sx0 + rw > sw ||
-      int64_t(sy0 + rh) * sw > slen || (alpha && vm.length(a[8]) < slen))
-    return;
+  const ImageSource image = imageSource(vm, a[7], a[8], sw, asset);
+  const uint8_t *src = mode == 2 ? image.alpha : image.pixels;
+  const uint8_t *alpha = mode == 0 ? image.alpha : nullptr;
+  if (!src || rw <= 0 || rh <= 0 || sx0 < 0 || sy0 < 0 || rw > sw - sx0 || rh > image.height - sy0) return;
   const bool turn = tr == 4 || tr == 5 || tr == 6 || tr == 7;
   const int dw = turn ? rh : rw, dh = turn ? rw : rh;
   const int x0 = std::max<int>(t.x0, dx), x1 = std::min<int>(t.x1, dx + dw);
@@ -221,6 +264,9 @@ NATIVE(blit) {
     }
   }
 }
+
+NATIVE(blit) { (void)r; blitSource(vm, a, 0, 0); }
+NATIVE(blitImage) { (void)r; blitSource(vm, a, uint32_t(a[17]), a[18]); }
 
 // ---- text
 
@@ -340,18 +386,18 @@ NATIVE(drawRGB) {
   }
 }
 
-NATIVE(getRGB) {
-  (void)r;
-  if (!a[0] || !a[3]) {
+void readRGB(Vm &vm, const int32_t *a, uint32_t asset) {
+  if ((!a[0] && !asset) || !a[3]) {
     vm.throwNew("java/lang/NullPointerException");
     return;
   }
-  const uint8_t *px = vm.data(a[0]);
-  const uint8_t *alpha = a[1] ? vm.data(a[1]) : nullptr;
   const int w = a[2];
+  const ImageSource image = imageSource(vm, a[0], a[1], w, asset);
+  if (!image.pixels) return;
   int32_t *out = reinterpret_cast<int32_t *>(vm.data(a[3]));
   const int64_t n = vm.length(a[3]);
   const int off = a[4], scan = a[5], x0 = a[6], y0 = a[7], rw = a[8], rh = a[9];
+  if (x0 < 0 || y0 < 0 || rw < 0 || rh < 0 || rw > w - x0 || rh > image.height - y0) return;
   for (int j = 0; j < rh; j++)
     for (int i = 0; i < rw; i++) {
       const int64_t k = int64_t(off) + int64_t(j) * scan + i;
@@ -360,9 +406,12 @@ NATIVE(getRGB) {
         return;
       }
       const int o = (y0 + j) * w + x0 + i;
-      out[k] = int32_t(((alpha && !alpha[o]) ? 0u : 0xFF000000u) | rgb332ToRgb(px[o]));
+      out[k] = int32_t(((image.alpha && !image.alpha[o]) ? 0u : 0xFF000000u) | rgb332ToRgb(image.pixels[o]));
     }
 }
+
+NATIVE(getRGB) { (void)r; readRGB(vm, a, 0); }
+NATIVE(getImageRGB) { (void)r; readRGB(vm, a, uint32_t(a[10])); }
 
 NATIVE(fromRGB) {
   (void)r;
@@ -446,6 +495,18 @@ NATIVE(hostVibrate) {
   if (host(vm).vibrate) host(vm).vibrate(a[0]);
 }
 
+NATIVE(rmsCapacity) { UNUSED; r[0] = host(vm).rms_capacity; }
+NATIVE(rmsLoad) {
+  r[0] = -1;
+  if (a[0] && host(vm).rms_load)
+    r[0] = host(vm).rms_load(vm.data(a[0]), vm.length(a[0]));
+}
+NATIVE(rmsStore) {
+  r[0] = -1;
+  if (a[0] && host(vm).rms_store && uint32_t(vm.length(a[0])) <= host(vm).rms_capacity)
+    r[0] = host(vm).rms_store(vm.data(a[0]), uint32_t(vm.length(a[0])));
+}
+
 }  // namespace
 
 const std::vector<NativeEntry> &midpNatives() {
@@ -457,14 +518,17 @@ const std::vector<NativeEntry> &midpNatives() {
       E(R "triangle([BIIIIIIIIIIIII)V", triangle),
       E(R "arc([BIIIIIIIIIIIIIZ)V", arc),
       E(R "blit([BIIIIII[B[BIIIIIIII)V", blit),
+      E(R "blitImage([BIIIIII[B[BIIIIIIIIII)V", blitImage),
       E(R "text([BIIIIIILjava/lang/String;IIIIII)I", text),
       E(R "textWidth(Ljava/lang/String;III)I", textWidth),
       E(R "fontHeight(I)I", fontHeight),
       E(R "fontBaseline(I)I", fontBaseline),
       E(R "drawRGB([BIIIIII[IIIIIIIZ)V", drawRGB),
       E(R "getRGB([B[BI[IIIIIII)V", getRGB),
+      E(R "getImageRGB([B[BI[IIIIIIII)V", getImageRGB),
       E(R "fromRGB([III[B[B)V", fromRGB),
       E(R "pngInfo([BII[I)Z", pngInfoN),
+      E(R "pngResourceInfo(Ljava/lang/String;[I)I", pngResourceInfo),
       E(R "pngDecode([BII[B[B)Z", pngDecodeN),
       E("com/arclet/midp/Host.width()I", hostWidth),
       E("com/arclet/midp/Host.height()I", hostHeight),
@@ -474,6 +538,9 @@ const std::vector<NativeEntry> &midpNatives() {
       E("com/arclet/midp/Host.shouldExit()Z", hostShouldExit),
       E("com/arclet/midp/Host.present([BII)V", hostPresent),
       E("com/arclet/midp/Host.vibrate(I)V", hostVibrate),
+      E("com/arclet/midp/Host.rmsCapacity()I", rmsCapacity),
+      E("com/arclet/midp/Host.rmsLoad([B)I", rmsLoad),
+      E("com/arclet/midp/Host.rmsStore([B)I", rmsStore),
   };
 #undef R
   return t;

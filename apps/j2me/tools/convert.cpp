@@ -1,5 +1,11 @@
 #include "tools/convert.h"
 
+#include <string.h>
+
+#include "cache.h"
+#include "kernel/loader/sha512.h"
+#include "midp/midp.h"
+#include "vm/inflate.h"
 #include "vm/program.h"
 #include "vm/zip.h"
 
@@ -63,10 +69,51 @@ bool convertJar(const std::vector<ClassFile> &lib, const uint8_t *jar, size_t si
         info.vendor = manifestValue(m, "MIDlet-Vendor");
         info.version = manifestValue(m, "MIDlet-Version");
       }
+      int width, height;
+      bool alpha;
+      if (pngInfo(data.data(), uint32_t(data.size()), &width, &height, &alpha) && width * height <= 128 * 1024) {
+        const size_t pixels = size_t(width) * height;
+        std::vector<uint8_t> cooked(kPngResourceHeader + pixels * (alpha ? 2 : 1));
+        cooked[0] = uint8_t(width);
+        cooked[1] = uint8_t(width >> 8);
+        cooked[2] = uint8_t(height);
+        cooked[3] = uint8_t(height >> 8);
+        cooked[4] = alpha;
+        uint8_t *px = cooked.data() + kPngResourceHeader;
+        if (pngDecode(data.data(), uint32_t(data.size()), px, alpha ? px + pixels : nullptr))
+          resources.push_back({kPngResourcePrefix + e.name, std::move(cooked)});
+      }
       resources.push_back({e.name, std::move(data)});
     }
   }
   return link(classes, resources, image, err);
+}
+
+std::vector<uint8_t> preparedGame(const JarInfo &info, const uint8_t *jar, size_t jar_size,
+                                  const std::vector<uint8_t> &image) {
+  CacheHeader header{};
+  header.magic = kCacheMagic;
+  header.version = kCacheVersion;
+  header.image_size = uint32_t(image.size());
+  header.image_crc = crc32(image.data(), image.size());
+  header.jar_crc = crc32(jar, jar_size);
+  if (!info.vendor.empty() && !info.name.empty()) {
+    Sha512 hash;
+    hash.init();
+    hash.update(reinterpret_cast<const uint8_t *>(info.vendor.c_str()), info.vendor.size() + 1);
+    hash.update(reinterpret_cast<const uint8_t *>(info.name.data()), info.name.size());
+    uint8_t digest[64];
+    hash.final(digest);
+    memcpy(header.suite_id, digest, sizeof header.suite_id);
+    header.has_suite_id = 1;
+  }
+  strncpy(header.name, info.name.c_str(), sizeof header.name - 1);
+  strncpy(header.vendor, info.vendor.c_str(), sizeof header.vendor - 1);
+  strncpy(header.version_str, info.version.c_str(), sizeof header.version_str - 1);
+  std::vector<uint8_t> result(sizeof header + image.size());
+  memcpy(result.data(), &header, sizeof header);
+  memcpy(result.data() + sizeof header, image.data(), image.size());
+  return result;
 }
 
 }  // namespace arclet::j2me

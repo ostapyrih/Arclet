@@ -1,26 +1,22 @@
 #!/usr/bin/env python3
-"""Puts a J2ME game on a console over USB: j2me.py <game.jar> [--port P] [--env E] [--no-flash]
-
-Builds our class library and the converter, converts the jar (the game linked with the
-library, apps/j2me/DESIGN.md), and writes it into the console's spare system slot (the
-one it is not running from), where the firmware finds it and lists it as a game. Nothing
-else on the console is touched. Replaces any previous J2ME game or firmware in that slot.
-"""
+"""Prepare a JAR and install it on the console's games volume over USB."""
 import argparse
-import csv
 import os
 import shutil
 import struct
 import subprocess
 import sys
-import tempfile
+import time
 import zlib
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(TOOLS, "..", ".."))
 J2ME = os.path.join(ROOT, "apps", "j2me")
 OUT = os.path.join(ROOT, "build", "j2me")
-PARTITIONS = {"h1-s3-r1": "arclet_16mb.csv", "heltec-v3": "arclet_8mb.csv"}  # others: 4 MB
+IMAGE_OFFSET = 0x10000
+CACHE_HEADER = 112
+BLOCK = 8192
+PACKAGE_HEADER = 128
 
 
 def build_tools():
@@ -34,89 +30,102 @@ def build_tools():
     conv = os.path.join(OUT, "j2me_convert")
     cpp = [os.path.join(J2ME, "tools", "j2me_convert.cpp"), os.path.join(J2ME, "tools", "convert.cpp")]
     cpp += [os.path.join(J2ME, "vm", f) for f in ("classfile.cpp", "zip.cpp", "inflate.cpp", "link.cpp")]
-    subprocess.run(["c++", "-std=c++17", "-O2", "-I", J2ME] + cpp + ["-o", conv], check=True)
+    cpp.append(os.path.join(J2ME, "midp", "png.cpp"))
+    cpp.append(os.path.join(ROOT, "os", "kernel", "loader", "sha512.cpp"))
+    subprocess.run(["c++", "-std=c++17", "-O2", "-I", J2ME, "-I", os.path.join(ROOT, "engine", "include")]
+                   + ["-I", os.path.join(ROOT, "os")] + cpp + ["-o", conv], check=True)
     return lib, conv
 
 
-def esptool(port, *args, baud="460800"):
-    exe = os.path.expanduser("~/.platformio/packages/tool-esptoolpy/esptool.py")
-    py = os.path.expanduser("~/.platformio/penv/bin/python")  # PlatformIO's, which has esptool's packages
-    cmd = [py if os.path.exists(py) else sys.executable, exe, "--chip", "auto", "--port", port, "--baud", baud]
-    return subprocess.run(cmd + list(args), check=True)
+def make_package(blob):
+    cache = blob[:CACHE_HEADER]
+    magic, version, size, crc = struct.unpack_from("<4sIII", cache)
+    image = memoryview(blob)[IMAGE_OFFSET:]
+    if magic != b"AJSL" or version != 1 or size != len(image) or zlib.crc32(image) != crc:
+        raise ValueError("the converter returned an invalid image")
+    magic, image_version = struct.unpack_from("<4sI", image)
+    if magic != b"AJ2I":
+        raise ValueError("the converter returned an unknown VM image")
+    blocks = bytearray()
+    for offset in range(0, size, BLOCK):
+        raw = image[offset:offset + BLOCK]
+        encoder = zlib.compressobj(9, zlib.DEFLATED, -15)
+        compressed = encoder.compress(raw) + encoder.flush()
+        payload = compressed if len(compressed) < len(raw) else raw
+        blocks.extend(struct.pack("<I", len(payload)))
+        blocks.extend(payload)
+    size = 16 + len(cache) + len(blocks)
+    return struct.pack("<4sIII", b"J2PK", 1, size, image_version) + cache + blocks
 
 
-def slots(env):
-    table = os.path.join(ROOT, "os", "partitions", PARTITIONS.get(env, "arclet_4mb.csv"))
-    names = ("otadata", "system_a", "system_b")
-    with open(table) as f:
-        return {row[0].strip(): (int(row[3], 0), int(row[4], 0))
-                for row in csv.reader(f) if row and row[0].strip() in names}
+def send_package(port, env, package, serial):
+    with serial.Serial(port=None, baudrate=115200, timeout=0.2, write_timeout=5) as conn:
+        conn.port = port
+        conn.dtr = conn.rts = False
+        conn.open()
 
+        def wait_for(expected, timeout, prefix_match=False):
+            deadline = time.monotonic() + timeout
+            prefix = b"[j2me-usb] "
+            while time.monotonic() < deadline:
+                line = conn.read_until(b"\n", size=256)
+                if prefix not in line:
+                    continue
+                status = line.rsplit(prefix, 1)[1].strip()
+                if status == b"failed":
+                    raise ValueError("console rejected the package (check free space in Games)")
+                if status == expected or (prefix_match and status.startswith(expected)):
+                    return status
+            raise ValueError("no response from the console; open the launcher and check its firmware supports USB install")
 
-def flash_slots(table):
-    """Read the OTA data and app locations from the device's partition table."""
-    names = {(1, 0): b"otadata", (0, 0x10): b"system_a", (0, 0x11): b"system_b"}
-    slots = {}
-    for magic, kind, subtype, offset, size, label, _ in struct.iter_unpack("<HBBII16sI", table):
-        if magic != 0x50AA:
-            break
-        name = names.get((kind, subtype))
-        if name and label.rstrip(b"\0") == name:
-            slots[name.decode()] = (offset, size)
-    return slots
-
-
-def running_slot(otadata):
-    """Which app slot the bootloader picks: the valid otadata entry with the highest sequence."""
-    candidates = []
-    for i in range(2):
-        start = i * 0x1000
-        seq, state, crc = struct.unpack_from("<I20xII", otadata, start)
-        if seq in (0, 0xFFFFFFFF) or state in (3, 4):  # empty, INVALID, ABORTED
-            continue
-        if crc != zlib.crc32(otadata[start:start + 4], 0xFFFFFFFF):
-            continue
-        candidates.append((seq, state))
-    if not candidates or max(candidates)[1] != 2:  # ESP_OTA_IMG_VALID
-        raise ValueError("boot the console and let Arclet confirm its system slot before installing")
-    return (max(candidates)[0] - 1) % 2
+        conn.reset_input_buffer()
+        conn.write(b"J")
+        _, board, packet = wait_for(b"ready ", 6, prefix_match=True).decode("ascii").split()
+        if board != env:
+            raise ValueError(f"console runs {board}; use --env {board}")
+        packet = int(packet)
+        if not PACKAGE_HEADER < packet <= 512:
+            raise ValueError("unsupported USB packet size")
+        conn.write(package[:PACKAGE_HEADER])
+        offset = PACKAGE_HEADER
+        for end in range(packet, len(package) + packet, packet):
+            wait_for(f"send {offset}".encode("ascii"), 7)
+            conn.write(package[offset:end])
+            offset = end
+        wait_for(b"installed", 20)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Convert a J2ME game and load it into the console's spare system slot.")
+    parser = argparse.ArgumentParser(description="Convert a J2ME game and install it on the console's games volume.")
     parser.add_argument("jar")
     parser.add_argument("--port", default="/dev/cu.usbserial-0001")
     parser.add_argument("--env", default=os.environ.get("ARCLET_ENV", "breadboard-mono"))
     parser.add_argument("--no-flash", action="store_true")
     args = parser.parse_args()
+    if not args.no_flash:
+        try:
+            import serial
+        except ImportError:
+            pio_python = os.path.expanduser("~/.platformio/penv/bin/python")
+            if sys.executable == pio_python or not os.path.exists(pio_python):
+                sys.exit("j2me: running the USB installer requires pyserial")
+            os.execv(pio_python, [pio_python, __file__, *sys.argv[1:]])
     jar = os.path.abspath(args.jar)
     lib, conv = build_tools()
     blob = os.path.join(OUT, os.path.splitext(os.path.basename(jar))[0] + ".slot.bin")
     subprocess.run([conv, lib, jar, blob], check=True)
-    if args.no_flash:
-        print("j2me: " + os.path.relpath(blob, ROOT))
-        return
-    layout = slots(args.env)
-    with tempfile.TemporaryDirectory() as tmp:
-        readback = os.path.join(tmp, "readback.bin")
-        esptool(args.port, "read-flash", "0x8000", "0x1000", readback, baud="115200")
-        with open(readback, "rb") as f:
-            if flash_slots(f.read()) != layout:
-                sys.exit("j2me: the console's partition table does not match --env")
-        od_off, od_size = layout["otadata"]
-        esptool(args.port, "read-flash", hex(od_off), hex(od_size), readback, baud="115200")
-        with open(readback, "rb") as f:
-            try:
-                run = running_slot(f.read())
-            except ValueError as e:
-                sys.exit("j2me: " + str(e))
-    names = ("system_a", "system_b")
-    off, size = layout[names[1 - run]]
-    if os.path.getsize(blob) > size:
-        sys.exit("j2me: the converted game does not fit the spare slot")
-    print("j2me: the console runs from %s; writing the game into %s at %s" %
-          (names[run], names[1 - run], hex(off)), flush=True)
-    esptool(args.port, "write-flash", hex(off), blob)
+    with open(blob, "rb") as f:
+        package = make_package(f.read())
+    path = blob[:-len(".slot.bin")] + ".j2p"
+    with open(path, "wb") as f:
+        f.write(package)
+    print(f"j2me: {os.path.relpath(path, ROOT)} ({len(package)} bytes)", flush=True)
+    if not args.no_flash:
+        try:
+            send_package(args.port, args.env, package, serial)
+        except (ValueError, OSError) as e:
+            sys.exit(f"j2me: {e}")
+        print("j2me: installed; open the game library")
 
 
 if __name__ == "__main__":

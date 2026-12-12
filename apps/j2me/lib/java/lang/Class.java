@@ -19,9 +19,39 @@ public final class Class {
       int dot = n.lastIndexOf('.');
       if (dot >= 0) name = n.substring(0, dot).replace('.', '/') + "/" + name;
     }
-    byte[] b = resource(name);
-    return b == null ? null : new java.io.ByteArrayInputStream(b);
+    int[] size = new int[1];
+    int id = findResource(name, size);
+    return id == 0 ? null : new ResourceStream(id, size[0]);
   }
-  static native byte[] resource(String path);
+  private static native int findResource(String path, int[] size);
+  private static native int resourceRead(int id, int pos, byte[] dest, int offset, int length);
+
+  // Stream the original JAR bytes directly from the mapped image. Opening a
+  // level pack shouldn't require an array as large as the entire pack.
+  private static final class ResourceStream extends java.io.InputStream {
+    private final int id, size;
+    private int pos, mark;
+    ResourceStream(int id, int size) { this.id = id; this.size = size; }
+    public synchronized int read() {
+      return pos >= size ? -1 : resourceRead(id, pos++, null, 0, 1);
+    }
+    public synchronized int read(byte[] dest, int offset, int length) {
+      if (offset < 0 || length < 0 || offset > dest.length - length) throw new IndexOutOfBoundsException();
+      if (length == 0) return 0;
+      if (pos == size) return -1;
+      int n = resourceRead(id, pos, dest, offset, Math.min(length, size - pos));
+      if (n > 0) pos += n;
+      return n;
+    }
+    public synchronized long skip(long n) {
+      int step = (int)Math.max(0L, Math.min(n, (long)(size - pos)));
+      pos += step;
+      return step;
+    }
+    public synchronized int available() { return size - pos; }
+    public synchronized void mark(int limit) { mark = pos; }
+    public synchronized void reset() { pos = mark; }
+    public boolean markSupported() { return true; }
+  }
   public String toString() { return (isInterface() ? "interface " : "class ") + getName(); }
 }

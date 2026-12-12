@@ -42,16 +42,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s: %s\n", argv[2], err.c_str());
     return 1;
   }
-  CacheHeader h{};
-  h.magic = kCacheMagic;
-  h.version = kCacheVersion;
-  h.image_size = uint32_t(image.size());
-  h.image_crc = crc32(image.data(), image.size());
-  strncpy(h.name, info.name.c_str(), sizeof h.name - 1);
-  strncpy(h.vendor, info.vendor.c_str(), sizeof h.vendor - 1);
-  strncpy(h.version_str, info.version.c_str(), sizeof h.version_str - 1);
+  const auto prepared = preparedGame(info, jar.data(), jar.size(), image);
   std::vector<uint8_t> out(kCacheImageOffset, 0xFF);
-  memcpy(out.data(), &h, sizeof h);
+  memcpy(out.data(), prepared.data(), sizeof(CacheHeader));
   out.insert(out.end(), image.begin(), image.end());
   std::ofstream(argv[3], std::ios::binary).write(reinterpret_cast<const char *>(out.data()), std::streamsize(out.size()));
   printf("%s (%s %s): %zu bytes linked with the library\n", info.name.c_str(), info.vendor.c_str(),

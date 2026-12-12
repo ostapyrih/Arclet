@@ -92,7 +92,8 @@ for f in progs:
         print("ok   %s (%d lines)" % (name, len(want.stdout.splitlines())))
 # MIDP: the sample game runs headless on our VM, from a jar, with a scripted key press.
 midp = os.path.join(tmp, "j2me_midp")
-subprocess.run(vm_flags + [os.path.join(HERE, "j2me_midp.cpp"), os.path.join(VM, "tools", "convert.cpp"),
+subprocess.run(vm_flags + ["-I", os.path.join(root, "os"), os.path.join(root, "os", "kernel", "loader", "sha512.cpp"),
+                           os.path.join(HERE, "j2me_midp.cpp"), os.path.join(VM, "tools", "convert.cpp"),
                            os.path.join(root, "engine", "font_data.cpp")] + vm_cpp + ["-o", midp], check=True)
 jar = os.path.join(tmp, "rockrain.jar")
 subprocess.run([sys.executable, os.path.join(VM, "samples", "rockrain", "build.py"), lib, jar], check=True)
@@ -104,5 +105,23 @@ if got.returncode != 0 or not frames or int(frames.group(1)) < 20 or got.stdout:
     print("FAIL midp rockrain (exit %d)\n%s%s" % (got.returncode, got.stdout, got.stderr[-2000:]))
 else:
     print("ok   midp rockrain (%s frames)" % frames.group(1))
+
+# A new VM must see the records, next ID and updates written by the first VM.
+rms_classes = os.path.join(tmp, "rms")
+rms_jar = os.path.join(tmp, "rms.jar")
+rms_save = os.path.join(tmp, "rms.save")
+rms_manifest = os.path.join(tmp, "rms.mf")
+with open(rms_manifest, "w") as f:
+    f.write("MIDlet-1: RMS Test, , rms.RmsTest\n")
+subprocess.run(["javac", "-Xlint:-options", "-source", "8", "-target", "8", "-bootclasspath", lib,
+                "-d", rms_classes, os.path.join(src, "rms", "RmsTest.java")], check=True)
+subprocess.run(["jar", "cfm", rms_jar, rms_manifest, "-C", rms_classes, "."], check=True)
+for action in ("wrote", "read"):
+    got = subprocess.run([midp, lib, rms_jar, "--save", rms_save], capture_output=True, text=True, timeout=30)
+    if got.returncode != 0 or got.stdout.strip() != "RMS %s records" % action:
+        failed = True
+        print("FAIL RMS %s (exit %d)\n%s%s" % (action, got.returncode, got.stdout, got.stderr[-2000:]))
+    else:
+        print("ok   RMS %s records" % action)
 print("j2me: FAILED" if failed else "j2me: all ok")
 sys.exit(1 if failed else 0)

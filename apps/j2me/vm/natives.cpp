@@ -342,6 +342,29 @@ NATIVE(classResource) {
   r[0] = b;
 }
 
+NATIVE(findResource) {
+  r[0] = 0;
+  if (!a[0] || !a[1] || vm.length(a[1]) < 1) return;
+  uint32_t size = 0, id = 0;
+  if (vm.program().resource(vm.stringUtf8(a[0]).c_str(), &size, &id)) {
+    memcpy(vm.data(a[1]), &size, sizeof size);
+    r[0] = int32_t(id);
+  }
+}
+
+NATIVE(resourceRead) {
+  r[0] = -1;
+  uint32_t size = 0;
+  const uint8_t *data = vm.program().resource(uint32_t(a[0]), &size);
+  if (!data || uint32_t(a[1]) >= size || a[4] < 0 || uint32_t(a[4]) > size - uint32_t(a[1])) return;
+  if (!a[2]) {
+    r[0] = data[a[1]];
+  } else if (a[3] >= 0 && a[3] <= vm.length(a[2]) - a[4]) {
+    memcpy(vm.data(a[2]) + a[3], data + a[1], size_t(a[4]));
+    r[0] = a[4];
+  }
+}
+
 }  // namespace
 
 const std::vector<NativeEntry> &midpNatives();
@@ -350,6 +373,8 @@ const std::vector<NativeEntry> &nativeTable() {
 #define E(name, fn) {name, reinterpret_cast<void *>(static_cast<NativeFn>(fn))}
   static std::vector<NativeEntry> t = {
       E("java/lang/Class.resource(Ljava/lang/String;)[B", classResource),
+      E("java/lang/Class.findResource(Ljava/lang/String;[I)I", findResource),
+      E("java/lang/Class.resourceRead(II[BII)I", resourceRead),
       E("java/lang/Object.getClass()Ljava/lang/Class;", objGetClass),
       E("java/lang/Object.hashCode()I", objHashCode),
       E("java/lang/Object.notify()V", objNotify),

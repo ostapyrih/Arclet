@@ -24,4 +24,8 @@ bool convertJar(const std::vector<ClassFile> &lib, const uint8_t *jar, size_t si
 // "Key: value" lines of a manifest (continuations joined).
 std::string manifestValue(const std::string &manifest, const std::string &key);
 
+// Without the padding before the image; shared by the USB and browser converters.
+std::vector<uint8_t> preparedGame(const JarInfo &info, const uint8_t *jar, size_t jar_size,
+                                  const std::vector<uint8_t> &image);
+
 }  // namespace arclet::j2me

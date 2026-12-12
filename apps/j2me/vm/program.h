@@ -146,7 +146,8 @@ class Program {
     return name(reinterpret_cast<const uint32_t *>(base_ + h_->natives)[i]);
   }
   // A resource of the game's jar ("/img/a.png" or "img/a.png"), nullptr if missing.
-  const uint8_t *resource(const char *path, uint32_t *size) const;
+  const uint8_t *resource(const char *path, uint32_t *size, uint32_t *id = nullptr) const;
+  const uint8_t *resource(uint32_t id, uint32_t *size) const;  // 1-based; 0 is no resource
 
   int32_t findClass(const char *name) const;
   int32_t findMethod(int32_t cls, const char *name, const char *desc) const;  // this class only

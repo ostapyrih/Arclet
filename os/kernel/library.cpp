@@ -37,8 +37,10 @@ void scan() {
     if (e.name.size() < 5 || e.name.compare(e.name.size() - 4, 4, ".arc") != 0) continue;
     Game g;
     g.path = "/" + e.name;
-    std::vector<uint8_t> buf;
-    if (!fs.read(g.path.c_str(), buf) || !loader::peek(buf.data(), buf.size(), g.manifest)) continue;
+    ArcHeader h;
+    if (fs.readAt(g.path.c_str(), 0, &h, sizeof h) != sizeof h || !loader::hasManifest(h, e.size) ||
+        fs.readAt(g.path.c_str(), h.manifest_offset, &g.manifest, sizeof g.manifest) != sizeof g.manifest ||
+        !loader::checkManifest(g.manifest)) continue;
     g.id = g.manifest.id;
     g.size = e.size;
     // An installed copy replaces the built-in one with the same id (an update).

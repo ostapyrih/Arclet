@@ -42,6 +42,8 @@ struct Info {
 bool systemTrusted(const Info &info);
 
 // Reads the manifest only (no signature check): for the library list.
+bool hasManifest(const ArcHeader &header, size_t file_size);
+bool checkManifest(ArcManifest &manifest);  // also terminates the display strings
 bool peek(const uint8_t *image, size_t size, ArcManifest &out);
 
 // Checks signature, certificate and manifest without loading anything.

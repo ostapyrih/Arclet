@@ -83,17 +83,24 @@ Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig_bytes, s
   return Error::None;
 }
 
-bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
-  ArcHeader h;
-  if (size < sizeof(h)) return false;
-  memcpy(&h, image, sizeof(h));
-  if (h.magic != ARC_MAGIC || h.format_version != ARC_FORMAT_VERSION || !in(h.manifest_offset, sizeof(m), size))
-    return false;
-  memcpy(&m, image + h.manifest_offset, sizeof(m));
+bool hasManifest(const ArcHeader &h, size_t size) {
+  return h.magic == ARC_MAGIC && h.format_version == ARC_FORMAT_VERSION && in(h.manifest_offset, sizeof(ArcManifest), size);
+}
+
+bool checkManifest(ArcManifest &m) {
   if (m.magic != ARC_MANIFEST_MAGIC) return false;
   m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = 0;
   m.title_uk[sizeof m.title_uk - 1] = m.author[sizeof m.author - 1] = 0;
   return true;
+}
+
+bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
+  ArcHeader h;
+  if (size < sizeof(h)) return false;
+  memcpy(&h, image, sizeof(h));
+  if (!hasManifest(h, size)) return false;
+  memcpy(&m, image + h.manifest_offset, sizeof(m));
+  return checkManifest(m);
 }
 
 bool systemTrusted(const Info &info) {

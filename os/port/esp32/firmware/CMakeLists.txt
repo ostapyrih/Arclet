@@ -1,7 +1,10 @@
 # The whole firmware as one ESP-IDF component: kernel, launcher, drivers, boards, this
 # port and the engine (os/launcher/sim is the desktop simulator's, not built here).
 set(ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../..")
-file(GLOB_RECURSE SRCS
+if(NOT CMAKE_SCRIPT_MODE_FILE)
+  set(TRACK_SOURCE_FILES CONFIGURE_DEPENDS)
+endif()
+file(GLOB_RECURSE SRCS ${TRACK_SOURCE_FILES}
      "${ROOT}/os/kernel/*.cpp" "${ROOT}/os/launcher/*.cpp" "${ROOT}/os/drivers/*.cpp" "${ROOT}/os/boards/*.cpp"
      "${ROOT}/os/port/esp32/*.cpp" "${ROOT}/engine/*.cpp" "${ROOT}/apps/j2me/vm/*.cpp" "${ROOT}/apps/j2me/midp/*.cpp")
 list(FILTER SRCS EXCLUDE REGEX "/os/launcher/sim/")

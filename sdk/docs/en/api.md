@@ -107,7 +107,7 @@ game is useless offline) together with the hosts they talk to:
 ```
 
 On the first start the console asks the player whether the game may go online. Example:
-`games/online-clock`.
+[`sdk/examples/online-clock`](../../examples/online-clock).
 
 | Function | Description |
 |---|---|

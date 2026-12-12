@@ -1,5 +1,5 @@
-// A desktop LauncherHost for the simulator: games from build/games/*.arc (or
-// $ARCLET_SIM_GAMES), a pretend network, system update and store that change over frames.
+// A desktop LauncherHost for the simulator: optional games from $ARCLET_SIM_GAMES,
+// a pretend network, system update and store that change over frames.
 // Used by the launcher simulator and by system apps (the Store) in the simulator.
 #pragma once
 #include <dirent.h>
@@ -25,10 +25,10 @@ class SimHost : public LauncherHost {
  public:
   std::vector<std::pair<ArcManifest, uint32_t>> games;
   std::map<std::string, int> s{{"lang", 0}, {"lang_set", 0}, {"volume", 7}, {"bright", 3}, {"theme", 0}};
-  std::string last, msg, saved = "engine-demo";
+  std::string last, msg, saved = "ardubreakout";
 
   SimHost() {
-    const char *dir = getenv("ARCLET_SIM_GAMES") ? getenv("ARCLET_SIM_GAMES") : "build/games";
+    const char *dir = getenv("ARCLET_SIM_GAMES");
     if (const char *l = getenv("ARCLET_SIM_LANG")) s["lang"] = atoi(l), s["lang_set"] = 1;
     if (const char *l = getenv("ARCLET_SIM_LAST")) last = l;
     u.current = "0.1.0";
@@ -36,6 +36,7 @@ class SimHost : public LauncherHost {
       st.state = StoreInfo::READY, st.cached = true, st.date = "2026-12-01", fillStore();
     if (!getenv("ARCLET_SIM_WIFI") || strcmp(getenv("ARCLET_SIM_WIFI"), "off"))
       n.state = NetInfo::CONNECTED, n.ssid = "Home", n.ip = "192.168.1.42", n.saved = true;
+    if (!dir || !*dir) return;
     std::vector<std::string> names;
     if (DIR *d = opendir(dir)) {
       while (dirent *e = readdir(d))
@@ -84,14 +85,10 @@ class SimHost : public LauncherHost {
   std::vector<std::string> installed;
   void fillStore() {
     st.games = {
-        storeGame("engine-demo", "Engine demo", "Демо рушія", "0.2.0", 0x000200, 6000, "demo",
-                  "Sprites, tiles, text and sound of the Arclet engine.", "Спрайти, тайли, текст і звук рушія Arclet."),
-        storeGame("snake", "Snake", "Змійка", "0.1.0", 0x000100, 5100, "arcade", "Eat, grow, do not bite your tail.",
-                  "Їж, рости і не кусай свій хвіст."),
-        storeGame("online-clock", "Online clock", "Онлайн-годинник", "0.1.0", 0x000100, 6800, "tool",
-                  "Network time and a message of the day from the store.", "Час з мережі і повідомлення дня з магазину."),
         storeGame("ardubreakout", "ArduBreakout", "ArduBreakout", "0.1.0", 0x000100, 20400, "arcade",
                   "Break every brick with the ball.", "Розбий м'ячем усі цеглини."),
+        storeGame("snake", "Snake", "Змійка", "0.1.0", 0x000100, 5100, "arcade", "Eat, grow, do not bite your tail.",
+                  "Їж, рости і не кусай свій хвіст."),
         storeGame("racer-s3", "Night racer", "Нічні перегони", "0.1.0", 0x000100, 48000, "racing",
                   "Needs the analog sticks of Arclet H1.", "Потрібні аналогові стіки Arclet H1."),
     };

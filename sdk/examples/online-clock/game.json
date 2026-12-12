@@ -2,7 +2,7 @@
  "version": "0.1.0", "author": "Arclet", "display": ["color", "mono"], "license": "MIT",
  "description": {"en": "Network time, and a message of the day from the store, kept for offline.",
                  "uk": "Час з мережі і повідомлення дня з магазину, що лишається й офлайн."},
- "genre": "tool", "source_url": "https://github.com/ostapyrih/Arclet/tree/main/games/online-clock",
+ "genre": "tool", "source_url": "https://github.com/ostapyrih/Arclet/tree/main/sdk/examples/online-clock",
  "requires": {"buttons": ["dpad", "a"]},
  "uses": {"features": ["net"]},
  "net": {"hosts": ["ostapyrih.github.io"]}}

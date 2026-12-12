@@ -21,8 +21,7 @@ bool hidden(const std::string &id) {
 
 void scan() {
   g_games.clear();
-  for (size_t i = 0; i < kEmbeddedGameCount; i++) {
-    const EmbeddedGame &e = kEmbeddedGames[i];
+  for (const auto &e : kEmbeddedGames) {
     Game g;
     if (!loader::peek(e.image, e.size, g.manifest)) continue;
     g.id = g.manifest.id;

@@ -28,7 +28,7 @@
   ]
  },
  "genre": "demo",
- "source_url": "https://github.com/ostapyrih/Arclet/tree/main/games/engine-demo",
+ "source_url": "https://github.com/ostapyrih/Arclet/tree/main/sdk/examples/engine-demo",
  "description": {
   "en": "Sprites, tiles, text and music: a tour of the Arclet engine.",
   "uk": "Спрайти, тайли, текст і музика: огляд рушія Arclet."

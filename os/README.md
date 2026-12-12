@@ -35,8 +35,9 @@ in `boards/` with its own `ARCLET_BOARD_*` define plus an `[env:...]` in `platfo
 
 ## How a game runs
 
-The library lists built-in games (inside the firmware image) and games installed on the games
-volume. Each `.arc` carries a manifest (buttons, axes and features it requires or can use, display
+The standard firmware ships without preinstalled games. The library lists games installed on the
+games volume and any games explicitly embedded in a custom build. Each `.arc` carries a manifest
+(buttons, axes and features it requires or can use, display
 types, RAM) and one code segment per CPU architecture. The launcher greys out games this device
 cannot play and says what is missing. The loader checks the signature (a trusted root key, or a
 publisher key vouched for by one), takes the segment for this chip, copies code into executable RAM

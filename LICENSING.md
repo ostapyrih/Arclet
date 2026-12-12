@@ -13,7 +13,7 @@ stays open while games can be released under any licence their authors choose.
 | `sdk/examples/` | [MIT](sdk/examples/LICENSE-MIT) | example games, free to copy |
 | `apps/` | [GPL-3.0-or-later](LICENSE) | system apps (the Store): part of the system, installed from the catalog |
 | `games/ardubreakout` | LGPL-2.1 | upstream licence |
-| `games/arduventure` | [MIT](games/arduventure/LICENSE) | upstream licence |
+| `games/arduventure` | [MIT code, assets reserved](games/arduventure/LICENSE) | upstream code licence; the story, characters, art and music are not MIT |
 | `third_party/arduboy2` | BSD-3-Clause | upstream licence, unchanged |
 | `third_party/qrcodegen` | MIT | Project Nayuki QR Code generator v1.8.0, licence in source headers |
 

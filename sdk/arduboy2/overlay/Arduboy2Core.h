@@ -84,7 +84,7 @@ class Arduboy2Core : public Arduboy2NoUSB {
   static void safeMode() {}
   static unsigned long generateRandomSeed();
   static void delayShort(uint16_t ms) { delay(ms); }
-  static void exitToBootloader() {}
+  static void exitToBootloader() { arc_sys->exit_to_launcher(); }
 
  protected:
   static void setCPUSpeed8MHz() {}

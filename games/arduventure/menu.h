@@ -1,46 +1,124 @@
-byte currentLetter = 0;
-byte cursorX = 0;
-byte cursorY = 0;
-const unsigned char labelYourName[] = {10, 24,14,20,17,NONE,13,0,12,4,39};
+#ifndef MENU_H
+#define MENU_H
 
-bool menuIsVisible = false;
-bool menuIsSpecific = false;
-byte menuMainChoice = 0;
+#include "globals.h"
+#include "player.h"
+#include "text.h"
+#include "songs.h"
+#include "people.h"
 
-byte menuItemsChoice = 0;
-byte menuItemsListOffset = 0;
-byte menuItemsOldAmount = 0;
-byte menuItemsLastSelectedItem = 0;
-
-const unsigned char menuLabelItems[] = {5, 8,19,4,12,18};
-const unsigned char menuLabelStats[] = {5, 18,19,0,19,18};
-const unsigned char menuLabelSave[] = {4, 18,0,21,4};
-
-const unsigned char *menuLabels[] =
+void stateMenuIntro()
 {
-  menuLabelItems, menuLabelStats, menuLabelSave
-};
+  arduboy.fillScreen(0);
+  /*if (globalCounter < 88)
+  {
+    fillWithWord(0, 197);
+    drawTextBox(43, 23, WHITE);
+    globalCounter++;
+  }
+  else if (globalCounter < 96)
+  {
+    textRollAmount = 0;
+    globalCounter++;
+  }
+  else */if (globalCounter < 254)
+  {
+    fillWithSentence(2);
+    drawTextBox(31, 17, WHITE);
+    globalCounter++;
+  }
+  else
+  {
+    //if (arduboy.everyXFrames(48)) frameBoolean = !frameBoolean;
+    sprites.drawSelfMasked(52, 16, titleSwordGuard, 0);
+    sprites.drawSelfMasked(60, 0, titleSwordGrip, 0);
+    sprites.drawSelfMasked(16, 24, titleText, 0);
+    sprites.drawSelfMasked(61, 48, titleSword, 0);
+    //if (frameBoolean)
+    if (arduboy.frameCount % 100 < 50)
+    {
+      sprites.drawErase(61, 52, titleStartMask, 0);
+      fillWithWord(0, 148);
+      drawTextBox(49, 53, WHITE);
+    }
+//    if (arduboy.justPressed(A_BUTTON | B_BUTTON))
+//    {
+//      globalCounter = 0;
+//      gameState = STATE_MENU_MAIN;
+//      if (EEPROM.read(EEPROM_START) == GAME_ID) firstGame = false;
+//      cursorY = STATE_MENU_CONTINUE + firstGame;
+//      //textspeed = TEXT_ROLL_DELAY;
+//    }
+  }
+}
 
-const unsigned char statsLabels0[] = 
-{
-  37,
-  13,0,12,4,41,
-  NEWLINE,
-  12,14,13,4,24,41,47,
-  NEWLINE,NEWLINE,
-  7,15,41,
-  NEWLINE,NEWLINE,NEWLINE,
-  4,23,15,NONE,19,14,NONE,11,4,21,4,11,NONE,20,15,41,
-};
 
-const unsigned char statsLabels1[] = 
+void stateMenuMain()
 {
-  19,
-  11,21,41,
-  NEWLINE,NEWLINE,
-  0,19,10,41,
-  NEWLINE,
-  3,4,5,41,
-  NEWLINE,
-  18,15,3,41,
-};
+  byte locationMenu = firstGame ? 2 : 8;
+  arduboy.fillScreen(0);
+  fillWithSentence(0);
+  if (!firstGame) fillWithWord(1, 1);
+  if (arduboy.audio.enabled()) fillWithWord(27, 6);
+  else fillWithWord(26, 5);
+  drawTextBox(40, locationMenu, WHITE);
+  sprites.drawSelfMasked( 32, locationMenu + (cursorY - 2) * 12, font, 44);
+  sprites.drawSelfMasked( 90, locationMenu + (cursorY - 2) * 12, font, 45);
+}
+
+void stateMenuContinue()
+{
+  loadGame();
+  gameState = STATE_GAME_PLAYING;
+  ATM.stop();
+}
+
+void stateMenuNew()
+{
+  setPlayer();
+  gameState = STATE_GAME_NEW;
+  ATM.play(nameSong);
+}
+
+void toggleSound()
+{
+  if (!arduboy.audio.enabled()) arduboy.audio.on();
+  else arduboy.audio.off();
+  arduboy.audio.saveOnOff();
+  cursorY = STATE_MENU_CONTINUE + firstGame;
+}
+
+void stateMenuSound()
+{
+  arduboy.fillScreen(0);
+  // if sound is not enabled, put it ON, otherwise put it OFF
+  toggleSound();
+  gameState = STATE_MENU_MAIN;
+}
+
+void stateMenuCredits()
+{
+  arduboy.fillScreen(0);
+  fillWithSentence(41);
+  drawTextBox(18, 11, WHITE);
+}
+
+void stateMenuReboot()
+{
+  arduboy.fillScreen(0);
+  fillWithSentence(65);
+  drawTextBox(4, 8, WHITE);
+  fillWithSentence(66);
+  drawTextBox(4, 34, WHITE);
+  if (arduboy.pressed(DOWN_BUTTON)) {
+    arduboy.exitToBootloader();
+  }
+  else if (arduboy.justPressed(A_BUTTON))
+  {
+    gameState = STATE_MENU_MAIN;
+    cursorY = STATE_MENU_CONTINUE + firstGame;
+  }
+}
+
+
+#endif

@@ -26,7 +26,7 @@ drivers/   port/<chip>/   boards/
 | `drivers/` | devices on HAL buses: `oled_i2c` (SH1106/SSD1306), `mipi_dcs` (ST7789/ILI9341/ST7735), `gpio_buttons`, `pca9555` (16 buttons on I²C), `analog_sticks` (ADC, self-calibrating) |
 | `port/esp32/` | HAL for ESP32 and ESP32-S3 on ESP-IDF: entry point and serial console, tasks, executable RAM, LittleFS, NVS, Wi-Fi station, HTTPS, SNTP, OTA, I²C/SPI, ADC, LEDC/DAC/I²S sound, crash record |
 | `boards/` | boards as data: display, buttons, HOME combo, audio output. One file per board |
-| `partitions/` | flash layout: two system slots (A/B updates), games volume, save storage |
+| `partitions/` | flash layout: two system slots (A/B updates), [unified Flash and SD storage](STORAGE.md) |
 | `tests/` | host tests (signature verifier against the Python signer) |
 | `hwtest/` | standalone Arduino sketch to check a freshly wired board (not part of the firmware) |
 
@@ -35,8 +35,8 @@ in `boards/` with its own `ARCLET_BOARD_*` define plus an `[env:...]` in `platfo
 
 ## How a game runs
 
-The standard firmware ships without preinstalled games. The library lists games installed on the
-games volume and any games explicitly embedded in a custom build. Each `.arc` carries a manifest
+The standard firmware ships without preinstalled games. The library lists games installed on
+Flash or SD and any games explicitly embedded in a custom build. Each `.arc` carries a manifest
 (buttons, axes and features it requires or can use, display
 types, RAM) and one code segment per CPU architecture. The launcher greys out games this device
 cannot play and says what is missing. The loader checks the signature (a trusted root key, or a
@@ -89,8 +89,8 @@ builds the games it lists, signs them, writes `catalog.json` + `catalog.json.sig
 (`sdk/tools/arccatalog.py`) and publishes them to GitHub Pages. The console downloads the
 catalog after it joins Wi-Fi, checks the signature (a root key, or the store's key that a root
 vouched for under the name "store"), and keeps it in `/store/` for offline. A game is
-downloaded into RAM, checked against the catalog's size and SHA-512, then by its own signature,
-and written to the games volume; an update replaces the old file, saves stay.
+streamed to a temporary file, checked against the catalog's size and SHA-512, then by its own signature,
+and published under games/ or apps/. Updates keep the existing location and saves.
 
 Games that list `net` in `game.json` (requires or uses) and the hosts they talk to
 (`"net": {"hosts": [...]}`) get the online API: network state, time, HTTPS GET to those hosts

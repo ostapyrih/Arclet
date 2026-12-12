@@ -74,10 +74,11 @@ jobs:
         run: |
           ARCLET_SIGN_KEY="$RUNNER_TEMP/store.key" ARCLET_SIGN_CERT="$RUNNER_TEMP/store.cert" pio run -e ${{ matrix.env }}
           mkdir -p out && cp .pio/build/${{ matrix.env }}/firmware.bin out/firmware-${{ matrix.env }}.bin
+          cp .pio/build/${{ matrix.env }}/firmware.factory.bin out/factory-${{ matrix.env }}.bin
       - uses: actions/upload-artifact@v4
         with:
           name: image-${{ matrix.env }}
-          path: out/firmware-${{ matrix.env }}.bin
+          path: out/*.bin
           if-no-files-found: error
 
   release:
@@ -119,4 +120,6 @@ jobs:
           CHANGES_UK: ${{ inputs.changes_uk }}
         run: |
           printf '%s\n\n%s\n' "$CHANGES_EN" "$CHANGES_UK" > notes.md
+          cp images/factory-*.bin dist/
+          (cd dist && sha256sum *.bin > SHA256SUMS)
           gh release create "v$V" dist/* --target "$GITHUB_SHA" --title "Arclet $V" --notes-file notes.md

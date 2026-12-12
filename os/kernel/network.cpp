@@ -1,3 +1,4 @@
+#include "kernel/volumes.h"
 #include "kernel/network.h"
 
 #include <stdio.h>
@@ -331,8 +332,9 @@ void doInstallGame(const std::string &id) {
   const store::Entry *e = cat ? cat->find(id) : nullptr;
   if (!e) return jobFail("not in the catalog");
   if (hal::net::state() != hal::net::State::Connected) return jobFail("no Wi-Fi");
-  hal::Fs &fs = hal::fsGames();
-  const std::string path = "/" + id + ".arc";
+  const std::string path = (e->system ? "/apps/" : "/games/") + id + ".arc";
+  auto &fs = volumes::target(e->system ? volumes::Apps : volumes::Games, path);
+  if (!fs.mounted()) return jobFail("SD unavailable");
   // An update needs room for the staged copy alongside the installed version.
   if (!e->size || uint64_t(fs.usedBytes()) + e->size + 8192 > fs.totalBytes()) return jobFail("no room");
   GameDownload g(fs, e->size);
@@ -513,7 +515,7 @@ bool setUpdateUrl(const std::string &url) {
 }
 
 void begin() {
-  hal::fsGames().remove(kGameStage);  // reclaim an interrupted download after power loss
+  for (bool sd : {false, true}) volumes::disk(sd).remove(kGameStage);  // reclaim an interrupted download after power loss
   g_lock = hal::mutexNew();
   g_step_lock = hal::mutexNew();
   g_st.saved = !hal::kv::getStr("wifi_ssid", "").empty();

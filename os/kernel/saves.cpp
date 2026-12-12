@@ -1,4 +1,6 @@
+#include "kernel/volumes.h"
 #include "kernel/saves.h"
+#include "kernel/settings.h"
 
 #include <string.h>
 
@@ -26,6 +28,7 @@ struct Record {
 
 hal::Sem *g_lock = nullptr;
 bool g_mounted = false;
+hal::Fs *g_volume = nullptr;
 std::string g_id;  // empty: no game open
 uint32_t g_quota = kDefaultQuota;
 std::vector<Record> g_records;
@@ -37,7 +40,8 @@ struct Lock {
   ~Lock() { hal::semGive(g_lock); }
 };
 
-std::string path(const char *ext) { return "/saves/" + g_id + ext; }
+// Slot zero keeps the original directory, including pre-profile Java ME saves.
+std::string path(const char *ext) { return directory() + "/" + g_id + ext; }
 
 Record *find(const char *name) {
   for (auto &r : g_records)
@@ -59,7 +63,7 @@ bool validName(const char *name) {
 void load() {
   g_records.clear();
   std::vector<uint8_t> b;
-  if (!hal::fsStorage().read(path(".sav").c_str(), b)) return;
+  if (!g_volume->read(path(".sav").c_str(), b)) return;
   if (b.size() < 6 || memcmp(b.data(), kMagic, 4) != 0 || b[4] != kVersion) {
     hal::log("[saves] %s.sav: unknown format, ignored\n", g_id.c_str());
     return;
@@ -89,6 +93,12 @@ void markDirty() {
 }
 }  // namespace
 
+std::string directory() { return Profiles::key("/saves", settings::get().players.active); }
+
+bool available(const char *id) {
+  return volumes::target(volumes::Saves, directory() + "/" + id + ".sav").mounted();
+}
+
 bool begin() {
   if (!g_lock) g_lock = hal::mutexNew();
   hal::Fs &fs = hal::fsStorage();
@@ -104,8 +114,11 @@ void open(const char *game_id, uint32_t quota) {
   g_id = game_id;
   g_quota = quota;
   g_dirty = false;
-  if (g_mounted) load();
-  else g_records.clear();
+  if (g_mounted) {
+    g_volume = &volumes::target(volumes::Saves, path(".sav"));
+    g_volume->mkdir(directory().c_str());
+    load();
+  } else g_records.clear();
 }
 
 void close() {
@@ -180,7 +193,10 @@ bool flush() {
     id = g_id;
   }
   const uint32_t t0 = hal::millis();
-  const bool ok = hal::fsStorage().writeAtomic(dst.c_str(), blob.data(), blob.size());
+  auto &flash = hal::fsStorage();
+  const auto tag = dst + ".sd";
+  const bool tagged = g_volume != &hal::fsCard() || flash.exists(tag.c_str()) || flash.writeAtomic(tag.c_str(), "1", 1);
+  const bool ok = tagged && g_volume->writeAtomic(dst.c_str(), blob.data(), blob.size());
   hal::log("[saves] %s.sav: %u B written in %u ms%s\n", id.c_str(), unsigned(blob.size()),
            unsigned(hal::millis() - t0), ok ? "" : " -- FAILED");
   if (!ok) {
@@ -201,29 +217,48 @@ void poll() {
 }
 
 void list() {
-  if (!g_mounted) return;
-  hal::Fs &fs = hal::fsStorage();
-  hal::log("[saves] storage: %u of %u KB used\n", unsigned(fs.usedBytes() / 1024), unsigned(fs.totalBytes() / 1024));
-  for (auto &e : fs.list("/saves")) hal::log("[saves]   %s  %u B\n", e.name.c_str(), unsigned(e.size));
+  for (bool card : {false, true})
+    for (auto &e : volumes::disk(card).list(directory().c_str()))
+      hal::log("[saves] %s %s  %u B\n", card ? "SD" : "Flash", e.name.c_str(), unsigned(e.size));
+}
+
+void eraseAll() {
+  for (bool card : {false, true}) {
+    auto &fs = volumes::disk(card);
+    for (int i = 0; i < Profiles::limit; ++i) {
+      const auto dir = Profiles::key("/saves", i);
+      for (const auto &entry : fs.list(dir.c_str())) {
+        const auto pos = entry.name.rfind(".sav");
+        if (pos == std::string::npos) continue;
+        const auto suffix = entry.name.substr(pos);
+        if (suffix == ".sav" || suffix == ".sav.sd" || suffix == ".sav.tmp" || suffix == ".sav.bak")
+          fs.remove((dir + "/" + entry.name).c_str());
+      }
+    }
+  }
 }
 
 bool eraseGame(const char *game_id) {
-  const std::string p = std::string("/saves/") + game_id + ".sav";
-  return !hal::fsStorage().exists(p.c_str()) || hal::fsStorage().remove(p.c_str());
+  const std::string p = directory() + "/" + game_id + ".sav";
+  auto &fs = volumes::target(volumes::Saves, p);
+  return !fs.exists(p.c_str()) || volumes::remove(&fs == &hal::fsCard(), p);
 }
 
 bool migrateGame(const std::string &old_id, const std::string &new_id) {
-  hal::Fs &fs = hal::fsStorage();
-  const std::string from = "/saves/" + old_id + ".sav";
-  const std::string to = "/saves/" + new_id + ".sav";
-  if (fs.exists(to.c_str()) || !fs.exists(from.c_str())) return true;
-  return fs.renameFile(from.c_str(), to.c_str());
+  const std::string from = directory() + "/" + old_id + ".sav";
+  const std::string to = directory() + "/" + new_id + ".sav";
+  auto &fs = volumes::target(volumes::Saves, from);
+  if (volumes::target(volumes::Saves, to).exists(to.c_str()) || !fs.exists(from.c_str())) return true;
+  if (!fs.renameFile(from.c_str(), to.c_str())) return false;
+  if (&fs == &hal::fsCard()) hal::fsStorage().renameFile((from + ".sd").c_str(), (to + ".sd").c_str());
+  return true;
 }
 
 uint32_t bytesFor(const char *game_id) {
   const std::string name = std::string(game_id) + ".sav";
-  for (auto &e : hal::fsStorage().list("/saves"))
-    if (e.name == name) return e.size;
+  for (bool card : {false, true})
+    for (auto &e : volumes::disk(card).list(directory().c_str()))
+      if (e.name == name) return e.size;
   return 0;
 }
 

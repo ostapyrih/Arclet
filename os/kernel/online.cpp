@@ -1,3 +1,4 @@
+#include "kernel/volumes.h"
 #include "kernel/online.h"
 
 #include <string.h>
@@ -34,7 +35,7 @@ bool goodName(const char *n) {
 
 uint32_t used(const std::string &dir, const char *except) {
   uint32_t n = 0;
-  for (auto &e : hal::fsGames().list(dir.c_str()))
+  for (auto &e : hal::fsStorage().list(dir.c_str()))
     if (!except || e.name != except) n += e.size;
   return n;
 }
@@ -81,7 +82,7 @@ void endGame() {
 
 void eraseContent(const char *id) {
   const std::string dir = dirOf(id);
-  for (auto &e : hal::fsGames().list(dir.c_str())) hal::fsGames().remove((dir + "/" + e.name).c_str());
+  for (auto &e : hal::fsStorage().list(dir.c_str())) hal::fsStorage().remove((dir + "/" + e.name).c_str());
 }
 
 int status() {
@@ -111,19 +112,19 @@ int32_t contentSave(const char *name, const void *data, uint32_t size) {
   if (!g_game.id[0] || !goodName(name)) return ARC_CONTENT_EBADNAME;
   const std::string dir = dirOf(g_game.id);
   if (used(dir, name) + size > ARC_CONTENT_QUOTA) return ARC_CONTENT_EQUOTA;
-  hal::fsGames().mkdir(dir.c_str());
-  return hal::fsGames().writeAtomic((dir + "/" + name).c_str(), data, size) ? int32_t(size) : ARC_CONTENT_EIO;
+  hal::fsStorage().mkdir(dir.c_str());
+  return hal::fsStorage().writeAtomic((dir + "/" + name).c_str(), data, size) ? int32_t(size) : ARC_CONTENT_EIO;
 }
 
 int32_t contentLoad(const char *name, uint32_t offset, void *buf, uint32_t size) {
   if (!g_game.id[0] || !goodName(name)) return ARC_CONTENT_EBADNAME;
-  const int32_t n = hal::fsGames().readAt((dirOf(g_game.id) + "/" + name).c_str(), offset, buf, size);
+  const int32_t n = hal::fsStorage().readAt((dirOf(g_game.id) + "/" + name).c_str(), offset, buf, size);
   return n < 0 ? 0 : n;
 }
 
 int32_t contentSize(const char *name) {
   if (!g_game.id[0] || !goodName(name)) return ARC_CONTENT_EBADNAME;
-  for (auto &e : hal::fsGames().list(dirOf(g_game.id).c_str()))
+  for (auto &e : hal::fsStorage().list(dirOf(g_game.id).c_str()))
     if (e.name == name) return int32_t(e.size);
   return 0;
 }
@@ -131,7 +132,7 @@ int32_t contentSize(const char *name) {
 int32_t contentErase(const char *name) {
   if (!g_game.id[0] || !goodName(name)) return ARC_CONTENT_EBADNAME;
   const std::string p = dirOf(g_game.id) + "/" + name;
-  return hal::fsGames().exists(p.c_str()) && hal::fsGames().remove(p.c_str()) ? 1 : 0;
+  return hal::fsStorage().exists(p.c_str()) && hal::fsStorage().remove(p.c_str()) ? 1 : 0;
 }
 
 }  // namespace arclet::online

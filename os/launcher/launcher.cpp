@@ -181,7 +181,7 @@ std::string kb(uint32_t bytes) {
 }
 
 // "used/total KB" in one unit, short enough for a row next to its label on 128 px.
-std::string kbOf(uint32_t used, uint32_t total) {
+std::string kbOf(uint64_t used, uint64_t total) {
   char b[24];
   if (total >= 10 * 1024 * 1024)
     snprintf(b, sizeof b, "%u/%u MB", unsigned((used + (1 << 19)) >> 20), unsigned((total + (1 << 19)) >> 20));
@@ -282,7 +282,7 @@ void statusBar(const std::string &title) {
 
 // ---- icons, drawn with primitives so they scale to any screen
 
-enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_QR };
+enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_QR, I_PLAYER };
 
 void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
   cx += OX;
@@ -330,6 +330,13 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
       S->gfx_fill_circle(cx, base, s / 14 + 1, c);
       break;
     }
+    case I_PLAYER:
+      S->gfx_fill_circle(cx, cy - s / 5, s / 6, c);
+      for (int y = 0; y <= s / 4; ++y) {
+        const int half = s / 6 + y * 2 / 3;
+        S->gfx_fill_rect(cx - half, cy + s / 20 + y, half * 2 + 1, 1, c);
+      }
+      break;
     case I_QR: {
       const int unit = std::max(1, s / 11);
       const int x = cx - 11 * unit / 2, y = cy - 11 * unit / 2;
@@ -802,7 +809,7 @@ std::string netLine(const NetInfo &n) {
 
 // On-screen keyboard (gamepad: d-pad moves, A types, B deletes; B on an empty
 // field cancels). Three pages: abc, ABC, symbols. Returns false if cancelled.
-bool keyboard(const std::string &title, const std::string &prompt, std::string &out) {
+bool keyboard(const std::string &title, const std::string &prompt, std::string &out, size_t limit = 63) {
   static const char *const kPages[3][4] = {
       {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-_."},
       {"1234567890", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM-_."},
@@ -836,12 +843,12 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     if (nav & ARC_BTN_A) {
       if (cy < 4) {
         const char ch = kPages[page][cy][cx];
-        if (ch != ' ' && text_.size() < 63) text_ += ch;
+        if (ch != ' ' && text_.size() < limit) text_ += ch;
       } else {
         switch (cx) {
           case K_SHIFT: page = page == 0 ? 1 : 0; break;
           case K_SYM: page = page == 2 ? 0 : 2; break;
-          case K_SPACE: if (text_.size() < 63) text_ += ' '; break;
+          case K_SPACE: if (text_.size() < limit) text_ += ' '; break;
           case K_DEL: if (!text_.empty()) text_.pop_back(); break;
           case K_OK: out = text_; return true;
         }
@@ -1168,9 +1175,75 @@ std::string openSystemApp(const char *id, const char *title) {
   }
 }
 
+const char *medium(bool card) { return card ? "SD" : "Flash"; }
+
+void storageFiles(volumes::Type type, const std::string &title) {
+  const bool ua = lang() == ARC_LANG_UK;
+  int sel = 0;
+  for (;;) {
+    const auto files = H->files(type);
+    const int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
+      if (files.empty()) rows.push_back({ua ? "Порожньо" : "Empty", "", false, false, true});
+      for (const auto &file : files) rows.push_back({file.title, medium(file.card)});
+      rows.push_back({T(S_BACK), ""});
+    }, sel);
+    if (pick < 0 || size_t(pick) >= files.size()) return;
+    const auto &file = files[pick];
+    int action = 0;
+    const int choice = list([&] { return file.title; }, [&](std::vector<Item> &rows) {
+      rows.push_back({medium(file.card), kb(file.size), false, false, true});
+      rows.push_back({ua ? "Перенести" : "Move to", medium(!file.card)});
+      rows.push_back({ua ? "Видалити" : "Delete", ""});
+      rows.push_back({T(S_BACK), ""});
+    }, action);
+    if (choice != 1 && choice != 2) continue;
+    if (choice == 2 && dialog(file.title, ua ? "Видалити файл?" : "Delete file?", {T(S_YES), T(S_NO)}, 1) != 0)
+      continue;
+    if (choice == 1) showText(S, *H, title.c_str(), ua ? "Перенесення..." : "Moving...");
+    if (!H->changeFile(type, file, choice == 1))
+      notice(title, ua ? "Перевір SD, місце та збіги файлів." : "Check SD, free space and duplicate files.");
+  }
+}
+
+void storageScreen() {
+  const bool ua = lang() == ARC_LANG_UK;
+  const std::string title = ua ? "Сховище" : "Storage";
+  const char *names[] = {T(S_GAMES), ua ? "Застосунки" : "Apps", T(S_SAVES)};
+  int sel = 2;
+  for (;;) {
+    const auto info = H->info();
+    const int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
+      rows.push_back({"Flash", kbOf(info.storage_used, info.storage_total), false, false, true});
+      rows.push_back({"SD", info.card_total ? kbOf(info.card_used, info.card_total) : "-", false, false, true});
+      for (const char *name : names) rows.push_back({name, ">"});
+      rows.push_back({ua ? "Куди зберігати" : "Defaults", ">"});
+      rows.push_back({T(S_BACK), ""});
+    }, sel);
+    if (pick < 0 || pick == 6) return;
+    if (pick != 5) {
+      storageFiles(volumes::Type(pick - 2), names[pick - 2]);
+      continue;
+    }
+    int row = 0;
+    for (;;) {
+      const bool defaults[] = {H->defaultCard(volumes::Games), H->defaultCard(volumes::Apps),
+                               H->defaultCard(volumes::Saves)};
+      const int i = list([&] { return std::string(ua ? "Куди зберігати" : "Defaults"); },
+          [&](std::vector<Item> &rows) {
+            for (int j = 0; j < 3; ++j) rows.push_back({names[j], medium(defaults[j])});
+            rows.push_back({T(S_BACK), ""});
+          }, row);
+      if (i < 0 || i == 3) break;
+      const auto type = volumes::Type(i);
+      if (!H->setDefaultCard(type, !defaults[i]))
+        notice(title, ua ? "SD недоступна" : "SD unavailable");
+    }
+  }
+}
+
 void settings() {
   int sel = 0;
-  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, ABOUT, RESET, BACK };
+  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, STORAGE, ABOUT, RESET, BACK };
   std::vector<int> tags;
   for (;;) {
     const int r = list(
@@ -1192,6 +1265,8 @@ void settings() {
           const PadInfo p = H->pad();
           if (p.supported) add(S_GAMEPAD, p.connected ? (p.name.empty() ? "+" : p.name) : p.pairing || p.connecting ? "..." : "-", PAD, false);
           add(S_SYSTEM_UPDATE, H->update().state == UpdateInfo::AVAILABLE ? "!" : "", UPDATE, false);
+          v.push_back({lang() == ARC_LANG_UK ? "Сховище" : "Storage", ">"});
+          tags.push_back(STORAGE);
           add(S_ABOUT, "", ABOUT, false);
           add(S_RESET, "", RESET, false);
           add(S_BACK, "", BACK, false);
@@ -1212,6 +1287,7 @@ void settings() {
           }
         });
     if (r < 0 || tags[r] == BACK) return;
+    if (tags[r] == STORAGE) storageScreen();
     if (tags[r] == ABOUT) about();
     if (tags[r] == WIFI) wifiScreen();
     if (tags[r] == PAD) padScreen();
@@ -1238,7 +1314,7 @@ void about() {
                          line(S_BOARD, s.board);
                          line(S_CHIP, s.chip);
                          line(S_STORAGE, kbOf(s.storage_used, s.storage_total));
-                         line(S_GAMES_SPACE, kbOf(s.games_used, s.games_total));
+                         if (s.card_total) line(S_GAMES_SPACE, kbOf(s.card_used, s.card_total));
                          line(S_MEMORY, kb(s.ram_free));
                          v.push_back({T(S_LICENSE)});
                          back = int(v.size());
@@ -1305,14 +1381,49 @@ void dashboardScreen() {
   if (started) H->dashboardStop();
 }
 
+void playerMenu(Profiles &players, bool boot) {
+  int sel = players.active;
+  for (;;) {
+    const int r = list(
+        [] { return std::string(T(S_PLAYERS)); },
+        [&](std::vector<Item> &items) {
+          for (int i = 0; i < players.count; ++i)
+            items.push_back({players.names[i], !boot && i == players.active ? "*" : ""});
+          if (players.count < Profiles::limit) items.push_back({T(S_ADD_PLAYER), ""});
+          if (!boot) items.push_back({T(S_RENAME_PLAYER), ""});
+        }, sel, nullptr, nullptr, !boot);
+    if (r < 0) return;
+    int slot = r;
+    if (r >= players.count) {
+      const bool add = r == players.count && r < Profiles::limit;
+      slot = add ? players.count : players.active;
+      std::string name;
+      if (!keyboard(add ? T(S_ADD_PLAYER) : players.names[slot], T(S_PLAYER_NAME), name,
+                    Profiles::nameLimit)) continue;
+      if (!players.available(slot, name)) {
+        notice(T(S_PLAYERS), T(S_INVALID_PLAYER));
+        continue;
+      }
+      if (!H->saveName(slot, name)) {
+        notice(T(S_PLAYERS), T(S_PLAYER_FAILED));
+        continue;
+      }
+      players.names[slot] = name;
+      if (add) ++players.count;
+    }
+    H->selectPlayer(slot);
+    return;
+  }
+}
+
 std::string home() {
   int sel = 0, want = -1;  // want: keep the cursor on this card when the set changes
-  enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS, DASHBOARD };
+  enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS, DASHBOARD, PLAYERS };
   for (;;) {
     std::vector<int> tags;
     GameEntry last;
     const int r = carousel(
-        "Arclet",
+        H->profiles() ? H->profiles()->names[H->profiles()->active] : "Arclet",
         [&] {
           std::vector<Card> v;
           tags.clear();
@@ -1347,6 +1458,7 @@ std::string home() {
           add(NETWORK, S_NETWORK, I_NETWORK, 3, T(S_SOON));
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
+          if (auto *p = H->profiles()) add(PLAYERS, S_PLAYERS, I_PLAYER, 11, p->names[p->active]);
           if (H->dashboardAvailable()) add(DASHBOARD, S_ADD_OVER_WIFI, I_QR, 12, "QR");
           for (size_t i = 0; want >= 0 && i < tags.size(); i++)
             if (tags[i] == want) sel = int(i);
@@ -1375,6 +1487,11 @@ std::string home() {
         comingSoon(c, T(S_NETWORK_TEXT));
         break;
       }
+      case PLAYERS:
+        playerMenu(*H->profiles(), false);
+        sel = 0;
+        want = -1;
+        break;
       case SETTINGS: settings(); break;
       case DASHBOARD: dashboardScreen(); break;
     }
@@ -1509,6 +1626,10 @@ std::string run(const SystemApi *sys, LauncherHost &host) {
   H = &host;
   setupLook();
   if (!H->setting("lang_set")) firstRun();
+  if (auto *p = H->profiles(); p && p->chooseAtBoot) {
+    p->chooseAtBoot = false;
+    if (p->count > 1) playerMenu(*p, true);
+  }
   const std::string msg = H->message();
   if (!msg.empty()) {
     notice("Arclet", msg);
@@ -1548,11 +1669,52 @@ void showDashboard(const SystemApi *sys, LauncherHost &host) {
   dashboardScreen();
 }
 
-bool installJavaRuntime(const SystemApi *sys, LauncherHost &host) {
+bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
   S = sys;
   H = &host;
   setupLook();
-  return !openSystemApp("j2me", "Java ME").empty();
+  if (!H->appInstalled("j2me")) return !openSystemApp("j2me", "Java ME").empty();
+
+  // An installed runtime is usable offline. Give Wi-Fi a chance to reconnect
+  // after the previous game and never offer a version from a stale catalog.
+  const uint32_t start = S->millis();
+  bool refreshing = false;
+  StoreGame update;
+  for (;;) {
+    const auto net = H->net();
+    const uint32_t elapsed = S->millis() - start;
+    if (net.state == NetInfo::CONNECTED) {
+      const auto st = H->store();
+      if (!refreshing) {
+        if (st.state != StoreInfo::LOADING) H->storeRefresh();
+        refreshing = true;
+      } else if (st.state != StoreInfo::LOADING && st.job != StoreInfo::JOB_DOWNLOADING) {
+        if (st.state != StoreInfo::READY || st.cached || !st.error.empty()) return true;
+        for (const auto &g : st.games)
+          if (g.system && g.id == "j2me" && g.state == StoreGame::UPDATE && g.missing.empty())
+            update = g;
+        break;
+      }
+    } else if (refreshing || net.state == NetInfo::FAILED || !net.saved || elapsed >= 3000) {
+      return true;
+    }
+    if (elapsed >= 10000) return true;
+    S->next_frame();
+    if (!H->launchRequest().empty()) return false;
+    if (H->navigation() & ARC_BTN_B) return true;
+    S->gfx_clear(L.bg);
+    statusBar("Java ME");
+    S->text_font(L.font);
+    S->text_box(T(S_CHECKING), L.pad, L.h / 2, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
+    S->gfx_end_frame();
+  }
+  if (!update.id.empty() &&
+      dialog("Java ME", fmt(S_UPDATE_AVAILABLE, update.version), {T(S_UPDATE_GAME), T(S_PLAY)}, 0) == 0) {
+    // The verified download replaces the old runtime atomically. On failure
+    // the installation screen reports the error and the old copy still works.
+    storeInstallScreen(update);
+  }
+  return H->appInstalled("j2me");
 }
 
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host) {

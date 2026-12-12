@@ -1,5 +1,8 @@
-// HAL storage on ESP32: two LittleFS volumes ("storage" at /fs, "games" at /games,
-// esp_littlefs over VFS) and settings in NVS (namespace "arclet").
+// The permanent Flash and optional FAT card use the same VFS operations.
+#include <esp_vfs_fat.h>
+#include <esp_ota_ops.h>
+#include <driver/sdspi_host.h>
+#include "hal/ota.h"
 #include <dirent.h>
 #include <esp_littlefs.h>
 #include <nvs.h>
@@ -16,16 +19,57 @@
 namespace arclet::hal {
 
 namespace {
-class LfsVolume : public Fs {
+class Volume : public Fs {
  public:
-  LfsVolume(const char *base, const char *label) : base_(base), label_(label) {}
-  bool begin() {
+  explicit Volume(const char *base) : base_(base) {}
+  bool begin(const esp_partition_t *part, bool scratch = false) {
+    if (!part) return false;
     esp_vfs_littlefs_conf_t c = {};
     c.base_path = base_;
-    c.partition_label = label_;
-    c.format_if_mount_failed = true;  // a new board (or a broken partition) gets an empty file system
-    mounted_ = esp_vfs_littlefs_register(&c) == ESP_OK;
-    return mounted_;
+    c.partition = part;
+    // Never auto-format an old split layout or a damaged user volume.
+    c.format_if_mount_failed = scratch;
+    if (!scratch) {
+      uint8_t bytes[256];
+      bool blank = true;
+      for (size_t i = 0; blank && i < part->size; i += sizeof bytes) {
+        if (esp_partition_read(part, i, bytes, sizeof bytes) != ESP_OK) return false;
+        for (auto v : bytes) if (v != 0xff) { blank = false; break; }
+      }
+      c.format_if_mount_failed = blank;
+    }
+    if (esp_vfs_littlefs_register(&c) != ESP_OK) return false;
+    part_ = part;
+    size_t total = 0;
+    if (esp_littlefs_partition_info(part, &total, nullptr) != ESP_OK || total != part->size) {
+      hal::log("[fs] unexpected size, migrate the split Flash backup first\n");
+      end();
+      return false;
+    }
+    return mounted_ = true;
+  }
+  void end() {
+    if (part_) esp_vfs_littlefs_unregister_partition(part_);
+    part_ = nullptr;
+    mounted_ = false;
+  }
+  void cardReady() {
+    ::mkdir(base_, 0775);
+    struct stat st;
+    mounted_ = !stat(base_, &st) && S_ISDIR(st.st_mode);
+    // Finish or undo interrupted FAT replacements before scanning the library.
+    for (auto dir : {"/games", "/apps", "/saves", "/saves2", "/saves3", "/saves4"}) {
+      for (const auto &e : list(dir)) {
+        auto pos = e.name.rfind(".bak");
+        if (pos == std::string::npos || pos < 5 || pos + 4 != e.name.size()) continue;
+        auto ext = e.name.substr(pos - 4, 4);
+        if (ext != ".sav" && ext != ".arc" && ext != ".j2p") continue;
+        auto path = std::string(dir) + "/" + e.name.substr(0, pos);
+        auto backup = path + ".bak";
+        if (exists(path.c_str())) remove(backup.c_str());
+        else renameFile(backup.c_str(), path.c_str());
+      }
+    }
   }
   bool mounted() override { return mounted_; }
   bool exists(const char *path) override {
@@ -63,7 +107,7 @@ class LfsVolume : public Fs {
     bool ok = f && fwrite(data, 1, len, f) == len;
     if (f) ok = fclose(f) == 0 && ok;
     // littlefs rename replaces the old file atomically: power loss leaves old or new.
-    return ok && rename(tmp.c_str(), dst.c_str()) == 0;
+    return ok && publish(tmp, dst);
   }
   FILE *openStage(const char *path) override {
     return mounted_ ? fopen(full(path).c_str(), "w+b") : nullptr;
@@ -84,13 +128,13 @@ class LfsVolume : public Fs {
       len -= n;
     }
     ok = fclose(f) == 0 && ok;
-    if (ok && rename(tmp.c_str(), dst.c_str()) == 0) return true;
+    if (ok && publish(tmp, dst)) return true;
     unlink(tmp.c_str());
     return false;
   }
   bool remove(const char *path) override { return mounted_ && unlink(full(path).c_str()) == 0; }
   bool renameFile(const char *from, const char *to) override {
-    return mounted_ && rename(full(from).c_str(), full(to).c_str()) == 0;
+    return mounted_ && publish(full(from), full(to));
   }
   void mkdir(const char *path) override {
     if (mounted_) ::mkdir(full(path).c_str(), 0775);
@@ -110,22 +154,72 @@ class LfsVolume : public Fs {
     closedir(h);
     return v;
   }
-  uint32_t usedBytes() override { return info(false); }
-  uint32_t totalBytes() override { return info(true); }
+  uint64_t usedBytes() override { return info(false); }
+  uint64_t totalBytes() override { return info(true); }
 
  private:
-  const char *base_, *label_;
+  const char *base_;
   bool mounted_ = false;
   std::string full(const char *path) const { return std::string(base_) + (path[0] == '/' ? "" : "/") + path; }
-  uint32_t info(bool total) {
+  const esp_partition_t *part_ = nullptr;
+  bool publish(const std::string &src, const std::string &dst) {
+    if (rename(src.c_str(), dst.c_str()) == 0) return true;
+    if (part_) return false;
+    // FatFs cannot rename over an existing file. Keep the prior file until
+    // the replacement is visible, and roll back failed renames.
+    const std::string backup = dst + ".bak";
+    if (rename(dst.c_str(), backup.c_str())) return false;
+    if (rename(src.c_str(), dst.c_str())) {
+      rename(backup.c_str(), dst.c_str());
+      return false;
+    }
+    unlink(backup.c_str());
+    return true;
+  }
+  uint64_t info(bool total) {
+    if (!mounted_) return 0;
+    if (!part_) {
+      uint64_t t = 0, free = 0;
+      if (esp_vfs_fat_info("/sd", &t, &free) != ESP_OK) return 0;
+      return total ? t : t - free;
+    }
     size_t t = 0, u = 0;
-    if (!mounted_ || esp_littlefs_info(label_, &t, &u) != ESP_OK) return 0;
-    return uint32_t(total ? t : u);
+    if (esp_littlefs_partition_info(part_, &t, &u) != ESP_OK) return 0;
+    return total ? t : u;
   }
 };
 
-LfsVolume g_storage("/fs", "storage");
-LfsVolume g_games("/games", "games");
+Volume g_storage("/fs"), g_card("/sd/arclet"), g_tmp("/tmp");
+
+void mountCard() {
+#if defined(ARCLET_SD_CS)
+  constexpr int pins[] = {ARCLET_SD_SCK, ARCLET_SD_MOSI, ARCLET_SD_MISO, ARCLET_SD_CS};
+#elif defined(ARCLET_BOARD_BREADBOARD_MONO) && !defined(ARCLET_STUDIO_QEMU)
+  constexpr int pins[] = {14, 13, 27, 26};
+#elif defined(ARCLET_BOARD_H1_S3_R1)
+  constexpr int pins[] = {39, 40, 41, 42};
+#else
+  constexpr int pins[] = {-1, -1, -1, -1};
+#endif
+  if (pins[0] < 0) return;
+  sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+  host.slot = SPI3_HOST;
+  spi_bus_config_t bus = {};
+  bus.sclk_io_num = pins[0];
+  bus.mosi_io_num = pins[1];
+  bus.miso_io_num = pins[2];
+  bus.quadwp_io_num = bus.quadhd_io_num = -1;
+  if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return;
+  sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
+  dev.host_id = SPI3_HOST;
+  dev.gpio_cs = gpio_num_t(pins[3]);
+  esp_vfs_fat_mount_config_t cfg = {};
+  cfg.max_files = 4;
+  sdmmc_card_t *card = nullptr;
+  if (esp_vfs_fat_sdspi_mount("/sd", &host, &dev, &cfg, &card) == ESP_OK)
+    g_card.cardReady();
+  else spi_bus_free(SPI3_HOST);
+}
 
 nvs_handle_t prefs() {
   static nvs_handle_t h = 0;
@@ -136,14 +230,32 @@ nvs_handle_t prefs() {
 }  // namespace
 
 Fs &fsStorage() { return g_storage; }
-Fs &fsGames() { return g_games; }
+Fs &fsCard() { return g_card; }
+
+Fs *tmpAcquire() {
+  if (!ota::spareAcquire()) return nullptr;
+  const auto *part = esp_ota_get_next_update_partition(nullptr);
+  if (part && part != esp_ota_get_running_partition() && g_tmp.begin(part, true)) return &g_tmp;
+  ota::spareRelease();
+  return nullptr;
+}
+void tmpRelease() {
+  g_tmp.end();
+  ota::spareRelease();
+}
 
 bool fsBegin() {
-  const bool a = g_storage.begin();
-  const bool b = g_games.begin();
-  if (!a) hal::log("[fs] storage partition not mounted: saves are off\n");
-  if (!b) hal::log("[fs] games partition not mounted: only built-in games\n");
-  return a && b;
+  const auto *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "fs");
+  if (!g_storage.begin(part)) {
+    hal::log("[fs] cannot mount unified fs; check layout and backup\n");
+    return false;
+  }
+  mountCard();
+  for (auto *fs : {&g_storage, &g_card}) {
+    if (!fs->mounted()) continue;
+    for (auto dir : {"/games", "/apps", "/saves", "/store"}) fs->mkdir(dir);
+  }
+  return true;
 }
 
 // The same NVS types the settings always had: int32 and string.

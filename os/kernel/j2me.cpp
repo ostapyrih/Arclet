@@ -1,3 +1,4 @@
+#include "kernel/volumes.h"
 // Package storage and launch bridge for the separately installed Java ME runtime.
 #include "kernel/j2me.h"
 
@@ -57,8 +58,8 @@ bool validPackage(const PackageHeader &h) {
   return h.size > overhead && h.size <= overhead + h.game.image_size;
 }
 
-bool readPackage(const char *path, PackageHeader &h) {
-  return hal::fsGames().readAt(path, 0, &h, sizeof h) == sizeof h && validPackage(h);
+bool readPackage(hal::Fs &fs, const char *path, PackageHeader &h) {
+  return fs.readAt(path, 0, &h, sizeof h) == sizeof h && validPackage(h);
 }
 
 bool readLegacy(CacheHeader &h) {
@@ -89,7 +90,7 @@ std::string gameId(const CacheHeader &h) {
   return id;
 }
 
-std::string packagePath(const CacheHeader &h) { return "/" + gameId(h) + ".j2p"; }
+std::string packagePath(const CacheHeader &h) { return "/games/" + gameId(h) + ".j2p"; }
 
 bool validImage(const uint8_t *data, const PackageHeader &pkg) {
   ImageHeader image;
@@ -100,12 +101,11 @@ bool validImage(const uint8_t *data, const PackageHeader &pkg) {
 
 // The games file is authoritative. A failed validation or write leaves the slot
 // with no cache header, so the interrupted restore can be retried at next launch.
-bool expandPackage(const char *path, const PackageHeader &pkg, bool cache) {
+bool expandPackage(hal::Fs &fs, const char *path, const PackageHeader &pkg, bool cache) {
   std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[2 * kPackageBlock]);
   if (!buf) return false;
   uint8_t *const plain = buf.get() + kPackageBlock;
   uint32_t offset = sizeof pkg, crc = 0;
-  auto &fs = hal::fsGames();
   for (uint32_t pos = 0; pos < pkg.game.image_size;) {
     uint32_t len;
     if (pkg.size - offset < sizeof len ||
@@ -289,18 +289,22 @@ static void describe(const CacheHeader &h, library::Game &out) {
 }
 
 void scan(std::vector<library::Game> &out) {
-  auto &fs = hal::fsGames();
-  for (const auto &entry : fs.list("/")) {
-    if (entry.name.size() < 5 || entry.name.compare(entry.name.size() - 4, 4, ".j2p") != 0) continue;
-    const std::string path = "/" + entry.name;
-    PackageHeader pkg;
-    if (!readPackage(path.c_str(), pkg) || entry.size != pkg.size || path != packagePath(pkg.game)) continue;
-    library::Game game;
-    describe(pkg.game, game);
-    game.path = path;
-    game.size = pkg.size;
-    game.incompatible = pkg.image_version != kImageVersion;
-    out.push_back(std::move(game));
+  for (bool card : {false, true}) {
+    auto &fs = volumes::disk(card);
+    for (const auto &entry : fs.list("/games")) {
+      if (entry.name.size() < 5 || entry.name.compare(entry.name.size() - 4, 4, ".j2p") != 0) continue;
+      const std::string path = "/games/" + entry.name;
+      PackageHeader pkg;
+      if (!readPackage(fs, path.c_str(), pkg) || entry.size != pkg.size || path != packagePath(pkg.game)) continue;
+      library::Game game;
+      describe(pkg.game, game);
+      if (card && hal::fsStorage().exists(path.c_str())) continue;
+      game.card = card;
+      game.path = path;
+      game.size = pkg.size;
+      game.incompatible = pkg.image_version != kImageVersion;
+      out.push_back(std::move(game));
+    }
   }
 
   CacheHeader h;
@@ -314,16 +318,19 @@ void scan(std::vector<library::Game> &out) {
 
 void adoptLegacy() {
   // A reset during receipt or validation may leave either staging file.
-  auto &fs = hal::fsGames();
-  fs.remove(kStage);
-  fs.remove((std::string(kStage) + ".tmp").c_str());
+  for (bool card : {false, true}) {
+    auto &fs = volumes::disk(card);
+    fs.remove(kStage);
+    fs.remove((std::string(kStage) + ".tmp").c_str());
+  }
   CacheHeader h;
   if (!readLegacy(h)) return;
   const std::string path = packagePath(h);
   CacheLease lease;
   if (!lease.held) return;
   PackageHeader existing;
-  if (readPackage(path.c_str(), existing)) {
+  auto &fs = volumes::target(volumes::Games, path);
+  if (readPackage(fs, path.c_str(), existing)) {
     confirmLegacyAdoption();
     return;
   }
@@ -384,10 +391,10 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx) {
   PackageHeader pkg;
   if (!read(ctx, reinterpret_cast<uint8_t *>(&pkg), sizeof pkg)) return Install::Interrupted;
   if (!validPackage(pkg) || pkg.size != size || pkg.image_version != kImageVersion) return Install::Invalid;
-  auto &fs = hal::fsGames();
+  auto &fs = volumes::target(volumes::Games, packagePath(pkg.game));
   if (!fs.mounted()) return Install::WriteFailed;
   fs.remove(kStage);  // an interrupted validation may have left an unpublished file
-  const uint32_t total = fs.totalBytes();
+  const auto total = fs.totalBytes();
   if (size > total - std::min(total, fs.usedBytes())) return Install::NoRoom;
   struct Receive {
     const PackageHeader &header;
@@ -408,7 +415,7 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx) {
   }, &transfer);
   Install result = transfer.interrupted ? Install::Interrupted : Install::WriteFailed;
   if (received) {
-    if (!expandPackage(kStage, pkg, false)) result = Install::Invalid;
+    if (!expandPackage(fs, kStage, pkg, false)) result = Install::Invalid;
     else if (fs.renameFile(kStage, packagePath(pkg.game).c_str())) result = Install::Ok;
   }
   fs.remove(kStage);
@@ -449,7 +456,7 @@ int run(const library::Game &g) {
   if (g.path.empty()) {
     if (!had_cache || !validGame(h)) return -1;
   } else {
-    if (!readPackage(g.path.c_str(), pkg) || pkg.image_version != kImageVersion) return -1;
+    if (!readPackage(volumes::disk(g.card), g.path.c_str(), pkg) || pkg.image_version != kImageVersion) return -1;
     CacheHeader desired = pkg.game;
     desired.version = kInstalledCacheVersion;
     const bool same = had_cache && memcmp(&h, &desired, sizeof h) == 0;
@@ -459,7 +466,7 @@ int run(const library::Game &g) {
       img = nullptr;
       hal::ota::spareUnmap();
       hal::log("[java] restoring %s from games\n", g.id.c_str());
-      if (!hal::ota::spareErase(kCacheImageOffset + h.image_size) || !expandPackage(g.path.c_str(), pkg, true) ||
+      if (!hal::ota::spareErase(kCacheImageOffset + h.image_size) || !expandPackage(volumes::disk(g.card), g.path.c_str(), pkg, true) ||
           !hal::ota::spareWrite(0, &h, sizeof h)) return -1;
     }
   }
@@ -473,7 +480,7 @@ int run(const library::Game &g) {
   loader::Module m;
   const auto *runtime = library::find("j2me");
   if (!runtime || runtime->manifest.kind != ARC_KIND_SYSTEM) return -1;
-  FILE *file = hal::fsGames().openRead(runtime->path.c_str());
+  FILE *file = volumes::disk(runtime->card).openRead(runtime->path.c_str());
   if (!file) return -1;
   const auto error = loader::loadJavaRuntime(file, runtime->size, caps::displayModes(),
                                             kCacheImageOffset + h.image_size, m);

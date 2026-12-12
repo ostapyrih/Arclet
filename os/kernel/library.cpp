@@ -1,3 +1,4 @@
+#include "kernel/volumes.h"
 #include "kernel/library.h"
 
 #include <string.h>
@@ -31,21 +32,28 @@ void scan() {
     g.image = e.image;
     g_games.push_back(g);
   }
-  hal::Fs &fs = hal::fsGames();
-  for (auto &e : fs.list("/")) {
-    if (e.name.size() < 5 || e.name.compare(e.name.size() - 4, 4, ".arc") != 0) continue;
-    Game g;
-    g.path = "/" + e.name;
-    ArcHeader h;
-    if (fs.readAt(g.path.c_str(), 0, &h, sizeof h) != sizeof h || !loader::hasManifest(h, e.size) ||
-        fs.readAt(g.path.c_str(), h.manifest_offset, &g.manifest, sizeof g.manifest) != sizeof g.manifest ||
-        !loader::checkManifest(g.manifest)) continue;
-    g.id = g.manifest.id;
-    g.size = e.size;
-    // An installed copy replaces the built-in one with the same id (an update).
-    for (size_t i = 0; i < g_games.size(); i++)
-      if (g_games[i].id == g.id) { g_games.erase(g_games.begin() + i); break; }
-    g_games.push_back(g);
+  for (bool card : {true, false}) {
+    for (const char *dir : {"/games", "/apps"}) {
+      auto &fs = volumes::disk(card);
+      for (auto &e : fs.list(dir)) {
+        if (e.name.size() < 5 || e.name.compare(e.name.size() - 4, 4, ".arc") != 0) continue;
+        Game g;
+        g.card = card;
+        g.path = std::string(dir) + "/" + e.name;
+        ArcHeader h;
+        if (fs.readAt(g.path.c_str(), 0, &h, sizeof h) != sizeof h || !loader::hasManifest(h, e.size) ||
+            fs.readAt(g.path.c_str(), h.manifest_offset, &g.manifest, sizeof g.manifest) != sizeof g.manifest ||
+            !loader::checkManifest(g.manifest)) continue;
+        g.id = g.manifest.id;
+        if (g.id + ".arc" != e.name || g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
+            (g.manifest.kind == ARC_KIND_SYSTEM) != (dir[1] == 'a')) continue;
+        g.size = e.size;
+        // An installed copy replaces the built-in one with the same id (an update).
+        for (size_t i = 0; i < g_games.size(); i++)
+          if (g_games[i].id == g.id) { g_games.erase(g_games.begin() + i); break; }
+        g_games.push_back(g);
+      }
+    }
   }
   j2me_host::scan(g_games);
   for (auto &g : g_games) g.save_bytes = saves::bytesFor(g.id.c_str());
@@ -65,7 +73,7 @@ const uint8_t *image(const Game &g, std::vector<uint8_t> &buf, size_t &size) {
     size = g.size;
     return g.image;
   }
-  if (!hal::fsGames().read(g.path.c_str(), buf)) return nullptr;
+  if (!volumes::disk(g.card).read(g.path.c_str(), buf)) return nullptr;
   size = buf.size();
   return buf.data();
 }
@@ -81,7 +89,7 @@ bool remove(const char *id) {
     settings::save();
     ok = true;
   } else {
-    ok = hal::fsGames().remove(g->path.c_str());
+    ok = volumes::disk(g->card).remove(g->path.c_str());
     if (!ok) return false;
   }
   if (settings::get().last_game == id) {

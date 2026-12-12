@@ -1,7 +1,8 @@
 # Launcher
 
 The Arclet OS shell (Phase 3). The home screen is a row of full-screen cards with icons:
-Continue (the last game), Games, Store, Arclet Network and Settings. LEFT / RIGHT slide
+Continue (the active player’s last game), Games, Store, Arclet Network, Settings, Players and
+Add over Wi-Fi (when available). LEFT / RIGHT slide
 between them, A opens one. Games are a grid of tiles (each game's initials on its own colour;
 a red mark when this console lacks something the game needs); a game's page has Play, Erase
 saves and Delete game. Store lists the catalog with Install / Update / Installed for each game,
@@ -10,6 +11,12 @@ the list stays readable offline. Settings: language, volume, brightness, theme o
 screens, Wi-Fi (network list and an on-screen keyboard), System update, About, factory reset.
 Arclet Network says "coming soon". English by default,
 Ukrainian on choice; the language is asked at first start.
+
+Players lets you create up to four local profiles, switch players or rename the current
+player. Enter a unique name of up to 12 characters with the on-screen keyboard. The
+first player keeps pre-upgrade saves. With multiple players, choose one at boot.
+Games are shared. Erase saves affects only the active player, while deleting the game
+keeps everyone's saves. Factory reset removes all players and saves.
 
 Everything moves a little: cards glide, the grid cursor slides between tiles, screens slide up
 into place, the focused card's icon bobs. Icons are drawn with primitives, so they scale from
@@ -22,3 +29,7 @@ implements it in `os/kernel/kernel.cpp`, the simulator in `sim/sim_launcher.cpp`
     python3 studio/sim_build.py launcher
     build/sim/launcher --window            # arrows, Z = A, X = B
     build/sim/launcher --display mono --window
+
+Reuse the same `--saves DIR` to test the player picker across simulator restarts.
+The launcher simulator logs game launches. Standalone game simulations still use
+their own `--saves DIR`.

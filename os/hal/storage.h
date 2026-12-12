@@ -1,5 +1,4 @@
-// Files and settings. Two file volumes: "storage" (saves, system files) and
-// "games" (installed .arc modules). Settings are small typed values (NVS on ESP32).
+// Internal Flash, optional removable media and a leased temporary volume.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -36,12 +35,15 @@ class Fs {
     uint32_t size;
   };
   virtual std::vector<Entry> list(const char *dir) = 0;
-  virtual uint32_t usedBytes() = 0;
-  virtual uint32_t totalBytes() = 0;
+  virtual uint64_t usedBytes() = 0;
+  virtual uint64_t totalBytes() = 0;
 };
 Fs &fsStorage();
-Fs &fsGames();
-bool fsBegin();  // mounts both; formats an empty or broken volume
+Fs &fsCard();
+bool fsBegin();
+// Temporary LittleFS holds an exclusive lease on the inactive OTA slot.
+Fs *tmpAcquire();
+void tmpRelease();
 
 namespace kv {  // persistent settings
 int32_t getInt(const char *key, int32_t fallback);

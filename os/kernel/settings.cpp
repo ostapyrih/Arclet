@@ -19,6 +19,11 @@ const Theme kThemes[] = {
 
 Values &get() { return g_values; }
 
+void selectPlayer(int slot) {
+  g_values.players.active = slot;
+  g_values.last_game = hal::kv::getStr(Profiles::key("last", slot).c_str(), "");
+}
+
 void load() {
   using namespace hal::kv;
   g_values.language = getInt("lang", 0);
@@ -26,7 +31,8 @@ void load() {
   g_values.volume = getInt("volume", 7);
   g_values.brightness = getInt("bright", 3);
   g_values.theme = getInt("theme", 0);
-  g_values.last_game = getStr("last", "");
+  g_values.players.load([](const std::string &key) { return hal::kv::getStr(key.c_str(), ""); });
+  selectPlayer(0);
   g_values.hidden = getStr("hidden", "");
   g_values.net_allowed = getStr("net_ok", "");
 }
@@ -38,7 +44,7 @@ void save() {
   setInt("volume", g_values.volume);
   setInt("bright", g_values.brightness);
   setInt("theme", g_values.theme);
-  setStr("last", g_values.last_game.c_str());
+  setStr(Profiles::key("last", g_values.players.active).c_str(), g_values.last_game.c_str());
   setStr("hidden", g_values.hidden.c_str());
   setStr("net_ok", g_values.net_allowed.c_str());
 }

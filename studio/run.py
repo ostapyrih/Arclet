@@ -111,6 +111,10 @@ def emulator(binary, headless, name, profile, monitor=None):
         if flash.stat().st_size != capacity or not 0x10000 < len(factory) <= system_b:
             raise ValueError(f"Invalid emulator flash layout: {flash}")
         with flash.open("r+b") as image:
+            image.seek(0x8000)
+            if b"games\0" in image.read(4096) and b"fs\0" in factory[0x8000:0x9000]:
+                raise ValueError(f"Back up and migrate {flash} first. See os/STORAGE.md")
+            image.seek(0)
             image.write(factory[:0x9000])
             image.seek(0xe000)
             image.write(factory[0xe000:])

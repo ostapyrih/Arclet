@@ -19,6 +19,7 @@ struct Game {
   const uint8_t *image = nullptr;  // built-in: in flash
   std::string path;                // installed: on the games volume
   uint32_t save_bytes = 0;
+  bool card = false;
   bool java = false;
   bool incompatible = false;  // installed for a different emulator image version
 };

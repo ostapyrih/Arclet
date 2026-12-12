@@ -13,7 +13,7 @@ const char *const kEn[S_COUNT] = {
     "Yes", "No", "OK",
     "Delete this game?", "Delete its saves?", "Reset all settings\nand delete saves?",
     "No games", "crashed last time.\nIt was not started.", "Needs", "built in", "installed", "Saves", "no saves", "Size",
-    "System", "Board", "Chip", "Saves", "Games", "Free RAM", "Open source: GPL-3.0",
+    "System", "Board", "Chip", "Flash", "SD", "Free RAM", "Open source: GPL-3.0",
     "Language", "Done", "by",
     "This board has no buttons.\nPut a gamepad in pairing mode.", "could not start:",
     "Games", "Store", "Arclet Network", "Coming soon",
@@ -39,6 +39,7 @@ const char *const kEn[S_COUNT] = {
     "Gamepad lost", "The game is paused.\nTurn the gamepad on.", "The game is paused.\nTurn the gamepad on\nor press a button.",
     "Add over Wi-Fi",
     "Not enough RAM for this Java game.",
+    "Players", "Add player", "Rename current", "Name", "Invalid or duplicate name.", "Could not save player.",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -47,7 +48,7 @@ const char *const kUk[S_COUNT] = {
     "Так", "Ні", "Гаразд",
     "Видалити цю гру?", "Стерти збереження?", "Скинути налаштування\nі стерти збереження?",
     "Немає ігор", "впала минулого разу.\nЇї не запущено.", "Потрібно", "вбудована", "встановлена", "Збереження", "немає", "Розмір",
-    "Система", "Плата", "Чип", "Збереження", "Ігри", "Вільна RAM", "Вільне ПЗ: GPL-3.0",
+    "Система", "Плата", "Чип", "Flash", "SD", "Вільна RAM", "Вільне ПЗ: GPL-3.0",
     "Мова", "Готово", "від",
     "На цій платі немає кнопок.\nУвімкни на геймпаді парування.", "не вдалося запустити:",
     "Ігри", "Магазин", "Arclet Network", "Скоро",
@@ -73,6 +74,7 @@ const char *const kUk[S_COUNT] = {
     "Геймпад відключився", "Гра на паузі.\nУвімкни геймпад.", "Гра на паузі.\nУвімкни геймпад\nабо натисни кнопку.",
     "Додати через Wi-Fi",
     "Бракує RAM для цієї Java-гри.",
+    "Гравці", "Додати гравця", "Змінити ім’я", "Ім’я", "Некоректне або зайняте ім’я.", "Не вдалося зберегти профіль.",
 };
 }  // namespace
 

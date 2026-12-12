@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include <string>
+#include "profiles.h"
 
 namespace arclet::settings {
 
@@ -12,6 +13,7 @@ struct Values {
   int volume = 7;         // 0..10
   int brightness = 3;     // 1..4
   int theme = 0;          // Arduboy colours on colour displays (index into themes())
+  Profiles players;
   std::string last_game;  // for Continue
   std::string hidden;     // built-in games the player deleted: ",id,id,"
   std::string net_allowed;  // games the player let online: ",id,id," (spec 7.4)
@@ -19,6 +21,7 @@ struct Values {
 
 Values &get();
 void load();
+void selectPlayer(int slot);
 void save();
 void apply();         // push volume, brightness, theme to the hardware
 void factoryReset();  // settings back to defaults (saves are erased by the caller)

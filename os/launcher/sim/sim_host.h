@@ -245,13 +245,39 @@ class SimHost : public LauncherHost {
     last.clear();
     printf("[launcher] factory reset\n");
   }
+  std::map<std::string, bool> onCard;
+  bool defaultCard(volumes::Type type) override { return s["sd" + std::to_string(type)]; }
+  bool setDefaultCard(volumes::Type type, bool card) override {
+    s["sd" + std::to_string(type)] = card;
+    printf("[launcher] default %d SD=%d\n", int(type), int(card));
+    return true;
+  }
+  std::vector<volumes::Item> files(volumes::Type type) override {
+    std::vector<volumes::Item> items;
+    if (type == volumes::Saves) {
+      if (!saved.empty()) items.push_back({saved, saved, saved + ".sav", 312, onCard[saved + ".sav"]});
+    } else {
+      for (auto &[m, size] : games) {
+        if ((m.kind == ARC_KIND_SYSTEM) != (type == volumes::Apps)) continue;
+        auto path = std::string(m.id) + ".arc";
+        items.push_back({m.id, m.title_en, path, size, onCard[path]});
+      }
+    }
+    return items;
+  }
+  bool changeFile(volumes::Type type, const volumes::Item &item, bool move) override {
+    if (!move) return type == volumes::Saves ? deleteSaves(item.id) : deleteGame(item.id);
+    onCard[item.path] = !item.card;
+    printf("[launcher] moved %s SD=%d\n", item.path.c_str(), int(!item.card));
+    return true;
+  }
   SystemInfo info() override {
     SystemInfo i;
     i.version = "0.1.0 (simulator)";
     i.board = "Desktop simulator";
     i.chip = "host";
-    i.storage_used = 12 * 1024, i.storage_total = 192 * 1024;
-    i.games_used = 40 * 1024, i.games_total = 768 * 1024;
+    i.storage_used = 12 * 1024, i.storage_total = 960 * 1024;
+    i.card_used = 40 * 1024, i.card_total = 8ULL << 30;
     i.ram_free = 180 * 1024;
     i.color = g_sys->display_class() == ARC_DISPLAY_COLOR;
     return i;

@@ -46,8 +46,61 @@ script = os.path.join(tmp, "launcher_input.txt")
 open(script, "w").write("20 RIGHT\n22 -\n30 A\n32 -\n50 RIGHT\n52 -\n56 RIGHT\n58 -\n62 RIGHT\n64 -\n70 A\n72 -\n80 RIGHT\n82 -\n")
 for display in ("color", "mono"):
     r = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display, "--frames", "100",
-                         "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT, env=env)
+                         "--saves", tmp, "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT, env=env)
     ok = all(x in r.stdout for x in ("setting lang = 1", "setting lang_set = 1", "setting lang = 0"))
     print(f"{'ok  ' if ok else 'FAIL'} launcher ({display})")
     fails += not ok
+
+    # Create "q" from Players, switch back, then choose q at the next boot.
+    def players(keys, expected):
+        profile_script = os.path.join(tmp, "profile_input.txt")
+        with open(profile_script, "w") as f:
+            for i, key in enumerate(keys.split()):
+                f.write(f"{10 + 5*i} {key}\n{12 + 5*i} -\n")
+        result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,
+                                 "--frames", "160", "--input", profile_script, "--saves", os.path.join(tmp, display)],
+                                capture_output=True, text=True, timeout=60, cwd=ROOT,
+                                env=dict(env, ARCLET_SIM_LANG="0", ARCLET_SIM_LAST=""))
+        return result.returncode == 0 and all("[launcher] player " + line in result.stdout for line in expected)
+
+    menu = "RIGHT RIGHT RIGHT RIGHT A "
+    ok = (players(menu + "DOWN A A UP UP LEFT A " + menu + "UP A", ["2 q", "1 Player 1"])
+          and players("DOWN A " + menu + "DOWN DOWN A RIGHT A UP UP LEFT A", ["2 q", "2 w"])
+          and players("DOWN A", ["2 w"]))
+    print(f"{'ok  ' if ok else 'FAIL'} launcher profile creation, switching and reboot ({display})")
+    fails += not ok
+
+    # Settings → Storage → Saves → Move, then change the default for new games.
+    storage_script = os.path.join(tmp, "storage_input.txt")
+    keys = "RIGHT RIGHT RIGHT A UP UP UP UP A DOWN DOWN A A A B DOWN A A B B B"
+    with open(storage_script, "w") as f:
+        for i, key in enumerate(keys.split()):
+            f.write(f"{10 + 8*i} {key}\n{12 + 8*i} -\n")
+    result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,
+                             "--frames", "210", "--input", storage_script, "--saves", os.path.join(tmp, "storage")],
+                            capture_output=True, text=True, timeout=60, cwd=ROOT,
+                            env=dict(env, ARCLET_SIM_LANG="0", ARCLET_SIM_LAST=""))
+    ok = (result.returncode == 0 and "moved ardubreakout.sav SD=1" in result.stdout
+          and "default 0 SD=1" in result.stdout)
+    print(f"{'ok  ' if ok else 'FAIL'} storage menu ({display})")
+    fails += not ok
+
+    # Refresh the Java runtime before launch. A accepts, B keeps the installed copy.
+    for mode, button in (("update", "A"), ("update", "B"), ("missing", "A"), ("current", "A"),
+                         ("incompatible", "A"), ("offline", "A"), ("failed", "A")):
+        java_script = os.path.join(tmp, "java_input.txt")
+        with open(java_script, "w") as f:
+            f.write(f"70 {button}\n72 -\n150 A\n152 -\n")
+        result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,
+                                 "--frames", "200", "--input", java_script, "--saves", tmp],
+                                capture_output=True, text=True, timeout=60, cwd=ROOT,
+                                env=dict(env, ARCLET_SIM_JAVA=mode, ARCLET_SIM_WIFI="on",
+                                         ARCLET_SIM_LANG="1" if display == "mono" else "0"))
+        install = mode in ("update", "missing") and button == "A"
+        ok = (result.returncode == 0 and "[launcher] java ready" in result.stdout
+              and result.stdout.count("store refresh") == int(mode != "offline")
+              and result.stdout.count("store install j2me") == int(install)
+              and result.stdout.count("store installed j2me") == int(install))
+        print(f"{'ok  ' if ok else 'FAIL'} Java runtime {mode} {button} ({display})")
+        fails += not ok
 sys.exit(1 if fails else 0)

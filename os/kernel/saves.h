@@ -1,5 +1,4 @@
-// Game saves (spec 7.2): one file per game, /saves/<id>.sav on the LittleFS
-// "storage" partition. A file holds named records:
+// Game saves (spec 7.2): one file per player and game, /saves[N]/<id>.sav on Flash or SD. A file holds named records:
 //   "#0".."#3"  save slots (SystemApi save_load/save_store)
 //   "#E"        Arduboy EEPROM image (sdk/arduino EEPROM.h)
 //   other names key-value entries (SystemApi kv_get/kv_set)
@@ -35,6 +34,9 @@ bool flush();
 
 // Dev aid: list /saves on the serial console.
 void list();
+std::string directory();
+bool available(const char *id);
+void eraseAll();  // factory reset, including uninstalled games
 
 // Library: a game's save file (not while it runs).
 bool eraseGame(const char *game_id);

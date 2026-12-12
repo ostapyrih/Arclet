@@ -1,3 +1,4 @@
+#include "kernel/volumes.h"
 #include "kernel/kernel.h"
 #include <arclet/java_host.h>
 #include "kernel/diagnostics.h"
@@ -89,7 +90,7 @@ void updateApps(const network::Status &st) {
   if (!st.catalog || st.catalog_cached || st.catalog.get() == done_for || st.job == network::Job::Downloading) return;
   done_for = st.catalog.get();
   for (const store::Entry &e : st.catalog->games) {
-    if (!e.system) continue;
+    if (!e.system || e.id == "j2me") continue;  // Java updates require consent at launch
     const library::Game *have = library::find(e.id.c_str());
     if (!have || have->manifest.kind != ARC_KIND_SYSTEM || have->manifest.game_version >= e.version) continue;
     if (store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()))) continue;
@@ -124,7 +125,6 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   bool deleteGame(const std::string &id) override {
     if (!library::remove(id.c_str())) return false;
-    saves::eraseGame(id.c_str());
     online::eraseContent(id.c_str());
     online::setAllowed(id.c_str(), false);
     library::scan();
@@ -167,14 +167,25 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   int themeCount() override { return settings::themeCount(); }
   const char *themeName(int i) override { return settings::theme(i).name; }
+  Profiles *profiles() override { return &settings::get().players; }
+  bool saveName(int slot, const std::string &name) override {
+    auto key = Profiles::key("player", slot);
+    hal::kv::setStr(key.c_str(), name.c_str());
+    return hal::kv::getStr(key.c_str(), "") == name;
+  }
+  void selectPlayer(int slot) override {
+    settings::selectPlayer(slot);
+    library::scan();  // refresh save sizes and legacy Java IDs for this player
+  }
   std::string lastGame() override { return settings::get().last_game; }
   void factoryReset() override {
-    for (auto &g : library::games()) saves::eraseGame(g.id.c_str());
+    saves::eraseAll();
     gamepad::forget();
     settings::factoryReset();
     library::scan();
   }
 
+  bool preparingJava = false;  // reserve the single Store job for the launch dialog
   launcher::StoreInfo store() override {
     const network::Status st = network::status();
     static uint32_t seen_installs = 0;
@@ -191,7 +202,7 @@ class FirmwareHost : public launcher::LauncherHost {
     o.job_error = st.job_error;
     o.progress = st.job_progress;
     if (!st.catalog) return o;
-    updateApps(st);
+    if (!preparingJava) updateApps(st);
     o.date = st.catalog->date;
     const bool uk = settings::get().language == ARC_LANG_UK;
     for (const store::Entry &e : st.catalog->games) {
@@ -266,6 +277,44 @@ class FirmwareHost : public launcher::LauncherHost {
   void updateCheck() override { network::checkUpdate(); }
   void updateInstall() override { network::installUpdate(); }
 
+  bool defaultCard(volumes::Type type) override { return volumes::prefersCard(type); }
+  bool setDefaultCard(volumes::Type type, bool card) override { return volumes::setDefault(type, card); }
+  std::vector<volumes::Item> files(volumes::Type type) override {
+    std::vector<volumes::Item> result;
+    if (type == volumes::Saves) {
+      // Include saves of uninstalled titles. Never enumerate another player's folder.
+      const auto dir = saves::directory();
+      for (bool card : {false, true}) {
+        for (auto &e : volumes::disk(card).list(dir.c_str())) {
+          if (e.name.size() <= 4 || e.name.compare(e.name.size() - 4, 4, ".sav")) continue;
+          auto id = e.name.substr(0, e.name.size() - 4);
+          const auto *g = library::find(id.c_str());
+          result.push_back({id, g ? titleOf(g->manifest) : id, dir + "/" + e.name, e.size, card});
+        }
+      }
+    } else {
+      library::scan();
+      for (auto &g : library::games()) {
+        if (g.path.empty() || (g.manifest.kind == ARC_KIND_SYSTEM) != (type == volumes::Apps)) continue;
+        result.push_back({g.id, titleOf(g.manifest), g.path, g.size, g.card});
+      }
+    }
+    return result;
+  }
+  bool changeFile(volumes::Type type, const volumes::Item &item, bool move) override {
+    if (network::status().job == network::Job::Downloading) return false;
+    if (type != volumes::Saves) {
+      library::scan();
+      const auto *g = library::find(item.id.c_str());
+      if (!g || g->path != item.path || g->size != item.size || g->card != item.card) return false;
+      if (!move) return deleteGame(item.id);
+    }
+    const bool ok = move ? volumes::move(item.card, item.path, item.size)
+                         : volumes::remove(item.card, item.path);
+    library::scan();
+    return ok;
+  }
+
   launcher::SystemInfo info() override {
     launcher::SystemInfo s;
     s.version = std::string(network::version()) + " (" + ARCLET_BUILD_ID + ")";
@@ -273,8 +322,8 @@ class FirmwareHost : public launcher::LauncherHost {
     s.chip = hal::chipName();
     s.storage_used = uint32_t(hal::fsStorage().usedBytes());
     s.storage_total = uint32_t(hal::fsStorage().totalBytes());
-    s.games_used = uint32_t(hal::fsGames().usedBytes());
-    s.games_total = uint32_t(hal::fsGames().totalBytes());
+    s.card_used = hal::fsCard().usedBytes();
+    s.card_total = hal::fsCard().totalBytes();
     s.ram_free = hal::memInfo().data_free;
     s.color = caps::current().display_class == ARC_DISPLAY_COLOR;
     return s;
@@ -292,7 +341,7 @@ void verifyAll() {
   for (auto &g : library::games()) {
     if (g.java) continue;
     if (!g.builtin) {
-      FILE *file = hal::fsGames().openRead(g.path.c_str());
+      FILE *file = volumes::disk(g.card).openRead(g.path.c_str());
       if (!file) continue;
       loader::Info info;
       auto e = loader::verifyInstall(file, g.size, caps::displayModes(), info);
@@ -349,7 +398,13 @@ bool startStudioGame(const std::string &id) {
 bool receiveStudioGame() {
   unsigned size = 0;
   if (sscanf(consoleLine().c_str(), "%u", &size) != 1 || !size) return false;
-  auto &fs = hal::fsGames();
+  for (const auto &game : library::games())
+    if (game.java && game.path.empty()) return false;  // sole legacy copy in spare
+  struct Scratch {
+    hal::Fs *volume = hal::tmpAcquire();
+    ~Scratch() { if (volume) hal::tmpRelease(); }
+  } scratch;
+  auto &fs = scratch.volume ? *scratch.volume : volumes::disk(volumes::prefersCard(volumes::Games));
   constexpr char stage[] = "/.studio-upload.tmp";
   fs.remove(stage);
   if (uint64_t(fs.usedBytes()) + size + 8192 > fs.totalBytes()) {
@@ -375,7 +430,18 @@ bool receiveStudioGame() {
   bool ok = closed && error == loader::Error::None && !id.empty() &&
             id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") == std::string::npos &&
             (info.manifest.kind != ARC_KIND_SYSTEM || loader::systemTrusted(info)) && id != "j2me";
-  if (ok) ok = fs.renameFile(stage, ("/" + id + ".arc").c_str());
+  if (ok) {
+    const bool app = info.manifest.kind == ARC_KIND_SYSTEM;
+    const auto path = (app ? "/apps/" : "/games/") + id + ".arc";
+    auto &dest = volumes::target(app ? volumes::Apps : volumes::Games, path);
+    if (&dest == &fs) ok = fs.renameFile(stage, path.c_str());
+    else {
+      constexpr auto incoming = "/.studio-copy.tmp";
+      ok = volumes::copy(fs, stage, dest, incoming, size) && dest.renameFile(incoming, path.c_str());
+      dest.remove(incoming);
+      fs.remove(stage);
+    }
+  }
   if (!ok) {
     fs.remove(stage);
     hal::log("[studio] rejected: %s\n", error == loader::Error::None ?
@@ -457,16 +523,20 @@ int launch(const std::string &id) {
   if (!g || g->incompatible) return -1;
   const std::string title = titleOf(g->manifest);
   const int lang = settings::get().language;
+  if (g->manifest.kind != ARC_KIND_SYSTEM && !saves::available(id.c_str())) {
+    g_message = lang == ARC_LANG_UK ? "Сховище збережень недоступне" : "Save storage unavailable";
+    return -1;
+  }
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
-    if (!g_host.appInstalled("j2me")) {
-      engine::beginGame();
-      const bool installed = launcher::installJavaRuntime(&engine::api(), g_host);
-      engine::endGame();
-      if (!installed) return -1;
-      library::scan();
-      g = library::find(id.c_str());
-      if (!g || !g->java) return -1;
-    }
+    engine::beginGame();
+    g_host.preparingJava = true;
+    const bool ready = launcher::prepareJavaRuntime(&engine::api(), g_host);
+    g_host.preparingJava = false;
+    engine::endGame();
+    if (!ready) return -1;
+    // Polling the Store can rescan the library and invalidate the old pointer.
+    g = library::find(id.c_str());
+    if (!g || !g->java || g->incompatible) return -1;
     network::pause();
     printMemory("before java");
     settings::get().last_game = id;
@@ -503,7 +573,7 @@ int launch(const std::string &id) {
   loader::Error err = loader::Error::Truncated;
   if (g->builtin) {
     err = loader::load(g->image, size, m, caps::displayModes());
-  } else if (FILE *file = hal::fsGames().openRead(g->path.c_str())) {
+  } else if (FILE *file = volumes::disk(g->card).openRead(g->path.c_str())) {
     err = loader::loadFile(file, size, m, caps::displayModes());
     fclose(file);
   }
@@ -580,7 +650,7 @@ void setup() {
   hal::profileLoopHeap("input");
   hal::fsBegin();
 #if ARCLET_DEV_MODE
-  hal::fsGames().remove("/.studio-upload.tmp");
+  for (bool sd : {false, true}) volumes::disk(sd).remove("/.studio-upload.tmp");
 #endif
   hal::profileLoopHeap("filesystems");
   saves::begin();

@@ -1,3 +1,4 @@
+#include "kernel/volumes.h"
 #include "kernel/dashboard.h"
 
 #include <stdio.h>
@@ -46,8 +47,8 @@ void quoted(std::string &out, const char *s) {
 }
 
 void list(const LocalRequest &r) {
-  auto &fs = hal::fsGames();
-  const uint32_t total = fs.totalBytes();
+  auto &fs = volumes::disk(volumes::prefersCard(volumes::Games));
+  const auto total = fs.totalBytes();
   std::string json = "{\"total\":" + std::to_string(total) + ",\"free\":" +
                      std::to_string(total - std::min(total, fs.usedBytes())) + ",\"formats\":[";
   const char *sep = "";

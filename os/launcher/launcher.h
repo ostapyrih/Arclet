@@ -8,6 +8,8 @@
 #include <vector>
 
 #include <arclet/system_api.h>
+#include "profiles.h"
+#include "storage_types.h"
 #include <arclet/system_app.h>
 
 namespace arclet::launcher {
@@ -23,7 +25,7 @@ struct GameEntry {
 struct SystemInfo {
   std::string version, board, chip;
   uint32_t storage_used = 0, storage_total = 0;  // bytes
-  uint32_t games_used = 0, games_total = 0;
+  uint64_t card_used = 0, card_total = 0;
   uint32_t ram_free = 0;
   bool color = false;  // colour display: theme setting is shown
 };
@@ -98,6 +100,10 @@ class LauncherHost {
   virtual void setSetting(const char *key, int value) = 0;
   virtual int themeCount() = 0;
   virtual const char *themeName(int i) = 0;
+  // Only the launcher, between games, may change the active player.
+  virtual Profiles *profiles() { return nullptr; }
+  virtual bool saveName(int, const std::string &) { return false; }
+  virtual void selectPlayer(int) {}
   virtual std::string lastGame() = 0;
   virtual void factoryReset() = 0;
 
@@ -128,6 +134,11 @@ class LauncherHost {
   virtual void padCancel() {}
   virtual void padForget() {}
 
+  virtual bool defaultCard(volumes::Type) { return false; }
+  virtual bool setDefaultCard(volumes::Type, bool) { return false; }
+  virtual std::vector<volumes::Item> files(volumes::Type) { return {}; }
+  virtual bool changeFile(volumes::Type, const volumes::Item &, bool /*move*/) { return false; }
+
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
 };
@@ -146,6 +157,6 @@ const char *uiText(int lang, int id);
 // and the Wi-Fi screen, drawn with `sys` while the app runs.
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host);  // launcher strings for the kernel (Str ids from ui_text.h)
 void showDashboard(const SystemApi *sys, LauncherHost &host);
-bool installJavaRuntime(const SystemApi *sys, LauncherHost &host);
+bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host);
 
 }  // namespace arclet::launcher

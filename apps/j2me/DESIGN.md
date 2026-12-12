@@ -2,7 +2,10 @@
 
 Arclet has an experimental J2ME runtime for a subset of CLDC 1.1 and MIDP 2.0. The runtime
 is a signed system app (`j2me.arc`, GPL-3.0-or-later). Opening a Java game offers to
-install the runtime from the catalog if it is missing. After installation, play is offline.
+install the runtime from the catalog if it is missing. When connected, the launcher
+refreshes the signed catalog before starting a Java game and offers a compatible
+newer runtime. Choose Play or press B to keep the installed version. If the check or
+download fails, the installed runtime remains usable. Gameplay works offline.
 
 ## Try it on the breadboard
 
@@ -60,14 +63,14 @@ to the physical display, preserving its aspect ratio.
 
 The converted image must be one contiguous, memory-mapped piece of flash; littlefs files are
 not contiguous, and a 4 MB board has no free flash for a new partition
-(1.5 + 1.5 MB system slots, 768 KB games, 192 KB storage).
+(1.5 + 1.5 MB system slots, 960 KiB shared storage).
 
-**The installed game lives on `games`; the inactive system slot is only a launch cache.**
+**The installed game lives under `games/` on Flash or SD; the inactive system slot is only a launch cache.**
 The USB installer requires the [developer serial boot flag](../../os/README.md#developer-serial-commands-115200-baud);
 pass `--dev-boot` to reset and enable it in the same connection.
 It sends the versioned `.j2p` package without accessing flash directly.
 
-- **Install:** store a compressed, prepared game file on the same `games` LittleFS volume
+- **Install:** store a compressed, prepared game file in the same `games/` folder
   as native titles. The `.j2p` header contains its format version, stable game ID, expanded
   size and CRC. The library scans these files regardless of the cache contents.
   Keeping just the original JAR would require a Java linker on the console or the phone
@@ -76,14 +79,14 @@ It sends the versioned `.j2p` package without accessing flash directly.
   stream-decompress the installed file in bounded chunks into the slot, verify it, then
   publish the cache header last and map the image. A power loss only invalidates the cache.
   Emulators that can read ordinary files need not use this slot at all.
-- **System update:** may overwrite the launch cache. Installed games remain on `games`
-  and saves on `storage`. Once the new firmware confirms itself, the next launch restores
+- **System update:** may overwrite the launch cache. Installed games remain in `games/`
+  and saves in the player’s save folder. Once the new firmware confirms itself, the next launch restores
   a compatible image locally, without Wi-Fi or another upload. A future incompatible
   runtime format needs an explicit migration or reimport, not silent removal of the title.
-- **Capacity:** budget the compressed installation against free space on `games` and the
+- **Capacity:** budget the compressed installation against free space on the selected volume and the
   expanded image against the slot space below the runtime cache. Code and read-only data
   each occupy whole 64 KiB mapping pages at the top of the slot. The loader compares and
-  replaces sectors from the verified `.arc` before each launch. Gravity Defied uses 111,778 bytes on `games` before
+  replaces sectors from the verified `.arc` before each launch. Gravity Defied uses 111,778 bytes in `games/` before
   filesystem overhead, and expands to 417,296 bytes. Blocks are independently compressed
   so the console only needs two 8 KiB buffers to restore the image. An existing legacy
   USB game is copied over on boot if there is space; reinstalling it over USB produces
@@ -100,7 +103,7 @@ printed below the QR. Leave this screen open while transferring; B closes the li
 and reopening the screen generates a new code.
 
 The console serves the dashboard, lists installed emulated games by emulator, and reports
-free space on `games`. Select Java ME, choose a `.jar` or `.j2p`, and press **Install**.
+free space on the selected volume. Select Java ME, choose a `.jar` or `.j2p`, and press **Install**.
 An update replaces the same suite; removing a game leaves its save intact.
 
 For a Java ME `.jar`, leave **Virtual phone screen** on Auto or enter a fallback
@@ -188,8 +191,9 @@ left soft key; R1 and SELECT map to the right soft key. X and Y map to `*` and `
 - Done: a flat flash image, USB installer, library launch, input and display integration, and
   a basic MIDP layer (`Canvas`, `GameCanvas`, graphics, PNG, fonts and timers). Basic
   `RecordStore` persists named stores and records in Arclet saves, with a 4 KiB encoded
-  quota per game. Like native games, RMS uses the game's `/saves/<id>.sav` on the storage
-  volume; the runner flushes it during play and on exit, and the launcher can erase it.
+  quota per game per player. RMS shares the native save layout on the storage volume.
+  Player one keeps `/saves/<id>.sav`, with separate directories `/saves2` through
+  `/saves4` for the other players. The runner flushes during play and on exit.
   A suite with the same `MIDlet-Vendor` and `MIDlet-Name` keeps its save across JAR
   updates. Reinstalling a previously converted JAR adopts its existing CRC-named save.
   The tests verify reads after a second VM starts.

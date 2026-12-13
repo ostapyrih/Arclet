@@ -1445,10 +1445,25 @@ void accountMenu() {
     int action = 1;
     int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
       rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, false, true});
+      if (reply.owner) rows.push_back({ua ? "Запити Store" : "Store requests", ">"});
       rows.push_back({ua ? "Вийти з ID" : "Sign out", ""});
       rows.push_back({T(S_BACK), ""});
     }, action);
-    if (pick == 1 && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
+    if (reply.owner && pick == 1) {
+      if (!idCall(identity::Request(Op::Pending), reply)) return;
+      if (!reply.job) return notice(title, ua ? "Немає запитів" : "No requests");
+      const auto label = reply.operation == "remove" ? (ua ? "Видалити" : "Remove") :
+                         reply.operation == "update" ? (ua ? "Оновити" : "Update") : (ua ? "Встановити" : "Install");
+      int choice = dialog(reply.requester, std::string(label) + "\n" + reply.game + "?",
+                          {ua ? "Схвалити" : "Accept", ua ? "Відхилити" : "Reject", T(S_BACK)}, 2);
+      if (choice == 0 || choice == 1) {
+        identity::Request q(choice ? Op::Reject : Op::Accept);
+        q.job = reply.job;
+        if (idCall(q, reply)) notice(title, ua ? "Готово" : "Done");
+      }
+      return;
+    }
+    if (pick == (reply.owner ? 2 : 1) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
       idCall(identity::Request(Op::Logout), reply);
     return;
   }
@@ -1553,6 +1568,12 @@ std::string home() {
         H->profiles() ? H->profiles()->names[H->profiles()->active] : "Arclet",
         [&] {
           std::vector<Card> v;
+          for (;;) {
+            auto progress = H->companion();
+            if (progress.empty()) break;
+            S->next_frame();
+            showText(S, *H, "Arclet Store", progress.c_str());
+          }
           tags.clear();
           const std::string id = H->lastGame();
           last = GameEntry{};

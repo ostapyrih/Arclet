@@ -167,6 +167,108 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   int themeCount() override { return settings::themeCount(); }
   const char *themeName(int i) override { return settings::theme(i).name; }
+  // Only called by the home carousel. Poll in the background, then reserve
+  // the launcher and the single Store job while changing the library.
+  std::string companion() override {
+    enum Phase { Idle, Waiting, Refresh, Confirm, Download };
+    static Phase phase = Idle;
+    static uint32_t next = 0;
+    static identity::Reply command;
+    static int slot = 0;
+    auto inventory = [] {
+      identity::Request q(identity::Op::Sync);
+      q.firmware = network::version();
+      auto &fs = volumes::disk(volumes::prefersCard(volumes::Games));
+      if (fs.mounted()) q.available = fs.totalBytes() - fs.usedBytes();
+      for (const auto &g : library::games()) {
+        if (g.builtin || g.manifest.kind == ARC_KIND_SYSTEM ||
+            g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) continue;
+        if (!q.games.empty()) q.games += ",";
+        q.games += "\"" + g.id + "\":" + std::to_string(g.manifest.game_version);
+      }
+      return q;
+    };
+    auto finish = [&](std::string error) -> std::string {
+      // A lost response must not reapply a command after a local change.
+      auto receipt = std::to_string(command.job) + ":" + error;
+      hal::kv::setStr("store_receipt", receipt.c_str());
+      phase = Idle;
+      next = hal::millis();
+      return {};
+    };
+    if (phase == Idle) {
+      if (int32_t(hal::millis() - next) < 0) return {};
+      next = hal::millis() + 3000;
+      if (!network::serviceAvailable()) return {};
+      // Any linked session can deliver owner-authorized tasks. Decisions
+      // always use the current profile through idSubmit instead.
+      for (slot = 0; slot < Profiles::limit; ++slot)
+        if (!hal::kv::getStr(Profiles::key("aid_token", slot).c_str(), "").empty()) break;
+      if (slot == Profiles::limit) return {};
+      auto q = inventory();
+      auto receipt = hal::kv::getStr("store_receipt", "");
+      auto sep = receipt.find(':');
+      if (sep != std::string::npos) {
+        q.job = strtoull(receipt.c_str(), nullptr, 10);
+        q.detail = receipt.substr(sep + 1);
+        q.outcome = q.detail.empty() ? "done" : "failed";
+      }
+      if (network::submitSync(slot, std::move(q))) phase = Waiting;
+      return {};
+    }
+    const auto st = network::status();
+    if (phase == Waiting) {
+      if (st.job == network::Job::Downloading || !network::takeSync(command)) return {};
+      phase = Idle;
+      next = hal::millis() + 15000;
+      if (command.status != 200 || !command.job) return {};
+      const auto *installed = library::find(command.game.c_str());
+      if (installed && (installed->builtin || installed->manifest.kind == ARC_KIND_SYSTEM))
+        return finish("protected");
+      if (command.operation == "remove")
+        return finish(!installed || deleteGame(command.game) ? "" : "remove failed");
+      if (command.operation != "install" && command.operation != "update") return finish("unknown action");
+      if (installed && installed->java) return finish("different game");
+      if (!installed && command.operation == "update") return finish("not installed");
+      network::storeRefresh();
+      phase = Refresh;
+      return command.game;
+    }
+    if (phase == Refresh) {
+      if (st.store == network::Store::Loading) return command.game;
+      const auto *entry = st.catalog ? st.catalog->find(command.game) : nullptr;
+      if (!entry || entry->system || !st.store_error.empty()) return finish("catalog unavailable");
+      if (store::systemMisfit(*entry, caps::current().arch, update::parseVersion(network::version())) ||
+          !missingText(store::manifestOf(*entry)).empty()) return finish("incompatible");
+      auto *have = library::find(command.game.c_str());
+      if (have && have->manifest.game_version >= entry->version) return finish("");
+      auto &fs = volumes::target(volumes::Games, "/games/" + command.game + ".arc");
+      if (!fs.mounted()) return finish("SD unavailable");
+      uint64_t need = uint64_t(fs.usedBytes()) + entry->size + 8192;
+      if (need > fs.totalBytes()) return finish("need:" + std::to_string(need - fs.totalBytes()));
+      auto q = inventory();
+      q.job = command.job;
+      q.outcome = "running";
+      q.detail = "download";
+      if (!network::submitSync(slot, std::move(q))) return finish("busy");
+      phase = Confirm;
+      return command.game;
+    }
+    if (phase == Confirm) {
+      identity::Reply confirmation;
+      if (!network::takeSync(confirmation)) return command.game;
+      if (confirmation.status != 200 || confirmation.job != command.job) {
+        phase = Idle;  // leave the running command on the server for redelivery
+        return {};
+      }
+      network::storeInstall(command.game);
+      phase = Download;
+      return command.game;
+    }
+    if (st.job == network::Job::Downloading) return command.game + " " + std::to_string(st.job_progress) + "%";
+    library::scan();
+    return finish(st.job == network::Job::Installed ? "" : "install failed");
+  }
   bool idLinked() override {
     auto key = Profiles::key("aid_token", settings::get().players.active);
     return !hal::kv::getStr(key.c_str(), "").empty();

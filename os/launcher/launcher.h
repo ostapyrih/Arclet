@@ -104,6 +104,7 @@ class LauncherHost {
   virtual const char *themeName(int i) = 0;
   // Only the launcher, between games, may change the active player.
   virtual bool idLinked() { return false; }
+  virtual std::string companion() { return {}; }
   virtual bool idSubmit(const identity::Request &) { return false; }
   virtual bool idTake(identity::Reply &) { return false; }
   virtual Profiles *profiles() { return nullptr; }

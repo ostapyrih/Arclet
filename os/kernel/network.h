@@ -70,6 +70,8 @@ std::string storeUrl();
 void setStoreUrl(const std::string &url);  // dev console; "" = the default
 
 bool serviceAvailable();
+bool submitSync(int slot, identity::Request request);
+bool takeSync(identity::Reply &reply);
 bool submitIdentity(int slot, const identity::Request &request);
 bool takeIdentity(identity::Reply &reply);
 identity::Reply runIdentity(int slot, const identity::Request &request);

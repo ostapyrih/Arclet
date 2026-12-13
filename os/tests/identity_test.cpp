@@ -45,6 +45,16 @@ int main() {
   answer = "{\"nick\":\"Player2\",\"token\":\"" + b + "\"}";
   assert(!call(1, Op::Finish).owner && nvs.at("aid_token2") == b);
   assert(sent["device"].asString() == device && sent["slot"].asNumber() == 1);
+  identity::Request sync(Op::Sync);
+  sync.games = "\"snake\":123";
+  sync.available = 456;
+  sync.job = 8;
+  sync.outcome = "done";
+  answer = R"({"command":{"id":9,"operation":"remove","game":"snake","nick":"Player2"}})";
+  auto task = network::runIdentity(0, sync);
+  assert(task.job == 9 && task.operation == "remove" && task.game == "snake");
+  assert(sent["games"]["snake"].num == 123 && sent["free"].num == 456 && sent["job"].num == 8);
+  assert(sent["token"].str == a && nvs.at("aid_token") == a);
   status = 503;
   call(0,Op::Me);
   assert(sent["token"].asString() == a && nvs.at("aid_token") == a);

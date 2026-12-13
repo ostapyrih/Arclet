@@ -49,20 +49,35 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   field(body, "email", q.email);
   field(body, "recovery", q.recovery);
   field(body, "ticket", q.ticket);
-  if (q.op == Op::Me || q.op == Op::Logout)
+  if (q.job) body += ",\"job\":" + std::to_string(q.job);
+  if (q.op == Op::Sync) {
+    body += ",\"games\":{" + q.games + "},\"free\":" + std::to_string(q.available);
+    field(body, "firmware", q.firmware);
+    field(body, "outcome", q.outcome);
+    field(body, "detail", q.detail);
+  }
+  if (q.op >= Op::Me)
     field(body, "token", hal::kv::getStr(key.c_str(), ""));
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync", "pending", "accept", "reject"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   out.status = hal::net::postJson(url.c_str(), body, response);
-  if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout))
+  if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout || q.op == Op::Sync))
     hal::kv::setStr(key.c_str(), "");
   if (out.status != 200) return out;
   json::Value result;
   if (!json::parse(response, result)) return {};
   out.nick = result["nick"].asString();
   out.owner = result["owner"].b;
+  if (q.op >= Op::Sync) {
+    const auto &command = result["command"];
+    out.job = uint64_t(command["id"].asNumber());
+    out.game = command["game"].asString();
+    out.operation = command["operation"].asString();
+    out.requester = command["nick"].asString();
+    return out;
+  }
   out.code = result["code"].asString();
   out.ticket = result["ticket"].asString();
   out.recovery = result["recovery"].asString();

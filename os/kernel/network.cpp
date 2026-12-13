@@ -66,6 +66,11 @@ IdState idState = IdState::Idle;
 int idSlot;
 identity::Request idRequest(identity::Op::Me);
 identity::Reply idResult;
+// Separate mailbox so a background poll never consumes a login response.
+IdState syncState = IdState::Idle;
+int syncSlot;
+identity::Request syncRequest(identity::Op::Sync);
+identity::Reply syncResult;
 bool g_radio = false, g_time_requested = false, g_auto_checked = false, g_cache_loaded = false;
 update::Release g_release;
 bool g_release_ok = false;
@@ -376,13 +381,24 @@ void doInstallGame(const std::string &id) {
 // ---- the task
 
 void step() {
-  bool identityJob = false;
+  bool identityJob = false, syncJob = false;
   {
     Locked l;
     if (idState == IdState::Queued) {
       idState = IdState::Busy;
       identityJob = true;
+    } else if (syncState == IdState::Queued) {
+      syncState = IdState::Busy;
+      syncJob = true;
     }
+  }
+  if (syncJob) {
+    auto result = runIdentity(syncSlot, syncRequest);
+    Locked l;
+    syncResult = std::move(result);
+    syncRequest = identity::Request(identity::Op::Sync);
+    syncState = IdState::Done;
+    return;
   }
   if (identityJob) {
     auto result = runIdentity(idSlot, idRequest);
@@ -514,6 +530,22 @@ void task(void *) {
   }
 }
 }  // namespace
+
+bool submitSync(int slot, identity::Request request) {
+  Locked l;
+  if (g_paused || syncState != IdState::Idle) return false;
+  syncSlot = slot;
+  syncRequest = std::move(request);
+  syncState = IdState::Queued;
+  return true;
+}
+bool takeSync(identity::Reply &reply) {
+  Locked l;
+  if (syncState != IdState::Done) return false;
+  reply = std::move(syncResult);
+  syncState = IdState::Idle;
+  return true;
+}
 
 bool submitIdentity(int slot, const identity::Request &request) {
   Locked l;

@@ -65,7 +65,7 @@ def main():
     flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function"]
     if any("local" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):
         flags.append('-DARCLET_LOCAL_GAME="' + game_id + '"')
-    if meta.get("server") or any("match" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):
+    if meta.get("sessions") or meta.get("server") or any("match" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):
         flags.append("-DARCLET_SIM_MATCH")
         incs.append("-I" + os.path.join(ROOT, "os"))
         sources.append(os.path.join(ROOT, "os/kernel/loader/sha512.cpp"))

@@ -12,15 +12,21 @@
 #include <unistd.h>
 #endif
 
+#ifdef ARCLET_SIM_MATCH
+#include "studio/simulator/link.h"
+#endif
 namespace arclet {
 // UDP wire v1. A key is used for one match seat only. Opposite directions
 // have distinct type bytes. Neither the account session nor the key is sent.
 class Match {
+#ifdef ARCLET_SIM_MATCH
+  StudioLink link;
+#endif
   int fd = -1;
   uint8_t key[32]{}, id[8]{};
   uint32_t tx = 0, rx = 0, last = 0, ping = 0;
   uint8_t slot = 0, players = 0;
-  bool lost = false, world = false;
+  bool lost = false, world = false, waiting = false;
   uint32_t presence = 0;
 
   void tag(const uint8_t *data, int n, uint8_t *out) {
@@ -41,7 +47,11 @@ class Match {
     b[12] = kind;
     if (size) memcpy(b+15, data, size);
     tag(b, 15+size, b+15+size);
+#ifdef ARCLET_SIM_MATCH
+    return link.transmit(fd,b,31+size)==31+size;
+#else
     return send(fd, b, 31+size, 0) == 31+size;
+#endif
   }
  public:
   bool active() const { return fd >= 0; }
@@ -84,7 +94,11 @@ class Match {
     if (!lost && now-ping >= (rx ? 1000u : 300u)) { ping=now; emit(1); }
     for (int i=0;!lost && i<12;++i) {
       uint8_t b[262], mac[16];
+#ifdef ARCLET_SIM_MATCH
+      int n=link.receive(fd,b,sizeof b);
+#else
       int n=recv(fd,b,sizeof b,MSG_DONTWAIT);
+#endif
       if (n<0) break;
       if (n<31 || n>261 || memcmp(id,b,8) || b[12]<129 || b[12]>131) continue;
       uint32_t seq;
@@ -95,7 +109,8 @@ class Match {
       for (int j=0;j<16;++j) diff |= mac[j]^b[n-16+j];
       if (diff) continue;
       if (b[12]==129) {
-        world = n == 35;
+        world = n == 35 || n == 36;
+        waiting = n == 36 && b[19] == 0;
         if (b[13] >= (world ? 32 : 4)) continue;
         slot=b[13];
         if (world) memcpy(&presence,b+15,4);
@@ -111,7 +126,10 @@ class Match {
     }
     if (now-last>10000) lost=true;
     info.room=presence; info.players=players; info.slot=slot;
-    info.state=lost ? ARC_LOCAL_LOST : rx && (world || ((players&1) && (players&14))) ? ARC_LOCAL_PLAYING : ARC_LOCAL_JOINING;
+    info.state=lost ? ARC_LOCAL_LOST : waiting ? ARC_LOCAL_LOBBY : rx && (world || ((players&1) && (players&14))) ? ARC_LOCAL_PLAYING : ARC_LOCAL_JOINING;
+#ifdef ARCLET_SIM_MATCH
+    link.stats(slot,world?presence:players,info.state);
+#endif
     return 0;
   }
 };

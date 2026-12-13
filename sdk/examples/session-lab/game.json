@@ -1,0 +1,6 @@
+{
+ "id":"session-lab","version":"0.4.0","type":"native","author":"Arclet","license":"MIT",
+ "name":{"en":"Session Lab","uk":"Сесії"},"display":["mono","color"],
+ "requires":{"buttons":["a","b","dpad"]},"server":"server/count.cpp",
+ "sessions":{"max_players":8,"player_create":true,"relay":true,"wasm":true,"save":true}
+}

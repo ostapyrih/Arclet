@@ -85,6 +85,16 @@ int main() {
   answer = "{\"lobby\":{\"started\":true},\"ticket\":\"" + std::string(64, 'c') + "\"}";
   auto access = network::runIdentity(0, lobby);
   assert(access.started && access.ticket == std::string(64,'c') && nvs.at("aid_token") == a);
+  lobby.action="dataWrite";
+  lobby.detail="slot";
+  lobby.sessionLimit=1;
+  lobby.sessionFlags=1;
+  lobby.job=3;
+  lobby.operation="01ef";
+  answer=R"({"next":4,"value":"01ef","code":"0123456789ab"})";
+  auto result=network::runIdentity(0,lobby);
+  assert(result.next==4 && result.value=="01ef" && result.code=="0123456789ab");
+  assert(sent["public"].b && sent["job"].num==3 && sent["detail"].str=="slot");
   identity::Request download(Op::Package);
   download.game = "java-12345678";
   download.job = 9;

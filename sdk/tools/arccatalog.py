@@ -94,6 +94,8 @@ def entry(game_dir, arc_path, base_url, out):
          "genre": meta.get("genre", ""), "license": meta.get("license", ""),
          "source_url": meta.get("source_url", ""), "min_system": meta.get("min_system", "0.0.0")}
     e.update(arc)
+    if "sessions" in meta:
+        e["sessions"] = meta["sessions"]
     if "world" in meta:
         if not arc.get("server"):
             sys.exit("world requires a server segment")

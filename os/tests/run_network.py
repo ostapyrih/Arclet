@@ -23,3 +23,6 @@ with tempfile.TemporaryDirectory() as tmp:
         if host.wait(timeout=10):
             raise RuntimeError("local host missed reply")
     print("ok   Studio multiplayer over loopback UDP between two processes")
+    subprocess.run(["c++", "-std=c++17", "-Wall", "-Isdk/include",
+                    "studio/tests/netcode.cpp", "-o", exe], cwd=root, check=True)
+    subprocess.run([exe], check=True)

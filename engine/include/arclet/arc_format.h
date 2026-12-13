@@ -46,6 +46,7 @@
 #define ARC_FEAT_MATCH (1u << 5)
 #define ARC_FEAT_SERVER (1u << 6)
 #define ARC_FEAT_WORLD (1u << 7)
+#define ARC_FEAT_SESSIONS (1u << 8)
 #define ARC_FEAT_LOCAL (1u << 4)     /* nearby multiplayer */
 #define ARC_FEAT_RUMBLE (1u << 3)
 

@@ -307,6 +307,11 @@ namespace {
 bool eraseFiles(hal::Fs &fs, const std::string &dir) {
   if (!fs.mounted()) return true;
   for (const auto &entry : fs.list(dir.c_str())) {
+    if (entry.name.size()>=10 && (entry.name.rfind(".sav.cloud")==entry.name.size()-10 ||
+        (entry.name.size()>=14 && entry.name.rfind(".sav.cloud.tmp")==entry.name.size()-14))) {
+      if (!fs.remove((dir+"/"+entry.name).c_str())) return false;
+      continue;
+    }
     const auto dot = entry.name.find('.');
     if (dot == std::string::npos) continue;
     const auto suffix = entry.name.substr(dot);

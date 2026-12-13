@@ -129,7 +129,76 @@ void requestRadio(Radio op) {
   while (radio.load() != Radio::Idle) hal::delayMs(2);
 }
 
+uint8_t pendingSession = 0;
+int sessionControl(int op, ArcLocal &msg) {
+  if (!manifest || !(manifest->uses & ARC_FEAT_SESSIONS) || localActive) return -1;
+  if (op == ARC_SESSION_BEGIN) {
+    ArcSessionRequest r{};
+    memcpy(&r,msg.data,sizeof r);
+    if (pendingSession || !r.action || r.action>ARC_GAME_RPC || r.limit>128 || r.mode>2 ||
+        r.tag[24] || r.save[24] || r.code[12] || r.nick[20]) return -1;
+    static const char *actions[]={"","sessionCreate","sessionFind","sessionJoin","sessionResume",
+                                  "sessionStart","sessionInvite","sessionLeave",
+                                  "dataRead","dataWrite","dataDelete","dataList","gameRPC"};
+    identity::Request q(identity::Op::Lobby);
+    q.action=actions[r.action]; q.game=manifest->id; q.version=manifest->game_version;
+    q.code=r.code; q.nick=r.nick; q.text=r.tag; q.detail=r.save; q.cursor=r.cursor;
+    q.sessionLimit=r.limit; q.sessionFlags=r.flags;
+    q.operation=r.mode==2?"wasm":r.mode==1?"relay":"";
+    if (r.action>=ARC_DATA_READ) {
+      q.operation.clear();
+      q.sessionLimit=1;
+      if (r.action==ARC_DATA_WRITE || r.action==ARC_DATA_DELETE) q.job=r.cursor;
+      for (unsigned i=0;i<r.limit;i++) {
+        const char *hex="0123456789abcdef";
+        auto b=msg.data[sizeof r+i];
+        q.operation+=hex[b>>4]; q.operation+=hex[b&15];
+      }
+    }
+    if (!network::submitIdentity(settings::get().players.active,q)) return -1;
+    pendingSession=r.action;
+    return 0;
+  }
+  if (!pendingSession) return -1;
+  identity::Reply reply;
+  if (!network::takeIdentity(reply)) return 0;
+  auto action=pendingSession;
+  pendingSession=0;
+  if (reply.status!=200) return reply.status ? reply.status : -1;
+  if (action==ARC_SESSION_CREATE || action==ARC_SESSION_JOIN || action==ARC_SESSION_RESUME) {
+    if (!connectMatch(reply.ticket.c_str(),reply.matchHost)) return -1;
+  }
+  if (action==ARC_SESSION_LEAVE) match.finish();
+  ArcSessionResult result{};
+  result.next=reply.next; result.canCreate=reply.canCreate;
+  snprintf(result.code,sizeof result.code,"%s",reply.code.c_str());
+  if (action==ARC_DATA_READ || action==ARC_GAME_RPC) {
+    if (reply.value.size()>256 || reply.value.size()%2) return -1;
+    auto bytes=reinterpret_cast<unsigned char *>(result.entries);
+    for (unsigned i=0;i<reply.value.size();i++) {
+      char c=reply.value[i];
+      if (!(c>='0' && c<='9') && !(c>='a' && c<='f')) return -1;
+      bytes[i/2]=(bytes[i/2]<<4)|(c<='9'?c-'0':c-'a'+10);
+    }
+    result.count=reply.value.size()/2;
+  } else for (auto &row:reply.items) {
+    if (result.count==4) break;
+    auto &e=result.entries[result.count++];
+    if (action==ARC_DATA_LIST) {
+      snprintf(e.tag,sizeof e.tag,"%s",row.text.c_str());
+      snprintf(e.code,sizeof e.code,"%u",unsigned(row.id));
+      continue;
+    }
+    snprintf(e.code,sizeof e.code,"%s",row.text.c_str());
+    snprintf(e.tag,sizeof e.tag,"%s",row.status.c_str());
+    e.count=row.online; e.limit=row.id; e.mode=row.state=="wasm"?2:1;
+  }
+  memcpy(msg.data,&result,sizeof result);
+  return 200;
+}
+
 int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
+  if (op == ARC_SESSION_BEGIN || op == ARC_SESSION_RESULT) return sessionControl(op,*info);
   if (op == ARC_MATCH_POLL || op == ARC_MATCH_SEND) return match.poll(op, *info, hal::millis());
   if (match.active()) return -1;
   if (!manifest || !((manifest->needs | manifest->uses) & ARC_FEAT_LOCAL)) return -1;
@@ -291,6 +360,11 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
 #ifndef ARCLET_STUDIO_QEMU
   radio.store(Radio::Idle);
   leaveLocal();
+  if (pendingSession) {
+    identity::Reply unused;
+    while (!network::takeIdentity(unused)) hal::delayMs(5);
+    pendingSession=0;
+  }
   manifest = nullptr;
 #endif
   online::endGame();

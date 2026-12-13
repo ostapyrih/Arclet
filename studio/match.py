@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Build a game and launch a Studio online match with a short-lived seat key."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from hashlib import sha256
+from cloud import Cloud
 import getpass
 import json
 import os
@@ -28,6 +32,69 @@ def launch(base, game, reply, args):
     host = reply.get("matchHost") or urlparse(base).hostname
     env = dict(os.environ, ARCLET_MATCH_HOST=host, ARCLET_MATCH_TICKET=reply["ticket"])
     return subprocess.call([ROOT / "build/sim" / game, *args], env=env)
+
+
+def sessions(base, session, meta, args):
+    """The game controls its own session. The parent keeps the account token."""
+    import socket
+    import struct
+    major, minor, patch = map(int, meta["version"].split("."))
+    version = major << 16 | minor << 8 | patch
+    actions = ("", "Create", "Find", "Join", "Resume", "Start", "Invite", "Leave")
+    modes = ("", "relay", "wasm")
+    def string(b):
+        return b.split(b"\0", 1)[0].decode("ascii")
+
+    def exchange(data):
+        cursor, action, limit, flags, mode, code, tag, save, nick = struct.unpack("<I4B13s25s25s21s", data[:92])
+        if not action:
+            raise ValueError()
+        name = ("session"+actions[action] if action<8 else
+                ["dataRead","dataWrite","dataDelete","dataList","gameRPC"][action-8])
+        request = dict(session, action=name, game=meta["id"], version=version,
+                       limit=limit, public=bool(flags & 1), late=bool(flags & 2), cursor=cursor,
+                       operation=modes[mode], code=string(code), text=string(tag), detail=string(save), nick=string(nick))
+        if action>=8:
+            request.update(job=cursor if action in (9,10) else 0, operation=data[92:].hex(), limit=1)
+        page = api(base, "lobby", request)
+        items = page.get("items", [])[:4]
+        result = struct.pack("<I13sBB", page.get("next", 0), page.get("code", "").encode(),
+                             len(items), page.get("canCreate", False))
+        if action in (8,12):
+            raw = bytes.fromhex(page.get("value", ""))
+            result = struct.pack("<I13sBB", page.get("next", 0), b"", len(raw), 0)+raw
+        for item in items:
+            if action==11:
+                result += struct.pack("<13s25sBBB", str(item["id"]).encode(), item["text"].encode(), 0,0,0)
+                continue
+            result += struct.pack("<13s25sBBB", item["text"].encode(), item.get("status", "").encode(),
+                                  item.get("online", 0), item["id"], modes.index(item["state"]))
+        host = page.get("matchHost") or urlparse(base).hostname
+        return struct.pack("<i184s65s256s", 200, result, page.get("ticket", "").encode(), host.encode())
+
+    parent, child = socket.socketpair(type=socket.SOCK_DGRAM)
+    with parent, child:
+        fd = child.fileno()
+        env = dict(os.environ, ARCLET_SESSION_FD=str(fd))
+        with subprocess.Popen([ROOT / "build/sim" / meta["id"], *args], env=env, pass_fds=(fd,)) as proc:
+            child.close()
+            parent.settimeout(.2)
+            while proc.poll() is None:
+                try:
+                    data = parent.recv(256)
+                except socket.timeout:
+                    continue
+                try:
+                    response = exchange(data)
+                except HTTPError as e:
+                    response = struct.pack("<i", e.code)
+                except (ValueError, KeyError, IndexError, OSError, struct.error):
+                    response = struct.pack("<i", -1)
+                try:
+                    parent.send(response)
+                except OSError:
+                    break
+            return proc.wait()
 
 
 def world(base, session, meta, args, server=None, create=None, listing=False):
@@ -91,7 +158,13 @@ def play(base, session, meta, mode, count, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path)
-    parser.add_argument("--nick", required=True)
+    parser.add_argument("--nick", required=True, action="append", help="Repeat for additional clients")
+    parser.add_argument("--cloud",action="store_true",help="Synchronize saves, including offline games")
+    parser.add_argument("--development",action="store_true",help="Local Compose with its own database")
+    parser.add_argument("--lag",type=int,default=0,help="Inbound UDP delay in milliseconds")
+    parser.add_argument("--loss",type=int,default=0,help="Inbound UDP loss percentage")
+    parser.add_argument("--cut",type=int,default=0,help="Disconnect after N seconds")
+    parser.add_argument("--stats",action="store_true")
     parser.add_argument("--players", type=int, choices=[2, 3, 4], default=2)
     parser.add_argument("--network", default="https://arclet.ostapyrih.com")
     group = parser.add_mutually_exclusive_group()
@@ -102,13 +175,24 @@ def main():
     group.add_argument("--server", type=int)
     group.add_argument("--create-server")
     args = parser.parse_args()
-    base = args.network.rstrip("/")
+    base = "http://127.0.0.1:8787" if args.development else args.network.rstrip("/")
+    if not (0<=args.lag<=5000 and 0<=args.loss<=100 and 0<=args.cut<=86400):
+        parser.error("Invalid network simulation parameters")
+    os.environ.update(ARCLET_LAG=str(args.lag),ARCLET_LOSS=str(args.loss),ARCLET_CUT=str(args.cut))
+    if args.stats:
+        os.environ["ARCLET_STATS"]="1"
+    if args.cloud:
+        os.environ["ARCLET_CLOUD"]="1"
     if not base.startswith("https://") and base != "http://127.0.0.1:8787":
         parser.error("Use an HTTPS service")
-    if not re.fullmatch("[a-zA-Z0-9_]{3,20}", args.nick):
+    if not all(re.fullmatch("[a-zA-Z0-9_]{3,20}", n) for n in args.nick):
         parser.error("Invalid nickname")
     meta = json.loads((args.game / "game.json").read_text())
-    if not meta.get("server") and not any("match" in meta.get(k, {}).get("features", [])
+    if not re.fullmatch("[a-zA-Z0-9_-]{1,63}",meta["id"]):
+        parser.error("Invalid game ID")
+    if len(set(n.lower() for n in args.nick))!=len(args.nick) or len(args.nick)>32:
+        parser.error("Use up to 32 distinct accounts")
+    if not args.cloud and not meta.get("sessions") and not meta.get("server") and not any("match" in meta.get(k, {}).get("features", [])
                                           for k in ("requires", "uses")):
         parser.error("This game has no match support")
     if meta.get("world") and args.mode:
@@ -117,20 +201,48 @@ def main():
         parser.error("This game has no persistent servers")
     subprocess.run([sys.executable, ROOT / "studio/sim_build.py", args.game], check=True)
     folder = Path.home() / ".arclet" / "studio"
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = folder / (args.nick.lower() + ".device")
-    if not path.exists():
-        with path.open("x") as f:
-            os.fchmod(f.fileno(), 0o600)
-            f.write(secrets.token_hex(32))
-    session = dict(device=path.read_text().strip(), slot=0)
-    session["token"] = api(base, "login", dict(session, nick=args.nick, password=getpass.getpass()))["token"]
-    try:
-        if meta.get("world"):
-            return world(base, session, meta, ["--window"], args.server, args.create_server, args.servers)
-        return play(base, session, meta, args.mode or "quick", args.players, ["--window"])
-    finally:
-        api(base, "logout", session)
+    if base!="https://arclet.ostapyrih.com":
+        folder /= sha256(base.encode()).hexdigest()[:16]
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+
+    def launch_client(client):
+        session, cloud, params = client
+        if meta.get("sessions"):
+            status = sessions(base,session,meta,params)
+        elif meta.get("world"):
+            status = world(base,session,meta,params,args.server,args.create_server,args.servers)
+        elif meta.get("server") or any("match" in meta.get(k,{}).get("features",[]) for k in ("requires","uses")):
+            status = play(base,session,meta,args.mode or "quick",args.players,params)
+        else:
+            status = subprocess.call([ROOT/"build/sim"/meta["id"],*params])
+        if cloud and status==0:
+            cloud.upload()
+        return status or 0
+
+    with ExitStack() as stack:
+        clients = []
+        for nick in args.nick:
+            path = folder / (nick.lower()+".device")
+            if not path.exists():
+                with path.open("x") as f:
+                    os.fchmod(f.fileno(),0o600)
+                    f.write(secrets.token_hex(32))
+            session = dict(device=path.read_text().strip(),slot=0)
+            password = getpass.getpass(f"{nick} @ {base}: ")
+            session["token"] = api(base,"login",dict(session,nick=nick,password=password))["token"]
+            stack.callback(api,base,"logout",session)
+            directory = folder/nick.lower()/meta["id"]
+            cloud = None
+            if args.cloud:
+                def call(action, account=session, **kw):
+                    return api(base,"lobby",dict(account,game=meta["id"],action=action,**kw))
+                cloud = Cloud(directory/"cloud",call)
+                cloud.before()
+                directory = cloud.folder
+            directory.mkdir(parents=True,exist_ok=True)
+            clients.append((session,cloud,["--window","--saves",str(directory)]))
+        with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+            return int(any(list(pool.map(launch_client,clients))))
 
 
 if __name__ == "__main__":

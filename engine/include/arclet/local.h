@@ -12,3 +12,25 @@ typedef struct ArcLocal {
   uint8_t state, slot, players, ready; /* players and ready are bit masks */
   uint8_t sender, size, data[ARC_LOCAL_MAX];
 } ArcLocal;
+
+// Session control v1 travels inside ArcLocal.data. Credentials stay in the host.
+enum { ARC_SESSION_BEGIN=10, ARC_SESSION_RESULT };
+enum { ARC_SESSION_CREATE=1, ARC_SESSION_FIND, ARC_SESSION_JOIN, ARC_SESSION_RESUME,
+       ARC_SESSION_START, ARC_SESSION_INVITE, ARC_SESSION_LEAVE,
+       ARC_DATA_READ, ARC_DATA_WRITE, ARC_DATA_DELETE, ARC_DATA_LIST, ARC_GAME_RPC };
+enum { ARC_SESSION_ANY=0, ARC_SESSION_RELAY=1, ARC_SESSION_WASM=2 };
+typedef struct ArcSessionRequest {
+  uint32_t cursor;
+  uint8_t action, limit, flags, mode;
+  char code[13], tag[25], save[25], nick[21];
+} ArcSessionRequest;
+typedef struct ArcSessionEntry {
+  char code[13], tag[25];
+  uint8_t count, limit, mode;
+} ArcSessionEntry;
+typedef struct ArcSessionResult {
+  uint32_t next;
+  char code[13];
+  uint8_t count, canCreate;
+  ArcSessionEntry entries[4];
+} ArcSessionResult;

@@ -7,6 +7,7 @@
 #include <arclet/system_api.h>
 #ifdef ARCLET_SIM_MATCH
 #include "engine/match.h"
+#include <cerrno>
 static arclet::Match onlineMatch;
 #endif
 #include <stdio.h>
@@ -178,7 +179,7 @@ const ArcCaps *pCaps() {
   const char *mode = getenv("ARCLET_SIM_NETWORK");
   c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS;
 #ifdef ARCLET_SIM_MATCH
-  c.flags |= ARC_CAP_MATCH;
+  c.flags |= ARC_CAP_MATCH | ARC_CAP_SESSIONS;
 #endif
 #ifdef ARCLET_LOCAL_GAME
   c.flags |= ARC_CAP_LOCAL;
@@ -238,6 +239,14 @@ void showFrame() {
 
 // ---- saves: one file per record under <saves>/
 std::string savePath(const char *name) {
+  if (getenv("ARCLET_CLOUD")) {
+    std::string key;
+    const char *digits="0123456789abcdef";
+    for (auto c=(const unsigned char *)name;*c;c++) {
+      key+=digits[*c>>4]; key+=digits[*c&15];
+    }
+    return O.saves+"/"+key+".bin";
+  }
   std::string n = name;
   for (char &c : n) if (c == '/' || c == '\\') c = '_';
   return O.saves + "/" + n + ".bin";
@@ -391,6 +400,35 @@ void usage() {
 // module with "kind": "system"); for games it stays NULL and system_app() returns NULL.
 const void *(*arclet_sim_system_app)() = nullptr;
 
+#ifdef ARCLET_SIM_MATCH
+static int sessionFD = -1;
+static int controlAction;
+static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
+  if (op==ARC_MATCH_POLL || op==ARC_MATCH_SEND) return onlineMatch.poll(op,*msg,pMillis());
+  if (op==ARC_SESSION_BEGIN && !controlAction) {
+    ArcSessionRequest req;
+    memcpy(&req,msg->data,sizeof req);
+    if (req.limit>128 || !req.action || req.action>ARC_GAME_RPC) return -1;
+    int bytes=sizeof req+(req.action>=ARC_DATA_READ ? req.limit : 0);
+    if (send(sessionFD,msg->data,bytes,MSG_DONTWAIT)!=bytes) return -1;
+    controlAction=req.action;
+    return 0;
+  }
+  if (op!=ARC_SESSION_RESULT || !controlAction) return -1;
+  struct Response {int32_t status; ArcSessionResult result; char ticket[65],host[256];} reply{};
+  static_assert(sizeof(ArcSessionResult)==184 && sizeof(ArcSessionRequest)==92);
+  int n=recv(sessionFD,&reply,sizeof reply,MSG_DONTWAIT);
+  if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) return 0;
+  int action=controlAction;
+  controlAction=0;
+  if (n<4) return -1;
+  if (reply.status!=200) return reply.status;
+  if (reply.ticket[0] && !onlineMatch.open(reply.host,reply.ticket,pMillis())) return -1;
+  if (action==ARC_SESSION_LEAVE) onlineMatch.finish();
+  memcpy(msg->data,&reply.result,sizeof reply.result);
+  return 200;
+}
+#endif
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
@@ -438,7 +476,11 @@ int main(int argc, char **argv) {
   p.local = simLocal;
 #endif
 #ifdef ARCLET_SIM_MATCH
-  if (const char *ticket = getenv("ARCLET_MATCH_TICKET")) {
+  if (const char *fd = getenv("ARCLET_SESSION_FD")) {
+    sessionFD=atoi(fd);
+    unsetenv("ARCLET_SESSION_FD");
+    p.local=simSession;
+  } else if (const char *ticket = getenv("ARCLET_MATCH_TICKET")) {
     const char *host = getenv("ARCLET_MATCH_HOST");
     if (!onlineMatch.open(host ? host : "arclet.ostapyrih.com", ticket, pMillis())) return 1;
     unsetenv("ARCLET_MATCH_TICKET");

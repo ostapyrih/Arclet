@@ -22,6 +22,7 @@
 #include "kernel/j2me.h"
 #include "kernel/library.h"
 #include "kernel/loader/loader.h"
+#include "kernel/loader/sha512.h"
 #include "kernel/network.h"
 #include "kernel/online.h"
 #include "kernel/update/manifest.h"
@@ -94,6 +95,7 @@ void updateApps(const network::Status &st) {
   }
 }
 
+namespace cloud { bool enqueue(int); void complete(uint64_t); }
 class FirmwareHost : public launcher::LauncherHost {
   std::mutex usage_mutex_;
   hal::Fs::Usage storage_usage_, card_usage_;
@@ -124,7 +126,7 @@ class FirmwareHost : public launcher::LauncherHost {
     e.title = titleOf(g.manifest);
     e.author = g.manifest.author;
     e.version = g.manifest.game_version;
-    e.multiplayer = (g.manifest.uses & ARC_FEAT_MATCH) != 0;
+    e.multiplayer = (g.manifest.uses & ARC_FEAT_MATCH) != 0 && !(g.manifest.uses & ARC_FEAT_SESSIONS);
     e.server = (g.manifest.uses & ARC_FEAT_SERVER) != 0;
     e.world = (g.manifest.uses & ARC_FEAT_WORLD) != 0;
     e.size = g.size;
@@ -206,7 +208,7 @@ class FirmwareHost : public launcher::LauncherHost {
   int messages[Profiles::limit] = {};
   int unread() override { return messages[settings::get().players.active]; }
   std::string companion() override {
-    enum Phase { Idle, Waiting, Refresh, Confirm, Download, Java };
+    enum Phase { Idle, Waiting, Refresh, Confirm, Download, Java, Upload };
     static Phase phase = Idle;
     static uint32_t next = 0;
     static identity::Reply command;
@@ -244,6 +246,14 @@ class FirmwareHost : public launcher::LauncherHost {
       if (!idLinked()) for (slot = 0; slot < Profiles::limit; ++slot)
         if (!hal::kv::getStr(Profiles::key("aid_token", slot).c_str(), "").empty()) break;
       if (slot == Profiles::limit) return {};
+      static bool yieldToInventory=false;
+      if (!yieldToInventory && slot==active && cloud::enqueue(slot)) {
+        yieldToInventory=true;
+        phase=Upload;
+        started=generation;
+        return {};
+      }
+      yieldToInventory=false;
       auto q = inventory();
       syncing = slot == active;
       started = generation;
@@ -264,6 +274,13 @@ class FirmwareHost : public launcher::LauncherHost {
       return {};
     }
     const auto st = network::status();
+    if (phase==Upload) {
+      if (!network::takeSync(command)) return {};
+      if (started==generation && slot==profiles()->active && command.status==200)
+        cloud::complete(command.next);
+      phase=Idle;
+      return {};
+    }
     if (phase == Waiting) {
       if (st.job == network::Job::Downloading || !network::takeSync(command)) return {};
       phase = Idle;
@@ -572,6 +589,7 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   int battery() override { return hal::batteryPercent(); }
 } g_host;
+#include "kernel/cloud.inc"
 
 void printMemory(const char *when) {
   const hal::MemInfo m = hal::memInfo();
@@ -768,6 +786,10 @@ int launch(const std::string &id) {
     g_message = lang == ARC_LANG_UK ? "Сховище збережень недоступне" : "Save storage unavailable";
     return -1;
   }
+  if (g->manifest.kind!=ARC_KIND_SYSTEM && !cloud::before(id)) {
+    g_message=lang==ARC_LANG_UK ? "Синхронізацію скасовано" : "Cloud sync interrupted";
+    return -1;
+  }
   // Offline games release the radio. Publish the game ID before that happens.
   auto announce = [&] {
     if (!network::serviceAvailable() || !g_host.idLinked()) return;
@@ -810,12 +832,13 @@ int launch(const std::string &id) {
   // A system app (the Store) keeps the radio and asks nothing: it uses the store's own calls.
   const bool app = g->manifest.kind == ARC_KIND_SYSTEM;
   const bool match = matchGame == id && matchTicket.size() == 64;
-  bool online_game = app || match;
+  const bool sessions = (g->manifest.uses & ARC_FEAT_SESSIONS) != 0;
+  bool online_game = app || match || sessions;
   if (!app && online::wantsNet(g->manifest)) {
     const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));
     if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::api(), g_host, title, hosts))
       online::setAllowed(id.c_str(), true);
-    online_game = match || online::allowed(id.c_str());
+    online_game = sessions || match || online::allowed(id.c_str());
   }
   if (!app) announce();
   if (!online_game) network::pause();
@@ -992,6 +1015,10 @@ void loop() {
   hal::log("[launcher] start %s\n", id.c_str());
   hal::profileLoopHeap("since_boot_to_launch", true);
   const int code = launch(id);
+  if (code>=0 && g_host.idLinked()) {
+    cloud::player=settings::get().players.active;
+    cloud::pending.push_back(id);
+  }
   matchGame.clear();
   matchTicket.clear();
   matchHost.clear();

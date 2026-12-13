@@ -1842,6 +1842,15 @@ void showText(const SystemApi *sys, LauncherHost &host, const char *title, const
   S->gfx_end_frame();
 }
 
+int chooseCloud(const SystemApi *sys, LauncherHost &host, const std::string &id, const std::string &remote) {
+  S=sys;
+  H=&host;
+  setupLook();
+  bool ua=lang()==ARC_LANG_UK;
+  return dialog(id,(ua?"Дві версії. Хмара\n":"Two saves. Cloud\n")+remote+" UTC",
+                {T(S_BACK),ua?"Локальна":"Local",ua?"Хмара":"Cloud"},0);
+}
+
 bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts) {
   S = sys;
   H = &host;

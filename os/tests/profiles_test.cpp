@@ -1,3 +1,5 @@
+#include "identity.h"
+#include "kernel/loader/sha512.h"
 // Exercise the firmware's settings and save code without an ESP32.
 #include <cassert>
 #include "kernel/volumes.h"
@@ -104,6 +106,7 @@ void scan(std::vector<library::Game> &out) {
 }  // namespace j2me_host
 }  // namespace arclet
 
+#include "cloud_test.inc"
 using namespace arclet;
 
 int main() {
@@ -113,6 +116,7 @@ int main() {
   settings::load();
   auto &p = settings::get().players;
   assert(p.count == 2 && p.active == 0 && p.names[1] == "Alice");
+  kernel::testCloud();
   assert(!p.available(0, "Alice") && !p.available(2, "") && !p.available(2, " "));
   assert(p.available(2, "Bob") && !p.available(Profiles::limit, "Bob"));
 

@@ -30,6 +30,12 @@ void field(std::string &body, const char *name, const std::string &value) {
   body += name;
   body += "\":\"";
   for (char c : value) {
+    if (static_cast<unsigned char>(c)<32) {
+      const char *hex="0123456789abcdef";
+      body += "\\u00";
+      body += hex[c>>4]; body += hex[c&15];
+      continue;
+    }
     if (c == '"' || c == '\\') body += '\\';
     body += c;
   }
@@ -52,6 +58,12 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   field(body, "code", q.code);
   field(body, "operation", q.operation);
   if (q.op == Op::Lobby && !q.game.empty()) {
+    if (q.sessionLimit) {
+      body += ",\"limit\":" + std::to_string(q.sessionLimit);
+      body += (q.sessionFlags&1) ? ",\"public\":true" : ",\"public\":false";
+      body += (q.sessionFlags&2) ? ",\"late\":true" : ",\"late\":false";
+      field(body,"detail",q.detail);
+    }
     field(body, "game", q.game);
     body += ",\"version\":" + std::to_string(q.version);
   }
@@ -105,6 +117,8 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     if (q.op == Op::Lobby) {
       const auto &room = result["lobby"];
       out.code = room["code"].asString();
+      if (out.code.empty()) out.code=result["code"].asString();
+      out.value=result["value"].asString();
       out.game = room["game"].asString();
       out.version = uint32_t(room["version"].asNumber());
       out.host = room["host"].b;

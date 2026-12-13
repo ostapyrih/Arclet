@@ -334,7 +334,7 @@ static int post(const char *url, const std::string &body, std::string *response,
         }, &stream);
       }
     } else if (status == 200) {
-      response->resize(strstr(url, "/social") ? 2048 : 768);
+      response->resize((strstr(url, "/social") || strstr(url, "/lobby")) ? 2048 : 768);
       int n = esp_http_client_read_response(c, response->data(), response->size());
       if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
       else response->resize(n);

@@ -246,3 +246,54 @@ Pixel Yard example enables creation. Network enforces the signed catalog policy.
   before the first ARC_JOIN and saves changes every five seconds, on sleep and
   on graceful shutdown. Keep cursors and presence outside this region. Empty
   worlds sleep until the next join. Crashes can lose uncheckpointed changes.
+
+## Universal sessions and services
+
+Start with `./arclet new games/demo --sessions` or read `sdk/examples/session-lab`.
+The signed catalog's `sessions` policy sets `max_players` (1–32), `player_create`,
+`relay`, `wasm` and `save`. When player creation is off only the project owner
+can create sessions. WASM requires a server segment. Keep legacy `world` separate.
+
+Use one `arc::Services` from `<arclet/services.h>`. Requests return true when
+queued. Call `poll()` each frame until nonzero. Read result only on 200.
+409 means conflict or unavailable, negative means local failure. Tags,
+keys and collection names use up to 24 ASCII letters, digits, underscores
+or hyphens.
+
+- Use create(options), find(tag,mode,cursor), join(code), invite(code,nick),
+  start(code), resume(code) and leave(code). Codes are 12 characters.
+  Check result.canCreate, count, entries and next. A save key belongs to
+  the owner and game across versions. Disconnected seats have a 30s grace period.
+- write(collection,key,revision,bytes,size,publish), read(collection,key,owner),
+  list(collection,cursor,owner), erase(collection,key,revision). Default owner is
+  self. Revision zero creates. Read/write return revision in result.next.
+  Read and RPC return result.count bytes at value(). List returns up to four
+  entries with key in tag and decimal revision in code. Use next until zero.
+  Allow 512 records of 128 bytes. Store a schema byte and migrate using a
+  conditional write against the revision read.
+- rpc(method,nonce,bytes,size) takes up to 64 bytes. Retry the identical request
+  with the same unique 8–12 character nonce within 24h. ARC_RPC(handler)
+  receives arc::Rpc. Return r.commit(state) or -1. Methods starting with
+  shared_ share state across accounts. Other methods own one protected rpc
+  record per player.
+- ARC_SESSION_INIT(unsigned capacity) and ARC_SESSION_ACCEPT(unsigned long long
+  account,unsigned seat) return 1 to accept. ARC_SESSION_RECORD("add") loads
+  the player's rpc/add state for admission. packet[0] holds length followed
+  by data. arc_event handles JOIN, LEAVE, PACKET, TICK and FINISH. Return
+  ARC_END_SESSION to close. Players::snapshot(state,seat) targets one player,
+  omit seat for broadcast. ARC_WORLD_SAVE persists 16 KiB with a saveKey.
+- See `studio/tests/netcode.cpp` for NetObject, NetVar and NetTransform.
+  Retain an acknowledged Baseline per observer. Send exactly the byte count
+  returned by encode. Send a full snapshot on join or lost baseline.
+  Validate owns on the server. Use World and Players for retried commands.
+
+### Studio
+
+`./arclet online sdk/examples/session-lab --development --nick Alice --nick Bob --lag 30 --loss 5 --stats`
+launches two clients against local Compose with the signed example catalog.
+Production is the default. Use `--network https://...` for a separate installation.
+Give each installation a separate database. Delay in milliseconds and loss
+percentage apply to incoming UDP. `--cut 10` disconnects both directions after
+10 seconds. Stats report seat, presence, state, bytes, drops and queue depth.
+Use `--cloud` to sync account-specific saves before and after a successful run,
+including offline titles. Linked consoles automatically sync ARCS including RMS.

@@ -245,6 +245,18 @@ def pack_manifest(name, meta_path, ram):
     f_use = bits(uses.get("features", []), FEATURES, "feature") | f_req
     if meta.get("server"):
         f_use |= FEATURES["match"] | FEATURES["server"]
+    if "sessions" in meta:
+        policy = meta["sessions"]
+        flags = {"player_create", "relay", "wasm", "save"}
+        if ("world" in meta or not isinstance(policy, dict)
+                or set(policy) != flags | {"max_players"}
+                or any(type(policy[k]) is not bool for k in flags)
+                or type(policy["max_players"]) is not int or not 1 <= policy["max_players"] <= 32
+                or not (policy["relay"] or policy["wasm"]) or policy["wasm"] != bool(meta.get("server"))
+                or policy["save"] and not policy["wasm"]):
+            die("invalid sessions policy or incompatible server")
+        f_req |= 256
+        f_use |= 256 | FEATURES["match"]
     if "world" in meta:
         world = meta["world"]
         if (not meta.get("server") or not isinstance(world, dict)

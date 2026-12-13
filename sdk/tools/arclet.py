@@ -2,6 +2,7 @@
 """Arclet SDK command line.
 
   ./arclet new <games/my-game> ["My Game"]  new game from the template
+  ./arclet new <dir> [name] --sessions     flexible sessions and WASM starter
   ./arclet new <dir> [name] --world        persistent server starter with a shared board
   ./arclet online <dir> --nick NAME        browse online servers or find a match
   ./arclet run                             open Arclet OS with clickable controls
@@ -51,7 +52,12 @@ def cmd_online(args):
 
 
 def cmd_new(args):
+    sessions = "--sessions" in args
+    if sessions:
+        args.remove("--sessions")
     world = "--world" in args
+    if world and sessions:
+        sys.exit("Choose one starter")
     if world:
         args.remove("--world")
     if not args:
@@ -61,17 +67,21 @@ def cmd_new(args):
         sys.exit(f"arclet: {dst} already exists")
     gid = os.path.basename(dst)
     name = args[1] if len(args) > 1 else gid.replace("-", " ").title()
-    if world:
-        shutil.copytree(os.path.join(ROOT, "sdk", "examples", "pixel-yard"), dst)
+    if world or sessions:
+        starter = "session-lab" if sessions else "pixel-yard"
+        shutil.copytree(os.path.join(ROOT, "sdk", "examples", starter), dst)
         path = os.path.join(dst, "game.json")
         with open(path, encoding="utf-8") as src:
             config = json.load(src)
         config.update(id=gid, name={"en": name}, author="")
-        config["world"]["player_servers"] = False
+        if sessions:
+            config["version"] = "0.1.0"
+        else:
+            config["world"]["player_servers"] = False
         with open(path, "w", encoding="utf-8") as dest:
             json.dump(config, dest, ensure_ascii=False, indent=2)
             dest.write("\n")
-        print(f"Created {dst}. Edit game.json and server/yard.cpp, then run ./arclet build {args[0]}")
+        print(f"Created {dst}. Edit game.json and {config['server']}, then run ./arclet build {args[0]}")
         return
     shutil.copytree(os.path.join(ROOT, "sdk", "template"), dst)
     meta = os.path.join(dst, "game.json")

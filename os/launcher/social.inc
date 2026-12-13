@@ -75,6 +75,7 @@ std::string readable(std::string text) {
 // The compact screen has room for two lines above the dialog button.
 void readMessage(const SocialItem &m) {
   auto text = m.game.empty() ? readable(m.text) : label("invite") + " " + m.game;
+  if (!m.game.empty() && m.text.size()==12) text=m.text+" "+text;
   for (size_t pos=0; pos<text.size();) {
     auto start = pos;
     for (int i=0; i<(L.compact ? 16 : 32) && pos<text.size(); ++i) {

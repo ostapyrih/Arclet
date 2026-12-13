@@ -14,7 +14,6 @@ from arclet import ROOT, TOOLS, game_id
 from developer_cli import CredentialStore, DEFAULT_NETWORK, origin, post
 
 
-MAX_PACKAGE = 2 * 1024 * 1024
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,26}")
 COOKIE = "__Host-arclet"
 
@@ -38,8 +37,8 @@ def main():
             parser.error("invalid Game ID in game.json")
         subprocess.run([sys.executable, str(Path(TOOLS) / "build_game.py"), str(source)], check=True)
         source = Path(ROOT) / "build" / "games" / f"{game}.arc"
-    if source.suffix != ".arc" or not source.is_file() or source.stat().st_size > MAX_PACKAGE:
-        parser.error("expected a .arc file up to 2 MiB")
+    if source.suffix != ".arc" or not source.is_file():
+        parser.error("expected a .arc file")
     blob = source.read_bytes()
     if len(blob) < 100 or blob[:4] != b"ACL0":
         parser.error("invalid .arc file")
@@ -66,7 +65,7 @@ def main():
     except urllib.error.HTTPError as error:
         detail = error.read(512).decode("utf-8", errors="replace").strip()
         if error.code == 404:
-            detail = f"create or import the '{game}' project in the developer console first"
+            detail = f"create the '{game}' project in the developer console first"
         raise SystemExit(f"arclet upload: HTTP {error.code}: {detail}") from None
     except (urllib.error.URLError, KeyError, ValueError) as error:
         raise SystemExit(f"arclet upload: {error}") from None

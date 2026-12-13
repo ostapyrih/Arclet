@@ -37,7 +37,6 @@ const char *const kEn[S_COUNT] = {
     "Looking for a gamepad...", "Hold its pair button.",
     "Connected: %s", "Turn on the paired gamepad.", "No gamepad is paired.", "Connecting...",
     "Gamepad lost", "The game is paused.\nTurn the gamepad on.", "The game is paused.\nTurn the gamepad on\nor press a button.",
-    "Add over Wi-Fi",
     "Not enough RAM for this Java game.",
     "Players", "Add player", "Rename current", "Name", "Invalid or duplicate name.", "Could not save player.",
 };
@@ -72,7 +71,6 @@ const char *const kUk[S_COUNT] = {
     "Шукаю геймпад...", "Затисни на ньому парування.",
     "Підключено: %s", "Увімкни підключений раніше геймпад.", "Геймпад не підключено.", "Підключаюсь...",
     "Геймпад відключився", "Гра на паузі.\nУвімкни геймпад.", "Гра на паузі.\nУвімкни геймпад\nабо натисни кнопку.",
-    "Додати через Wi-Fi",
     "Бракує RAM для цієї Java-гри.",
     "Гравці", "Додати гравця", "Змінити ім’я", "Ім’я", "Некоректне або зайняте ім’я.", "Не вдалося зберегти профіль.",
 };

@@ -95,25 +95,19 @@ It sends the versioned `.j2p` package without accessing flash directly.
 The bootloader does not care what is in the inactive slot: it boots only the slot `otadata`
 names, and checks its image.
 
-## Uploading emulated games over Wi-Fi
+## Import through Arclet ID
 
-Connect the console to Wi-Fi in Settings. On the home screen choose **Add over Wi-Fi**.
-Scan the QR with a phone on the same LAN, or type the IP address **and the pairing code**
-printed below the QR. Leave this screen open while transferring; B closes the listener
-and reopening the screen generates a new code.
+Select a linked console at https://arclet.ostapyrih.com/id/ and open Java ME import.
+The browser prepares a JAR locally with automatic or custom screen dimensions.
+A prepared J2P keeps its original screen profile. Only the J2P goes to the server.
+Guest requests need the owner's approval. The console downloads an approved
+package on its home screen, checks its suite ID and installs it through the same
+streaming validator as USB. The server discards it on completion or after 24 hours.
+The console no longer runs an HTTP listener. The QR code is for Arclet ID pairing.
 
-The console serves the dashboard, lists installed emulated games by emulator, and reports
-free space on the selected volume. Select Java ME, choose a `.jar` or `.j2p`, and press **Install**.
-An update replaces the same suite; removing a game leaves its save intact.
-
-For a Java ME `.jar`, leave **Virtual phone screen** on Auto or enter a fallback
-size such as `128x128`. A `.j2p` retains the profile it was prepared with.
-The browser loads the converter from the console and the class library from the revision
-pinned in `os/kernel/dashboard_page.h` (jsDelivr); the game stays on the LAN. These
-assets total about 150 KB before HTTP compression. To regenerate them, run
-`python3 sdk/tools/build_j2me_web.py` with Emscripten 4.0.23 and a JDK on PATH.
-For a LAN without Internet, upload a `.j2p` prepared with `./arclet j2me game.jar --no-flash`.
-Installed games launch without a network connection.
+Regenerate the converter with `python3 sdk/tools/build_j2me_web.py` using
+Emscripten 4.0.23 and a JDK. Copy the three outputs to Arclet-Network/web/java.
+USB installation and offline launch with the runtime installed remain available.
 
 ## Install-time conversion
 

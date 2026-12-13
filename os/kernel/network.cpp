@@ -1,4 +1,5 @@
 #include "kernel/volumes.h"
+#include "kernel/j2me.h"
 #include "kernel/network.h"
 #include "kernel/arclet_network.h"
 
@@ -559,6 +560,26 @@ void task(void *) {
   }
 }
 }  // namespace
+
+void downloadJava(const std::string &url, const std::string &body, identity::Reply &out) {
+  out.status = hal::net::postStream(url.c_str(), body, [](void *ctx, uint32_t size, hal::net::Reader read, void *stream) {
+    auto &reply = *static_cast<identity::Reply *>(ctx);
+    auto &fs = volumes::target(volumes::Games, "/games/" + reply.game + ".j2p");
+    if (!fs.mounted()) return 507;
+    uint64_t need = uint64_t(fs.usedBytes()) + size + 8192;
+    if (need > fs.totalBytes()) {
+      reply.code = "need:" + std::to_string(need - fs.totalBytes());
+      return 507;
+    }
+    using j2me_host::Install;
+    switch (j2me_host::installPackage(size, read, stream, reply.game.c_str())) {
+      case Install::Ok: return 200;
+      case Install::Interrupted: return 0;
+      case Install::Invalid: return 422;
+      default: return 507;
+    }
+  }, &out);
+}
 
 bool submitSync(int slot, identity::Request request) {
   Locked l;

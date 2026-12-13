@@ -4,12 +4,12 @@
 
 namespace arclet::identity {
 // Private to the launcher. Session and installation keys never cross this boundary.
-enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject };
+enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package };
 struct Request {
   Op op;
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
-  std::string games, firmware, outcome, detail;
+  std::string games, firmware, outcome, detail, game;
   explicit Request(Op operation) : op(operation) {}
 };
 struct Reply {

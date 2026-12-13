@@ -28,6 +28,14 @@ int postJson(const char *url, const std::string &body, std::string &response) {
 }
 }
 
+namespace arclet::network {
+void downloadJava(const std::string &url, const std::string &body, identity::Reply &out) {
+  assert(url.find("/api/v1/id/package") != std::string::npos);
+  assert(json::parse(body, sent));
+  out.status = 200;
+}
+}
+
 int main() {
   using namespace arclet;
   using identity::Op;
@@ -55,6 +63,11 @@ int main() {
   assert(task.job == 9 && task.operation == "remove" && task.game == "snake");
   assert(sent["games"]["snake"].num == 123 && sent["free"].num == 456 && sent["job"].num == 8);
   assert(sent["token"].str == a && nvs.at("aid_token") == a);
+  identity::Request download(Op::Package);
+  download.game = "java-12345678";
+  download.job = 9;
+  assert(network::runIdentity(0,download).status == 200);
+  assert(sent["token"].str == a && sent["job"].num == 9 && sent["device"].str == device);
   status = 503;
   call(0,Op::Me);
   assert(sent["token"].asString() == a && nvs.at("aid_token") == a);

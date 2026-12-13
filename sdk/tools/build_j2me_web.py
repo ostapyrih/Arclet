@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the versioned browser converter fetched by the Arclet dashboard (Emscripten 4.0.23)."""
+"""Build the versioned browser converter fetched by the Arclet Store website (Emscripten 4.0.23)."""
 import argparse
 import os
 from pathlib import Path

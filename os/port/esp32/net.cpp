@@ -224,11 +224,11 @@ bool timeValid() { return time(nullptr) > 1700000000; }
 int64_t unixTime() { return int64_t(time(nullptr)); }
 
 // Fixed-origin identity requests. No redirect, retry, body logging or game access.
-int postJson(const char *url, const std::string &body, std::string &response) {
+static int post(const char *url, const std::string &body, std::string *response, Receive receive, void *ctx) {
   esp_http_client_config_t cfg = {};
   cfg.url = url;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
-  cfg.timeout_ms = 6000;
+  cfg.timeout_ms = receive ? 20000 : 6000;
   cfg.disable_auto_redirect = true;
   cfg.method = HTTP_METHOD_POST;
   auto c = esp_http_client_init(&cfg);
@@ -239,16 +239,44 @@ int postJson(const char *url, const std::string &body, std::string &response) {
       esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
       esp_http_client_fetch_headers(c) >= 0) {
     status = esp_http_client_get_status_code(c);
-    if (status == 200) {
-      response.resize(768);
-      int n = esp_http_client_read_response(c, response.data(), response.size());
+    if (status == 200 && receive) {
+      const auto length = esp_http_client_get_content_length(c);
+      if (length <= 0 || length > 4 * 1024 * 1024 + 4096) status = 0;
+      else {
+        struct Stream { esp_http_client_handle_t client; size_t left; } stream{c, size_t(length)};
+        status = receive(ctx, uint32_t(length), [](void *opaque, uint8_t *dst, size_t count) {
+          auto &s = *static_cast<Stream *>(opaque);
+          if (count > s.left) return false;
+          while (count) {
+            int n = esp_http_client_read(s.client, reinterpret_cast<char *>(dst), int(count));
+            if (n <= 0) return false;
+            dst += n;
+            count -= n;
+            s.left -= n;
+          }
+          // Release TLS buffers before the installer allocates the inflate workspace.
+          if (!s.left) esp_http_client_close(s.client);
+          return true;
+        }, &stream);
+      }
+    } else if (status == 200) {
+      response->resize(768);
+      int n = esp_http_client_read_response(c, response->data(), response->size());
       if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
-      else response.resize(n);
+      else response->resize(n);
     }
   }
   esp_http_client_close(c);
   esp_http_client_cleanup(c);
   return status;
+}
+
+int postJson(const char *url, const std::string &body, std::string &response) {
+  return post(url, body, &response, nullptr, nullptr);
+}
+
+int postStream(const char *url, const std::string &body, Receive receive, void *ctx) {
+  return post(url, body, nullptr, receive, ctx);
 }
 
 int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool probe) {

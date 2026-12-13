@@ -59,9 +59,14 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", hal::kv::getStr(key.c_str(), ""));
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync", "pending", "accept", "reject"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
+  if (q.op == Op::Package) {
+    out.game = q.game;
+    downloadJava(url, body, out);
+    return out;
+  }
   out.status = hal::net::postJson(url.c_str(), body, response);
   if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout || q.op == Op::Sync))
     hal::kv::setStr(key.c_str(), "");

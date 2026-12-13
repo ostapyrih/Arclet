@@ -294,7 +294,7 @@ void statusBar(const std::string &title) {
 
 // ---- icons, drawn with primitives so they scale to any screen
 
-enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_QR, I_PLAYER };
+enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_PLAYER };
 
 void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
   cx += OX;
@@ -349,22 +349,6 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
         S->gfx_fill_rect(cx - half, cy + s / 20 + y, half * 2 + 1, 1, c);
       }
       break;
-    case I_QR: {
-      const int unit = std::max(1, s / 11);
-      const int x = cx - 11 * unit / 2, y = cy - 11 * unit / 2;
-      auto marker = [&](int left, int top) {
-        S->gfx_fill_rect(left, top, 5 * unit, 5 * unit, c);
-        S->gfx_fill_rect(left + unit, top + unit, 3 * unit, 3 * unit, bg);
-        S->gfx_fill_rect(left + 2 * unit, top + 2 * unit, unit, unit, c);
-      };
-      marker(x, y);
-      marker(x + 6 * unit, y);
-      marker(x, y + 6 * unit);
-      S->gfx_fill_rect(x + 6 * unit, y + 6 * unit, 2 * unit, 3 * unit, c);
-      S->gfx_fill_rect(x + 8 * unit, y + 9 * unit, 3 * unit, 2 * unit, c);
-      S->gfx_fill_rect(x + 9 * unit, y + 6 * unit, 2 * unit, unit, c);
-      break;
-    }
     case I_SETTINGS: {  // a gear
       const int ro = s * 2 / 5, tooth = s / 6 + 1;
       for (int k = 0; k < 8; k++) {
@@ -1327,59 +1311,6 @@ void drawQrModules(const uint8_t *qr, int x, int y, int scale) {
         S->gfx_fill_rect(x + col * scale, y + row * scale, scale, scale, 0);
 }
 
-void dashboardScreen() {
-  const bool ua = lang() == ARC_LANG_UK;
-  bool started = false, attempted = false;
-  std::string ip, url;
-  uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(2)]{};
-  for (;;) {
-    S->next_frame();
-    if (!H->launchRequest().empty() || (H->navigation() & ARC_BTN_B)) break;
-    const NetInfo n = H->net();
-    if (n.state != NetInfo::CONNECTED || n.ip != ip) {
-      if (started) H->dashboardStop();
-      started = attempted = false;
-      ip = n.state == NetInfo::CONNECTED ? n.ip : "";
-      qr[0] = 0;
-    }
-    if (!ip.empty() && !attempted) {
-      attempted = true;
-      url = H->dashboardStart(ip);
-      started = !url.empty();
-      uint8_t work[sizeof qr];
-      if (started && !qrcodegen_encodeText(url.c_str(), work, qr, qrcodegen_Ecc_LOW, 2, 2,
-                                           qrcodegen_Mask_AUTO, false)) {
-        H->dashboardStop();
-        started = false;
-      }
-    }
-    if (started) H->dashboardPoll();
-    S->gfx_clear(L.bg);
-    S->text_font(L.small);
-    const int modules = qr[0] ? qrcodegen_getSize(qr) : 0;
-    if (modules) {
-      const int scale = L.mono ? 2 : std::max(1, std::min(4, std::min(L.w, L.h - L.small->h - 2) / (modules + 8)));
-      const int width = (modules + 8) * scale;
-      const int x = (L.w - width) / 2;
-      const int height = std::min(width, L.h - L.small->h - 1);
-      const int y = (L.h - height - L.small->h - 1) / 2;
-      const int top = y + (height - modules * scale) / 2;
-      S->gfx_fill_rect(x, y, width, height, 7);
-      drawQrModules(qr, x + 4 * scale, top, scale);
-      const int text_y = y + height + 1;
-      const std::string address = url.substr(strlen("http://"));
-      S->text_draw(address.c_str(), L.w / 2, text_y, L.fg, ARC_ALIGN_CENTER);
-    } else {
-      statusBar(T(S_ADD_OVER_WIFI));
-      const char *msg = ip.empty() ? (ua ? "Підключи Wi-Fi в налаштуваннях" : "Connect Wi-Fi in Settings")
-                                   : (ua ? "Не вдалося відкрити дашборд" : "Dashboard could not start");
-      S->text_box(msg, 4, L.bar_h + 7, L.w - 8, L.fg, ARC_ALIGN_CENTER);
-    }
-    S->gfx_end_frame();
-  }
-  if (started) H->dashboardStop();
-}
-
 bool idCall(const identity::Request &q, identity::Reply &reply) {
   const bool ua = lang() == ARC_LANG_UK;
   reply = {};
@@ -1462,7 +1393,7 @@ void accountMenu() {
     if (reply.owner && pick == 1) {
       if (!idCall(identity::Request(Op::Pending), reply)) return;
       if (!reply.job) return notice(title, ua ? "Немає запитів" : "No requests");
-      const auto label = reply.operation == "remove" ? (ua ? "Видалити" : "Remove") :
+      const auto label = reply.operation == "import" ? "Java ME" : reply.operation == "remove" ? (ua ? "Видалити" : "Remove") :
                          reply.operation == "update" ? (ua ? "Оновити" : "Update") : (ua ? "Встановити" : "Install");
       int choice = dialog(reply.requester, std::string(label) + "\n" + reply.game + "?",
                           {ua ? "Схвалити" : "Accept", ua ? "Відхилити" : "Reject", T(S_BACK)}, 2);
@@ -1570,7 +1501,7 @@ void playerMenu(Profiles &players, bool boot) {
 
 std::string home() {
   int sel = 0, want = -1;  // want: keep the cursor on this card when the set changes
-  enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS, DASHBOARD, PLAYERS };
+  enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS, PLAYERS };
   for (;;) {
     std::vector<int> tags;
     GameEntry last;
@@ -1615,7 +1546,6 @@ std::string home() {
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
           if (auto *p = H->profiles()) add(PLAYERS, S_PLAYERS, I_PLAYER, 11, p->names[p->active]);
-          if (H->dashboardAvailable()) add(DASHBOARD, S_ADD_OVER_WIFI, I_QR, 12, "QR");
           for (size_t i = 0; want >= 0 && i < tags.size(); i++)
             if (tags[i] == want) sel = int(i);
           want = -1;
@@ -1647,7 +1577,6 @@ std::string home() {
         want = -1;
         break;
       case SETTINGS: settings(); break;
-      case DASHBOARD: dashboardScreen(); break;
     }
   }
 }
@@ -1836,13 +1765,6 @@ bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &titl
 }
 
 const char *uiText(int lang, int id) { return tr(lang, Str(id)); }
-
-void showDashboard(const SystemApi *sys, LauncherHost &host) {
-  S = sys;
-  H = &host;
-  setupLook();
-  dashboardScreen();
-}
 
 bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
   S = sys;

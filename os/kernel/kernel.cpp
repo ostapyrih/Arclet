@@ -17,7 +17,6 @@
 #include "hal/ota.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
-#include "kernel/dashboard.h"
 #include "kernel/gamepad.h"
 #include "kernel/input.h"
 #include "kernel/j2me.h"
@@ -168,10 +167,6 @@ class FirmwareHost : public launcher::LauncherHost {
   std::string message() override { return g_message; }
   void clearMessage() override { g_message.clear(); }
   std::string launchRequest() override { return g_launch; }
-  bool dashboardAvailable() override { return true; }
-  std::string dashboardStart(const std::string &ip) override { return dashboard::start(ip); }
-  void dashboardPoll() override { dashboard::poll(); }
-  void dashboardStop() override { dashboard::stop(); }
 
   int setting(const char *key) override {
     const settings::Values &v = settings::get();
@@ -203,7 +198,7 @@ class FirmwareHost : public launcher::LauncherHost {
   // Only called by the home carousel. Poll in the background, then reserve
   // the launcher and the single Store job while changing the library.
   std::string companion() override {
-    enum Phase { Idle, Waiting, Refresh, Confirm, Download };
+    enum Phase { Idle, Waiting, Refresh, Confirm, Download, Java };
     static Phase phase = Idle;
     static uint32_t next = 0;
     static identity::Reply command;
@@ -256,6 +251,15 @@ class FirmwareHost : public launcher::LauncherHost {
       const auto *installed = library::find(command.game.c_str());
       if (installed && (installed->builtin || installed->manifest.kind == ARC_KIND_SYSTEM))
         return finish("protected");
+      if (command.operation == "import") {
+        if (command.game.rfind("java-", 0) != 0 || (installed && !installed->java)) return finish("different game");
+        identity::Request q(identity::Op::Package);
+        q.job = command.job;
+        q.game = command.game;
+        if (!network::submitSync(slot, std::move(q))) return finish("busy");
+        phase = Java;
+        return command.game;
+      }
       if (command.operation == "remove")
         return finish(!installed || deleteGame(command.game) ? "" : "remove failed");
       if (command.operation != "install" && command.operation != "update") return finish("unknown action");
@@ -264,6 +268,18 @@ class FirmwareHost : public launcher::LauncherHost {
       network::storeRefresh();
       phase = Refresh;
       return command.game;
+    }
+    if (phase == Java) {
+      identity::Reply result;
+      if (!network::takeSync(result)) return command.game;
+      if (result.status == 0 || result.status == 503 || result.status == 429) {
+        phase = Idle;  // interrupted: leave job running for redelivery
+        next = hal::millis() + 15000;
+        return {};
+      }
+      if (result.status != 200) return finish(result.code.empty() ? "Java ME install failed" : result.code);
+      library::scan();
+      return finish("");
     }
     if (phase == Refresh) {
       if (st.store == network::Store::Loading) return command.game;
@@ -662,7 +678,6 @@ void devCommand(int c) {
   if (c == '!') network::installUpdate();
   if (c == '$') network::storeInstall(consoleLine());
 #if ARCLET_DEV_MODE
-  if (c == 'W') launcher::showDashboard(&engine::api(), g_host);
 #endif
   if (c == 'J') {
     const bool ok = j2me_host::installUsb();

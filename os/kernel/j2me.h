@@ -10,7 +10,7 @@ void scan(std::vector<library::Game> &out);
 void adoptLegacy();  // make a previous USB installation durable where there is room
 bool installUsb();  // receive a prepared package over the developer serial console
 enum class Install { Ok, Invalid, NoRoom, Interrupted, WriteFailed };
-Install installPackage(uint32_t size, hal::Fs::Source source, void *ctx);
+Install installPackage(uint32_t size, hal::Fs::Source source, void *ctx, const char *expected = nullptr);
 int run(const library::Game &g);  // exit code, -1 = stopped or could not start
 
 }  // namespace arclet::j2me_host

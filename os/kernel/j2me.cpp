@@ -384,13 +384,14 @@ void adoptLegacy() {
   hal::log("[java] legacy install %s: %s\n", h.name, ok ? "saved to games" : "not enough space or write failed");
 }
 
-Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx) {
+Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const char *expected) {
   if (g_installing.exchange(true)) return Install::WriteFailed;
   struct Release { ~Release() { g_installing = false; } } release;
   if (size <= sizeof(PackageHeader)) return Install::Invalid;
   PackageHeader pkg;
   if (!read(ctx, reinterpret_cast<uint8_t *>(&pkg), sizeof pkg)) return Install::Interrupted;
   if (!validPackage(pkg) || pkg.size != size || pkg.image_version != kImageVersion) return Install::Invalid;
+  if (expected && gameId(pkg.game) != expected) return Install::Invalid;
   auto &fs = volumes::target(volumes::Games, packagePath(pkg.game));
   if (!fs.mounted()) return Install::WriteFailed;
   fs.remove(kStage);  // an interrupted validation may have left an unpublished file

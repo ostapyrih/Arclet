@@ -38,20 +38,9 @@ int postJson(const char *url, const std::string &body, std::string &response);
 using Sink = bool (*)(void *ctx, const uint8_t *data, size_t len);
 int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length = nullptr, bool probe = false);
 
-// One short-lived LAN listener for the library dashboard. All calls (including
-// its callbacks) are made by the launcher task. A request body is streamed.
-struct LocalRequest {
-  const char *path;
-  const char *origin;  // empty if not sent
-  bool post;
-  uint32_t size;
-  bool (*read)(void *ctx, uint8_t *data, size_t size);
-  void (*reply)(void *ctx, const char *status, const char *type, const char *data, size_t size);
-  void *ctx;
-};
-using LocalHandler = void (*)(const LocalRequest &);
-bool localStart(const char *address);
-void localPoll(LocalHandler handler);
-void localStop();
+// Authenticated POST with a pull reader for packages too large for RAM.
+using Reader = bool (*)(void *, uint8_t *, size_t);
+using Receive = int (*)(void *, uint32_t, Reader, void *);
+int postStream(const char *url, const std::string &body, Receive receive, void *ctx);
 
 }  // namespace arclet::hal::net

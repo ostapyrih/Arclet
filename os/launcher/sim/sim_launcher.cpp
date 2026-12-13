@@ -43,7 +43,7 @@ struct PlayerHost : SimHost {
         break;
       case Op::Poll: result.nick = "Studio"; break;
       case Op::Me: result.nick = read(idKey()); break;
-      case Op::Pending: case Op::Sync: case Op::Accept: case Op::Reject: break;
+      case Op::Package: case Op::Pending: case Op::Sync: case Op::Accept: case Op::Reject: break;
       case Op::Logout: write(idKey(), ""); break;
       default:
         if (q.op == Op::Register || q.op == Op::Recover) result.recovery = std::string(32, 'a');

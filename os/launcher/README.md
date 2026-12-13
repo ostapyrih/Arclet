@@ -1,8 +1,7 @@
 # Launcher
 
 The Arclet OS shell (Phase 3). The home screen is a row of full-screen cards with icons:
-Continue (the active player’s last game), Games, Store, Arclet Network, Settings, Players and
-Add over Wi-Fi (when available). LEFT / RIGHT slide
+Continue (the active player’s last game), Games, Store, Arclet Network, Settings and Players. LEFT / RIGHT slide
 between them, A opens one. Games are a grid of tiles (each game's initials on its own colour;
 a red mark when this console lacks something the game needs); a game's page has Play, Erase
 saves and Delete game. Store lists the catalog with Install / Update / Installed for each game,

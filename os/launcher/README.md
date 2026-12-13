@@ -37,8 +37,9 @@ their own `--saves DIR`.
 ## Arclet ID
 
 Connect to Wi-Fi and choose Network. Register or sign in with the keyboard,
-or choose Use browser and visit https://arclet.ostapyrih.com/id/ to enter the
-five-minute code. Check the nickname before confirming on the device.
+or choose Use browser, scan the QR code, and enter the five-minute code at
+https://arclet.ostapyrih.com/id/. Press A to check, then confirm the nickname
+on the device.
 When registering directly, write down both halves of the recovery code in order.
 Recovery rotates the code and signs out other sessions. Email is optional.
 Sign-out keeps the association between the local slot and its Arclet ID.

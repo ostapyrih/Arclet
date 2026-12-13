@@ -1309,6 +1309,14 @@ void about() {
   }
 }
 
+void drawQrModules(const uint8_t *qr, int x, int y, int scale) {
+  const int modules = qrcodegen_getSize(qr);
+  for (int row = 0; row < modules; row++)
+    for (int col = 0; col < modules; col++)
+      if (qrcodegen_getModule(qr, col, row))
+        S->gfx_fill_rect(x + col * scale, y + row * scale, scale, scale, 0);
+}
+
 void dashboardScreen() {
   const bool ua = lang() == ARC_LANG_UK;
   bool started = false, attempted = false;
@@ -1347,10 +1355,7 @@ void dashboardScreen() {
       const int y = (L.h - height - L.small->h - 1) / 2;
       const int top = y + (height - modules * scale) / 2;
       S->gfx_fill_rect(x, y, width, height, 7);
-      for (int row = 0; row < modules; row++)
-        for (int col = 0; col < modules; col++)
-          if (qrcodegen_getModule(qr, col, row))
-            S->gfx_fill_rect(x + (col + 4) * scale, top + row * scale, scale, scale, 0);
+      drawQrModules(qr, x + 4 * scale, top, scale);
       const int text_y = y + height + 1;
       const std::string address = url.substr(strlen("http://"));
       S->text_draw(address.c_str(), L.w / 2, text_y, L.fg, ARC_ALIGN_CENTER);
@@ -1393,6 +1398,40 @@ bool idCall(const identity::Request &q, identity::Reply &reply) {
   return false;
 }
 
+bool browserPairingScreen(const std::string &code, bool ua) {
+  constexpr char url[] = "https://arclet.ostapyrih.com/id/";
+  uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(2)], work[sizeof qr];
+  if (!qrcodegen_encodeText(url, work, qr, qrcodegen_Ecc_LOW, 1, 2, qrcodegen_Mask_AUTO, false)) {
+    notice("Arclet ID", url + strlen("https://"));
+    return dialog("Arclet ID", code, {ua ? "Перевірити" : "Check", T(S_BACK)}, 0) == 0;
+  }
+
+  // Keep four white modules on all sides, even on a 64-pixel-tall panel.
+  constexpr int quiet = 4, text_w = 60;
+  const int qr_area_w = L.w - text_w;
+  const int cells = qrcodegen_getSize(qr) + 2 * quiet;
+  const int scale = std::min(qr_area_w, L.h) / cells;
+  const int size = cells * scale;
+  const int x = (qr_area_w - size) / 2, y = (L.h - size) / 2;
+  const int tx = qr_area_w + text_w / 2, cy = L.h / 2;
+  for (;;) {
+    S->next_frame();
+    const uint32_t nav = H->navigation();
+    if (!H->launchRequest().empty() || (nav & ARC_BTN_B)) return false;
+    if (nav & ARC_BTN_A) return true;
+    S->gfx_clear(L.bg);
+    S->gfx_fill_rect(x, y, size, size, 7);
+    drawQrModules(qr, x + quiet * scale, y + quiet * scale, scale);
+    S->text_font(L.font);
+    S->text_draw("Arclet ID", tx, cy - 18, L.fg, ARC_ALIGN_CENTER);
+    S->text_draw(code.c_str(), tx, cy - 5, L.fg, ARC_ALIGN_CENTER);
+    S->text_font(L.small);
+    S->text_draw(ua ? "A: Перевір" : "A: Check", tx, cy + 8, L.fg, ARC_ALIGN_CENTER);
+    S->text_draw(ua ? "B: Назад" : "B: Back", tx, cy + 17, L.fg, ARC_ALIGN_CENTER);
+    S->gfx_end_frame();
+  }
+}
+
 void accountMenu() {
   using identity::Op;
   const bool ua = lang() == ARC_LANG_UK;
@@ -1426,10 +1465,8 @@ void accountMenu() {
     identity::Request poll(Op::Poll);
     poll.ticket = reply.ticket;
     const auto code = reply.code;
-    // Keep the address and the short code readable on mono.
-    notice("Arclet ID", "arclet.ostapyrih.com/id/");
     do {
-      if (dialog("Arclet ID", code, {ua ? "Перевірити" : "Check", T(S_BACK)}, 0) != 0) return;
+      if (!browserPairingScreen(code, ua)) return;
       if (!idCall(poll, reply)) return;
       if (reply.nick.empty()) notice("Arclet ID", ua ? "Введи код на сайті" : "Enter code on site");
     } while (reply.nick.empty());

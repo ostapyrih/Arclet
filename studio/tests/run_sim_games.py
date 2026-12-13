@@ -70,10 +70,10 @@ for display in ("color", "mono"):
     print(f"{'ok  ' if ok else 'FAIL'} launcher profile creation, switching and reboot ({display})")
     fails += not ok
 
-    # Confirm a web pairing from the Network card, including the final nickname check.
+    # Confirm a web pairing from the Network card's QR screen and check the nickname.
     id_script = os.path.join(tmp, "id_input.txt")
     with open(id_script, "w") as f:
-        for i, key in enumerate("RIGHT RIGHT A A A A LEFT A A".split()):
+        for i, key in enumerate("RIGHT RIGHT A A A LEFT A A".split()):
             f.write(f"{10 + 9*i} {key}\n{12 + 9*i} -\n")
     for mode in ("unavailable", "online"):
         result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,

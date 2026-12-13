@@ -4,6 +4,8 @@
 
 namespace arclet::runner {
 
+bool connectMatch(const char *ticket);
+void closeMatch();
 void bindEngine();  // the engine's platform hooks (also used by the launcher)
 
 // Blocks the caller until the game returns or is stopped after HOME.

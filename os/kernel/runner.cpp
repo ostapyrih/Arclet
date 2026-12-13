@@ -1,4 +1,6 @@
 #include <atomic>
+#include "engine/match.h"
+#include "kernel/arclet_network.h"
 #include "engine/local_session.h"
 #include "hal/net.h"
 #include "kernel/network.h"
@@ -90,6 +92,7 @@ void pPresentFrame(const engine::FrameRef &f) {
   if (board().display) board().display->presentFrame(f);
 }
 #ifndef ARCLET_STUDIO_QEMU
+Match match;
 local::Session session;
 const ArcManifest *manifest = nullptr;
 bool localActive = false;
@@ -127,6 +130,8 @@ void requestRadio(Radio op) {
 }
 
 int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
+  if (op == ARC_MATCH_POLL || op == ARC_MATCH_SEND) return match.poll(op, *info, hal::millis());
+  if (match.active()) return -1;
   if (!manifest || !((manifest->needs | manifest->uses) & ARC_FEAT_LOCAL)) return -1;
   if (op == ARC_LOCAL_LEAVE) {
     if (localActive) requestRadio(Radio::Stop);
@@ -149,6 +154,20 @@ int pBattery() { return hal::batteryPercent(); }
 const ArcCaps *pCaps() { return &caps::current(); }
 
 }  // namespace
+
+bool connectMatch(const char *ticket) {
+#ifndef ARCLET_STUDIO_QEMU
+  std::string host = ARCLET_NETWORK_URL;
+  return match.open(host.substr(8, host.find_first_of(":/", 8)-8).c_str(), ticket, hal::millis());
+#else
+  return false;
+#endif
+}
+void closeMatch() {
+#ifndef ARCLET_STUDIO_QEMU
+  match.finish();
+#endif
+}
 
 void bindEngine() {
   static bool bound = false;

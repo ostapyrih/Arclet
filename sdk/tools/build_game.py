@@ -184,6 +184,15 @@ def main():
         pack += ["--cert", os.environ["ARCLET_SIGN_CERT"]]
     if os.path.exists(meta_path):
         pack += ["--meta", meta_path]
+    if meta.get("server"):
+        source = os.path.realpath(os.path.join(game_dir, meta["server"]))
+        if not source.startswith(os.path.realpath(game_dir) + os.sep + "server" + os.sep) or not source.endswith(".cpp"):
+            raise ValueError("server must be a C++ source inside the game server/ directory")
+        wasm = os.path.join(obj_dir, "server.wasm")
+        run(["clang++", "--target=wasm32", "-Oz", "-nostdlib", "-fno-exceptions", "-fno-rtti",
+             "-I" + os.path.join(ROOT, "sdk/include"), "-Wl,--no-entry,--strip-all,--max-memory=262144",
+             source, "-o", wasm])
+        pack += ["--server", wasm]
     run(pack)
     if meta.get("per_arch_download"):
         for arch in arches:

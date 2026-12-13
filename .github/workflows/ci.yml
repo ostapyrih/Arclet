@@ -19,8 +19,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install SDL2 and zlib
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev zlib1g-dev
-      - name: Signatures and simulator smoke run
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev zlib1g-dev clang lld
+      - name: Build the WASM example
+        run: clang++ --target=wasm32 -Oz -nostdlib -Isdk/include -Wl,--no-entry,--strip-all,--max-memory=262144 sdk/examples/online-race/server/race.cpp -o /tmp/race.wasm
+      - name: Run host tests
         run: ./arclet test
 
   firmware:

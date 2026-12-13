@@ -39,7 +39,7 @@ const Name kButtons[] = {{"up", ARC_BTN_UP},       {"down", ARC_BTN_DOWN},     {
                          {"r1", ARC_BTN_R1},       {"l2", ARC_BTN_L2},         {"r2", ARC_BTN_R2},
                          {"start", ARC_BTN_START}, {"select", ARC_BTN_SELECT}, {"l3", ARC_BTN_L3},
                          {"r3", ARC_BTN_R3},       {"dpad", ARC_BTN_DPAD},     {"core", ARC_BTN_CORE}};
-const Name kFeatures[] = {{"audio", ARC_FEAT_AUDIO}, {"net", ARC_FEAT_NET}, {"sd", ARC_FEAT_SD}, {"rumble", ARC_FEAT_RUMBLE}, {"local", ARC_FEAT_LOCAL}};
+const Name kFeatures[] = {{"audio", ARC_FEAT_AUDIO}, {"net", ARC_FEAT_NET}, {"sd", ARC_FEAT_SD}, {"rumble", ARC_FEAT_RUMBLE}, {"local", ARC_FEAT_LOCAL}, {"match", ARC_FEAT_MATCH}, {"server", ARC_FEAT_SERVER}};
 const Name kArchs[] = {{"esp32", 1u << ARC_ARCH_XTENSA_ESP32}, {"esp32s3", 1u << ARC_ARCH_XTENSA_ESP32S3},
                        {"riscv32", 1u << ARC_ARCH_RISCV32}};
 const Name kDisplays[] = {{"mono", ARC_MODE_MONO}, {"color", ARC_MODE_COLOR}};
@@ -91,6 +91,9 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   e.buttons = bits(g["requires"]["buttons"], kButtons, ok);
   e.needs = bits(g["requires"]["features"], kFeatures, ok);
   e.uses = bits(g["uses"]["features"], kFeatures, ok) | e.needs;
+  if (g["match"].asString() == "required") e.needs |= ARC_FEAT_MATCH;
+  if (!g["match"].isNull()) e.uses |= ARC_FEAT_MATCH;
+  if (g["server"].asNumber(0) == 1) e.uses |= ARC_FEAT_SERVER;
   e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
   e.ram = uint32_t(g["ram"].asNumber(0));
   const json::Value *download = &g;

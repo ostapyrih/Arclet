@@ -9,6 +9,7 @@ extern "C" int game_main(const SystemApi *sys) {
   const int w = arc::width(), ink = 7, accent = mono ? 7 : 11;
   const int top = (arc::height() - 64) / 2;
   ArcLocal room{};
+  const bool online = arc::match(room) == 0;
   uint8_t score[4]{}, winner = 0;
   bool failed = false;
   int pick = 0, tick = 0;
@@ -29,9 +30,10 @@ extern "C" int game_main(const SystemApi *sys) {
         for (auto &s : score) s = 0;
       }
     } else if (b) {
+      if (online) break;
       arc::local(room, ARC_LOCAL_LEAVE);
     } else {
-      arc::local(room);
+      if (online) arc::match(room); else arc::local(room);
       if (room.state == ARC_LOCAL_SEARCH) {
         label("Choose room   B Back", 2);
         if (arc::pressed(ARC_BTN_DOWN)) pick = (pick + 1) % 4;
@@ -56,7 +58,7 @@ extern "C" int game_main(const SystemApi *sys) {
         if (a) arc::local(room, room.slot ? ARC_LOCAL_READY : ARC_LOCAL_START, 1);
       } else if (room.state == ARC_LOCAL_PLAYING) {
         // Repeat absolute values. Only the host declares a winner.
-        if (room.size == 2 && room.data[0] <= 20) {
+        if (room.sender < 4 && room.size == 2 && room.data[0] <= 20) {
           score[room.sender] = room.data[0];
           if (!room.sender && room.data[1] <= 4) winner = room.data[1];
         }
@@ -68,7 +70,7 @@ extern "C" int game_main(const SystemApi *sys) {
           room.size = 2;
           room.data[0] = score[room.slot];
           room.data[1] = winner;
-          arc::local(room, ARC_LOCAL_SEND);
+          if (online) arc::match(room, ARC_MATCH_SEND); else arc::local(room, ARC_LOCAL_SEND);
         }
         if (winner) snprintf(line, sizeof line, "P%d wins!", int(winner));
         label(winner ? line : "Tap A to reach 20", 2);
@@ -83,6 +85,6 @@ extern "C" int game_main(const SystemApi *sys) {
     }
     arc::endFrame();
   }
-  arc::local(room, ARC_LOCAL_LEAVE);
+  if (!online) arc::local(room, ARC_LOCAL_LEAVE);
   return 0;
 }

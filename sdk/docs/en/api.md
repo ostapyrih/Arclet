@@ -170,3 +170,40 @@ Declare `"requires": {"features": ["local"]}` in game.json. For optional multipl
 Build with `python3 studio/sim_build.py sdk/examples/tap-race` and run
 `build/sim/tap-race --window` twice on the same computer. Studio uses loopback UDP.
 For scripted headless matches pass `--realtime` with `--input` to each process.
+
+## Online matches
+
+Add `"match"` to uses.features in game.json for optional multiplayer or to
+requires.features for an online game. Open Online lobby in Arclet ID on the
+console. In Studio use two accounts and the same game version. Replace CODE
+with the first player's room code.
+
+    python3 studio/match.py sdk/examples/tap-race --nick PlayerOne --host
+    python3 studio/match.py sdk/examples/tap-race --nick PlayerTwo --join CODE
+
+Omit the room option for quick play. Use --resume for an existing room or
+--players 2 through 4 for the start threshold. Studio prompts for the password
+and stores a local device ID per nickname.
+
+Call `arc::match(room)` with `ArcLocal room{}` every frame to receive packets
+and maintain the connection. A return value of -1 means no session. States
+are ARC_LOCAL_JOINING, ARC_LOCAL_PLAYING and ARC_LOCAL_LOST. Read slot (0–3),
+players (bitmask) and, when size is positive, data and sender. Fill data and
+size (1–230 bytes) and call `arc::match(room, ARC_MATCH_SEND)` to send.
+Relay forwards to all other seats. UDP is unreliable and unencrypted.
+Repeat snapshots or number inputs as in the examples.
+
+### Server logic
+
+See sdk/examples/online-race. Set `"server":"server/race.cpp"` in game.json.
+Building via sdk/tools/build_game.py requires clang++ with wasm32 and wasm-ld
+(lld). Include `<arclet/server.h>` and implement
+`int arc_event(int event, int seat, int size)`. ARC_JOIN, ARC_PACKET and
+ARC_LEAVE identify a player. ARC_TICK runs at 10 Hz. ARC_FINISH ends the match.
+Read input from packet. Write the response into the same buffer and return
+the length to broadcast (sender 255) or zero for no output.
+
+Each room has a private instance with no imports, up to 64 KiB of code,
+256 KiB linear memory, 5 ms per call and 35 ms execution per second.
+Network checks the signed Store every five minutes. Bump the game version
+on every module change. WASM matches need that exact version registered.

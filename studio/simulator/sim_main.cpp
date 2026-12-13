@@ -5,6 +5,10 @@
 //   window   (--window, needs SDL2): real time, keyboard, sound.
 // See sdk/docs/*/simulator.md for the options.
 #include <arclet/system_api.h>
+#ifdef ARCLET_SIM_MATCH
+#include "engine/match.h"
+static arclet::Match onlineMatch;
+#endif
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
@@ -173,6 +177,9 @@ const ArcCaps *pCaps() {
   c.size = sizeof c;
   const char *mode = getenv("ARCLET_SIM_NETWORK");
   c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS;
+#ifdef ARCLET_SIM_MATCH
+  c.flags |= ARC_CAP_MATCH;
+#endif
 #ifdef ARCLET_LOCAL_GAME
   c.flags |= ARC_CAP_LOCAL;
 #endif
@@ -430,6 +437,16 @@ int main(int argc, char **argv) {
   extern int32_t simLocal(int32_t, uint32_t, ArcLocal *);
   p.local = simLocal;
 #endif
+#ifdef ARCLET_SIM_MATCH
+  if (const char *ticket = getenv("ARCLET_MATCH_TICKET")) {
+    const char *host = getenv("ARCLET_MATCH_HOST");
+    if (!onlineMatch.open(host ? host : "arclet.ostapyrih.com", ticket, pMillis())) return 1;
+    unsetenv("ARCLET_MATCH_TICKET");
+    p.local = [](int32_t op, uint32_t, ArcLocal *info) -> int32_t {
+      return op == ARC_MATCH_POLL || op == ARC_MATCH_SEND ? onlineMatch.poll(op,*info,pMillis()) : -1;
+    };
+  }
+#endif
   p.version = "Arclet simulator 0.2-dev";
   p.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
   p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;
@@ -453,6 +470,9 @@ int main(int argc, char **argv) {
   engine::beginGame();
   arc_sys = &engine::api();
   const int code = game_main(arc_sys);
+#ifdef ARCLET_SIM_MATCH
+  onlineMatch.finish();
+#endif
   engine::endGame();
   finish(code);
 }

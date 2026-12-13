@@ -65,6 +65,10 @@ def main():
     flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function"]
     if any("local" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):
         flags.append('-DARCLET_LOCAL_GAME="' + game_id + '"')
+    if meta.get("server") or any("match" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):
+        flags.append("-DARCLET_SIM_MATCH")
+        incs.append("-I" + os.path.join(ROOT, "os"))
+        sources.append(os.path.join(ROOT, "os/kernel/loader/sha512.cpp"))
     # Returning a local's address is a hard error; clang (macOS) and GCC (Linux) name it differently.
     is_clang = "clang" in subprocess.check_output(["c++", "--version"], text=True)
     flags.append("-Werror=return-stack-address" if is_clang else "-Werror=return-local-addr")

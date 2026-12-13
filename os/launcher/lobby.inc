@@ -5,6 +5,7 @@ bool roomRequest(Reply &r, const std::string &action, std::string code = {}, Gam
   q.code = code;
   q.game = game.id;
   q.version = game.version;
+  if (action == "ticket") q.operation = game.server ? "wasm" : "relay";
   return idCall(q, r);
 }
 
@@ -13,9 +14,13 @@ GameEntry pickGame(const std::string &title) {
   std::vector<int> indices;
   for (int i = 0; i < H->gameCount(); ++i) {
     auto game = H->game(i);
-    if (!game.missing.empty()) continue;
+    if (!game.missing.empty() || !game.multiplayer) continue;
     names.push_back(game.title + " " + versionText(game.version));
     indices.push_back(i);
+  }
+  if (names.empty()) {
+    notice(title, lang() == ARC_LANG_UK ? "Немає онлайн-ігор" : "No online games installed");
+    return {};
   }
   int i = choose(title, names);
   return i >= 0 && i < int(names.size()) ? H->game(indices[i]) : GameEntry{};
@@ -40,7 +45,7 @@ void lobby(std::string code = {}, const std::string &invitedGame = {}, const std
       if (mode == 1 && (!keyboard(title, ua ? "Код" : "Code", code, 8) || code.size() != 8)) return;
     }
     auto game = invitedGame.empty() ? pickGame(title) : H->gameById(invitedGame);
-    if (game.id.empty() || !game.missing.empty()) {
+    if (!game.multiplayer || game.id.empty() || !game.missing.empty()) {
       if (!invitedGame.empty()) notice(title, ua ? "Гра недоступна" : "Game unavailable");
       return;
     }
@@ -60,7 +65,11 @@ void lobby(std::string code = {}, const std::string &invitedGame = {}, const std
   bool offline = false;
   while (!r.code.empty()) {
     auto game = H->gameById(r.game);
-    const bool compatible = game.id == r.game && game.version == r.version && game.missing.empty();
+    const bool compatible = game.multiplayer && game.id == r.game && game.version == r.version && game.missing.empty();
+    if (r.started && compatible) {
+      if (roomRequest(r, "ticket", r.code, game)) H->launchMatch(game.id, r.ticket);
+      return;
+    }
     bool ready = false, all = r.items.size() >= 2;
     for (auto &p : r.items) {
       if (p.state != "ready") all = false;
@@ -98,9 +107,6 @@ void lobby(std::string code = {}, const std::string &invitedGame = {}, const std
       const char *action = choice == 0 ? (ready ? "unready" : "ready") :
                            choice == 1 ? "start" : "leave";
       if (!roomRequest(r, action, r.code, game)) return;
-    }
-    if (r.started && game.id == r.game && game.version == r.version && game.missing.empty()) {
-      if (!roomRequest(r, "ticket", r.code, game)) return;
     }
   }
 }

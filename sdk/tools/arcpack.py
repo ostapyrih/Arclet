@@ -149,6 +149,7 @@ def main():
     ap.add_argument("name")
     ap.add_argument("--elf", action="append", required=True, metavar="ARCH=ELF",
                     help=f"code for one architecture ({', '.join(ARCHES)}); repeat for each")
+    ap.add_argument("--server", help="WASM server module")
     ap.add_argument("--meta", help="game.json")
     ap.add_argument("--key", help="Ed25519 signing key (sdk/tools/arckeys.py)")
     ap.add_argument("--cert", help="publisher certificate (arckeys.py cert); --key is then the publisher key")
@@ -162,6 +163,11 @@ def main():
             die(f"--elf {spec!r}: expected ARCH=path with ARCH one of {', '.join(ARCHES)}")
         segs.append((ARCHES[arch], arch) + pack_segment(path))
 
+    if args.server:
+        wasm = open(args.server, "rb").read()
+        if not wasm.startswith(b"\0asm\1\0\0\0") or len(wasm) > 65536:
+            die("expected a WASM v1 module up to 64 KiB")
+        segs.append((128, "wasm", wasm, b"", 0, 0, []))
     manifest = pack_manifest(args.name, args.meta, args.ram)
     hsize = struct.calcsize(HEADER_FMT)
     seg_off = hsize + len(manifest)
@@ -200,7 +206,7 @@ API_TYPES = {"native": 1, "arduboy": 2}
 BUTTONS = {"up": 1, "down": 2, "left": 4, "right": 8, "a": 16, "b": 32, "x": 64, "y": 128, "l1": 256, "r1": 512,
            "l2": 1024, "r2": 2048, "start": 4096, "select": 8192, "l3": 16384, "r3": 32768,
            "dpad": 15, "core": 63}
-FEATURES = {"audio": 1, "net": 2, "sd": 4, "rumble": 8, "local": 16}
+FEATURES = {"audio": 1, "net": 2, "sd": 4, "rumble": 8, "local": 16, "match": 32, "server": 64}
 
 
 def utf8_field(text, size):
@@ -237,6 +243,8 @@ def pack_manifest(name, meta_path, ram):
     b_use = bits(uses.get("buttons", []), BUTTONS, "button") | b_req
     f_req = bits(req.get("features", []), FEATURES, "feature")
     f_use = bits(uses.get("features", []), FEATURES, "feature") | f_req
+    if meta.get("server"):
+        f_use |= FEATURES["match"] | FEATURES["server"]
     a_req = int(req.get("axes", 0))
     a_use = max(int(uses.get("axes", 0)), a_req)
     titles = meta.get("name", {})

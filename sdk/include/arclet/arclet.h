@@ -34,6 +34,10 @@ inline int32_t local(ArcLocal &info, int32_t op = ARC_LOCAL_POLL, uint32_t arg =
   if (!(sys().caps()->flags & ARC_CAP_LOCAL)) return -1;
   return sys().local(op, arg, &info);
 }
+inline int32_t match(ArcLocal &state, int32_t op = ARC_MATCH_POLL) {
+  if (!(sys().caps()->flags & ARC_CAP_MATCH)) return -1;
+  return sys().local(op, 0, &state);
+}
 // frame loop
 inline void frameRate(uint32_t fps) { arc_sys->set_frame_rate(fps); }
 inline uint32_t nextFrame() { return arc_sys->next_frame(); }

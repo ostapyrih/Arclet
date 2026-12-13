@@ -9,7 +9,7 @@ namespace arclet::identity {
 enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social, Links, Detach, Lobby };
 struct Request {
   Op op;
-  std::string code;
+  std::string code, operation;
   uint32_t version = 0;
   Achievement award;
   std::string nick, password, email, recovery, ticket;

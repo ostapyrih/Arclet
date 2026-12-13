@@ -50,6 +50,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   field(body, "nick", q.nick);
   field(body, "action", q.action);
   field(body, "code", q.code);
+  field(body, "operation", q.operation);
   if (q.op == Op::Lobby && !q.game.empty()) {
     field(body, "game", q.game);
     body += ",\"version\":" + std::to_string(q.version);

@@ -33,7 +33,7 @@ import arcrelease  # noqa: E402
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ARCH_NAMES = {1: "esp32", 2: "esp32s3", 3: "riscv32"}
 BUTTONS = ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "start", "select", "l3", "r3"]
-FEATURES = ["audio", "net", "sd", "rumble"]
+FEATURES = ["audio", "net", "sd", "rumble", "local"]
 HEADER_FMT, SEGMENT_FMT = "<IHHIIIII", "<B3xHHIIIIII"
 MANIFEST_FMT = "<IHHIBBBBIIIIIIHHI28s32s48s32s64sI"
 
@@ -51,14 +51,21 @@ def read_arc(path):
     (_, _, _, version, _, modes, a_req, _, b_req, _, f_req, f_use, ram, _, _, _, _, gid, _, _, author, hosts, kind) = \
         struct.unpack_from(MANIFEST_FMT, blob, m_off)
     archs, abis = [], set()
+    server = False
     for i in range(s_count):
         arch, major, minor = struct.unpack_from(SEGMENT_FMT, blob, s_off + i * struct.calcsize(SEGMENT_FMT))[:3]
+        if arch == 128:
+            server = True
+            continue
         archs.append(ARCH_NAMES[arch])
         abis.add(f"{major}.{minor}")
     if len(abis) != 1:
         sys.exit(f"arccatalog: {path}: segments built for different ABIs")
     return {
         "id": gid.rstrip(b"\0").decode(), "version": f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
+        # Older Store clients reject unknown strings in the features arrays.
+        **({"match": "required" if f_req & 32 else "optional"} if f_use & 32 else {}),
+        **({"server": 1} if server else {}),
         "author": author.rstrip(b"\0").decode(), "abi": abis.pop(), "arch": archs,
         "display": [n for b, n in ((1, "mono"), (2, "color")) if modes & b],
         "requires": {"buttons": names(b_req, BUTTONS), "axes": a_req, "features": names(f_req, FEATURES)},

@@ -1,6 +1,7 @@
 {
   "id": "tap-race", "name": {"en": "Tap Race", "uk": "Перегони"},
-  "type": "native", "version": "0.1.0", "author": "Arclet", "license": "MIT",
+  "type": "native", "version": "0.2.0", "author": "Arclet", "license": "MIT",
   "display": ["color", "mono"],
+  "uses": {"features": ["match"]},
   "requires": {"buttons": ["dpad", "a", "b"], "features": ["local"]}
 }

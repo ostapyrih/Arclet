@@ -6,7 +6,7 @@ for GitHub Pages.
                 game_dir[=path.arc] ...
 
   game_dir    a game with its game.json (name, description, genre, license, source_url,
-              min_system); the .arc defaults to build/games/<id>.arc
+               min_system, optional cover); the .arc defaults to build/games/<id>.arc
   --key       signs catalog.json: a root key (project, or keys/dev.key for testing), or the
               store's own key together with --cert, a certificate by a root for the name "store"
               (arckeys.py cert <root.key> <store.pub> store store.cert). The CI then holds only
@@ -25,6 +25,7 @@ import os
 import shutil
 import struct
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arcrelease  # noqa: E402
@@ -86,7 +87,22 @@ def entry(game_dir, arc_path, base_url, out):
          "genre": meta.get("genre", ""), "license": meta.get("license", ""),
          "source_url": meta.get("source_url", ""), "min_system": meta.get("min_system", "0.0.0")}
     e.update(arc)
-    e["url"] = (base_url.rstrip("/") + "/" if base_url else "") + "games/" + fname
+    prefix = base_url.rstrip("/") + "/" if base_url else ""
+    e["url"] = prefix + "games/" + fname
+    if "cover" in meta:
+        cover = meta["cover"]
+        root = Path(game_dir).resolve()
+        if not isinstance(cover, str) or not cover or Path(cover).is_absolute():
+            sys.exit(f"arccatalog: {game_dir}: cover must be a relative image path")
+        source = (root / cover).resolve()
+        suffix = source.suffix.lower()
+        if root not in source.parents or not source.is_file() or suffix not in {".svg", ".png", ".jpg", ".jpeg", ".webp"}:
+            sys.exit(f"arccatalog: {game_dir}: cover must be an existing SVG, PNG, JPEG or WebP inside the game folder")
+        path = f"games/{arc['id']}/cover{suffix}"
+        dest = Path(out) / path
+        dest.parent.mkdir(exist_ok=True)
+        shutil.copyfile(source, dest)
+        e["cover"] = prefix + path
     if meta.get("per_arch_download"):
         e["downloads"] = {}
         for arch_name in arc["arch"]:

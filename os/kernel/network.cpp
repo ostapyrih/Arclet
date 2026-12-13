@@ -271,12 +271,25 @@ bool useCatalog(const std::string &json, const std::string &sig, const std::stri
   return true;
 }
 
+bool readCacheFile(hal::Fs &fs, const char *path, size_t max, std::string &data) {
+  FILE *file = fs.openRead(path);
+  if (!file) return false;
+  const long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+  bool ok = size >= 0 && size_t(size) <= max && fseek(file, 0, SEEK_SET) == 0;
+  if (ok) {
+    data.resize(size_t(size));
+    ok = fread(data.data(), 1, data.size(), file) == data.size();
+  }
+  fclose(file);
+  return ok;
+}
+
 void loadCache() {
   g_cache_loaded = true;
-  std::vector<uint8_t> js, sig;
+  std::string json, sig;
   hal::Fs &fs = hal::fsStorage();
-  if (!fs.read(kCacheJson, js) || !fs.read(kCacheSig, sig)) return;
-  useCatalog(std::string(js.begin(), js.end()), std::string(sig.begin(), sig.end()), storeUrl(), true);
+  if (readCacheFile(fs, kCacheJson, kCatalogMax, json) && readCacheFile(fs, kCacheSig, kSigMax, sig))
+    useCatalog(json, sig, storeUrl(), true);
 }
 
 bool cacheFile(hal::Fs &fs, const char *path, const std::string &data) {

@@ -36,6 +36,7 @@ struct Platform {
   int32_t (*content_size)(const char *name);
   int32_t (*content_erase)(const char *name);
   const void *(*system_app)();  // NULL = no system apps on this platform
+  void *(*alloc_game_frame)(size_t bytes);  // optional preferred memory, released with free()
 };
 
 void bind(const Platform &p);

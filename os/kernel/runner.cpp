@@ -122,6 +122,7 @@ void bindEngine() {
   p.content_size = online::contentSize;
   p.content_erase = online::contentErase;
   p.system_app = sysapp::api;
+  if (hal::memInfo().psram_total) p.alloc_game_frame = hal::allocExternal;
   engine::bind(p);
   bound = true;
 }

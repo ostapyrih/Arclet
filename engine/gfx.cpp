@@ -124,11 +124,14 @@ FrameRef gfxSystemEnd() {
 }
 
 namespace {
-int allocateCanvas(int w, int h, int bpp) {
+int allocateCanvas(int w, int h, int bpp, void *(*preferred_alloc)(size_t) = nullptr) {
   gfxShutdown();
   const int stride = bpp == 8 ? w : (w + 1) / 2;
+  const size_t bytes = size_t(stride) * h;
   for (auto &buffer : g.buf) {
-    buffer = static_cast<uint8_t *>(calloc(size_t(stride), h));
+    if (preferred_alloc) buffer = static_cast<uint8_t *>(preferred_alloc(bytes));
+    if (buffer) memset(buffer, 0, bytes);
+    else buffer = static_cast<uint8_t *>(calloc(1, bytes));
     if (!buffer) { gfxShutdown(); return -1; }
   }
   setup(w, h, bpp, stride);
@@ -136,7 +139,7 @@ int allocateCanvas(int w, int h, int bpp) {
 }
 }  // namespace
 
-int gfxBegin(uint32_t mode, uint32_t display_class) {
+int gfxBegin(uint32_t mode, uint32_t display_class, void *(*preferred_alloc)(size_t)) {
   int w, h, bpp;
   switch (mode) {
     case ARC_GFX_COLOR16: w = 160; h = 120; bpp = 4; break;
@@ -149,7 +152,7 @@ int gfxBegin(uint32_t mode, uint32_t display_class) {
     gfxShutdown();
     return -2;
   }
-  return allocateCanvas(w, h, bpp);
+  return allocateCanvas(w, h, bpp, preferred_alloc);
 }
 
 int gfxBeginUi(int panel_w, int panel_h) {

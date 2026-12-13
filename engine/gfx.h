@@ -2,6 +2,7 @@
 // Portable: no ESP-IDF here, the simulator builds the same code.
 #pragma once
 #include <arclet/system_api.h>
+#include <stddef.h>
 #include <stdint.h>
 
 namespace arclet::engine {
@@ -16,7 +17,7 @@ struct FrameRef {
 };
 
 // Lifecycle (system side)
-int gfxBegin(uint32_t mode, uint32_t display_class);  // allocates both buffers
+int gfxBegin(uint32_t mode, uint32_t display_class, void *(*preferred_alloc)(size_t) = nullptr);
 int gfxBeginUi(int panel_w, int panel_h);              // indexed canvas at native or half resolution
 void gfxShutdown();                                   // frees; called after a game exits
 bool gfxActive();

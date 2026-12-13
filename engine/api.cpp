@@ -140,7 +140,7 @@ uint16_t aRepeat() { return in.repeat; }
 uint32_t aSources() { return P.input_sources ? P.input_sources() : ARC_INPUT_BUTTONS; }
 int16_t aStick(uint32_t axis) { return P.stick ? P.stick(axis) : 0; }
 
-int aGfxBegin(uint32_t mode) { return gfxBegin(mode, P.display_class); }
+int aGfxBegin(uint32_t mode) { return gfxBegin(mode, P.display_class, P.alloc_game_frame); }
 void aEndFrame() {
   if (!gfxActive()) return;
   const FrameRef f = gfxSwap();

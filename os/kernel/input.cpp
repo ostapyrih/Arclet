@@ -1,4 +1,6 @@
 #include "kernel/input.h"
+
+#include <atomic>
 #ifdef ARCLET_STUDIO_QEMU
 #include "drivers/qemu_input.h"
 #endif
@@ -14,18 +16,18 @@ const BoardDesc *g_desc = nullptr;
 Board *g_board = nullptr;
 
 uint32_t g_raw_last = 0;
-uint8_t g_stable_ms = 0;
-volatile uint32_t g_debounced = 0;  // board devices, debounced
+uint8_t g_stable_ms[17] = {};  // 16 game buttons plus HOME
+uint32_t g_debounced = 0;
 volatile uint32_t g_source[size_t(Source::Count)] = {};
 volatile bool g_source_on[size_t(Source::Count)] = {};
 volatile uint32_t g_inject = 0;
 volatile uint64_t g_inject_until = 0;
-volatile uint32_t g_merged = 0;
+std::atomic<uint32_t> g_merged{0}, g_nav_pending{0};
 
 volatile bool g_home = false;
 uint32_t g_combo_ms = 0;
 
-uint32_t g_prev = 0, g_now = 0;
+uint32_t g_prev = 0, g_now = 0, g_nav_pressed = 0;
 uint32_t g_combo_since = 0;
 bool g_combo_fired = false;
 
@@ -38,17 +40,25 @@ void sample(void *) {
     if (d->debounceInKernel()) raw |= d->read();
     else clean |= d->read();
   }
-  if (raw != g_raw_last) {
-    g_raw_last = raw;
-    g_stable_ms = 0;
-  } else if (g_stable_ms < kDebounceMs) {
-    if (++g_stable_ms == kDebounceMs) g_debounced = raw;
+  // A noisy contact must not restart the debounce on every other button.
+  const uint32_t changed = raw ^ g_raw_last;
+  for (uint32_t pending = (raw ^ g_debounced) & (BTN_GAME_MASK | BTN_HOME);
+       pending; pending &= pending - 1) {
+    const unsigned index = __builtin_ctz(pending);
+    const uint32_t bit = 1u << index;
+    auto &stable = g_stable_ms[index];
+    if (changed & bit) stable = 0;
+    else if (++stable == kDebounceMs) g_debounced ^= bit;
   }
+  g_raw_last = raw;
   uint32_t all = g_debounced | clean;
   for (size_t i = 0; i < size_t(Source::Count); i++)
     if (g_source_on[i]) all |= g_source[i];
   if (g_inject && hal::micros64() < g_inject_until) all |= g_inject;
-  g_merged = all;
+  const uint32_t previous = g_merged.load(std::memory_order_relaxed);  // only the sampler writes
+  g_merged.store(all, std::memory_order_relaxed);
+  const uint32_t presses = all & ~previous & BTN_CORE;
+  if (presses) g_nav_pending.fetch_or(presses, std::memory_order_relaxed);
 
   if (all & BTN_HOME) g_home = true;
   const uint32_t combo = g_desc->home_combo;
@@ -68,8 +78,9 @@ void begin() {
 }
 
 void update() {
+  g_nav_pressed = g_nav_pending.exchange(0, std::memory_order_relaxed);
   g_prev = g_now;
-  uint32_t s = g_merged;
+  uint32_t s = g_merged.load(std::memory_order_relaxed);
   // System combo -> HOME. Combo buttons stay hidden from the game while it fires.
   const uint32_t combo = g_desc ? g_desc->home_combo : 0;
   if (combo && (s & combo) == combo) {
@@ -79,7 +90,10 @@ void update() {
     g_combo_since = 0;
     if ((s & combo) == 0) g_combo_fired = false;
   }
-  if (g_combo_fired) s = (s & ~combo) | BTN_HOME;
+  if (g_combo_fired) {
+    s = (s & ~combo) | BTN_HOME;
+    g_nav_pressed &= ~combo;
+  }
   g_now = s;
 }
 
@@ -122,6 +136,6 @@ uint32_t available() {
 
 bool anyInput() { return (available() & BTN_CORE) == BTN_CORE; }
 
-uint32_t navigation() { return pressed() & BTN_CORE; }
+uint32_t navigation() { return g_nav_pressed; }
 
 }  // namespace arclet::input

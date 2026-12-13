@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -75,14 +76,6 @@ std::string titleOf(const ArcManifest &m) {
 
 void devCommand(int c);
 
-// The library without system apps: those open from their own card (the Store).
-std::vector<const library::Game *> playable() {
-  std::vector<const library::Game *> v;
-  for (auto &g : library::games())
-    if (g.manifest.kind != ARC_KIND_SYSTEM) v.push_back(&g);
-  return v;
-}
-
 // System apps update themselves: once per fresh catalog, an installed app that the
 // catalog has in a newer version is downloaded in the background.
 void updateApps(const network::Status &st) {
@@ -101,16 +94,30 @@ void updateApps(const network::Status &st) {
 }
 
 class FirmwareHost : public launcher::LauncherHost {
- public:
-  uint32_t navigation() override {
-    diagnostics::pollProfile();
-    for (int c; (c = hal::consoleCommand()) >= 0;) devCommand(c);
-    return input::navigation();  // input::update() already ran in next_frame()
+  std::mutex usage_mutex_;
+  hal::Fs::Usage storage_usage_, card_usage_;
+  bool usage_running_ = false, usage_requested_ = false, usage_ready_ = false;
+
+  static void measureStorage(void *arg) {
+    auto &host = *static_cast<FirmwareHost *>(arg);
+    for (;;) {
+      // LittleFS walks the allocated blocks, and FAT may have to scan the card.
+      // Keep both I/O and filesystem locks off the launcher task.
+      const auto flash = hal::fsStorage().usage(), card = hal::fsCard().usage();
+      std::lock_guard<std::mutex> lock(host.usage_mutex_);
+      host.storage_usage_ = flash;
+      host.card_usage_ = card;
+      host.usage_ready_ = true;
+      if (!host.usage_requested_) {
+        host.usage_running_ = false;
+        break;
+      }
+      host.usage_requested_ = false;
+    }
+    hal::taskDelete(nullptr);
   }
 
-  int gameCount() override { return int(playable().size()); }
-  launcher::GameEntry game(int i) override {
-    const library::Game &g = *playable()[size_t(i)];
+  static launcher::GameEntry gameEntry(const library::Game &g) {
     launcher::GameEntry e;
     e.id = g.id;
     e.title = titleOf(g.manifest);
@@ -120,8 +127,31 @@ class FirmwareHost : public launcher::LauncherHost {
     e.save_bytes = g.save_bytes;
     e.builtin = g.builtin;
     e.missing = g.incompatible ? (settings::get().language == ARC_LANG_UK ? "Перевстанови JAR" : "Reinstall JAR")
-                               : missingText(g.manifest);
+                                : missingText(g.manifest);
     return e;
+  }
+
+ public:
+  uint32_t navigation() override {
+    diagnostics::pollProfile();
+    for (int c; (c = hal::consoleCommand()) >= 0;) devCommand(c);
+    return input::navigation();  // input::update() already ran in next_frame()
+  }
+
+  int gameCount() override {
+    int count = 0;
+    for (const auto &g : library::games())
+      if (g.manifest.kind != ARC_KIND_SYSTEM) ++count;
+    return count;
+  }
+  launcher::GameEntry game(int i) override {
+    for (const auto &g : library::games())
+      if (g.manifest.kind != ARC_KIND_SYSTEM && i-- == 0) return gameEntry(g);
+    return {};
+  }
+  launcher::GameEntry gameById(const std::string &id) override {
+    const auto *g = library::find(id.c_str());
+    return g && g->manifest.kind != ARC_KIND_SYSTEM ? gameEntry(*g) : launcher::GameEntry{};
   }
   bool deleteGame(const std::string &id) override {
     if (!library::remove(id.c_str())) return false;
@@ -154,16 +184,19 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   void setSetting(const char *key, int value) override {
     settings::Values &v = settings::get();
+    if (setting(key) == value) return;
+    const bool volume = !strcmp(key, "volume");
     if (!strcmp(key, "lang")) v.language = value;
     else if (!strcmp(key, "lang_set")) v.language_chosen = value != 0;
-    else if (!strcmp(key, "volume")) {
-      v.volume = value;
+    else {
+      if (volume) v.volume = value;
+      else if (!strcmp(key, "bright")) v.brightness = value;
+      else if (!strcmp(key, "theme")) v.theme = value;
+      else return;
       settings::apply();
-      engine::mixer::note(0, ARC_WAVE_SQUARE, 880, 12, 40);  // hear the new level
-    } else if (!strcmp(key, "bright")) v.brightness = value;
-    else if (!strcmp(key, "theme")) v.theme = value;
-    settings::apply();
-    settings::save();
+      if (volume) engine::mixer::note(0, ARC_WAVE_SQUARE, 880, 12, 40);
+    }
+    hal::kv::setInt(key, value);
   }
   int themeCount() override { return settings::themeCount(); }
   const char *themeName(int i) override { return settings::theme(i).name; }
@@ -356,6 +389,9 @@ class FirmwareHost : public launcher::LauncherHost {
     for (auto &x : st.networks) n.networks.push_back({x.ssid, x.rssi, x.open});
     return n;
   }
+  launcher::NetInfo::State netState() override {
+    return launcher::NetInfo::State(network::wifiState());
+  }
   launcher::PadInfo pad() override {
     const gamepad::Status g = gamepad::status();
     launcher::PadInfo p;
@@ -425,15 +461,27 @@ class FirmwareHost : public launcher::LauncherHost {
     return ok;
   }
 
+  void refreshStorageInfo() override {
+    std::lock_guard<std::mutex> lock(usage_mutex_);
+    if (usage_running_) {
+      usage_requested_ = true;
+      return;
+    }
+    usage_running_ = hal::taskSpawn("storage-info", measureStorage, this, 4096, 1, hal::kCoreSystem) != nullptr;
+  }
   launcher::SystemInfo info() override {
     launcher::SystemInfo s;
     s.version = std::string(network::version()) + " (" + ARCLET_BUILD_ID + ")";
     s.board = boardDesc().name;
     s.chip = hal::chipName();
-    s.storage_used = uint32_t(hal::fsStorage().usedBytes());
-    s.storage_total = uint32_t(hal::fsStorage().totalBytes());
-    s.card_used = hal::fsCard().usedBytes();
-    s.card_total = hal::fsCard().totalBytes();
+    {
+      std::lock_guard<std::mutex> lock(usage_mutex_);
+      s.storage_used = uint32_t(storage_usage_.used);
+      s.storage_total = uint32_t(storage_usage_.total);
+      s.card_used = card_usage_.used;
+      s.card_total = card_usage_.total;
+      s.storage_pending = usage_running_ && !usage_ready_;
+    }
     const hal::MemInfo memory = hal::memInfo();
     s.ram_free = memory.data_free;
     s.psram_free = memory.psram_free;

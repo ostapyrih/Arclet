@@ -607,6 +607,11 @@ Status status() {
   return g_st;
 }
 
+Wifi wifiState() {
+  Locked l;
+  return g_st.wifi;
+}
+
 void scan() {
   Locked l;
   g_want_scan = true;

@@ -154,8 +154,24 @@ class Volume : public Fs {
     closedir(h);
     return v;
   }
-  uint64_t usedBytes() override { return info(false); }
-  uint64_t totalBytes() override { return info(true); }
+  uint64_t usedBytes() override { return usage().used; }
+  uint64_t totalBytes() override {
+    if (!mounted_) return 0;
+    if (!part_) return usage().total;
+    size_t total = 0;
+    return esp_littlefs_partition_info(part_, &total, nullptr) == ESP_OK ? total : 0;
+  }
+  Usage usage() override {
+    if (!mounted_) return {};
+    if (!part_) {
+      uint64_t total = 0, free = 0;
+      if (esp_vfs_fat_info("/sd", &total, &free) != ESP_OK) return {};
+      return {total - free, total};
+    }
+    size_t total = 0, used = 0;
+    if (esp_littlefs_partition_info(part_, &total, &used) != ESP_OK) return {};
+    return {used, total};
+  }
 
  private:
   const char *base_;
@@ -175,17 +191,6 @@ class Volume : public Fs {
     }
     unlink(backup.c_str());
     return true;
-  }
-  uint64_t info(bool total) {
-    if (!mounted_) return 0;
-    if (!part_) {
-      uint64_t t = 0, free = 0;
-      if (esp_vfs_fat_info("/sd", &t, &free) != ESP_OK) return 0;
-      return total ? t : t - free;
-    }
-    size_t t = 0, u = 0;
-    if (esp_littlefs_partition_info(part_, &t, &u) != ESP_OK) return 0;
-    return total ? t : u;
   }
 };
 

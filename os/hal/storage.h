@@ -37,6 +37,8 @@ class Fs {
   virtual std::vector<Entry> list(const char *dir) = 0;
   virtual uint64_t usedBytes() = 0;
   virtual uint64_t totalBytes() = 0;
+  struct Usage { uint64_t used = 0, total = 0; };
+  virtual Usage usage() { return {usedBytes(), totalBytes()}; }
 };
 Fs &fsStorage();
 Fs &fsCard();

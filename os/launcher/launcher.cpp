@@ -86,17 +86,22 @@ struct ListResult {
   int index;  // chosen item, or -1 = back
 };
 
-// A full-screen list. `build` refills the items every frame (labels follow the
-// language). `adjust(i, dir)` changes an adjustable item. `message` is drawn above.
+// A full-screen list. Rebuild live rows every frame unless they have a slower refresh interval.
 int list(const std::function<std::string()> &title, const std::function<void(std::vector<Item> &)> &build,
          int &sel, const std::function<void(int, int)> &adjust = nullptr,
-         const std::function<std::string()> &message = nullptr, bool back_allowed = true) {
+         const std::function<std::string()> &message = nullptr, bool back_allowed = true,
+         uint32_t refresh_ms = 0) {
   std::vector<Item> items;
+  uint32_t refreshed = 0;
   int top = 0;
   for (;;) {
     S->next_frame();
-    items.clear();
-    build(items);
+    const uint32_t now = S->millis();
+    if (items.empty() || now - refreshed >= refresh_ms) {
+      items.clear();
+      build(items);
+      refreshed = now;
+    }
     const int n = int(items.size());
     if (sel >= n) sel = n - 1;
     if (sel < 0) sel = 0;
@@ -117,7 +122,8 @@ int list(const std::function<std::string()> &title, const std::function<void(std
     };
     // A horizontal press edits the current setting; a diagonal must not
     // move to another row, even if its vertical contact arrives a frame later.
-    if (!adjust || !(S->buttons_held() & (ARC_BTN_LEFT | ARC_BTN_RIGHT))) {
+    if (!adjust || !selectable(sel) || !items[sel].adjustable ||
+        !((S->buttons_held() | nav) & (ARC_BTN_LEFT | ARC_BTN_RIGHT))) {
       if (n && (nav & ARC_BTN_DOWN)) step(1);
       if (n && (nav & ARC_BTN_UP)) step(-1);
     }
@@ -263,13 +269,13 @@ int battery(int right, int y) {
 
 // Wi-Fi: three rising bars while connected (one blinking while it connects), nothing when off.
 void wifiIcon(int right, int y) {
-  const NetInfo n = H->net();
-  if (n.state != NetInfo::CONNECTED && n.state != NetInfo::CONNECTING) return;
+  const auto state = H->netState();
+  if (state != NetInfo::CONNECTED && state != NetInfo::CONNECTING) return;
   const uint32_t on = L.mono ? 7 : 6, off = L.mono ? 0 : 5;
   const int x = right - 7;
   for (int i = 0; i < 3; i++) {
     const int h = 1 + i * 2;  // 1, 3, 5 px: as tall as the battery
-    bool lit = n.state == NetInfo::CONNECTED;
+    bool lit = state == NetInfo::CONNECTED;
     if (!lit && i == 0) lit = (S->millis() / 500) % 2;
     if (lit) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, on);
     else if (!L.mono) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, off);
@@ -623,25 +629,21 @@ std::string gameScreen(const std::string &id) {
   for (;;) {
     S->next_frame();
     g_frame++;
-    GameEntry g;
-    bool found = false;
-    for (int i = 0; i < H->gameCount() && !found; i++)
-      if (H->game(i).id == id) g = H->game(i), found = true;
-    if (!found || !H->launchRequest().empty()) return "";
-    std::vector<std::pair<int, std::string>> acts;
-    acts.push_back({PLAY, T(S_PLAY)});
-    if (g.save_bytes) acts.push_back({SAVES, T(S_ERASE_SAVES)});
-    acts.push_back({DELETE, T(S_DELETE_GAME)});
-    acts.push_back({BACK, T(S_BACK)});
-    const int n = int(acts.size());
+    const uint32_t nav = H->navigation();
+    if ((nav & ARC_BTN_B) || !H->launchRequest().empty()) return "";
+    const GameEntry g = H->gameById(id);
+    if (g.id.empty()) return "";
+    constexpr Str labels[] = {S_PLAY, S_ERASE_SAVES, S_DELETE_GAME, S_BACK};
+    const int actions[] = {PLAY, SAVES, DELETE, BACK};
+    const int with_no_saves[] = {PLAY, DELETE, BACK};
+    const int *acts = g.save_bytes ? actions : with_no_saves;
+    const int n = g.save_bytes ? 4 : 3;
     if (sel >= n) sel = n - 1;
 
-    const uint32_t nav = H->navigation();
     if (nav & ARC_BTN_UP) sel = (sel + n - 1) % n;
     if (nav & ARC_BTN_DOWN) sel = (sel + 1) % n;
-    if (nav & ARC_BTN_B) return "";
     if (nav & ARC_BTN_A) {
-      const int a = acts[size_t(sel)].first;
+      const int a = acts[sel];
       if (a == BACK) return "";
       if (a == PLAY && g.missing.empty()) return g.id;
       if (a == SAVES && confirm(g.title, S_CONFIRM_DELETE_SAVES)) H->deleteSaves(g.id);
@@ -682,9 +684,9 @@ std::string gameScreen(const std::string &id) {
     for (int i = top; i < n && i - top < rows; i++) {
       const int y = ay + (i - top) * rh;
       const bool on = i == sel;
-      const bool enabled = !(acts[size_t(i)].first == PLAY && !g.missing.empty());
+      const bool enabled = acts[i] != PLAY || g.missing.empty();
       if (on) rbox(ax - 2, y - 1, aw + 2, rh, L.mono ? 2 : 4, L.mono ? 7 : 12);
-      text(fit(acts[size_t(i)].second, aw - 4), ax + 2, y + (L.mono ? 0 : 1), on && L.mono ? 0 : (enabled ? 7 : 13));
+      text(fit(T(labels[acts[i]]), aw - 4), ax + 2, y + (L.mono ? 0 : 1), on && L.mono ? 0 : (enabled ? 7 : 13));
     }
     OY = 0;
     S->gfx_end_frame();
@@ -1194,14 +1196,17 @@ void storageScreen() {
   const char *names[] = {T(S_GAMES), ua ? "Застосунки" : "Apps", T(S_SAVES)};
   int sel = 2;
   for (;;) {
-    const auto info = H->info();
+    H->refreshStorageInfo();
     const int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
-      rows.push_back({"Flash", kbOf(info.storage_used, info.storage_total), false, false, true});
-      rows.push_back({"SD", info.card_total ? kbOf(info.card_used, info.card_total) : "-", false, false, true});
+      const auto info = H->info();
+      const char *unknown = info.storage_pending ? "..." : "-";
+      rows.push_back({"Flash", info.storage_total ? kbOf(info.storage_used, info.storage_total) : unknown,
+                      false, false, true});
+      rows.push_back({"SD", info.card_total ? kbOf(info.card_used, info.card_total) : unknown, false, false, true});
       for (const char *name : names) rows.push_back({name, ">"});
       rows.push_back({ua ? "Куди зберігати" : "Defaults", ">"});
       rows.push_back({T(S_BACK), ""});
-    }, sel);
+    }, sel, nullptr, nullptr, true, 250);
     if (pick < 0 || pick == 6) return;
     if (pick != 5) {
       storageFiles(volumes::Type(pick - 2), names[pick - 2]);
@@ -1228,6 +1233,10 @@ void settings() {
   int sel = 0;
   enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, STORAGE, ABOUT, RESET, BACK };
   std::vector<int> tags;
+  NetInfo net;
+  PadInfo pad;
+  bool updateAvailable = false, sampled = false;
+  uint32_t lastSample = 0;
   for (;;) {
     const int r = list(
         [] { return std::string(T(S_SETTINGS)); },
@@ -1243,11 +1252,18 @@ void settings() {
           add(S_VOLUME, std::to_string(H->setting("volume")), VOL, true);
           add(S_BRIGHTNESS, std::to_string(H->setting("bright")), BRIGHT, true);
           if (!L.mono && H->themeCount() > 1) add(S_THEME, H->themeName(H->setting("theme")), THEME, true);
-          const NetInfo n = H->net();
-          add(S_WIFI, n.state == NetInfo::CONNECTED ? n.ssid : n.state == NetInfo::CONNECTING ? "..." : "-", WIFI, false);
-          const PadInfo p = H->pad();
-          if (p.supported) add(S_GAMEPAD, p.connected ? (p.name.empty() ? "+" : p.name) : p.pairing || p.connecting ? "..." : "-", PAD, false);
-          add(S_SYSTEM_UPDATE, H->update().state == UpdateInfo::AVAILABLE ? "!" : "", UPDATE, false);
+          const uint32_t now = S->millis();
+          if (!sampled || now - lastSample >= 500) {
+            net = H->net();
+            pad = H->pad();
+            updateAvailable = H->update().state == UpdateInfo::AVAILABLE;
+            sampled = true;
+            lastSample = now;
+          }
+          add(S_WIFI, net.state == NetInfo::CONNECTED ? net.ssid : net.state == NetInfo::CONNECTING ? "..." : "-", WIFI, false);
+          if (pad.supported)
+            add(S_GAMEPAD, pad.connected ? (pad.name.empty() ? "+" : pad.name) : pad.pairing || pad.connecting ? "..." : "-", PAD, false);
+          add(S_SYSTEM_UPDATE, updateAvailable ? "!" : "", UPDATE, false);
           v.push_back({lang() == ARC_LANG_UK ? "Сховище" : "Storage", ">"});
           tags.push_back(STORAGE);
           add(S_ABOUT, "", ABOUT, false);
@@ -1286,6 +1302,7 @@ void settings() {
 // Rows the cursor can walk through (the list scrolls with it, so the top rows can be
 // seen on 128x64 too); only Back does something.
 void about() {
+  H->refreshStorageInfo();
   int sel = 0;
   for (;;) {
     int back = -1;
@@ -1296,15 +1313,16 @@ void about() {
                          line(S_VERSION, s.version);
                          line(S_BOARD, s.board);
                          line(S_CHIP, s.chip);
-                         line(S_STORAGE, kbOf(s.storage_used, s.storage_total));
-                          if (s.card_total) line(S_GAMES_SPACE, kbOf(s.card_used, s.card_total));
-                          line(S_MEMORY, kb(s.ram_free));
-                          if (s.psram_total) line(S_PSRAM, kb(s.psram_free));
+                         line(S_STORAGE, s.storage_total ? kbOf(s.storage_used, s.storage_total) :
+                                             s.storage_pending ? "..." : "-");
+                         if (s.card_total) line(S_GAMES_SPACE, kbOf(s.card_used, s.card_total));
+                         line(S_MEMORY, kb(s.ram_free));
+                         if (s.psram_total) line(S_PSRAM, kb(s.psram_free));
                          v.push_back({T(S_LICENSE)});
                          back = int(v.size());
                          v.push_back({T(S_BACK)});
                        },
-                       sel);
+                       sel, nullptr, nullptr, true, 250);
     if (r < 0 || r == back) return;
   }
 }
@@ -1666,6 +1684,7 @@ class AppHost : public LauncherHost {
   std::string lastGame() override { return h->lastGame(); }
   void factoryReset() override {}
   NetInfo net() override { return h->net(); }
+  NetInfo::State netState() override { return h->netState(); }
   void netScan() override { h->netScan(); }
   void netJoin(const std::string &ssid, const std::string &pass) override { h->netJoin(ssid, pass); }
   void netForget() override { h->netForget(); }

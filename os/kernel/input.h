@@ -34,7 +34,7 @@ uint32_t available();
 // (no buttons, or only a boot button) asks for a gamepad instead (spec 6.3).
 bool anyInput();
 
-// System UI navigation (launcher, dialogs): this frame's d-pad / A / B presses.
+// System UI navigation, including brief d-pad / A / B taps between frames.
 uint32_t navigation();
 
 inline bool isHeld(uint32_t b) { return held() & b; }

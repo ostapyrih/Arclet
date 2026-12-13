@@ -48,6 +48,7 @@ struct Status {
 
 void begin();  // starts the task; joins the saved network
 Status status();
+Wifi wifiState();
 
 void scan();                                               // search for networks in range
 void join(const std::string &ssid, const std::string &pass);  // remember it and connect

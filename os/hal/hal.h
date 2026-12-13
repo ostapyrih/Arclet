@@ -69,7 +69,7 @@ using TaskFn = void (*)(void *);
 Task *taskSpawn(const char *name, TaskFn fn, void *arg, uint32_t stack_bytes, int prio, int core);
 void taskSuspend(Task *t);
 void taskResume(Task *t);
-void taskDelete(Task *t);  // a suspended or running task; never the caller
+void taskDelete(Task *t);  // nullptr deletes the calling task
 void taskSuspendSelf();
 // Keep a short, nonblocking operation on the game core indivisible with
 // respect to the runner suspending/deleting that task on the same core.

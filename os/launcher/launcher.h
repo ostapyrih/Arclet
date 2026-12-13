@@ -30,6 +30,7 @@ struct SystemInfo {
   uint32_t ram_free = 0;
   uint32_t psram_free = 0, psram_total = 0;
   bool color = false;  // colour display: theme setting is shown
+  bool storage_pending = false;  // the first capacity snapshot is still loading
 };
 
 struct WifiNet {
@@ -89,6 +90,14 @@ class LauncherHost {
 
   virtual int gameCount() = 0;
   virtual GameEntry game(int i) = 0;
+  virtual GameEntry gameById(const std::string &id) {
+    const int count = gameCount();
+    for (int i = 0; i < count; ++i) {
+      auto entry = game(i);
+      if (entry.id == id) return entry;
+    }
+    return {};
+  }
   virtual bool deleteGame(const std::string &id) = 0;
   virtual bool deleteSaves(const std::string &id) = 0;
   // A notice for the player (a game crashed, could not load...); shown once, then cleared.
@@ -116,6 +125,7 @@ class LauncherHost {
   // Wi-Fi and system updates (spec 7.3, 8.1). Work happens in the background; the
   // launcher reads the state every frame.
   virtual NetInfo net() { return {}; }
+  virtual NetInfo::State netState() { return net().state; }
   virtual void netScan() {}
   virtual void netJoin(const std::string &ssid, const std::string &pass) { (void)ssid, (void)pass; }
   virtual void netForget() {}
@@ -145,6 +155,7 @@ class LauncherHost {
   virtual std::vector<volumes::Item> files(volumes::Type) { return {}; }
   virtual bool changeFile(volumes::Type, const volumes::Item &, bool /*move*/) { return false; }
 
+  virtual void refreshStorageInfo() {}
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
 };

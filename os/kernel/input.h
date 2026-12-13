@@ -28,10 +28,9 @@ bool sourceConnected(Source s);
 void inject(uint32_t buttons, uint32_t ms);  // dev aid: act as if held for ms
 void consoleKey(int c);  // translate a Studio/dev-console key if recognised
 
-// What can be pressed right now: board devices plus connected sources.
+// What can be pressed right now: board devices, a connected gamepad, or the active dev console.
 uint32_t available();
-// The system is controlled like a gamepad: d-pad + A + B. A board without them
-// (no buttons, or only a boot button) asks for a gamepad instead (spec 6.3).
+// Can the launcher be steered with a d-pad, A and B? If not, it asks for a gamepad.
 bool anyInput();
 
 // System UI navigation, including brief d-pad / A / B taps between frames.

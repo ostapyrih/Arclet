@@ -49,7 +49,17 @@ void consoleBoot() {
     if (c == '\r') continue;
     matched = c == flag[matched] ? matched + 1 : size_t(c == '-');
     if (matched == sizeof(flag) - 1) {
-      console_on = uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
+      // Configure the UART clock before installing the driver so the S3's
+      // receive timeout delivers short commands without a full FIFO.
+      uart_config_t config{};
+      config.baud_rate = CONFIG_ESP_CONSOLE_UART_BAUDRATE;
+      config.data_bits = UART_DATA_8_BITS;
+      config.parity = UART_PARITY_DISABLE;
+      config.stop_bits = UART_STOP_BITS_1;
+      config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+      config.source_clk = UART_SCLK_DEFAULT;
+      console_on = uart_param_config(UART_NUM_0, &config) == ESP_OK &&
+                   uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
       if (console_on) log("[dev] ready\n");
       break;
     }

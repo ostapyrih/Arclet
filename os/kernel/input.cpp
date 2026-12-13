@@ -131,6 +131,9 @@ uint32_t available() {
   for (int i = 0; i < g_board->input_count; i++)
     if (g_board->inputs[i]->connected()) m |= g_board->inputs[i]->buttonsAvailable();
   if (g_source_on[size_t(Source::Gamepad)]) m |= BTN_GAME_MASK;
+#if ARCLET_DEV_MODE
+  if (hal::consoleEnabled()) m |= BTN_CORE;
+#endif
   return m;
 }
 

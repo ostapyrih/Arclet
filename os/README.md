@@ -50,8 +50,8 @@ presses), two analog sticks, and HOME for the system. Arclet H1 (`boards/h1_s3_r
 them; the smallest console has the d-pad, A and B, with HOME as the combo UP+DOWN+A+B held 1.5 s.
 Games say what they need; the launcher marks those this console cannot play.
 
-The system is controlled like a gamepad: d-pad, A, B and HOME. A board without them (no buttons,
-or only a boot button) asks for a Bluetooth gamepad instead (see Bluetooth gamepads below).
+The system is controlled like a gamepad: d-pad, A, B and HOME. A board without navigation buttons
+asks for a Bluetooth gamepad unless the developer console is active.
 
 ## Wi-Fi and system updates (spec 7.3, 8.1)
 
@@ -143,6 +143,8 @@ Arclet's UART driver, commands and logs are off by default. A developer build
 accepts the exact flag `--arclet-dev` followed by a newline in the first 700 ms
 of application startup. It enables UART for this boot only; release builds do
 not accept it. ROM/bootloader output before Arclet starts is separate.
+An enabled developer console supplies the d-pad, A and B, so a board without
+buttons can enter the launcher and run games that use those controls without a gamepad.
 Use `sdk/tools/devconsole.py` with Python and pyserial. For example:
 
 ```sh

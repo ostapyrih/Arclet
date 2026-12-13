@@ -60,7 +60,11 @@ void consoleBoot() {
       config.source_clk = UART_SCLK_DEFAULT;
       console_on = uart_param_config(UART_NUM_0, &config) == ESP_OK &&
                    uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
-      if (console_on) log("[dev] ready\n");
+      if (console_on) {
+        // Leave enough FIFO space for incoming upload bytes while the CPU is busy.
+        uart_set_rx_full_threshold(UART_NUM_0, 32);
+        log("[dev] ready\n");
+      }
       break;
     }
   }

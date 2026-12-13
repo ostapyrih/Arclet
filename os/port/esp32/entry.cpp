@@ -27,5 +27,7 @@ extern "C" void app_main() {
 #else
   const int core = arclet::hal::kCoreGame;
 #endif
-  xTaskCreatePinnedToCore(loopTask, "loop", 8192, nullptr, 2, nullptr, core);
+  // Studio uploads mount scratch storage and verify packages on the launcher stack.
+  const uint32_t loop_stack = arclet::hal::consoleEnabled() ? 12 * 1024 : 8 * 1024;
+  xTaskCreatePinnedToCore(loopTask, "loop", loop_stack, nullptr, 2, nullptr, core);
 }

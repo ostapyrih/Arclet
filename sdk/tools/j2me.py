@@ -71,8 +71,14 @@ def send_package(port, env, package, serial, dev_boot=False):
         def wait_for(expected, timeout, prefix_match=False):
             deadline = time.monotonic() + timeout
             prefix = b"[j2me-usb] "
+            pending = b""
             while time.monotonic() < deadline:
-                line = conn.read_until(b"\n", size=256)
+                fragment = conn.read_until(b"\n", size=256)
+                # A serial timeout can split a reply, including its prefix.
+                pending = (pending + fragment)[-256:]
+                if not fragment.endswith(b"\n"):
+                    continue
+                line, pending = pending, b""
                 if prefix not in line:
                     continue
                 status = line.rsplit(prefix, 1)[1].strip()

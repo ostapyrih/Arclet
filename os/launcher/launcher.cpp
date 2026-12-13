@@ -1630,7 +1630,9 @@ std::string home() {
                 updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
             if (!games) v.back().sub = T(S_STORE_TEXT);
           }
-          add(NETWORK, S_NETWORK, I_NETWORK, 3, H->unread() ? "Chat: " + std::to_string(H->unread()) : "Arclet ID");
+          const int unread = H->unread();
+          add(NETWORK, S_NETWORK, I_NETWORK, 3, unread ? "Chat: " + std::to_string(unread) : "Arclet ID");
+          if (L.compact && unread) v.back().title += " (" + std::to_string(unread) + ")";
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
           if (auto *p = H->profiles()) add(PLAYERS, S_PLAYERS, I_PLAYER, 11, p->names[p->active]);

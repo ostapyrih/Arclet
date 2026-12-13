@@ -411,7 +411,7 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const cha
       data += sizeof rx.header;
       len -= sizeof rx.header;
     }
-    rx.interrupted = !rx.read(rx.ctx, data, len);
+    rx.interrupted = len && !rx.read(rx.ctx, data, len);
     return !rx.interrupted;
   }, &transfer);
   Install result = transfer.interrupted ? Install::Interrupted : Install::WriteFailed;
@@ -440,7 +440,10 @@ bool installUsb() {
     if (!s.pos) memcpy(data, &s.pkg, len);
     else {
       hal::log("[j2me-usb] send %u\n", unsigned(s.pos));
-      if (!hal::consoleReadExact(data, len)) return false;
+      if (!hal::consoleReadExact(data, len)) {
+        hal::log("[java] USB receive interrupted at %u, expected %u bytes\n", unsigned(s.pos), unsigned(len));
+        return false;
+      }
     }
     s.pos += len;
     return true;

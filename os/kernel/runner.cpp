@@ -1,3 +1,7 @@
+#include <atomic>
+#include "engine/local_session.h"
+#include "hal/net.h"
+#include "kernel/network.h"
 #include "kernel/runner.h"
 #include "kernel/diagnostics.h"
 
@@ -85,6 +89,61 @@ void pPresentMono(const uint8_t *f) {
 void pPresentFrame(const engine::FrameRef &f) {
   if (board().display) board().display->presentFrame(f);
 }
+#ifndef ARCLET_STUDIO_QEMU
+local::Session session;
+const ArcManifest *manifest = nullptr;
+bool localActive = false;
+bool restoreOnline = false;
+
+void leaveLocal() {
+  if (!localActive) return;
+  session.close();
+  hal::net::localEnd();
+  localActive = false;
+  if (restoreOnline) network::resume();
+}
+
+// The runner owns driver transitions. HOME may stop the game task, including
+// while it waits for an HTTPS request to finish and release the radio.
+enum class Radio { Idle, Start, Stop };
+std::atomic<Radio> radio{Radio::Idle};
+
+void switchRadio() {
+  const auto op = radio.load();
+  if (op == Radio::Idle) return;
+  if (op == Radio::Stop) leaveLocal();
+  else {
+    restoreOnline = online::wantsNet(*manifest) && online::allowed(manifest->id);
+    if (restoreOnline) network::pause();
+    localActive = hal::net::localBegin();
+    if (!localActive && restoreOnline) network::resume();
+  }
+  radio.store(Radio::Idle);
+}
+
+void requestRadio(Radio op) {
+  radio.store(op);
+  while (radio.load() != Radio::Idle) hal::delayMs(2);
+}
+
+int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
+  if (!manifest || !((manifest->needs | manifest->uses) & ARC_FEAT_LOCAL)) return -1;
+  if (op == ARC_LOCAL_LEAVE) {
+    if (localActive) requestRadio(Radio::Stop);
+    *info = {};
+    return 0;
+  }
+  if (op == ARC_LOCAL_HOST || op == ARC_LOCAL_SCAN) {
+    if (!localActive) requestRadio(Radio::Start);
+    if (!localActive) return -1;
+    session.close();
+    session.open({hal::net::localSend, hal::net::localReceive}, local::gameKey(manifest->id, arg),
+                 hal::random32(), op == ARC_LOCAL_HOST, hal::millis());
+  }
+  return session.step(op, arg, *info, hal::millis());
+}
+#endif
+
 int pLanguage() { return settings::get().language; }
 int pBattery() { return hal::batteryPercent(); }
 const ArcCaps *pCaps() { return &caps::current(); }
@@ -121,6 +180,9 @@ void bindEngine() {
   p.content_load = online::contentLoad;
   p.content_size = online::contentSize;
   p.content_erase = online::contentErase;
+#ifndef ARCLET_STUDIO_QEMU
+  p.local = pLocal;
+#endif
   p.achievement = saves::achievement;
   p.system_app = sysapp::api;
   if (hal::memInfo().psram_total) p.alloc_game_frame = hal::allocExternal;
@@ -155,6 +217,9 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
   g_pad_in_game = false;
   input::clearHome();
   saves::open(m.name);
+#ifndef ARCLET_STUDIO_QEMU
+  manifest = m.info.manifest.kind == ARC_KIND_SYSTEM ? nullptr : &m.info.manifest;
+#endif
   online::beginGame(m.info.manifest);
   hal::crashSet(m.name);
   // The runner (system) must outrank the game on the shared core, or a game that
@@ -170,6 +235,9 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
   if (!task) ctx.result = no_task_memory;
   while (task) {
     if (hal::semTake(ctx.done, 20)) break;  // game returned
+#ifndef ARCLET_STUDIO_QEMU
+    switchRadio();
+#endif
     saves::poll();  // deferred save writes happen here, never in the game task
 
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
@@ -200,6 +268,11 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
   }
   if (task) hal::taskDelete(task);  // suspended after returning, or stuck
   if (killed && board().display) board().display->recoverAfterKill();  // it may have died inside present()
+#ifndef ARCLET_STUDIO_QEMU
+  radio.store(Radio::Idle);
+  leaveLocal();
+  manifest = nullptr;
+#endif
   online::endGame();
   engine::endGame();  // stops sound (sequences may point into the game) and frees the canvas
   hal::crashClear();

@@ -30,6 +30,10 @@ struct Achievement {
   }
   int32_t unlock() const { return progress(goal); }
 };
+inline int32_t local(ArcLocal &info, int32_t op = ARC_LOCAL_POLL, uint32_t arg = 0) {
+  if (!(sys().caps()->flags & ARC_CAP_LOCAL)) return -1;
+  return sys().local(op, arg, &info);
+}
 // frame loop
 inline void frameRate(uint32_t fps) { arc_sys->set_frame_rate(fps); }
 inline uint32_t nextFrame() { return arc_sys->next_frame(); }

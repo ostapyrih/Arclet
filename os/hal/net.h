@@ -1,6 +1,7 @@
 // Wi-Fi, network scan, time and HTTP(S) downloads (spec 7.3, 8.1). The kernel keeps
 // the saved network and decides when the radio is on; the port does the radio work.
-// Every call is made from one kernel task (the network task), never from a game.
+// The network task owns Wi-Fi. While paused, the runner may start and stop
+// ESP-NOW and the game task may exchange datagrams via the SDK.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +16,10 @@ enum class State : uint8_t { Off, Connecting, Connected, Failed };
 void connect(const char *ssid, const char *pass);  // starts joining, returns at once
 void stop();                                       // radio off, its RAM freed
 State state();
+bool localBegin();
+void localEnd();
+bool localSend(const void *, int);
+int localReceive(void *, int);
 std::string ip();
 int rssi();  // dBm while connected
 

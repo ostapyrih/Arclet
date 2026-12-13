@@ -39,6 +39,7 @@ using namespace arclet;
 struct Options {
   bool color = true;
   bool window = false;
+  bool realtime = false;  // pace headless multiplayer peers on the same clock
   int frames = 600;
   std::set<int> snaps;
   std::string out = ".";
@@ -88,7 +89,7 @@ std::string buttonsText(uint16_t b) {
 void finish(int code);
 
 // ---- time
-bool realTime() { return O.window; }
+bool realTime() { return O.window || O.realtime; }
 void pumpWindow();
 void advance(uint64_t us);
 // Headless: every clock read costs 1 us of virtual time, so games that spin on
@@ -128,7 +129,7 @@ void pDelay(uint32_t ms) {
   if (realTime()) {
     const uint32_t until = pMillis() + ms;
     do {
-      pumpWindow();
+      if (O.window) pumpWindow();
       engine::mixer::control(pMillis());
       std::this_thread::sleep_for(std::chrono::microseconds(ms ? 500 : 50));
     } while (int32_t(until - pMillis()) > 0);
@@ -172,6 +173,9 @@ const ArcCaps *pCaps() {
   c.size = sizeof c;
   const char *mode = getenv("ARCLET_SIM_NETWORK");
   c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS;
+#ifdef ARCLET_LOCAL_GAME
+  c.flags |= ARC_CAP_LOCAL;
+#endif
   if (mode && !strcmp(mode, "online")) c.flags |= ARC_CAP_ARCLET_NETWORK;
   c.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
   c.display_w = uint16_t(g_w);
@@ -368,7 +372,7 @@ void pumpWindow() {}
 #endif
 
 void usage() {
-  puts("usage: <game> [--display mono|color] [--window] [--frames N] [--snap 1,30,60] [--out DIR]\n"
+  puts("usage: <game> [--display mono|color] [--window] [--realtime] [--frames N] [--snap 1,30,60] [--out DIR]\n"
        "              [--input FILE] [--record FILE] [--wav FILE] [--saves DIR] [--lang uk|en] [--scale N]\n"
        "              [--buttons full|core]\n"
        "input/record file: lines '<frame> <buttons>', e.g. '30 A+RIGHT', '45 -' (held from that frame on)");
@@ -386,6 +390,7 @@ int main(int argc, char **argv) {
     auto next = [&]() -> std::string { if (i + 1 >= argc) usage(); return argv[++i]; };
     if (a == "--display") O.color = next() == "color";
     else if (a == "--window") O.window = true;
+    else if (a == "--realtime") O.realtime = true;
     else if (a == "--frames") O.frames = atoi(next().c_str());
     else if (a == "--snap") { std::string s = next(); for (char *p = strtok(&s[0], ","); p; p = strtok(nullptr, ",")) O.snaps.insert(atoi(p)); }
     else if (a == "--out") O.out = next();
@@ -421,6 +426,10 @@ int main(int argc, char **argv) {
 #endif
 
   engine::Platform p = {};
+#ifdef ARCLET_LOCAL_GAME
+  extern int32_t simLocal(int32_t, uint32_t, ArcLocal *);
+  p.local = simLocal;
+#endif
   p.version = "Arclet simulator 0.2-dev";
   p.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
   p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;

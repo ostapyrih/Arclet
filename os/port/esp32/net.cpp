@@ -6,6 +6,8 @@
 #include <esp_netif.h>
 #include <esp_sntp.h>
 #include <esp_wifi.h>
+#include <esp_now.h>
+#include <freertos/FreeRTOS.h>
 #ifdef ARCLET_STUDIO_QEMU
 #include <esp_eth.h>
 #include <esp_eth_mac_openeth.h>
@@ -155,6 +157,78 @@ void stop() {
     g_netif = nullptr;
   }
   g_started = false;
+}
+#endif
+
+#ifndef ARCLET_STUDIO_QEMU
+namespace {
+struct Datagram { uint8_t size, data[250]; };
+struct Inbox { Datagram entries[8]; unsigned head = 0, count = 0; };
+Inbox *inbox = nullptr;
+portMUX_TYPE inboxLock = portMUX_INITIALIZER_UNLOCKED;
+constexpr uint8_t broadcast[6] = {255,255,255,255,255,255};
+
+// Called by the Wi-Fi task. No allocation, game calls or waiting for queue space.
+void receiveNow(const esp_now_recv_info_t *, const uint8_t *data, int n) {
+  if (n < 20 || n > 250) return;
+  portENTER_CRITICAL(&inboxLock);
+  if (inbox && inbox->count < 8) {
+    auto &d = inbox->entries[(inbox->head + inbox->count++) % 8];
+    d.size = n;
+    memcpy(d.data, data, n);
+  }
+  portEXIT_CRITICAL(&inboxLock);
+}
+}
+
+bool localBegin() {
+  if (!start()) return false;
+  constexpr uint8_t channel = 6;
+  if (esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) != ESP_OK ||
+      esp_now_init() != ESP_OK) {
+    stop();
+    return false;
+  }
+  esp_now_peer_info_t peer{};
+  memcpy(peer.peer_addr, broadcast, sizeof broadcast);
+  peer.channel = channel;
+  peer.ifidx = WIFI_IF_STA;
+  inbox = new (std::nothrow) Inbox;
+  if (!inbox || esp_now_add_peer(&peer) != ESP_OK || esp_now_register_recv_cb(receiveNow) != ESP_OK) {
+    localEnd();
+    return false;
+  }
+  return true;
+}
+
+void localEnd() {
+  esp_now_unregister_recv_cb();
+  esp_now_deinit();
+  portENTER_CRITICAL(&inboxLock);
+  Inbox *old = inbox;
+  inbox = nullptr;
+  portEXIT_CRITICAL(&inboxLock);
+  delete old;
+  stop();
+}
+
+bool localSend(const void *p, int n) {
+  return esp_now_send(broadcast, static_cast<const uint8_t *>(p), n) == ESP_OK;
+}
+
+int localReceive(void *p, int capacity) {
+  int n = 0;
+  portENTER_CRITICAL(&inboxLock);
+  if (inbox && inbox->count) {
+    auto &d = inbox->entries[inbox->head++ % 8];
+    --inbox->count;
+    if (d.size <= capacity) {
+      n = d.size;
+      memcpy(p, d.data, n);
+    }
+  }
+  portEXIT_CRITICAL(&inboxLock);
+  return n;
 }
 #endif
 

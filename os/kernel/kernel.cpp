@@ -64,6 +64,7 @@ std::string missingText(const ArcManifest &m) {
   if (miss.features & ARC_FEAT_AUDIO) add("sound");
   if (miss.features & ARC_FEAT_NET) add("Wi-Fi");
   if (miss.features & ARC_FEAT_SD) add("microSD");
+  if (miss.features & ARC_FEAT_LOCAL) add("local");
   if (miss.features & ARC_FEAT_RUMBLE) add("rumble");
   return s;
 }

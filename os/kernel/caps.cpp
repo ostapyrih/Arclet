@@ -24,6 +24,9 @@ const ArcCaps &current() {
   if (c.axes < gamepad::axes()) c.axes = gamepad::axes();
   c.arch = uint8_t(hal::arch());
   c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS;
+#ifndef ARCLET_STUDIO_QEMU
+  c.flags |= ARC_CAP_LOCAL;
+#endif
   if (hal::fsCard().mounted()) c.flags |= ARC_CAP_SD;
   if (network::serviceAvailable()) c.flags |= ARC_CAP_ARCLET_NETWORK;
   const hal::MemInfo m = hal::memInfo();
@@ -46,6 +49,7 @@ Missing check(const ArcManifest &m) {
   uint32_t have = 0;
   if (c.audio) have |= ARC_FEAT_AUDIO;
   if (c.flags & ARC_CAP_NET) have |= ARC_FEAT_NET;
+  if (c.flags & ARC_CAP_LOCAL) have |= ARC_FEAT_LOCAL;
   if (c.flags & ARC_CAP_SD) have |= ARC_FEAT_SD;
   if (c.flags & ARC_CAP_RUMBLE) have |= ARC_FEAT_RUMBLE;
   r.features = m.needs & ~have;

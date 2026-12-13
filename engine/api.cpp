@@ -193,6 +193,10 @@ int32_t aContentLoad(const char *n, uint32_t off, void *b, uint32_t size) {
 }
 int32_t aContentSize(const char *n) { return P.content_size ? P.content_size(n) : 0; }
 int32_t aContentErase(const char *n) { return P.content_erase ? P.content_erase(n) : 0; }
+int32_t aLocal(int32_t op, uint32_t arg, ArcLocal *info) {
+  return P.local && info ? P.local(op, arg, info) : -1;
+}
+
 int32_t aAchievement(const char *code, const char *title, uint32_t goal, uint32_t progress) {
   if (!P.achievement) return -1;
   int32_t result = P.achievement(code, title, goal, progress);
@@ -221,7 +225,7 @@ SystemApi g_api = {
     aSndNote, aSndSample, aSndStop, aMusicPlay, aMusicStop, aMusicPlaying,
     aCaps,
     aNetStatus, aTimeUnix, aHttpGet, aContentSave, aContentLoad, aContentSize, aContentErase,
-    aSystemApp, aAchievement,
+    aSystemApp, aAchievement, aLocal,
 };
 }  // namespace
 

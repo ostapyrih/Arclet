@@ -148,3 +148,25 @@ count changes, or achievements::a_five.unlock() to finish. Report 0 to show an u
 The OS keeps the highest value per player and game. A first unlock shows a notification and
 returns 1. Other successful calls return 0. A negative value means unavailable or failed.
 Older firmware skips the call via ARC_CAP_ACHIEVEMENTS. See sdk/examples/achievements.
+
+## Local multiplayer
+
+Declare `"requires": {"features": ["local"]}` in game.json. For optional multiplayer use
+`uses.features` and check `ARC_CAP_LOCAL`. See `sdk/examples/tap-race`.
+
+1. Create `ArcLocal room{};`. Call `arc::local(room, ARC_LOCAL_HOST, 1)` to host or
+   `arc::local(room, ARC_LOCAL_SCAN, 1)` to discover rooms. The last argument is the game
+   protocol version. Change it for incompatible formats. Game IDs and protocols must match.
+2. Poll with `arc::local(room)` every frame. Pass a nonzero room ID from `room.rooms`
+   to `ARC_LOCAL_JOIN`, then use `ARC_LOCAL_READY` with argument 1 in the lobby.
+   The host (slot 0) calls `ARC_LOCAL_START` when everyone is ready. players and ready are bit masks.
+3. During `ARC_LOCAL_PLAYING` each poll returns at most one packet. Nonzero size means
+   sender holds the slot index and data holds the payload. Fill data and size (1–230 bytes)
+   and call `arc::local(room, ARC_LOCAL_SEND)` to broadcast. Packets are public and unreliable.
+   Validate input, repeat state updates and never send secrets. Negative results indicate errors.
+4. Host timeout (3.5 s) yields `ARC_LOCAL_LOST`. End the session with `ARC_LOCAL_LEAVE`.
+   ESP-NOW uses channel 6 while the regular Wi-Fi connection is suspended.
+
+Build with `python3 studio/sim_build.py sdk/examples/tap-race` and run
+`build/sim/tap-race --window` twice on the same computer. Studio uses loopback UDP.
+For scripted headless matches pass `--realtime` with `--input` to each process.

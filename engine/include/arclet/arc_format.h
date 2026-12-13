@@ -42,6 +42,7 @@
 #define ARC_FEAT_AUDIO (1u << 0)    /* sound is essential (rhythm games) */
 #define ARC_FEAT_NET (1u << 1)      /* Wi-Fi */
 #define ARC_FEAT_SD (1u << 2)       /* microSD */
+#define ARC_FEAT_LOCAL (1u << 4)     /* nearby multiplayer */
 #define ARC_FEAT_RUMBLE (1u << 3)
 
 /* What a module is (ArcManifest.kind). A system app (the Store) gets the privileged

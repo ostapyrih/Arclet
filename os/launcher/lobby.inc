@@ -62,7 +62,7 @@ void worlds(const GameEntry &game) {
     }
     q.action = "worldJoin";
     Reply joined;
-    if (idCall(q, joined)) H->launchMatch(game.id, joined.ticket);
+    if (idCall(q, joined)) H->launchMatch(game.id, joined.ticket, joined.matchHost);
     return;
   }
 }
@@ -114,7 +114,7 @@ void lobby(std::string code = {}, const std::string &invitedGame = {}, const std
     auto game = H->gameById(r.game);
     const bool compatible = game.multiplayer && game.id == r.game && game.version == r.version && game.missing.empty();
     if (r.started && compatible) {
-      if (roomRequest(r, "ticket", r.code, game)) H->launchMatch(game.id, r.ticket);
+      if (roomRequest(r, "ticket", r.code, game)) H->launchMatch(game.id, r.ticket, r.matchHost);
       return;
     }
     bool ready = false, all = r.items.size() >= 2;

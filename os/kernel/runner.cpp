@@ -155,10 +155,11 @@ const ArcCaps *pCaps() { return &caps::current(); }
 
 }  // namespace
 
-bool connectMatch(const char *ticket) {
+bool connectMatch(const char *ticket, const std::string &host) {
 #ifndef ARCLET_STUDIO_QEMU
-  std::string host = ARCLET_NETWORK_URL;
-  return match.open(host.substr(8, host.find_first_of(":/", 8)-8).c_str(), ticket, hal::millis());
+  if (!host.empty()) return match.open(host.c_str(), ticket, hal::millis());
+  std::string url = ARCLET_NETWORK_URL;
+  return match.open(url.substr(8, url.find_first_of(":/", 8) - 8).c_str(), ticket, hal::millis());
 #else
   return false;
 #endif

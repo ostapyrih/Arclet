@@ -41,7 +41,7 @@ namespace arclet::kernel {
 namespace {
 
 std::string g_message;  // shown by the launcher next time it opens
-std::string matchTicket, matchGame;
+std::string matchTicket, matchGame, matchHost;
 std::string g_launch;   // dev console: start this game
 #if ARCLET_DEV_MODE
 bool g_studio_launch = false;
@@ -346,8 +346,9 @@ class FirmwareHost : public launcher::LauncherHost {
     library::scan();
     return finish(st.job == network::Job::Installed ? "" : "install failed");
   }
-  void launchMatch(const std::string &game, const std::string &ticket) override {
+  void launchMatch(const std::string &game, const std::string &ticket, const std::string &host) override {
     matchTicket = ticket;
+    matchHost = host;
     g_launch = matchGame = game;
   }
   bool idLinked() override {
@@ -854,7 +855,7 @@ int launch(const std::string &id) {
     settings::save();
   }
   printMemory("game loaded");
-  if (match && (!(m.info.manifest.uses & ARC_FEAT_MATCH) || !runner::connectMatch(matchTicket.c_str()))) {
+  if (match && (!(m.info.manifest.uses & ARC_FEAT_MATCH) || !runner::connectMatch(matchTicket.c_str(), matchHost))) {
     loader::unload(m);
     network::resume();
     g_message = lang == ARC_LANG_UK ? "Матч недоступний" : "Match unavailable";
@@ -993,6 +994,7 @@ void loop() {
   const int code = launch(id);
   matchGame.clear();
   matchTicket.clear();
+  matchHost.clear();
 #if ARCLET_DEV_MODE
   if (g_studio_launch) {
     g_studio_launch = false;

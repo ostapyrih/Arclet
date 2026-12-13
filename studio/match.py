@@ -24,8 +24,9 @@ def api(base, op, data):
         return json.load(result)
 
 
-def launch(base, game, ticket, args):
-    env = dict(os.environ, ARCLET_MATCH_HOST=urlparse(base).hostname, ARCLET_MATCH_TICKET=ticket)
+def launch(base, game, reply, args):
+    host = reply.get("matchHost") or urlparse(base).hostname
+    env = dict(os.environ, ARCLET_MATCH_HOST=host, ARCLET_MATCH_TICKET=reply["ticket"])
     return subprocess.call([ROOT / "build/sim" / game, *args], env=env)
 
 
@@ -50,8 +51,7 @@ def world(base, session, meta, args, server=None, create=None, listing=False):
         if listing:
             return 0
         server = input("Server ID: ")
-    ticket = call("worldJoin", code=str(server))["ticket"]
-    return launch(base, meta["id"], ticket, args)
+    return launch(base, meta["id"], call("worldJoin", code=str(server)), args)
 
 
 def play(base, session, meta, mode, count, args):
@@ -85,8 +85,7 @@ def play(base, session, meta, mode, count, args):
         page = call("current")
         if page.get("lobby", {}).get("code") != code:
             raise SystemExit("Room closed")
-    ticket = call("ticket", code, "wasm" if meta.get("server") else "relay")["ticket"]
-    return launch(base, game, ticket, args)
+    return launch(base, game, call("ticket", code, "wasm" if meta.get("server") else "relay"), args)
 
 
 def main():

@@ -110,6 +110,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
       out.host = room["host"].b;
       out.started = room["started"].b;
       out.ticket = result["ticket"].asString();
+      out.matchHost = result["matchHost"].asString();
       if ((q.action == "ticket" || q.action == "worldJoin") && out.ticket.size() != 64) return {};
     }
     out.next = uint64_t(result["next"].asNumber());

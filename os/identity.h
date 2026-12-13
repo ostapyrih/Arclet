@@ -38,6 +38,6 @@ struct Reply {
   std::string game, operation, requester;
   int status = 0;
   bool owner = false;
-  std::string nick, recovery, code, ticket;
+  std::string nick, recovery, code, ticket, matchHost;
 };
 }  // namespace arclet::identity

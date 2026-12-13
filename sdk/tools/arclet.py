@@ -6,11 +6,15 @@
   ./arclet online <dir> --nick NAME        browse online servers or find a match
   ./arclet run                             open Arclet OS with clickable controls
   ./arclet run <game dir | .arc> [--port PORT]  run and profile in QEMU or on a USB console
+  ./arclet run <private.arc> --test-build   run a downloaded game in fresh offline Studio flash
   ./arclet run --devices                   list connected serial ports
   ./arclet run --profiles                  list emulator boards; select with --profile NAME
   ./arclet sim <game dir> [sim options]     build for the desktop simulator and run it
                                             (options: --window --display mono --frames N --snap 1,60 ...)
   ./arclet build <game dir>                 build the signed .arc module (build/games/<id>.arc)
+  ./arclet login / logout                   connect or disconnect the CLI from Arclet ID
+  ./arclet upload <game dir | .arc>
+                                            upload a private build to your developer project
   ./arclet flash                            build the console firmware and flash
                                             it over USB (PlatformIO; env: ARCLET_ENV, default
                                             breadboard-mono)
@@ -94,6 +98,17 @@ def cmd_build(args):
         sys.exit("usage: arclet build <game dir>")
     py("build_game.py", args[0])
 
+def cmd_upload(args):
+    py("developer_upload.py", *args)
+
+
+def cmd_login(args):
+    py("developer_cli.py", "login", *args)
+
+
+def cmd_logout(args):
+    py("developer_cli.py", "logout", *args)
+
 
 def cmd_flash(args):
     env = os.environ.get("ARCLET_ENV", "breadboard-mono")
@@ -144,8 +159,8 @@ def cmd_release(args):
 
 
 def main():
-    cmds = {"new": cmd_new, "online": cmd_online, "run": cmd_run, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
-            "release": cmd_release}
+    cmds = {"new": cmd_new, "online": cmd_online, "run": cmd_run, "sim": cmd_sim, "build": cmd_build, "upload": cmd_upload, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
+            "release": cmd_release, "login": cmd_login, "logout": cmd_logout}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](sys.argv[2:])

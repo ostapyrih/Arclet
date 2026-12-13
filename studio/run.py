@@ -8,8 +8,10 @@ from typing import NamedTuple
 import select
 import shutil
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 import tty
@@ -91,13 +93,15 @@ class QemuConsole:
 
 
 @contextmanager
-def emulator(binary, headless, name, profile, monitor=None):
+def emulator(binary, headless, name, profile, monitor=None, isolated=False):
     folder = ROOT / "build/studio"
     folder.mkdir(parents=True, exist_ok=True)
-    flash = folder / f"{name}.bin"
     factory = (profile.build_dir / "firmware.factory.bin").read_bytes()
     capacity = profile.flash_mb << 20
     with ExitStack() as stack:
+        if isolated:
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="arclet-test-")))
+        flash = folder / f"{name}.bin"
         lock = stack.enter_context(flash.with_suffix(".lock").open("a"))
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -119,7 +123,7 @@ def emulator(binary, headless, name, profile, monitor=None):
             image.seek(0xe000)
             image.write(factory[0xe000:])
         args = [binary, "-M", profile.machine, "-monitor", "none", "-serial", "stdio",
-                "-nic", "user,model=open_eth",
+                 "-nic", "none" if isolated else "user,model=open_eth",
                 "-drive", f"file={flash},if=mtd,format=raw", "-no-reboot"]
         # Leave icount off: ESP timers follow elapsed host time while the VM runs.
         # Desktop scheduling can starve one vCPU past the timer-group watchdog
@@ -233,6 +237,30 @@ def play(conn, proc, prefix, resolve, h1=False):
             raise
 
 
+def test_package(package):
+    # Studio's developer firmware can load an unsigned ordinary game. Only
+    # remove the signing envelope; leave all tested code and metadata intact.
+    if len(package) < 284 or package[:4] != b"ACL0":
+        raise ValueError("Expected an Arclet game package.")
+    manifest, size, table, count = struct.unpack_from("<4I", package, 8)
+    if (manifest != 28 or size != 256 or table != manifest + size or not 1 <= count <= 4
+            or table + count*32 > len(package) or package[table-4:table] != b"\0"*4):
+        raise ValueError("Private testing requires an ordinary Arclet game.")
+    end = table + count*32
+    for i in range(count):
+        start, text, data, _, _, relocs = struct.unpack_from("<6I", package, table+i*32+8)
+        if start != end or not text:
+            raise ValueError("Invalid game segment.")
+        end = (start + text + data + 4*relocs + 3) & ~3
+        if end > len(package):
+            raise ValueError("Truncated game segment.")
+    trailer = package[end:]
+    if (not trailer or len(trailer) == 72 and trailer.startswith(b"ARSG")
+            or len(trailer) == 200 and trailer.startswith(b"ARCC") and trailer[128:132] == b"ARSG"):
+        return package[:end]
+    raise ValueError("Invalid game signature envelope.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", nargs="?", type=Path, help="Game source directory or built .arc")
@@ -242,6 +270,7 @@ def main():
     parser.add_argument("--profiles", action="store_true", help="List emulator boards and exit")
     parser.add_argument("--profile", choices=PROFILES, help=f"Emulator board (default: {DEFAULT_PROFILE})")
     parser.add_argument("--headless", action="store_true", help="QEMU without a display window")
+    parser.add_argument("--test-build", action="store_true", help="Test a downloaded game in fresh offline Studio flash")
     parser.add_argument("--elf", type=Path, help="Resolve native allocation PCs with matching firmware ELF")
     args = parser.parse_args()
     if args.profiles:
@@ -270,15 +299,19 @@ def main():
     path = args.game
     if path and not path.is_dir() and not (path.is_file() and path.suffix == ".arc"):
         parser.error("Expected a game project directory or an .arc package.")
+    if args.test_build and (not path or not path.is_file() or args.port):
+        parser.error("--test-build requires an .arc file and runs in the Studio emulator.")
     name = args.profile or DEFAULT_PROFILE
     profile = PROFILES[name]
-    binary = None if args.port else build_emulator(profile)
     if path and path.is_dir():
         subprocess.run([sys.executable, TOOLS / "build_game.py", path.resolve()], check=True)
         path = ROOT / "build/games" / (game_id(path) + ".arc")
     package = path.read_bytes() if path else b""
+    if args.test_build:
+        package = test_package(package)
     if path and not package:
         parser.error("Empty game package.")
+    binary = None if args.port else build_emulator(profile)
     from devconsole import boot, symbolizer
     with ExitStack() as stack:
         if args.port:
@@ -292,7 +325,7 @@ def main():
                 host, monitor = socket.socketpair()
                 stack.enter_context(host)
                 stack.enter_context(monitor)
-            conn, proc = stack.enter_context(emulator(binary, args.headless or system, name, profile, monitor))
+            conn, proc = stack.enter_context(emulator(binary, args.headless or system, name, profile, monitor, args.test_build))
             if system:
                 ready = studio_reply(conn, proc, 90)
                 if ready != b"ready " + profile.env.encode():

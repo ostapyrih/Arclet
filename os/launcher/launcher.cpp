@@ -26,7 +26,6 @@ struct Look {
   const ArcFont *font, *small, *large;
 } L;
 
-uint32_t g_frame = 0;  // for idle animations
 int OX = 0, OY = 0;    // drawing offset: screens slide in
 
 int lang() { return H->setting("lang"); }
@@ -56,7 +55,7 @@ void setupLook() {
     L.row_h = L.font->h + (L.compact ? 1 : 2);
     L.bg = 0, L.fg = 7, L.bar = 0, L.bar_fg = 6, L.sel_bg = 12, L.sel_fg = 7, L.dim = 5, L.warn = 8;
   }
-  S->set_frame_rate(30);
+  S->set_frame_rate(60);
 }
 
 // Cuts text to fit max_w pixels, ending in "..".
@@ -244,7 +243,7 @@ struct Enter {
   Enter() : off(L.compact ? 10.0f : 18.0f) {}
   void step() {
     OY = int(off + 0.5f);
-    off = approach(off, 0, 0.45f);
+    off = approach(off, 0, 0.26f);
   }
 };
 
@@ -463,7 +462,6 @@ int dialog(const std::string &title, const std::string &message, const std::vect
   Enter enter;
   for (;;) {
     S->next_frame();
-    g_frame++;
     if (!H->launchRequest().empty()) return -1;
     const uint32_t nav = H->navigation();
     const int n = int(buttons.size());
@@ -509,7 +507,6 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
   uint32_t refreshed = 0;
   for (;;) {
     S->next_frame();
-    g_frame++;
     // Library and catalog metadata change independently of the animation.
     const uint32_t now = S->millis();
     if (cards.empty() || now - refreshed >= 500) {
@@ -525,7 +522,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
     if ((nav & ARC_BTN_RIGHT) && sel < n - 1) sel++;
     if (nav & ARC_BTN_A) return sel;
     if ((nav & ARC_BTN_B) && back_allowed) return -1;
-    pos = approach(pos, float(sel), 0.32f);
+    pos = approach(pos, float(sel), 0.18f);
 
     S->gfx_clear(L.bg);
     statusBar(head);
@@ -551,7 +548,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
         fill(x + 8, cy0 - grow + 1, cw - 16, 1, 7);
         fg = 7;
       }
-      const int bob = (!L.mono && on) ? int(sinf(g_frame * 0.12f) * 1.6f) : 0;
+      const int bob = (!L.mono && on) ? int(sinf(float(now % 1750) * (6.2831853f / 1750)) * 1.6f) : 0;
       S->text_font(L.font);
       const int label_w = cw - 8;
       std::string first, last = c.title;
@@ -628,7 +625,6 @@ std::string gameScreen(const std::string &id) {
   Enter enter;
   for (;;) {
     S->next_frame();
-    g_frame++;
     const uint32_t nav = H->navigation();
     if ((nav & ARC_BTN_B) || !H->launchRequest().empty()) return "";
     const GameEntry g = H->gameById(id);
@@ -700,7 +696,6 @@ std::string library() {
   Enter enter;
   for (;;) {
     S->next_frame();
-    g_frame++;
     if (!H->launchRequest().empty()) return "";
     const int n = H->gameCount();
     const int cols = L.compact ? 4 : 3, ts = L.compact ? 26 : 40, gap = L.compact ? 5 : 8;
@@ -727,11 +722,11 @@ std::string library() {
 
     const int row = n ? sel / cols : 0;
     const float target_scroll = float(row >= vis_rows ? row - vis_rows + 1 : 0);
-    scroll = approach(scroll, target_scroll, 0.35f);
+    scroll = approach(scroll, target_scroll, 0.2f);
     const float tx = float(x0 + (sel % cols) * pitch), ty = float(y0 + row * pitch) - scroll * pitch;
     if (cur_x < 0) cur_x = tx, cur_y = ty;
-    cur_x = approach(cur_x, tx, 0.4f);
-    cur_y = approach(cur_y, ty, 0.4f);
+    cur_x = approach(cur_x, tx, 0.23f);
+    cur_y = approach(cur_y, ty, 0.23f);
 
     S->gfx_clear(L.bg);
     statusBar(std::string(T(S_GAMES)) + (n ? "  " + std::to_string(sel + 1) + "/" + std::to_string(n) : ""));
@@ -806,7 +801,6 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
   std::string text_;
   for (;;) {
     S->next_frame();
-    g_frame++;
     if (!H->launchRequest().empty()) return false;
     const uint32_t nav = H->navigation();
     if (nav & ARC_BTN_LEFT) cx = cy == 4 ? (cx + 4) % 5 : (cx + 9) % 10;
@@ -855,7 +849,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     while (!shown.empty() && S->text_width(shown.c_str()) > room) shown.erase(0, 1);
     const int tx = 5 + pw;
     const int tw = S->text_draw(shown.c_str(), tx, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
-    if ((g_frame / 12) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
+    if ((S->millis() / 400) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
     if (L.mono) S->gfx_fill_rect(0, fy + fh, L.w, 1, 7);
     // the keys
     S->text_font(kf);
@@ -888,7 +882,6 @@ void joinScreen(const std::string &ssid) {
   Enter enter;
   for (;;) {
     S->next_frame();
-    g_frame++;
     if (!H->launchRequest().empty()) return;
     if (H->navigation() & ARC_BTN_B) return;
     const NetInfo n = H->net();
@@ -898,7 +891,8 @@ void joinScreen(const std::string &ssid) {
     S->gfx_clear(L.bg);
     statusBar(T(S_WIFI));
     enter.step();
-    const int cy = L.compact ? 26 : 46, bob = L.mono ? 0 : int(sinf(g_frame * 0.15f) * 2.0f);
+    const int cy = L.compact ? 26 : 46;
+    const int bob = L.mono ? 0 : int(sinf(float(S->millis() % 1400) * (6.2831853f / 1400)) * 2.0f);
     if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 12 : 22, 3);
     icon(I_NETWORK, L.w / 2, cy + bob, L.compact ? 18 : 28, 7, L.mono ? 0 : 3);
     S->text_font(L.font);
@@ -1082,7 +1076,6 @@ bool storeInstallScreen(const StoreGame &g) {
   H->storeInstall(g.id);
   for (int frames = 0;; frames++) {
     S->next_frame();
-    g_frame++;
     H->navigation();
     const StoreInfo st = H->store();
     if (frames > 2 && st.job_id == g.id && st.job == StoreInfo::JOB_DONE) {
@@ -1150,7 +1143,6 @@ std::string openSystemApp(const char *id, const char *title) {
       return "";
     }
     S->next_frame();
-    g_frame++;
     if (!H->launchRequest().empty() || (H->navigation() & ARC_BTN_B)) return "";
     S->gfx_clear(L.bg);
     statusBar(T(S_STORE));
@@ -1594,9 +1586,7 @@ std::string home() {
           }
           tags.clear();
           const std::string id = H->lastGame();
-          last = GameEntry{};
-          for (int i = 0; !id.empty() && i < H->gameCount(); i++)
-            if (H->game(i).id == id) last = H->game(i);
+          last = id.empty() ? GameEntry{} : H->gameById(id);
           auto add = [&](int tag, Str title, int ic, uint32_t color, const std::string &sub) {
             Card c;
             c.title = T(title), c.icon = ic, c.color = color, c.sub = sub;
@@ -1801,6 +1791,26 @@ std::string run(const SystemApi *sys, LauncherHost &host) {
     H->clearMessage();
   }
   return home();
+}
+
+void showBoot(const SystemApi *sys) {
+  if (sys->gfx_begin(ARC_GFX_MONO) != 0) return;
+  sys->gfx_clear(0);
+  // The same pixel A as the Arclet web wordmark.
+  constexpr const char *mark[] = {
+      "...####...", "..######..", "..######..", ".###..###.",
+      ".###..###.", "##########", "###....###", "###....###",
+  };
+  constexpr int scale = 3;
+  for (int y = 0; y < 8; ++y)
+    for (int x = 0; x < 10; ++x)
+      if (mark[y][x] == '#') sys->gfx_fill_rect(49 + x * scale, 11 + y * scale, scale, scale, 7);
+  sys->text_font(sys->font_builtin(ARC_FONT_LARGE));
+  sys->text_draw("Arclet", 64, 41, 7, ARC_ALIGN_CENTER);
+  uint8_t mono[128 * 64 / 8];
+  engine::frameToMono(engine::gfxSwap(), mono);
+  sys->present_mono(mono);
+  engine::gfxShutdown();
 }
 
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text) {

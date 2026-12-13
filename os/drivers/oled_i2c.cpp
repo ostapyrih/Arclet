@@ -57,8 +57,6 @@ void OledI2c::init() {
     const uint8_t pump[] = {0x8D, 0x14, 0x20, 0x02};  // charge pump on, page addressing
     command(pump, sizeof(pump));
   }
-  const uint8_t on[] = {0xAF};
-  command(on, sizeof(on));
 }
 
 bool OledI2c::begin() {
@@ -73,13 +71,14 @@ bool OledI2c::begin() {
   init();
   slot_free_ = hal::semBinary(true);
   ready_ = hal::semBinary(false);
-  task_ = hal::taskSpawn("display", taskEntry, this, 3072, hal::kPrioDisplay, hal::kCoreSystem);
+  task_ = hal::taskSpawn("display", taskEntry, this, 3072, hal::kPrioDisplay, hal::kCoreGame);
   return task_ != nullptr;
 }
 
 void OledI2c::taskEntry(void *self) { static_cast<OledI2c *>(self)->loop(); }
 
 void OledI2c::loop() {
+  bool panel_on = false;
   for (;;) {
     hal::semTake(ready_, hal::kForever);
     memcpy(sending_, pending_, hal::kMonoBytes);
@@ -97,6 +96,12 @@ void OledI2c::loop() {
     const bool profile = diagnostics::profiling();
     const uint32_t t0 = profile ? hal::micros() : 0;
     sendFrame(sending_);
+    // Pixels in display RAM are undefined until the first complete frame.
+    if (!panel_on) {
+      const uint8_t on = 0xAF;
+      command(&on, 1);
+      panel_on = true;
+    }
     if (profile && diagnostics::profiling()) diagnostics::frameRendered(t0);
     if (diagnostics::beginCapture(128, 64, "mono-pages")) {
       diagnostics::captureBytes(sending_, sizeof sending_);

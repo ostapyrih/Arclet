@@ -42,6 +42,7 @@ void inputUpdate() {
 
 // ---- frame timing
 uint32_t g_frame_ms = 33, g_last_frame = 0, g_frames = 0;
+uint32_t g_frame_rate = 0, g_frame_remainder = 0, g_frame_fraction = 0;
 
 // ---- SystemApi functions
 uint32_t aMillis() { return P.millis(); }
@@ -97,18 +98,32 @@ int aPollEvent() {
 }
 int aLanguage() { return P.language ? P.language() : ARC_LANG_EN; }
 
-void aSetFrameRate(uint32_t fps) { g_frame_ms = fps ? (1000 + fps / 2) / fps : 33; }
+void aSetFrameRate(uint32_t fps) {
+  g_frame_rate = fps;
+  g_frame_ms = fps ? 1000 / fps : 33;
+  g_frame_remainder = fps ? 1000 % fps : 0;
+  g_frame_fraction = fps / 2;
+}
 uint32_t aNextFrame() {
+  // Carry fractional milliseconds so 60 FPS alternates between 16 and 17 ms.
+  uint32_t period = g_frame_ms;
+  if (g_frame_rate) {
+    g_frame_fraction += g_frame_remainder;
+    if (g_frame_fraction >= g_frame_rate) {
+      g_frame_fraction -= g_frame_rate;
+      ++period;
+    }
+  }
   for (;;) {
     const uint32_t now = P.millis();
-    const int32_t left = int32_t(g_last_frame + g_frame_ms - now);
+    const int32_t left = int32_t(g_last_frame + period - now);
     if (left <= 0 || g_exit) break;
     P.delay_ms(left > 1 ? uint32_t(left - 1) : 1);
   }
   const uint32_t now = P.millis();
-  const uint32_t dt = g_frames ? now - g_last_frame : g_frame_ms;
+  const uint32_t dt = g_frames ? now - g_last_frame : period;
   // Late frames do not try to catch up (no bursts after a hiccup).
-  g_last_frame = (now - g_last_frame > g_frame_ms * 2) ? now : g_last_frame + g_frame_ms;
+  g_last_frame = (now - g_last_frame > period * 2) ? now : g_last_frame + period;
   g_frames++;
   inputUpdate();
   return dt;
@@ -208,7 +223,7 @@ void beginGame() {
   g_exit_reported = false;
   g_event = ARC_EVENT_NONE;
   in = Input{};
-  g_frame_ms = 33;
+  aSetFrameRate(0);
   g_frames = 0;
   g_last_frame = P.millis();
   mixer::reset();

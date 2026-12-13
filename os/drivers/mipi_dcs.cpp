@@ -7,7 +7,7 @@ namespace arclet::drivers {
 
 namespace {
 // Plain MIPI DCS, understood by ST7789, ILI9341 and ST7735 alike.
-enum : uint8_t { SWRESET = 0x01, SLPOUT = 0x11, INVOFF = 0x20, INVON = 0x21, DISPON = 0x29,
+enum : uint8_t { SWRESET = 0x01, SLPOUT = 0x11, INVOFF = 0x20, INVON = 0x21, DISPOFF = 0x28, DISPON = 0x29,
                  CASET = 0x2A, RASET = 0x2B, RAMWR = 0x2C, MADCTL = 0x36, COLMOD = 0x3A };
 
 uint32_t hashBand(const uint16_t *p, int n) {  // FNV-1a over the band's pixels
@@ -45,23 +45,22 @@ void MipiDcs::initPanel() {
                                  (cfg_.swap_xy ? 0x20 : 0) | (cfg_.bgr ? 0x08 : 0));
   cmd(MADCTL, &madctl, 1);
   cmd(cfg_.invert_colors ? INVON : INVOFF);
-  cmd(DISPON);
-  hal::delayMs(20);
+  cmd(DISPOFF);
 }
 
 bool MipiDcs::begin(hal::SpiPanelBus *bus) {
   bus_ = bus;
   if (!bus_) return false;
   dma_free_ = hal::semCounting(2, 2);
+  if (cfg_.backlight >= 0) hal::gpioOutput(cfg_.backlight, false);
   initPanel();
-  if (cfg_.backlight >= 0) hal::gpioOutput(cfg_.backlight, true);
   for (auto &b : line_) {
     b = static_cast<uint16_t *>(hal::allocDma(size_t(cfg_.width) * kBandRows * 2));
     if (!b) return false;
   }
   slot_free_ = hal::semBinary(true);
   ready_ = hal::semBinary(false);
-  task_ = hal::taskSpawn("display", taskEntry, this, 4096, hal::kPrioDisplay, hal::kCoreSystem);
+  task_ = hal::taskSpawn("display", taskEntry, this, 4096, hal::kPrioDisplay, hal::kCoreGame);
   return task_ != nullptr;
 }
 
@@ -101,11 +100,17 @@ void MipiDcs::render(const Job &j) {
 void MipiDcs::taskEntry(void *self) { static_cast<MipiDcs *>(self)->loop(); }
 
 void MipiDcs::loop() {
+  bool panel_on = false;
   for (;;) {
     hal::semTake(ready_, hal::kForever);
     const bool profile = diagnostics::profiling();
     const uint32_t start = profile ? hal::micros() : 0;
     render(work_);
+    if (!panel_on) {
+      cmd(DISPON);  // the command waits for the initial pixel transfers to finish
+      if (cfg_.backlight >= 0) hal::gpioWrite(cfg_.backlight, true);
+      panel_on = true;
+    }
     if (profile && diagnostics::profiling()) diagnostics::frameRendered(start);
     hal::semGive(slot_free_);
   }

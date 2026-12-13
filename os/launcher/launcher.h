@@ -164,6 +164,7 @@ class LauncherHost {
 std::string run(const SystemApi *sys, LauncherHost &host);
 
 // One frame of plain text (no input): "connect a gamepad" and the like.
+void showBoot(const SystemApi *sys);
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text);
 // Before a game first goes online (spec 7.4): "X wants to reach: hosts". True = allowed.
 bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts);

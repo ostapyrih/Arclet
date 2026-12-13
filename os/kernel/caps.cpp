@@ -33,7 +33,10 @@ const ArcCaps &current() {
   return c;
 }
 
-uint32_t displayModes() { return current().display_class == ARC_DISPLAY_COLOR ? (ARC_MODE_COLOR | ARC_MODE_MONO) : ARC_MODE_MONO; }
+uint32_t displayModes() {
+  const auto *display = board().display;
+  return display && display->color() ? ARC_MODE_COLOR | ARC_MODE_MONO : ARC_MODE_MONO;
+}
 
 Missing check(const ArcManifest &m) {
   const ArcCaps &c = current();

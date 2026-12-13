@@ -61,8 +61,8 @@ inline void profileLoopHeap(const char *, bool = false) {}
 #endif
 
 // ---- tasks and synchronisation (an RTOS underneath, one or two cores)
-constexpr int kCoreSystem = 0;  // display, audio, input, network
-constexpr int kCoreGame = 1;    // the game and the runner; single-core ports map both to 0
+constexpr int kCoreSystem = 0;  // radio, background network work, audio
+constexpr int kCoreGame = 1;    // launcher, display, game; single-core ports map both to 0
 constexpr int kPrioGame = 3, kPrioDisplay = 5, kPrioAudio = 7;
 struct Task;
 using TaskFn = void (*)(void *);

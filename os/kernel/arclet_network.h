@@ -14,9 +14,11 @@ static_assert(std::string_view(ARCLET_NETWORK_URL).substr(0,8) == "https://");
 class Service {
  public:
   bool ready() const { return available.load(); }
-  void disconnect() { available = false; checked = false; interval = 5000; }
-  void poll(uint32_t now) {
-    if (checked && now - last < interval) return;
+  void disconnect() { available = last_ready = checked = false; interval = 5000; }
+  void suspend() { available = false; }
+  void resume(uint32_t now) { available = last_ready && now - last < interval; }
+  bool poll(uint32_t now) {
+    if (checked && now - last < interval) return false;
     last = now;
     checked = true;
     std::string_view reply = R"({"protocol":1,"ready":true})";
@@ -27,12 +29,13 @@ class Service {
       return true;
     };
     int code = hal::net::httpGet(ARCLET_NETWORK_URL "/api/v1/status", sink, &reply, nullptr, true);
-    available = code == 200 && reply.empty();
-    interval = available ? 60000 : interval >= 60000 ? 120000 : interval * 2;
+    available = last_ready = code == 200 && reply.empty();
+    interval = last_ready ? 60000 : interval >= 60000 ? 120000 : interval * 2;
+    return true;
   }
  private:
   std::atomic<bool> available{false};
-  bool checked = false;
+  bool checked = false, last_ready = false;
   uint32_t last = 0, interval = 5000;
 };
 }  // namespace arclet::network

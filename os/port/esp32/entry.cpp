@@ -1,5 +1,5 @@
 // Entry point of the ESP32 port (ESP-IDF app_main): NVS, the serial console, then the
-// kernel's loop in its own task on core 1 (core 0 is for display, sound and the radio).
+// kernel's loop on the foreground core with the display.
 #include "hal/hal.h"
 #include <esp_err.h>
 #include <freertos/FreeRTOS.h>
@@ -25,7 +25,7 @@ extern "C" void app_main() {
 #if CONFIG_FREERTOS_UNICORE
   const int core = 0;
 #else
-  const int core = 1;
+  const int core = arclet::hal::kCoreGame;
 #endif
-  xTaskCreatePinnedToCore(loopTask, "loop", 8192, nullptr, 1, nullptr, core);
+  xTaskCreatePinnedToCore(loopTask, "loop", 8192, nullptr, 2, nullptr, core);
 }

@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <new>
 
@@ -25,11 +26,9 @@ namespace arclet::hal::net {
 
 namespace {
 bool g_started = false;  // the driver is initialised and started
-bool g_join = false;     // connect() asked for a network: reconnect when it drops
 esp_netif_t *g_netif = nullptr;
-volatile bool g_connected = false;
-volatile bool g_failed = false;  // the last attempt found no such network or the password was wrong
 #ifdef ARCLET_STUDIO_QEMU
+bool g_join = false, g_connected = false, g_failed = false;
 constexpr char kStudioNetwork[] = "Arclet Studio NAT";
 esp_eth_handle_t ethernet = nullptr;
 esp_eth_mac_t *mac = nullptr;
@@ -80,18 +79,24 @@ void connect(const char *ssid, const char *) {
 }
 #else
 
-void onEvent(void *, esp_event_base_t base, int32_t id, void *data) {
-  if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
-    g_connected = true;
-    g_failed = false;
-  } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-    g_connected = false;
-    const uint8_t r = static_cast<wifi_event_sta_disconnected_t *>(data)->reason;
-    g_failed = r == WIFI_REASON_NO_AP_FOUND || r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
-               r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_EXPIRE;
-    if (g_join) esp_wifi_connect();  // keep trying, as the console expects
-  } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START && g_join) {
-    esp_wifi_connect();
+// Events are delivered on a different task. They report the outcome; only the
+// network worker starts or retries connections, so it cannot race a reconnect
+// launched by a disconnect event while the driver is shutting down.
+std::atomic<State> g_state{State::Off};
+std::atomic<bool> g_station_started{false};
+
+void onEvent(void *, esp_event_base_t base, int32_t id, void *) {
+  if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+    g_station_started = true;
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
+    g_station_started = false;
+  } else if (g_station_started && base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+    auto expected = State::Connecting;
+    if (!g_state.compare_exchange_strong(expected, State::Failed) && expected == State::Connected)
+      g_state.compare_exchange_strong(expected, State::Failed);
+  } else if (g_station_started && base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+    auto expected = State::Connecting;
+    g_state.compare_exchange_strong(expected, State::Connected);
   }
 }
 
@@ -99,67 +104,76 @@ bool start() {
   if (g_started) return true;
   static bool once = false;
   if (!once) {
-    esp_netif_init();
+    if (esp_netif_init() != ESP_OK) return false;
     const esp_err_t e = esp_event_loop_create_default();
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return false;
-    esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr, nullptr);
-    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, onEvent, nullptr, nullptr);
+    esp_event_handler_instance_t wifi_events;
+    if (esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr, &wifi_events) != ESP_OK)
+      return false;
+    if (esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, onEvent, nullptr, nullptr) != ESP_OK) {
+      esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_events);
+      return false;
+    }
     once = true;
   }
-  g_netif = esp_netif_create_default_wifi_sta();
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   if (esp_wifi_init(&cfg) != ESP_OK) return false;
-  esp_wifi_set_storage(WIFI_STORAGE_RAM);  // the kernel keeps the network, not the driver
-  esp_wifi_set_mode(WIFI_MODE_STA);
-  g_connected = g_failed = false;
-  if (esp_wifi_start() != ESP_OK) return false;
+  g_netif = esp_netif_create_default_wifi_sta();
+  if (!g_netif || esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK ||
+      esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK || esp_wifi_start() != ESP_OK) {
+    if (g_netif) esp_netif_destroy_default_wifi(g_netif);
+    g_netif = nullptr;
+    esp_wifi_deinit();
+    return false;
+  }
   g_started = true;
   return true;
 }
 }  // namespace
 
 void connect(const char *ssid, const char *pass) {
-  if (!start()) return;
+  if (!start()) {
+    g_state = State::Failed;
+    return;
+  }
   wifi_config_t c = {};
   snprintf(reinterpret_cast<char *>(c.sta.ssid), sizeof c.sta.ssid, "%s", ssid);
   snprintf(reinterpret_cast<char *>(c.sta.password), sizeof c.sta.password, "%s", pass ? pass : "");
   c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;  // the strongest access point of that name
   c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-  g_join = false;
-  esp_wifi_disconnect();
-  g_connected = g_failed = false;
-  esp_wifi_set_config(WIFI_IF_STA, &c);
-  g_join = true;
-  esp_wifi_connect();
+  g_state = State::Connecting;
+  if (esp_wifi_set_config(WIFI_IF_STA, &c) != ESP_OK || esp_wifi_connect() != ESP_OK) g_state = State::Failed;
 }
 
 void stop() {
-  g_join = false;
+  g_state = State::Off;
+  g_station_started = false;
   if (g_started) {  // off for real: a game gets the radio's memory back
-    esp_wifi_disconnect();
     esp_wifi_stop();
-    esp_wifi_deinit();
     esp_netif_destroy_default_wifi(g_netif);
+    esp_wifi_deinit();
     g_netif = nullptr;
   }
-  g_started = g_connected = g_failed = false;
+  g_started = false;
 }
 #endif
 
 State state() {
-  if (!g_started || !g_join) return State::Off;
 #ifdef ARCLET_STUDIO_QEMU
+  if (!g_started || !g_join) return State::Off;
   esp_netif_ip_info_t addr{};
   g_connected = g_netif && esp_netif_is_netif_up(g_netif) &&
                 esp_netif_get_ip_info(g_netif, &addr) == ESP_OK && addr.ip.addr != 0;
-#endif
   if (g_connected) return State::Connected;
   return g_failed ? State::Failed : State::Connecting;
+#else
+  return g_state;
+#endif
 }
 
 std::string ip() {
   esp_netif_ip_info_t i;
-  if (!g_connected || !g_netif || esp_netif_get_ip_info(g_netif, &i) != ESP_OK) return "";
+  if (state() != State::Connected || !g_netif || esp_netif_get_ip_info(g_netif, &i) != ESP_OK) return "";
   char b[16];
   snprintf(b, sizeof b, IPSTR, IP2STR(&i.ip));
   return b;
@@ -170,7 +184,7 @@ int rssi() {
   return 0;  // virtual Ethernet has no radio signal strength
 #else
   wifi_ap_record_t ap;
-  return g_connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+  return state() == State::Connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
 #endif
 }
 
@@ -261,7 +275,7 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool
       hal::log("[net] HTTP %s failed at hop %d: %ld\n", opened == ESP_OK ? "headers" : "open", hop,
                long(opened == ESP_OK ? len : opened));
       // The request is a GET and nothing has reached the sink yet.
-      if (probe || retried || !g_connected) break;
+      if (probe || retried || state() != State::Connected) break;
       retried = true;
       esp_http_client_close(c);
       esp_http_client_clear_response_buffer(c);

@@ -43,6 +43,15 @@ int main() {
   assert(previous == calls);
   s.poll(120000);
   assert(s.ready());
+  previous = calls;
+  s.suspend();
+  assert(!s.ready());
+  s.resume(121000);
+  assert(s.ready() && !s.poll(121000) && calls == previous);
+  s.suspend();
+  s.resume(180000);
+  assert(!s.ready());
+  assert(s.poll(180000) && s.ready() && calls == previous + 1);
   s.disconnect();
   assert(!s.ready());
   puts("ok   Arclet Network v1, legacy caps, outage, backoff and reconnect");

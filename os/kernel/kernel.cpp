@@ -211,8 +211,6 @@ class FirmwareHost : public launcher::LauncherHost {
     auto inventory = [] {
       identity::Request q(identity::Op::Sync);
       q.firmware = network::version();
-      auto &fs = volumes::disk(volumes::prefersCard(volumes::Games));
-      if (fs.mounted()) q.available = fs.totalBytes() - fs.usedBytes();
       for (const auto &g : library::games()) {
         if (g.builtin || g.manifest.kind == ARC_KIND_SYSTEM ||
             g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) continue;
@@ -808,6 +806,8 @@ void setup() {
   hal::profileLoopHeap("board_display");
   if (!board().display) hal::log("[display] display did not start\n");
   input::begin();
+  runner::bindEngine();
+  if (board().display) launcher::showBoot(&engine::api());
   hal::profileLoopHeap("input");
   hal::fsBegin();
 #if ARCLET_DEV_MODE
@@ -831,7 +831,6 @@ void setup() {
                 launcher::uiText(settings::get().language, launcher::S_CRASHED);
   }
   library::scan();
-  runner::bindEngine();
   hal::profileLoopHeap("library_engine");
   hal::log("[library] %u games\n", unsigned(library::games().size()));
 

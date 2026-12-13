@@ -32,7 +32,7 @@ namespace arclet::network {
 
 namespace {
 const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";
-constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 60000, kTimeWaitMs = 30000;
+constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 5000, kTimeWaitMs = 30000;
 const char *kDefaultStoreUrl = "https://ostapyrih.github.io/Arclet-Store/catalog.json";
 constexpr size_t kManifestMax = 16 * 1024, kCatalogMax = 96 * 1024, kSigMax = 256;
 constexpr char kGameStage[] = "/.store-download.tmp";
@@ -58,7 +58,8 @@ bool g_want_store = false;
 std::string g_want_game;
 
 // task-only state
-uint32_t g_connect_started = 0, g_failed_at = 0;
+uint32_t g_connect_started = 0, g_failed_at = 0, g_time_requested_at = 0;
+bool g_retry_pending = false;
 Service service;
 // One modal request at a time. HTTPS runs on the network worker, not the UI stack.
 enum class IdState { Idle, Queued, Busy, Done };
@@ -86,10 +87,12 @@ void edit(F f) {
   f(g_st);
 }
 
-void radioOff() {
-  service.disconnect();
+void radioOff(bool for_game = false) {
+  if (for_game) service.suspend();
+  else service.disconnect();
   if (g_radio) hal::net::stop();
   g_radio = false;
+  g_retry_pending = false;
   g_time_requested = false;
   edit([](Status &s) {
     s.wifi = Wifi::Off;
@@ -127,6 +130,10 @@ bool waitForTime() {
   // after 15 s: ask again sooner.
   uint32_t next_ask = 3000;
   while (!hal::net::timeValid() && hal::millis() - t0 < kTimeWaitMs) {
+    {
+      Locked l;
+      if (g_paused) return false;
+    }
     hal::delayMs(100);
     if (hal::millis() - t0 > next_ask) {
       hal::net::timeSync();
@@ -250,7 +257,7 @@ void storeFail(const std::string &why) {
 bool useCatalog(const std::string &json, const std::string &sig, const std::string &url, bool cached) {
   auto c = std::make_shared<store::Catalog>();
   const std::vector<uint8_t> sigv(sig.begin(), sig.end());
-  const store::Check r = store::parse(json, sigv, url, *c, caps::current().arch);
+  const store::Check r = store::parse(json, sigv, url, *c, uint8_t(hal::arch()));
   hal::log("[store] catalog %s%s: %s, %u games, %s\n", url.c_str(), cached ? " (cached)" : "", store::checkName(r),
            unsigned(c->games.size()), c->date.c_str());
   if (r != store::Check::Ok) return false;
@@ -271,6 +278,22 @@ void loadCache() {
   useCatalog(std::string(js.begin(), js.end()), std::string(sig.begin(), sig.end()), storeUrl(), true);
 }
 
+bool cacheFile(hal::Fs &fs, const char *path, const std::string &data) {
+  if (FILE *file = fs.openRead(path)) {
+    size_t offset = 0;
+    uint8_t chunk[256];
+    while (offset < data.size()) {
+      const size_t n = std::min(sizeof chunk, data.size() - offset);
+      if (fread(chunk, 1, n, file) != n || memcmp(chunk, data.data() + offset, n)) break;
+      offset += n;
+    }
+    const bool same = offset == data.size() && fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (same) return true;
+  }
+  return fs.writeAtomic(path, data.data(), data.size());
+}
+
 void doStore() {
   edit([](Status &s) {
     s.store = Store::Loading;
@@ -289,8 +312,7 @@ void doStore() {
   if (!useCatalog(json.data, sig.data, url, false)) return storeFail("the catalog is not signed by a trusted key");
   hal::Fs &fs = hal::fsStorage();
   fs.mkdir("/store");
-  if (!fs.writeAtomic(kCacheJson, json.data.data(), json.data.size()) ||
-      !fs.writeAtomic(kCacheSig, sig.data.data(), sig.data.size()))
+  if (!cacheFile(fs, kCacheJson, json.data) || !cacheFile(fs, kCacheSig, sig.data))
     hal::log("[store] could not cache the catalog\n");
 }
 
@@ -384,6 +406,7 @@ void step() {
   bool identityJob = false, syncJob = false;
   {
     Locked l;
+    if (g_paused) return;
     if (idState == IdState::Queued) {
       idState = IdState::Busy;
       identityJob = true;
@@ -393,6 +416,9 @@ void step() {
     }
   }
   if (syncJob) {
+    auto &fs = volumes::disk(volumes::prefersCard(volumes::Games));
+    const auto usage = fs.usage();
+    syncRequest.available = usage.total > usage.used ? usage.total - usage.used : 0;
     auto result = runIdentity(syncSlot, syncRequest);
     Locked l;
     syncResult = std::move(result);
@@ -450,10 +476,7 @@ void step() {
     hal::kv::setStr("wifi_ssid", join_ssid.c_str());
     hal::kv::setStr("wifi_pass", join_pass.c_str());
     join_pass.assign(join_pass.size(), '\0');
-    if (g_radio) hal::net::stop();
-    g_radio = false;
-    g_failed_at = 0;
-    g_time_requested = false;
+    radioOff();
     edit([](Status &s) {
       s.saved = true;
       s.wifi = Wifi::Off;
@@ -462,8 +485,9 @@ void step() {
 
   // join the saved network
   const std::string saved = hal::kv::getStr("wifi_ssid", "");
-  if (!g_radio && !saved.empty() && (!g_failed_at || hal::millis() - g_failed_at > kRetryMs)) {
-    g_failed_at = 0;
+  if (hal::net::state() == hal::net::State::Off && !saved.empty() &&
+      (!g_retry_pending || hal::millis() - g_failed_at >= kRetryMs)) {
+    g_retry_pending = false;
     join(saved, hal::kv::getStr("wifi_pass", ""));
   }
   if (!g_radio) {
@@ -473,7 +497,6 @@ void step() {
   }
 
   const hal::net::State ns = hal::net::state();
-  if (ns != hal::net::State::Connected || want_join) service.disconnect();
   if (ns == hal::net::State::Connected) {
     const std::string ip = hal::net::ip();
     bool was;
@@ -483,22 +506,28 @@ void step() {
       g_st.ip = ip;
       g_st.wifi = Wifi::Connected;
     }
-    if (!was) hal::log("[net] connected to '%s', %s\n", saved.c_str(), ip.c_str());
-    if (!g_time_requested) {
+    const uint32_t now = hal::millis();
+    if (!was) {
+      hal::log("[net] connected to '%s', %s\n", saved.c_str(), ip.c_str());
+      service.resume(now);
+    }
+    const bool time_valid = hal::net::timeValid();
+    if (!g_time_requested || (!time_valid && now - g_time_requested_at >= 5000)) {
       hal::net::timeSync();
       g_time_requested = true;
+      g_time_requested_at = now;
     }
-    if (!g_auto_checked) {  // spec 8.1: check once after joining; the catalog too
+    if (!g_auto_checked && time_valid) {
       g_auto_checked = true;
       want_check = true;
       want_store = true;
     }
   } else if (ns == hal::net::State::Failed ||
-             (g_connect_started && hal::millis() - g_connect_started > kConnectTimeoutMs)) {
+             (ns == hal::net::State::Connecting &&
+              hal::millis() - g_connect_started >= kConnectTimeoutMs)) {
     hal::log("[net] could not join '%s'\n", saved.c_str());
-    g_connect_started = 0;
-    hal::net::stop();
-    g_radio = false;
+    radioOff();
+    g_retry_pending = true;
     g_failed_at = hal::millis();
     edit([&](Status &s) { s.wifi = Wifi::Failed; });
   }
@@ -599,7 +628,7 @@ void begin() {
   g_step_lock = hal::mutexNew();
   g_st.saved = !hal::kv::getStr("wifi_ssid", "").empty();
   g_st.ssid = hal::kv::getStr("wifi_ssid", "");
-  hal::taskSpawn("network", task, nullptr, 12 * 1024, 2, hal::kCoreSystem);
+  hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
 }
 
 Status status() {
@@ -637,7 +666,7 @@ void pause() {
   // An in-flight HTTPS request can hold TLS buffers well after a one-second
   // delay. Wait for its cleanup before sizing the game's heap.
   hal::semTake(g_step_lock, hal::kForever);
-  radioOff();
+  radioOff(true);
   hal::semGive(g_step_lock);
 }
 void resume() {

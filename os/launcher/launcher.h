@@ -112,6 +112,7 @@ class LauncherHost {
   virtual int themeCount() = 0;
   virtual const char *themeName(int i) = 0;
   // Only the launcher, between games, may change the active player.
+  virtual int unread() { return 0; }
   virtual bool idLinked() { return false; }
   virtual std::string companion() { return {}; }
   virtual bool idSubmit(const identity::Request &) { return false; }

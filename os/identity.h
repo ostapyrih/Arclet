@@ -1,18 +1,29 @@
 #pragma once
 #include <stdint.h>
 #include <string>
+#include <vector>
 
 namespace arclet::identity {
 // Private to the launcher. Session and installation keys never cross this boundary.
-enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package };
+enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social };
 struct Request {
   Op op;
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
   std::string games, firmware, outcome, detail, game;
+  std::string action, text;
+  uint64_t cursor = 0;
   explicit Request(Op operation) : op(operation) {}
 };
+struct SocialItem {
+  uint64_t id = 0;
+  int unread = 0;
+  std::string nick, state, status, avatar, game, text, at;
+};
 struct Reply {
+  std::vector<SocialItem> items;
+  uint64_t next = 0;
+  int unread = 0;
   uint64_t job = 0;
   std::string game, operation, requester;
   int status = 0;

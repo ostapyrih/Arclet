@@ -782,7 +782,24 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
   enum { K_SHIFT, K_SYM, K_SPACE, K_DEL, K_OK };
   static const char *const kActions[5] = {"aA", "#+=", "___", "<x", "OK"};
   int page = 0, cx = 0, cy = 1;
+  // Chat adds two Cyrillic pages. Authentication still uses the ASCII layout.
+  const bool chat = limit == 144;
+  static const char *const uk[2][4] = {
+    {"йцукенгшщз","фівапролдж","ячсмитьбює","хїґ"},
+    {"ЙЦУКЕНГШЩЗ","ФІВАПРОЛДЖ","ЯЧСМИТЬБЮЄ","ХЇҐ"}
+  };
+  auto key = [&](int row, int col) {
+    if (page < 3) return std::string(1,kPages[page][row][col]);
+    if (row==3 && col>=3) return std::string(1,".,!?'_-"[col-3]);
+    return std::string(uk[page-3][row]+2*col,2);
+  };
   std::string text_;
+  auto erase = [&] {
+    if (text_.empty()) return;
+    size_t i=text_.size()-1;
+    while (i && (uint8_t(text_[i]) & 0xc0)==0x80) --i;
+    text_.resize(i);
+  };
   for (;;) {
     S->next_frame();
     if (!H->launchRequest().empty()) return false;
@@ -801,18 +818,18 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     }
     if (nav & ARC_BTN_B) {
       if (text_.empty()) return false;
-      text_.pop_back();
+      erase();
     }
     if (nav & ARC_BTN_A) {
       if (cy < 4) {
-        const char ch = kPages[page][cy][cx];
-        if (ch != ' ' && text_.size() < limit) text_ += ch;
+        auto ch = key(cy,cx);
+        if (ch != " " && text_.size()+ch.size() <= limit) text_ += ch;
       } else {
         switch (cx) {
-          case K_SHIFT: page = page == 0 ? 1 : 0; break;
-          case K_SYM: page = page == 2 ? 0 : 2; break;
+          case K_SHIFT: page = page>=3 ? 7-page : (page == 0 ? 1 : 0); break;
+          case K_SYM: page = page>=3 ? 0 : page==2 ? (chat ? 3 : 0) : 2; break;
           case K_SPACE: if (text_.size() < limit) text_ += ' '; break;
-          case K_DEL: if (!text_.empty()) text_.pop_back(); break;
+          case K_DEL: if (!text_.empty()) erase(); break;
           case K_OK: out = text_; return true;
         }
       }
@@ -830,7 +847,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     S->text_font(L.font);
     std::string shown = hidden ? std::string(text_.size(), '*') : text_;
     const int room = L.w - 10 - pw - 6;
-    while (!shown.empty() && S->text_width(shown.c_str()) > room) shown.erase(0, 1);
+    while (!shown.empty() && S->text_width(shown.c_str()) > room) shown.erase(0, uint8_t(shown[0])<128 ? 1 : 2);
     const int tx = 5 + pw;
     const int tw = S->text_draw(shown.c_str(), tx, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
     if ((S->millis() / 400) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
@@ -847,7 +864,8 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
         const bool on = r == cy && i == cx;
         char label[4] = {0};
         const char *lab = label;
-        if (r < 4) label[0] = kPages[page][r][i];
+        if (r < 4) key(r,i).copy(label,3);
+        else if (i==K_SYM && chat && page>=2) lab=page==2?"УК":"abc";
         else lab = kActions[i];
         if (r < 4 && label[0] == ' ') continue;
         if (on) rbox(x, y, w - 1, kh - 1, L.mono ? 1 : 3, L.mono ? 7 : 12);
@@ -1328,6 +1346,10 @@ bool idCall(const identity::Request &q, identity::Reply &reply) {
     }
   }
   if (reply.status == 200) return true;
+  if (q.op == identity::Op::Social && (reply.status == 401 || reply.status == 409)) {
+    notice("Arclet ID", ua ? "Дія недоступна" : "Action unavailable");
+    return false;
+  }
   const char *error = ua ? "Немає зв'язку" : "Service offline";
   switch (reply.status) {
     case 401: error = ua ? "Перевір дані або код" : "Check login or code"; break;
@@ -1373,6 +1395,8 @@ bool browserPairingScreen(const std::string &code, bool ua) {
   }
 }
 
+#include "social.inc"
+
 void accountMenu() {
   using identity::Op;
   const bool ua = lang() == ARC_LANG_UK;
@@ -1386,11 +1410,13 @@ void accountMenu() {
     int action = 1;
     int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
       rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, false, true});
+      rows.push_back({ua ? "Друзі та чат" : "Friends and chat", ">"});
       if (reply.owner) rows.push_back({ua ? "Запити Store" : "Store requests", ">"});
       rows.push_back({ua ? "Вийти з ID" : "Sign out", ""});
       rows.push_back({T(S_BACK), ""});
     }, action);
-    if (reply.owner && pick == 1) {
+    if (pick == 1) return social::menu();
+    if (reply.owner && pick == 2) {
       if (!idCall(identity::Request(Op::Pending), reply)) return;
       if (!reply.job) return notice(title, ua ? "Немає запитів" : "No requests");
       const auto label = reply.operation == "import" ? "Java ME" : reply.operation == "remove" ? (ua ? "Видалити" : "Remove") :
@@ -1404,7 +1430,7 @@ void accountMenu() {
       }
       return;
     }
-    if (pick == (reply.owner ? 2 : 1) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
+    if (pick == (reply.owner ? 3 : 2) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
       idCall(identity::Request(Op::Logout), reply);
     return;
   }
@@ -1542,7 +1568,7 @@ std::string home() {
                 updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
             if (!games) v.back().sub = T(S_STORE_TEXT);
           }
-          add(NETWORK, S_NETWORK, I_NETWORK, 3, "Arclet ID");
+          add(NETWORK, S_NETWORK, I_NETWORK, 3, H->unread() ? "Chat: " + std::to_string(H->unread()) : "Arclet ID");
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
           if (auto *p = H->profiles()) add(PLAYERS, S_PLAYERS, I_PLAYER, 11, p->names[p->active]);

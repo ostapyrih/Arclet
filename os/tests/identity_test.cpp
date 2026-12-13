@@ -68,6 +68,15 @@ int main() {
   download.job = 9;
   assert(network::runIdentity(0,download).status == 200);
   assert(sent["token"].str == a && sent["job"].num == 9 && sent["device"].str == device);
+  identity::Request chat(Op::Social);
+  chat.nick = "Player2";
+  chat.action = "history";
+  chat.cursor = 9;
+  answer = R"({"unread":2,"next":5,"items":[{"id":8,"nick":"Player2","text":"Привіт 👋"}]})";
+  auto page = network::runIdentity(0, chat);
+  assert(page.unread == 2 && page.next == 5 && page.items.at(0).text == "Привіт 👋");
+  assert(sent["cursor"].num == 9 && sent["action"].str == "history" && sent["token"].str == a);
+  assert(nvs.at("aid_token2") == b && nvs.at("aid_token") == a);
   status = 503;
   call(0,Op::Me);
   assert(sent["token"].asString() == a && nvs.at("aid_token") == a);

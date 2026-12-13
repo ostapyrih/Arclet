@@ -197,6 +197,8 @@ class FirmwareHost : public launcher::LauncherHost {
   const char *themeName(int i) override { return settings::theme(i).name; }
   // Only called by the home carousel. Poll in the background, then reserve
   // the launcher and the single Store job while changing the library.
+  int messages[Profiles::limit] = {};
+  int unread() override { return messages[settings::get().players.active]; }
   std::string companion() override {
     enum Phase { Idle, Waiting, Refresh, Confirm, Download, Java };
     static Phase phase = Idle;
@@ -228,10 +230,13 @@ class FirmwareHost : public launcher::LauncherHost {
       if (!network::serviceAvailable()) return {};
       // Any linked session can deliver owner-authorized tasks. Decisions
       // always use the current profile through idSubmit instead.
-      for (slot = 0; slot < Profiles::limit; ++slot)
+      const int active = settings::get().players.active;
+      slot = active;
+      if (!idLinked()) for (slot = 0; slot < Profiles::limit; ++slot)
         if (!hal::kv::getStr(Profiles::key("aid_token", slot).c_str(), "").empty()) break;
       if (slot == Profiles::limit) return {};
       auto q = inventory();
+      if (slot == active) q.action = "home";
       auto receipt = hal::kv::getStr("store_receipt", "");
       auto sep = receipt.find(':');
       if (sep != std::string::npos) {
@@ -247,6 +252,7 @@ class FirmwareHost : public launcher::LauncherHost {
       if (st.job == network::Job::Downloading || !network::takeSync(command)) return {};
       phase = Idle;
       next = hal::millis() + 15000;
+      if (command.status == 200) messages[slot] = command.unread;
       if (command.status != 200 || !command.job) return {};
       const auto *installed = library::find(command.game.c_str());
       if (installed && (installed->builtin || installed->manifest.kind == ARC_KIND_SYSTEM))
@@ -323,7 +329,11 @@ class FirmwareHost : public launcher::LauncherHost {
   bool idSubmit(const identity::Request &q) override {
     return network::submitIdentity(settings::get().players.active, q);
   }
-  bool idTake(identity::Reply &r) override { return network::takeIdentity(r); }
+  bool idTake(identity::Reply &r) override {
+    if (!network::takeIdentity(r)) return false;
+    messages[settings::get().players.active] = r.unread;
+    return true;
+  }
   Profiles *profiles() override { return &settings::get().players; }
   bool saveName(int slot, const std::string &name) override {
     auto key = Profiles::key("player", slot);
@@ -701,6 +711,15 @@ int launch(const std::string &id) {
     g_message = lang == ARC_LANG_UK ? "Сховище збережень недоступне" : "Save storage unavailable";
     return -1;
   }
+  // Offline games release the radio. Publish the game ID before that happens.
+  auto announce = [&] {
+    if (!network::serviceAvailable() || !g_host.idLinked()) return;
+    identity::Request q(identity::Op::Social);
+    q.action = "play";
+    q.text = id;
+    identity::Reply reply;
+    if (g_host.idSubmit(q)) while (!g_host.idTake(reply)) hal::delayMs(10);
+  };
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
     engine::beginGame();
     g_host.preparingJava = true;
@@ -711,6 +730,7 @@ int launch(const std::string &id) {
     // Polling the Store can rescan the library and invalidate the old pointer.
     g = library::find(id.c_str());
     if (!g || !g->java || g->incompatible) return -1;
+    announce();
     network::pause();
     printMemory("before java");
     settings::get().last_game = id;
@@ -739,6 +759,7 @@ int launch(const std::string &id) {
       online::setAllowed(id.c_str(), true);
     online_game = online::allowed(id.c_str());
   }
+  if (!app) announce();
   if (!online_game) network::pause();
   printMemory("before load");
   loader::Module m;

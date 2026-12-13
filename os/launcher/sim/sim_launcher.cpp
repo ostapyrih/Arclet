@@ -43,6 +43,15 @@ struct PlayerHost : SimHost {
         break;
       case Op::Poll: result.nick = "Studio"; break;
       case Op::Me: result.nick = read(idKey()); break;
+      case Op::Social:
+        if (q.action == "profile") {
+          auto &p = result.items.emplace_back();
+          p.nick = q.nick.empty() ? read(idKey()) : q.nick;
+          p.state = q.nick.empty() ? "self" : "friend";
+          p.avatar = "2";
+          p.status = "online";
+        }
+        break;
       case Op::Package: case Op::Pending: case Op::Sync: case Op::Accept: case Op::Reject: break;
       case Op::Logout: write(idKey(), ""); break;
       default:

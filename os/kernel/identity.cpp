@@ -45,6 +45,9 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   std::string body = "{\"slot\":" + std::to_string(slot);
   field(body, "device", device);
   field(body, "nick", q.nick);
+  field(body, "action", q.action);
+  field(body, "text", q.text);
+  if (q.cursor) body += ",\"cursor\":" + std::to_string(q.cursor);
   field(body, "password", q.password);
   field(body, "email", q.email);
   field(body, "recovery", q.recovery);
@@ -59,7 +62,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", hal::kv::getStr(key.c_str(), ""));
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   if (q.op == Op::Package) {
@@ -75,6 +78,23 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (!json::parse(response, result)) return {};
   out.nick = result["nick"].asString();
   out.owner = result["owner"].b;
+  out.unread = int(result["unread"].asNumber());
+  if (q.op == Op::Social) {
+    out.next = uint64_t(result["next"].asNumber());
+    for (auto &row : result["items"].items) {
+      auto &i = out.items.emplace_back();
+      i.id = uint64_t(row["id"].asNumber());
+      i.unread = int(row["unread"].asNumber());
+      i.nick = row["nick"].asString();
+      i.state = row["state"].asString();
+      i.status = row["status"].asString();
+      i.avatar = row["avatar"].asString();
+      i.game = row["game"].asString();
+      i.text = row["text"].asString();
+      i.at = row["at"].asString();
+    }
+    return out;
+  }
   if (q.op >= Op::Sync) {
     const auto &command = result["command"];
     out.job = uint64_t(command["id"].asNumber());

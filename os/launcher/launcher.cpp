@@ -1486,26 +1486,79 @@ void accountMenu() {
 }
 
 void playerMenu(Profiles &players, bool boot) {
-  int sel = players.active;
+  const bool ua = lang() == ARC_LANG_UK;
+  const char *awards = ua ? "Досягнення" : "Achievements";
+  const char *erase = ua ? "Видалити профіль" : "Delete profile";
+  int sel = 0;
+  while (sel < players.count && players.slotAt(sel) != players.active) ++sel;
   for (;;) {
     const int r = list(
         [] { return std::string(T(S_PLAYERS)); },
         [&](std::vector<Item> &items) {
-          for (int i = 0; i < players.count; ++i)
+          for (int i = 0; i < Profiles::limit; ++i) if (!players.names[i].empty())
             items.push_back({players.names[i], !boot && i == players.active ? "*" : ""});
           if (players.count < Profiles::limit) items.push_back({T(S_ADD_PLAYER), ""});
           if (!boot) items.push_back({"Arclet ID", ">"});
-          if (!boot) items.push_back({T(S_RENAME_PLAYER), ""});
+          if (!boot) {
+            items.push_back({T(S_RENAME_PLAYER), ""});
+            items.push_back({awards, ">"});
+            items.push_back({erase, players.names[players.active]});
+          }
         }, sel, nullptr, nullptr, !boot);
     if (r < 0) return;
     if (!boot && r == players.count + int(players.count < Profiles::limit)) {
       accountMenu();
       continue;
     }
-    int slot = r;
+    const int account = players.count + int(players.count < Profiles::limit);
+    if (!boot && r == account + 2) {
+      auto rows = H->achievements();
+      std::vector<std::string> labels;
+      for (auto &a : rows)
+        labels.push_back(std::to_string(a.progress) + "/" + std::to_string(a.goal) + " " + a.title);
+      if (rows.empty()) notice(awards, ua ? "Поки порожньо" : "No achievements yet");
+      while (!rows.empty()) {
+        int i = social::choose(awards, labels);
+        if (i < 0 || i >= int(rows.size())) break;
+        notice(rows[i].game, labels[i]);
+      }
+      continue;
+    }
+    if (!boot && r == account + 3) {
+      using identity::Op;
+      const auto name = players.names[players.active];
+      if (!H->canErasePlayer()) {
+        notice(erase, ua ? "Встав SD із сейвами" : "Insert save SD card");
+        continue;
+      }
+      identity::Reply links;
+      identity::Request detach(Op::Detach);
+      if (H->checkLink()) {
+        if (!idCall(identity::Request(Op::Links), links)) {
+          if (links.status == 401) notice(erase, ua ? "Увійди в Arclet ID" : "Sign in to Arclet ID");
+          continue;
+        }
+        if (links.owner && !links.items.empty()) {
+          std::vector<std::string> names;
+          for (auto &item : links.items) names.push_back(item.nick);
+          int i = social::choose(ua ? "Новий власник" : "New owner", names);
+          if (i < 0 || i >= int(names.size())) continue;
+          detach.nick = names[i];
+        }
+      }
+      if (!detach.nick.empty() && dialog(detach.nick, ua ? "Передати консоль?" : "Transfer ownership?",
+                                         {T(S_NO), T(S_YES)}, 0) != 1) continue;
+      if (dialog(name, ua ? "Стерти профіль і всі локальні дані?" : "Erase profile and all local data?",
+                 {T(S_NO), T(S_YES)}, 0) != 1) continue;
+      if (!links.nick.empty() && !idCall(detach, links)) continue;
+      if (H->erasePlayer()) return;
+      notice(erase, T(S_PLAYER_FAILED));
+      continue;
+    }
+    int slot = players.slotAt(r);
     if (r >= players.count) {
       const bool add = r == players.count && r < Profiles::limit;
-      slot = add ? players.count : players.active;
+      slot = add ? players.vacant() : players.active;
       std::string name;
       if (!keyboard(add ? T(S_ADD_PLAYER) : players.names[slot], T(S_PLAYER_NAME), name,
                     Profiles::nameLimit)) continue;

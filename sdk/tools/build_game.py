@@ -93,6 +93,28 @@ def load_meta(game_dir):
     return json.load(open(path)) if os.path.exists(path) else {}
 
 
+def achievement_header(meta, obj_dir):
+    awards = meta.get("achievements", [])
+    if not isinstance(awards, list):
+        raise ValueError("achievements must be an array")
+    seen = set()
+    with open(os.path.join(obj_dir, "achievements.h"), "w", encoding="utf-8") as header:
+        print("#pragma once\n#include <arclet/arclet.h>\nnamespace achievements {", file=header)
+        for item in awards:
+            if not isinstance(item, dict):
+                raise ValueError("invalid achievement")
+            code, title, goal = item.get("id"), item.get("title"), item.get("goal", 1)
+            if (not isinstance(code, str) or not re.fullmatch("[a-z][a-z0-9_]{0,23}", code)
+                    or code in seen or not isinstance(title, str) or not title.strip()
+                    or not title.isprintable() or len(title.encode()) > 48
+                    or type(goal) is not int or not 1 <= goal <= 2147483647):
+                raise ValueError(f"invalid or duplicate achievement: {code}")
+            seen.add(code)
+            literal = json.dumps(title, ensure_ascii=False)
+            print(f'constexpr arc::Achievement a_{code}{{"{code}", {literal}, {goal}}};', file=header)
+        print("}", file=header)
+
+
 def main():
     arches = {a: t for a, t in ARCH_TOOLCHAINS.items() if os.path.exists(t + "gcc")}
     if not arches:  # checked here: the simulator imports this module without it
@@ -109,6 +131,8 @@ def main():
     os.makedirs(obj_dir)
 
     incs = ["-I" + os.path.join(ROOT, "engine", "include"), "-I" + os.path.join(ROOT, "sdk", "include"), "-I" + src_dir]
+    achievement_header(meta, obj_dir)
+    incs.append("-I" + obj_dir)
     if os.path.exists(os.path.join(game_dir, "assets.json")):  # -> #include "assets.h"
         import arcasset
         asset_dir = os.path.join(BUILD, "assets", game_id)

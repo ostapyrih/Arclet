@@ -66,7 +66,11 @@ for display in ("color", "mono"):
     menu = "RIGHT RIGHT RIGHT RIGHT A "
     ok = (players(menu + "DOWN A A UP UP LEFT A " + menu + "UP A", ["2 q", "1 Player 1"])
           and players("DOWN A " + menu + "DOWN DOWN DOWN A RIGHT A UP UP LEFT A", ["2 q", "2 w"])
-          and players("DOWN A", ["2 w"]))
+          and players("DOWN A", ["2 w"])
+          # Delete the first profile and reboot. The second keeps its slot.
+          and players("A " + menu + "UP A RIGHT A", ["1 Player 1"])
+          and players(menu + "A", ["2 w"])
+          and players(menu + "DOWN A A UP UP LEFT A", ["1 q"]))
     print(f"{'ok  ' if ok else 'FAIL'} launcher profile creation, switching and reboot ({display})")
     fails += not ok
 

@@ -222,20 +222,112 @@ void list() {
       hal::log("[saves] %s %s  %u B\n", card ? "SD" : "Flash", e.name.c_str(), unsigned(e.size));
 }
 
-void eraseAll() {
-  for (bool card : {false, true}) {
-    auto &fs = volumes::disk(card);
-    for (int i = 0; i < Profiles::limit; ++i) {
-      const auto dir = Profiles::key("/saves", i);
-      for (const auto &entry : fs.list(dir.c_str())) {
-        const auto pos = entry.name.rfind(".sav");
-        if (pos == std::string::npos) continue;
-        const auto suffix = entry.name.substr(pos);
-        if (suffix == ".sav" || suffix == ".sav.sd" || suffix == ".sav.tmp" || suffix == ".sav.bak")
-          fs.remove((dir + "/" + entry.name).c_str());
-      }
-    }
+// Achievement files are private OS data. Games cannot modify them with kv_set.
+namespace {
+struct AwardFile {
+  uint32_t goal, progress;
+  char game[33], code[25], title[49];
+  uint8_t dirty;
+};
+
+std::string awardPath(const Achievement &a) {
+  return directory() + "/" + a.game + "." + a.code + ".ach";
+}
+
+bool readAward(const std::string &file, Achievement &a) {
+  std::vector<uint8_t> data;
+  AwardFile f;
+  if (!hal::fsStorage().read(file.c_str(), data) || data.size() != sizeof f) return false;
+  memcpy(&f, data.data(), sizeof f);
+  if (f.game[32] || f.code[24] || f.title[48]) return false;
+  a = {f.game, f.code, f.title, f.goal, f.progress, bool(f.dirty)};
+  return a.valid() && awardPath(a) == file;
+}
+
+bool storeAward(const Achievement &a) {
+  AwardFile f{};
+  f.goal = a.goal;
+  f.progress = a.progress;
+  f.dirty = a.dirty;
+  strcpy(f.game, a.game.c_str());
+  strcpy(f.code, a.code.c_str());
+  strcpy(f.title, a.title.c_str());
+  auto &fs = hal::fsStorage();
+  fs.mkdir(directory().c_str());
+  return fs.writeAtomic(awardPath(a).c_str(), &f, sizeof f);
+}
+}
+
+int32_t achievement(const char *code, const char *title, uint32_t goal, uint32_t progress) {
+  Lock l;
+  Achievement a{g_id, code ? code : "", title ? title : "", goal, progress, true}, old;
+  if (!g_mounted || !a.valid()) return -1;
+  if (readAward(awardPath(a), old)) {
+    if (old.goal != goal) return -1;
+    if (old.progress >= progress) return 0;
   }
+  if (!storeAward(a)) return -1;
+  return progress == goal ? 1 : 0;
+}
+
+std::vector<Achievement> awards(bool pending) {
+  std::vector<Achievement> rows;
+  for (const auto &e : hal::fsStorage().list(directory().c_str())) {
+    Achievement a;
+    if (e.name.size() < 5 || e.name.substr(e.name.size()-4) != ".ach" ||
+        !readAward(directory() + "/" + e.name, a) || (pending && !a.dirty)) continue;
+    rows.push_back(a);
+    if (pending) break;
+  }
+  return rows;
+}
+
+bool acknowledge(const Achievement &sent, Achievement incoming) {
+  Achievement local;
+  if (sent.valid() && readAward(awardPath(sent), local) && local.progress == sent.progress && local.dirty) {
+    local.dirty = false;
+    if (!storeAward(local)) return false;
+  }
+  if (!incoming.valid()) return false;
+  if (readAward(awardPath(incoming), local) && local.progress >= incoming.progress) return true;
+  return storeAward(incoming);
+}
+
+bool canEraseProfile() {
+  if (!hal::fsStorage().mounted()) return false;
+  for (const auto &e : hal::fsStorage().list(directory().c_str())) {
+    if (e.name.size() < 7 || e.name.substr(e.name.size()-7) != ".sav.sd") continue;
+    const auto path = directory() + "/" + e.name.substr(0, e.name.size()-3);
+    if (!hal::fsCard().mounted() || !hal::fsCard().exists(path.c_str())) return false;
+  }
+  return true;
+}
+
+namespace {
+bool eraseFiles(hal::Fs &fs, const std::string &dir) {
+  if (!fs.mounted()) return true;
+  for (const auto &entry : fs.list(dir.c_str())) {
+    const auto dot = entry.name.find('.');
+    if (dot == std::string::npos) continue;
+    const auto suffix = entry.name.substr(dot);
+    const auto ach = suffix.rfind(".ach");
+    if (suffix != ".sav" && suffix != ".sav.sd" && suffix != ".sav.tmp" &&
+        suffix != ".sav.bak" && suffix != ".sav.sd.tmp" &&
+        (ach == std::string::npos || (suffix.substr(ach) != ".ach" && suffix.substr(ach) != ".ach.tmp"))) continue;
+    if (!fs.remove((dir + "/" + entry.name).c_str())) return false;
+  }
+  return true;
+}
+}
+
+bool eraseProfile() {
+  return canEraseProfile() && eraseFiles(hal::fsCard(), directory()) && eraseFiles(hal::fsStorage(), directory());
+}
+
+void eraseAll() {
+  for (bool card : {false, true})
+    for (int i = 0; i < Profiles::limit; ++i)
+      eraseFiles(volumes::disk(card), Profiles::key("/saves", i));
 }
 
 bool eraseGame(const char *game_id) {

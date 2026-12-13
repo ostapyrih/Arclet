@@ -8,10 +8,18 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <vector>
+#include "achievement.h"
 
 namespace arclet::saves {
 
 constexpr uint32_t kDefaultQuota = 4096;  // bytes of record data per game
+
+int32_t achievement(const char *, const char *, uint32_t, uint32_t);
+std::vector<Achievement> awards(bool pending = false);
+bool acknowledge(const Achievement &sent, Achievement incoming);
+bool canEraseProfile();
+bool eraseProfile();
 
 bool begin();  // after hal::fsBegin()
 

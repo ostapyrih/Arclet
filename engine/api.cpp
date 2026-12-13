@@ -193,6 +193,16 @@ int32_t aContentLoad(const char *n, uint32_t off, void *b, uint32_t size) {
 }
 int32_t aContentSize(const char *n) { return P.content_size ? P.content_size(n) : 0; }
 int32_t aContentErase(const char *n) { return P.content_erase ? P.content_erase(n) : 0; }
+int32_t aAchievement(const char *code, const char *title, uint32_t goal, uint32_t progress) {
+  if (!P.achievement) return -1;
+  int32_t result = P.achievement(code, title, goal, progress);
+  if (result == 1) {
+    showSystemScreen(aLanguage() == ARC_LANG_UK ? "Досягнення" : "Unlocked", title);
+    for (int i = 0; i < 80 && !exitRequested(); ++i) P.delay_ms(10);
+  }
+  return result;
+}
+
 const void *aSystemApp() { return P.system_app ? P.system_app() : nullptr; }
 
 SystemApi g_api = {
@@ -211,7 +221,7 @@ SystemApi g_api = {
     aSndNote, aSndSample, aSndStop, aMusicPlay, aMusicStop, aMusicPlaying,
     aCaps,
     aNetStatus, aTimeUnix, aHttpGet, aContentSave, aContentLoad, aContentSize, aContentErase,
-    aSystemApp,
+    aSystemApp, aAchievement,
 };
 }  // namespace
 

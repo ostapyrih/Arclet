@@ -23,7 +23,7 @@ struct PlayerHost : SimHost {
   }
   PlayerHost() {
     players.load(read);
-    if (!getenv("ARCLET_SIM_LAST")) last = read("last");
+    if (!getenv("ARCLET_SIM_LAST")) last = read(Profiles::key("last", players.active));
   }
   // The headless simulator uses synthetic identities only. Never persist passwords.
   arclet::identity::Reply result;
@@ -37,6 +37,14 @@ struct PlayerHost : SimHost {
     result.status = 200;
     result.owner = players.active == 0;
     switch (q.op) {
+      case Op::Links:
+        result.nick = read(idKey());
+        if (result.owner) for (int i = 1; i < Profiles::limit; ++i) {
+          auto name = read(Profiles::key("sim_id", i));
+          if (!name.empty()) result.items.emplace_back().nick = name;
+        }
+        break;
+      case Op::Detach: break;
       case Op::Start:
         result.code = "0123abcd";
         result.ticket = "test";
@@ -74,9 +82,19 @@ struct PlayerHost : SimHost {
     last = read(Profiles::key("last", slot));
     printf("[launcher] player %d %s\n", slot + 1, players.names[slot].c_str());
   }
+  bool erasePlayer() override {
+    int slot = players.active;
+    if (!write(idKey(), "") || !write(Profiles::key("last", slot), "") || !saveName(slot, "\x02")) return false;
+    saved.clear();
+    savedByPlayer[slot].clear();
+    players.load(read);
+    saved = savedByPlayer[players.active];
+    last = read(Profiles::key("last", players.active));
+    return true;
+  }
   void factoryReset() override {
     SimHost::factoryReset();
-    for (int i = 0; i < players.count; ++i) {
+    for (int i = 0; i < Profiles::limit; ++i) {
       write(Profiles::key("player", i), "");
       write(Profiles::key("last", i), "");
       write(Profiles::key("sim_id", i), "");

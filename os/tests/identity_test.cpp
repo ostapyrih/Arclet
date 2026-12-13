@@ -63,6 +63,14 @@ int main() {
   assert(task.job == 9 && task.operation == "remove" && task.game == "snake");
   assert(sent["games"]["snake"].num == 123 && sent["free"].num == 456 && sent["job"].num == 8);
   assert(sent["token"].str == a && nvs.at("aid_token") == a);
+  sync.action = "home";
+  sync.award = {"snake", "win", "Five", 5, 2, true};
+  answer = R"({"next":4,"award":{"game":"snake","code":"win","title":"Five","goal":5,"progress":4}})";
+  auto progress = network::runIdentity(0, sync);
+  assert(sent["pull"].b && sent["award"]["progress"].num == 2);
+  assert(progress.next == 4 && progress.award.valid() && progress.award.progress == 4);
+  answer = R"({"owner":true,"items":[{"nick":"Player2"}]})";
+  assert(call(0,Op::Links).items.at(0).nick == "Player2");
   identity::Request download(Op::Package);
   download.game = "java-12345678";
   download.job = 9;

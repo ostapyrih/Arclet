@@ -136,3 +136,15 @@ game to its `store.json` with a pull request. Set `version`, `description` (`en`
 - No C/C++ standard library from the system. `sdk/runtime` provides `memcpy/memset/strlen/...` and `snprintf` (no `%f`). There is no heap (`malloc/new`): use static arrays.
 - Code lives in IRAM (about 190 KB in total), data in DRAM.
 - System calls only through `SystemApi`. The packer refuses a module that refers to addresses outside itself.
+
+## Achievements
+
+In game.json add an array such as "achievements": [{"id":"five","title":"Five taps","goal":5}].
+Use unique IDs matching [a-z][a-z0-9_]{0,23} and printable titles up to 48 UTF-8 bytes.
+Keep the ID and positive integer goal (default 1) stable across releases.
+
+Include "achievements.h" in C++ and call achievements::a_five.progress(taps) when the absolute
+count changes, or achievements::a_five.unlock() to finish. Report 0 to show an unstarted goal.
+The OS keeps the highest value per player and game. A first unlock shows a notification and
+returns 1. Other successful calls return 0. A negative value means unavailable or failed.
+Older firmware skips the call via ARC_CAP_ACHIEVEMENTS. See sdk/examples/achievements.

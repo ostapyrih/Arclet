@@ -32,7 +32,7 @@ void load() {
   g_values.brightness = getInt("bright", 3);
   g_values.theme = getInt("theme", 0);
   g_values.players.load([](const std::string &key) { return hal::kv::getStr(key.c_str(), ""); });
-  selectPlayer(0);
+  selectPlayer(g_values.players.active);
   g_values.hidden = getStr("hidden", "");
   g_values.net_allowed = getStr("net_ok", "");
 }

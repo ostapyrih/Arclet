@@ -20,21 +20,32 @@ struct Profiles {
   template<class Read>
   void load(Read read) {
     *this = Profiles{};
+    count = 0;
     for (int i = 0; i < limit; ++i) {
       auto name = read(key("player", i));
-      if (name.empty()) {
-        if (i == 0) continue;  // the original player may never have been renamed
-        break;
-      }
-      names[i] = name;
-      count = i + 1;
+      if (i == 0 && name.empty()) name = "Player 1";
+      names[i] = name == "\x02" ? "" : name;
+      if (!names[i].empty()) ++count;
     }
+    if (!count) *this = Profiles{};
+    active = slotAt(0);
+  }
+
+  int slotAt(int row) const {
+    for (int i = 0; i < limit; ++i)
+      if (!names[i].empty() && row-- == 0) return i;
+    return -1;
+  }
+
+  int vacant() const {
+    for (int i = 0; i < limit; ++i) if (names[i].empty()) return i;
+    return -1;
   }
 
   bool available(int slot, const std::string &name) const {
-    if (slot < 0 || slot > count || slot >= limit || name.empty() || name.size() > nameLimit ||
+    if (slot < 0 || slot >= limit || name.empty() || name.size() > nameLimit ||
         name.front() == ' ' || name.back() == ' ') return false;
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < limit; ++i)
       if (i != slot && names[i] == name) return false;
     return true;
   }

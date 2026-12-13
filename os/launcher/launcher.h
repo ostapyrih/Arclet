@@ -120,6 +120,10 @@ class LauncherHost {
   virtual Profiles *profiles() { return nullptr; }
   virtual bool saveName(int, const std::string &) { return false; }
   virtual void selectPlayer(int) {}
+  virtual bool checkLink() { return idLinked(); }
+  virtual bool canErasePlayer() { return true; }
+  virtual bool erasePlayer() { return false; }
+  virtual std::vector<Achievement> achievements() { return {}; }
   virtual std::string lastGame() = 0;
   virtual void factoryReset() = 0;
 

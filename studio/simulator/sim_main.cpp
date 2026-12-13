@@ -171,7 +171,7 @@ const ArcCaps *pCaps() {
   static ArcCaps c;
   c.size = sizeof c;
   const char *mode = getenv("ARCLET_SIM_NETWORK");
-  c.flags = ARC_CAP_NET;
+  c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS;
   if (mode && !strcmp(mode, "online")) c.flags |= ARC_CAP_ARCLET_NETWORK;
   c.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
   c.display_w = uint16_t(g_w);
@@ -431,6 +431,14 @@ int main(int argc, char **argv) {
   p.net_status = pNetStatus; p.time_unix = pTimeUnix; p.http_get = pHttpGet;
   p.content_save = pContentSave; p.content_load = pContentLoad; p.content_size = pContentSize;
   p.content_erase = pContentErase;
+  p.achievement = [](const char *code, const char *, uint32_t goal, uint32_t progress) -> int32_t {
+    if (!code || !goal || progress > goal) return -1;
+    auto key = std::string("#ach-") + code;
+    uint32_t old = 0;
+    if (pSaveGet(key.c_str(), &old, sizeof old) == sizeof old && old >= progress) return 0;
+    if (pSaveSet(key.c_str(), &progress, sizeof progress) != sizeof progress) return -1;
+    return progress == goal ? 1 : 0;
+  };
   p.system_app = arclet_sim_system_app;
   engine::bind(p);
   engine::beginGame();

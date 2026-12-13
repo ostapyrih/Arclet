@@ -196,6 +196,36 @@ int main() {
     assert(move(true, path, data.size()) && hal::storage.files.at(path) == data);
     assert(&target(Games, path) == &hal::storage);
   }
+  saves::open("snake");
+  assert(saves::achievement("win", "Winner", 5, 2) == 0);
+  auto sent = saves::awards(true).at(0);
+  assert(saves::achievement("win", "Winner", 5, 5) == 1);
+  assert(saves::achievement("win", "Winner", 5, 5) == 0);
+  saves::close();
+  sent.dirty = false;
+  assert(saves::acknowledge(sent, sent));
+  auto done = saves::awards(true).at(0);
+  assert(done.progress == 5);
+  assert(!saves::acknowledge(done, {}) && saves::awards(true).empty());
+  hal::kv::setStr("player3", "Kate");
+  settings::load();
+  assert(p.count == 2 && p.slotAt(1) == 2 && p.vacant() == 1 && !p.available(1, "Kate"));
+  settings::selectPlayer(2);
+  assert(saves::awards().empty());
+  assert(saves::acknowledge({}, sent));
+  settings::selectPlayer(0);
+  hal::storage.files["/saves/test.sav.sd"] = {1};
+  hal::card.ready = false;
+  assert(!saves::canEraseProfile());
+  hal::card.ready = true;
+  hal::card.files["/saves/test.sav"] = {1};
+  assert(saves::canEraseProfile() && saves::eraseProfile());
+  assert(!hal::card.exists("/saves/test.sav") && saves::awards().empty());
+  hal::kv::setStr("player", "\x02");
+  settings::load();
+  assert(p.active == 2 && p.count == 1 && p.vacant() == 0);
+  assert(saves::awards().at(0).progress == 2);
+  puts("ok   offline unlock, delayed sync, sparse slots and profile deletion");
   puts("ok   Flash/SD defaults, conflicts, moves, absent card");
   puts("ok   offline profiles, legacy slots, EEPROM, Java RMS, Continue, reset");
 }

@@ -2,12 +2,14 @@
 #include <stdint.h>
 #include <string>
 #include <vector>
+#include "achievement.h"
 
 namespace arclet::identity {
 // Private to the launcher. Session and installation keys never cross this boundary.
-enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social };
+enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social, Links, Detach };
 struct Request {
   Op op;
+  Achievement award;
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
   std::string games, firmware, outcome, detail, game;
@@ -21,6 +23,7 @@ struct SocialItem {
   std::string nick, state, status, avatar, game, text, at;
 };
 struct Reply {
+  Achievement award;
   std::vector<SocialItem> items;
   uint64_t next = 0;
   int unread = 0;

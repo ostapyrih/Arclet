@@ -197,6 +197,7 @@ class FirmwareHost : public launcher::LauncherHost {
   const char *themeName(int i) override { return settings::theme(i).name; }
   // Only called by the home carousel. Poll in the background, then reserve
   // the launcher and the single Store job while changing the library.
+  unsigned generation = 0;
   int messages[Profiles::limit] = {};
   int unread() override { return messages[settings::get().players.active]; }
   std::string companion() override {
@@ -205,6 +206,9 @@ class FirmwareHost : public launcher::LauncherHost {
     static uint32_t next = 0;
     static identity::Reply command;
     static int slot = 0;
+    static Achievement sent;
+    static unsigned started;
+    static bool syncing;
     auto inventory = [] {
       identity::Request q(identity::Op::Sync);
       q.firmware = network::version();
@@ -236,7 +240,14 @@ class FirmwareHost : public launcher::LauncherHost {
         if (!hal::kv::getStr(Profiles::key("aid_token", slot).c_str(), "").empty()) break;
       if (slot == Profiles::limit) return {};
       auto q = inventory();
-      if (slot == active) q.action = "home";
+      syncing = slot == active;
+      started = generation;
+      if (syncing) {
+        q.action = "home";
+        q.cursor = strtoull(hal::kv::getStr(Profiles::key("ach_rev", slot).c_str(), "").c_str(), nullptr, 10);
+        auto pending = saves::awards(true);
+        sent = q.award = pending.empty() ? Achievement{} : pending.front();
+      }
       auto receipt = hal::kv::getStr("store_receipt", "");
       auto sep = receipt.find(':');
       if (sep != std::string::npos) {
@@ -252,7 +263,15 @@ class FirmwareHost : public launcher::LauncherHost {
       if (st.job == network::Job::Downloading || !network::takeSync(command)) return {};
       phase = Idle;
       next = hal::millis() + 15000;
-      if (command.status == 200) messages[slot] = command.unread;
+      if (started != generation) return {};
+      if (command.status == 200) {
+        messages[slot] = command.unread;
+        if (syncing && slot == settings::get().players.active && idLinked()) {
+          if (saves::acknowledge(sent, command.award) && command.next)
+            hal::kv::setStr(Profiles::key("ach_rev", slot).c_str(), std::to_string(command.next).c_str());
+          if (sent.goal || command.next) next = hal::millis() + 1500;
+        }
+      }
       if (command.status != 200 || !command.job) return {};
       const auto *installed = library::find(command.game.c_str());
       if (installed && (installed->builtin || installed->manifest.kind == ARC_KIND_SYSTEM))
@@ -335,7 +354,31 @@ class FirmwareHost : public launcher::LauncherHost {
     return true;
   }
   Profiles *profiles() override { return &settings::get().players; }
+  std::vector<Achievement> achievements() override { return saves::awards(); }
+  bool checkLink() override {
+    auto key = Profiles::key("aid_link", profiles()->active);
+    return idLinked() || (!hal::kv::getStr("aid_device", "").empty() && hal::kv::getStr(key.c_str(), "") != "0");
+  }
+  bool canErasePlayer() override { return saves::canEraseProfile(); }
+  bool erasePlayer() override {
+    const int slot = profiles()->active;
+    ++generation;
+    if (!saves::eraseProfile()) return false;
+    for (auto base : {"aid_token", "last", "ach_rev"}) {
+      auto key = Profiles::key(base, slot);
+      hal::kv::setStr(key.c_str(), "");
+      if (!hal::kv::getStr(key.c_str(), "").empty()) return false;
+    }
+    hal::kv::setStr(Profiles::key("aid_link", slot).c_str(), "0");
+    messages[slot] = 0;
+    if (!saveName(slot, "\x02")) return false;
+    profiles()->load([](const std::string &key) { return hal::kv::getStr(key.c_str(), ""); });
+    profiles()->chooseAtBoot = false;
+    selectPlayer(profiles()->active);
+    return true;
+  }
   bool saveName(int slot, const std::string &name) override {
+    if (profiles()->names[slot].empty()) hal::kv::setStr(Profiles::key("aid_link", slot).c_str(), "0");
     auto key = Profiles::key("player", slot);
     hal::kv::setStr(key.c_str(), name.c_str());
     return hal::kv::getStr(key.c_str(), "") == name;
@@ -346,6 +389,7 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   std::string lastGame() override { return settings::get().last_game; }
   void factoryReset() override {
+    ++generation;
     saves::eraseAll();
     gamepad::forget();
     settings::factoryReset();

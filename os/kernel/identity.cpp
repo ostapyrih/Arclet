@@ -17,6 +17,9 @@ std::string installation() {
     snprintf(part, sizeof part, "%08x", unsigned(hal::random32()));
     key += part;
   }
+  // Before the first installation key, every profile is local-only.
+  for (int i = 0; i < Profiles::limit; ++i)
+    hal::kv::setStr(Profiles::key("aid_link", i).c_str(), "0");
   hal::kv::setStr("aid_device", key.c_str());
   return hal::kv::getStr("aid_device", "");
 }
@@ -54,6 +57,17 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   field(body, "ticket", q.ticket);
   if (q.job) body += ",\"job\":" + std::to_string(q.job);
   if (q.op == Op::Sync) {
+    if (q.action == "home") {
+      body += ",\"pull\":true";
+      const auto &a = q.award;
+      if (a.valid()) {
+        body += ",\"award\":{\"goal\":" + std::to_string(a.goal) + ",\"progress\":" + std::to_string(a.progress);
+        field(body, "game", a.game);
+        field(body, "code", a.code);
+        field(body, "title", a.title);
+        body += "}";
+      }
+    }
     body += ",\"games\":{" + q.games + "},\"free\":" + std::to_string(q.available);
     field(body, "firmware", q.firmware);
     field(body, "outcome", q.outcome);
@@ -62,7 +76,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", hal::kv::getStr(key.c_str(), ""));
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   if (q.op == Op::Package) {
@@ -79,7 +93,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   out.nick = result["nick"].asString();
   out.owner = result["owner"].b;
   out.unread = int(result["unread"].asNumber());
-  if (q.op == Op::Social) {
+  if (q.op == Op::Social || q.op == Op::Links) {
     out.next = uint64_t(result["next"].asNumber());
     for (auto &row : result["items"].items) {
       auto &i = out.items.emplace_back();
@@ -96,6 +110,12 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     return out;
   }
   if (q.op >= Op::Sync) {
+    if (q.op == Op::Sync) {
+      out.next = uint64_t(result["next"].asNumber());
+      const auto &a = result["award"];
+      out.award = {a["game"].asString(), a["code"].asString(), a["title"].asString(),
+                   uint32_t(a["goal"].asNumber()), uint32_t(a["progress"].asNumber())};
+    }
     const auto &command = result["command"];
     out.job = uint64_t(command["id"].asNumber());
     out.game = command["game"].asString();
@@ -110,6 +130,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op == Op::Start || q.op == Op::Poll || q.op == Op::Me) return out;
   auto token = result["token"].asString();
   if (q.op != Op::Logout && (token.size() != 64 || out.nick.empty())) return {};
+  if (!token.empty()) hal::kv::setStr(Profiles::key("aid_link", slot).c_str(), "1");
   hal::kv::setStr(key.c_str(), token.c_str());
   // Still return the one-time recovery key if NVS is full.
   if (hal::kv::getStr(key.c_str(), "") != token) out.status = 507;

@@ -21,6 +21,15 @@ extern const SystemApi *arc_sys;
 namespace arc {
 inline const SystemApi &sys() { return *arc_sys; }
 inline int networkStatus() { return arc_network_status(arc_sys); }
+struct Achievement {
+  const char *code, *title;
+  uint32_t goal;
+  int32_t progress(uint32_t value) const {
+    if (!(sys().caps()->flags & ARC_CAP_ACHIEVEMENTS)) return -1;
+    return sys().achievement(code, title, goal, value > goal ? goal : value);
+  }
+  int32_t unlock() const { return progress(goal); }
+};
 // frame loop
 inline void frameRate(uint32_t fps) { arc_sys->set_frame_rate(fps); }
 inline uint32_t nextFrame() { return arc_sys->next_frame(); }

@@ -2,6 +2,8 @@
 """Arclet SDK command line.
 
   ./arclet new <games/my-game> ["My Game"]  new game from the template
+  ./arclet new <dir> [name] --world        persistent server starter with a shared board
+  ./arclet online <dir> --nick NAME        browse online servers or find a match
   ./arclet run                             open Arclet OS with clickable controls
   ./arclet run <game dir | .arc> [--port PORT]  run and profile in QEMU or on a USB console
   ./arclet run --devices                   list connected serial ports
@@ -40,7 +42,14 @@ def py(script, *args):
         sys.exit(r.returncode)
 
 
+def cmd_online(args):
+    py(os.path.join(ROOT, "studio", "match.py"), *args)
+
+
 def cmd_new(args):
+    world = "--world" in args
+    if world:
+        args.remove("--world")
     if not args:
         sys.exit("usage: arclet new <dir> [name]")
     dst = os.path.abspath(args[0])
@@ -48,6 +57,18 @@ def cmd_new(args):
         sys.exit(f"arclet: {dst} already exists")
     gid = os.path.basename(dst)
     name = args[1] if len(args) > 1 else gid.replace("-", " ").title()
+    if world:
+        shutil.copytree(os.path.join(ROOT, "sdk", "examples", "pixel-yard"), dst)
+        path = os.path.join(dst, "game.json")
+        with open(path, encoding="utf-8") as src:
+            config = json.load(src)
+        config.update(id=gid, name={"en": name}, author="")
+        config["world"]["player_servers"] = False
+        with open(path, "w", encoding="utf-8") as dest:
+            json.dump(config, dest, ensure_ascii=False, indent=2)
+            dest.write("\n")
+        print(f"Created {dst}. Edit game.json and server/yard.cpp, then run ./arclet build {args[0]}")
+        return
     shutil.copytree(os.path.join(ROOT, "sdk", "template"), dst)
     meta = os.path.join(dst, "game.json")
     text = open(meta, encoding="utf-8").read().replace("__ID__", gid).replace("__NAME__", name)
@@ -123,7 +144,7 @@ def cmd_release(args):
 
 
 def main():
-    cmds = {"new": cmd_new, "run": cmd_run, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
+    cmds = {"new": cmd_new, "online": cmd_online, "run": cmd_run, "sim": cmd_sim, "build": cmd_build, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
             "release": cmd_release}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)

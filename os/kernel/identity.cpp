@@ -98,6 +98,8 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (!json::parse(response, result)) return {};
   out.nick = result["nick"].asString();
   out.owner = result["owner"].b;
+  out.canCreate = result["canCreate"].b;
+  out.capacity = int(result["capacity"].asNumber());
   out.unread = int(result["unread"].asNumber());
   if (q.op == Op::Social || q.op == Op::Links || q.op == Op::Lobby) {
     if (q.op == Op::Lobby) {
@@ -108,13 +110,14 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
       out.host = room["host"].b;
       out.started = room["started"].b;
       out.ticket = result["ticket"].asString();
-      if (q.action == "ticket" && out.ticket.size() != 64) return {};
+      if ((q.action == "ticket" || q.action == "worldJoin") && out.ticket.size() != 64) return {};
     }
     out.next = uint64_t(result["next"].asNumber());
     for (auto &row : result["items"].items) {
       auto &i = out.items.emplace_back();
       i.id = uint64_t(row["id"].asNumber());
       i.unread = int(row["unread"].asNumber());
+      i.online = int(row["online"].asNumber());
       i.nick = row["nick"].asString();
       i.state = row["state"].asString();
       i.status = row["status"].asString();

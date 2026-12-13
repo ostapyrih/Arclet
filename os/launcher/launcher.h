@@ -20,7 +20,7 @@ struct GameEntry {
   uint32_t version = 0;           // major << 16 | minor << 8 | patch
   uint32_t size = 0, save_bytes = 0;
   bool builtin = false;
-  bool multiplayer = false, server = false;
+  bool multiplayer = false, server = false, world = false;
   std::string missing;            // empty = playable here; else what this device lacks ("buttons X, Y")
 };
 

@@ -31,7 +31,7 @@ class Client:
             self.total += len(b)
             assert b[:8] == self.id and hmac.compare_digest(b[-16:], hmac.digest(self.key, b[:-16], "sha512")[:16])
             if b[12] == kind + 128 and (data is None or b[15:-16] == data):
-                return
+                return b
         raise TimeoutError("missing game reply")
 
 

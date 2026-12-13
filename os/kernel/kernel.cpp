@@ -126,6 +126,7 @@ class FirmwareHost : public launcher::LauncherHost {
     e.version = g.manifest.game_version;
     e.multiplayer = (g.manifest.uses & ARC_FEAT_MATCH) != 0;
     e.server = (g.manifest.uses & ARC_FEAT_SERVER) != 0;
+    e.world = (g.manifest.uses & ARC_FEAT_WORLD) != 0;
     e.size = g.size;
     e.save_bytes = g.save_bytes;
     e.builtin = g.builtin;

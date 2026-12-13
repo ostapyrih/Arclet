@@ -9,12 +9,12 @@ bool roomRequest(Reply &r, const std::string &action, std::string code = {}, Gam
   return idCall(q, r);
 }
 
-GameEntry pickGame(const std::string &title) {
+GameEntry pickGame(const std::string &title, bool world = false) {
   std::vector<std::string> names;
   std::vector<int> indices;
   for (int i = 0; i < H->gameCount(); ++i) {
     auto game = H->game(i);
-    if (!game.missing.empty() || !game.multiplayer) continue;
+    if (!game.missing.empty() || !game.multiplayer || game.world != world) continue;
     names.push_back(game.title + " " + versionText(game.version));
     indices.push_back(i);
   }
@@ -24,6 +24,47 @@ GameEntry pickGame(const std::string &title) {
   }
   int i = choose(title, names);
   return i >= 0 && i < int(names.size()) ? H->game(indices[i]) : GameEntry{};
+}
+
+void worlds(const GameEntry &game) {
+  const bool ua = lang() == ARC_LANG_UK;
+  const char *title = ua ? "Сервери" : "Servers";
+  identity::Request q(identity::Op::Lobby);
+  q.game = game.id;
+  q.version = game.version;
+  for (;;) {
+    Reply list;
+    q.action = "worldList";
+    if (!idCall(q, list)) return;
+    std::vector<std::string> names;
+    for (auto &row : list.items) {
+      auto name = row.nick.empty() ? (ua ? "Офіційний" : "Official") : row.text + " @" + row.nick;
+      names.push_back(std::to_string(row.online) + "/" + std::to_string(list.capacity) + " " + name);
+    }
+    const int next = list.next ? int(names.size()) : -1;
+    if (list.next) names.push_back(ua ? "Далі" : "Next");
+    const int first = q.cursor ? int(names.size()) : -1;
+    if (q.cursor) names.push_back(ua ? "На початок" : "First page");
+    if (list.canCreate) names.push_back(ua ? "Створити сервер" : "Create server");
+    int i = choose(title, names);
+    if (i < 0 || i >= int(names.size())) return;
+    if (i == next) { q.cursor = list.next; continue; }
+    if (i == first) { q.cursor = 0; continue; }
+    q.cursor = 0;
+    if (i < int(list.items.size())) q.code = std::to_string(list.items[i].id);
+    else {
+      q.action = "worldCreate";
+      if (!keyboard(title, ua ? "Назва" : "Name", q.text, 16)) continue;
+      Reply created;
+      if (!idCall(q, created)) return;
+      q.code = std::to_string(created.next);
+      q.text.clear();
+    }
+    q.action = "worldJoin";
+    Reply joined;
+    if (idCall(q, joined)) H->launchMatch(game.id, joined.ticket);
+    return;
+  }
 }
 
 void lobby(std::string code = {}, const std::string &invitedGame = {}, const std::string &friendNick = {}) {
@@ -40,12 +81,18 @@ void lobby(std::string code = {}, const std::string &invitedGame = {}, const std
       mode = 1;
     } else if (friendNick.empty()) {
       mode = choose(title, {ua ? "Створити кімнату" : "Private room",
-                            ua ? "Ввести код" : "Enter code", ua ? "Знайти гравців" : "Quick match"});
+                            ua ? "Ввести код" : "Enter code", ua ? "Знайти гравців" : "Quick match",
+                            ua ? "Сервери" : "Servers"});
+      if (mode == 3) {
+        auto selected = pickGame(title, true);
+        if (!selected.id.empty()) worlds(selected);
+        return;
+      }
       if (mode < 0 || mode > 2) return;
       if (mode == 1 && (!keyboard(title, ua ? "Код" : "Code", code, 8) || code.size() != 8)) return;
     }
     auto game = invitedGame.empty() ? pickGame(title) : H->gameById(invitedGame);
-    if (!game.multiplayer || game.id.empty() || !game.missing.empty()) {
+    if (game.world || !game.multiplayer || game.id.empty() || !game.missing.empty()) {
       if (!invitedGame.empty()) notice(title, ua ? "Гра недоступна" : "Game unavailable");
       return;
     }

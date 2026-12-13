@@ -94,6 +94,7 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   if (g["match"].asString() == "required") e.needs |= ARC_FEAT_MATCH;
   if (!g["match"].isNull()) e.uses |= ARC_FEAT_MATCH;
   if (g["server"].asNumber(0) == 1) e.uses |= ARC_FEAT_SERVER;
+  if (!g["world"].isNull()) { e.needs |= ARC_FEAT_WORLD; e.uses |= ARC_FEAT_WORLD; }
   e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
   e.ram = uint32_t(g["ram"].asNumber(0));
   const json::Value *download = &g;

@@ -94,6 +94,10 @@ def entry(game_dir, arc_path, base_url, out):
          "genre": meta.get("genre", ""), "license": meta.get("license", ""),
          "source_url": meta.get("source_url", ""), "min_system": meta.get("min_system", "0.0.0")}
     e.update(arc)
+    if "world" in meta:
+        if not arc.get("server"):
+            sys.exit("world requires a server segment")
+        e["world"] = meta["world"]
     prefix = base_url.rstrip("/") + "/" if base_url else ""
     e["url"] = prefix + "games/" + fname
     if "cover" in meta:

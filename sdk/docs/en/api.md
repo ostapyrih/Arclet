@@ -207,3 +207,42 @@ Each room has a private instance with no imports, up to 64 KiB of code,
 256 KiB linear memory, 5 ms per call and 35 ms execution per second.
 Network checks the signed Store every five minutes. Bump the game version
 on every module change. WASM matches need that exact version registered.
+
+## Persistent servers
+
+    ./arclet new games/my-yard --world
+    ./arclet build games/my-yard
+    ./arclet online games/my-yard --nick PlayerOne --servers
+    ./arclet online games/my-yard --nick PlayerOne --server 1
+
+Use the ID from the list after registering the exact game version on Network.
+For local Studio development add `--network http://127.0.0.1:8787` and see
+Arclet-Network/docs/matches.md for test catalog setup. On console open Arclet ID
+→ Online lobby → Servers. The Pixel Yard starter uses arrows to move, A to
+toggle a tile and B to leave.
+
+Set `"server":"server/yard.cpp"` and
+`"world":{"max_players":32,"player_servers":false}` in game.json. Capacity is
+1–32. Each version has an official world and independent saves. Enable
+player_servers to allow one public world per account per game version via the
+menu or `--create-server "My Yard"`. The new starter defaults to false. The
+Pixel Yard example enables creation. Network enforces the signed catalog policy.
+
+- Share plain fixed-width State and Command layouts without pointers or padding.
+- Client code includes `<arclet/world.h>`. Call `arc::World<State, Command>`'s
+  poll(sys->millis()) every frame. It returns true on fresh state. Read state,
+  players (bitmask), ready(), lost() and seat(). send(cmd) accepts one command
+  up to 229 bytes. While busy(), the SDK retries every 200 ms and rejects new
+  sends. Queue additional actions in game code.
+- WASM includes `<arclet/world_server.h>`. Declare `arc::Players users` and
+  call users.event(kind, seat, size) at the start of arc_event. Seats 0–31
+  are reused. Use users.id[seat] for player progress. On ARC_PACKET check
+  users.command(seat, size, cmd) and validate the move. The SDK filters retries.
+  An acknowledgement means receipt, independent of validation.
+- On ARC_TICK return users.snapshot(state) for all or users.snapshot(state, seat)
+  for one recipient. Limit state to 194 bytes at 10 Hz. New arrivals receive
+  the next snapshot. For large worlds send a viewport.
+- `ARC_WORLD_SAVE(Board, board)` persists up to 16 KiB. Network restores it
+  before the first ARC_JOIN and saves changes every five seconds, on sleep and
+  on graceful shutdown. Keep cursors and presence outside this region. Empty
+  worlds sleep until the next join. Crashes can lose uncheckpointed changes.

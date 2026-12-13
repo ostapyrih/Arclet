@@ -20,7 +20,8 @@ class Match {
   uint8_t key[32]{}, id[8]{};
   uint32_t tx = 0, rx = 0, last = 0, ping = 0;
   uint8_t slot = 0, players = 0;
-  bool lost = false;
+  bool lost = false, world = false;
+  uint32_t presence = 0;
 
   void tag(const uint8_t *data, int n, uint8_t *out) {
     Sha512 h;
@@ -93,7 +94,12 @@ class Match {
       uint8_t diff=0;
       for (int j=0;j<16;++j) diff |= mac[j]^b[n-16+j];
       if (diff) continue;
-      if (b[12]==129) slot=b[13];
+      if (b[12]==129) {
+        world = n == 35;
+        if (b[13] >= (world ? 32 : 4)) continue;
+        slot=b[13];
+        if (world) memcpy(&presence,b+15,4);
+      }
       else if (!rx) continue;
       last=now; rx=seq; players=b[14];
       if (b[12]==131) lost=true;
@@ -104,8 +110,8 @@ class Match {
       }
     }
     if (now-last>10000) lost=true;
-    info.players=players; info.slot=slot;
-    info.state=lost ? ARC_LOCAL_LOST : rx && (players&1) && (players&14) ? ARC_LOCAL_PLAYING : ARC_LOCAL_JOINING;
+    info.room=presence; info.players=players; info.slot=slot;
+    info.state=lost ? ARC_LOCAL_LOST : rx && (world || ((players&1) && (players&14))) ? ARC_LOCAL_PLAYING : ARC_LOCAL_JOINING;
     return 0;
   }
 };

@@ -20,11 +20,14 @@ struct Request {
   explicit Request(Op operation) : op(operation) {}
 };
 struct SocialItem {
+  int online = 0;
   uint64_t id = 0;
   int unread = 0;
   std::string nick, state, status, avatar, game, text, at;
 };
 struct Reply {
+  bool canCreate = false;
+  int capacity = 0;
   bool host = false, started = false;
   uint32_t version = 0;
   Achievement award;

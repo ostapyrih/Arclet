@@ -49,7 +49,7 @@ Missing check(const ArcManifest &m) {
   uint32_t have = 0;
   if (c.audio) have |= ARC_FEAT_AUDIO;
   if (c.flags & ARC_CAP_NET) have |= ARC_FEAT_NET;
-  if (c.flags & ARC_CAP_MATCH) have |= ARC_FEAT_MATCH | ARC_FEAT_SERVER;
+  if (c.flags & ARC_CAP_MATCH) have |= ARC_FEAT_MATCH | ARC_FEAT_SERVER | ARC_FEAT_WORLD;
   if (c.flags & ARC_CAP_LOCAL) have |= ARC_FEAT_LOCAL;
   if (c.flags & ARC_CAP_SD) have |= ARC_FEAT_SD;
   if (c.flags & ARC_CAP_RUMBLE) have |= ARC_FEAT_RUMBLE;

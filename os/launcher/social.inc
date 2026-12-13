@@ -85,6 +85,8 @@ void readMessage(const SocialItem &m) {
   }
 }
 
+#include "lobby.inc"
+
 void chat(const std::string &nick) {
   const bool ua = lang()==ARC_LANG_UK;
   uint64_t cursor=0;
@@ -103,10 +105,16 @@ void chat(const std::string &nick) {
     rows.push_back(ua?"Швидкі відповіді":"Quick replies");
     rows.push_back(ua?"Емодзі":"Emoji");
     rows.push_back(label("refresh"));
+    rows.push_back(label("invite"));
     if (r.next) rows.push_back(label("next"));
     int pick=choose(nick,rows);
     if (pick<0 || pick>=int(rows.size())) return;
-    if (pick<base) { readMessage(r.items[pick]); continue; }
+    if (pick<base) {
+      auto &m = r.items[pick];
+      if (!m.game.empty() && m.text.size() == 8) lobby(m.text, m.game);
+      else readMessage(m);
+      continue;
+    }
     std::string text;
     switch (pick-base) {
       case 0:
@@ -127,6 +135,7 @@ void chat(const std::string &nick) {
         break;
       }
       case 3: cursor=0; continue;
+      case 4: lobby({}, {}, nick); cursor=0; continue;
       default: cursor=r.next; continue;
     }
     if (!call(r,"send",nick,text)) return;
@@ -185,11 +194,7 @@ void profile(const std::string &nick) {
       if (i<0 || i>=6) continue;
       value=std::to_string(i);
     } else if (op=="invite") {
-      std::vector<std::string> titles;
-      for (int i=0;i<H->gameCount();++i) titles.push_back(H->game(i).title);
-      int i=choose(label(op),titles);
-      if (i<0 || i>=int(titles.size())) continue;
-      value=H->game(i).id;
+      return lobby({}, {}, nick);
     } else if (op=="report") {
       if (!keyboard(p.nick,label(op),value,144) || value.empty()) continue;
     } else if (dialog(p.nick,label(op)+"?",{T(S_YES),T(S_NO)},1)!=0) continue;

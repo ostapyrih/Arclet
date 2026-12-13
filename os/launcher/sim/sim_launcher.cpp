@@ -37,6 +37,7 @@ struct PlayerHost : SimHost {
     result.status = 200;
     result.owner = players.active == 0;
     switch (q.op) {
+      case Op::Lobby: return false; // no real credentials in launcher fixtures
       case Op::Links:
         result.nick = read(idKey());
         if (result.owner) for (int i = 1; i < Profiles::limit; ++i) {

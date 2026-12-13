@@ -346,12 +346,15 @@ class FirmwareHost : public launcher::LauncherHost {
     auto key = Profiles::key("aid_token", settings::get().players.active);
     return !hal::kv::getStr(key.c_str(), "").empty();
   }
+  bool waitingLobby = false;
   bool idSubmit(const identity::Request &q) override {
-    return network::submitIdentity(settings::get().players.active, q);
+    if (!network::submitIdentity(settings::get().players.active, q)) return false;
+    waitingLobby = q.op == identity::Op::Lobby;
+    return true;
   }
   bool idTake(identity::Reply &r) override {
     if (!network::takeIdentity(r)) return false;
-    messages[settings::get().players.active] = r.unread;
+    if (!waitingLobby) messages[settings::get().players.active] = r.unread;
     return true;
   }
   Profiles *profiles() override { return &settings::get().players; }

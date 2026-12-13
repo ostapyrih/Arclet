@@ -89,13 +89,15 @@ struct ListResult {
 int list(const std::function<std::string()> &title, const std::function<void(std::vector<Item> &)> &build,
          int &sel, const std::function<void(int, int)> &adjust = nullptr,
          const std::function<std::string()> &message = nullptr, bool back_allowed = true,
-         uint32_t refresh_ms = 0) {
+         uint32_t refresh_ms = 0, uint32_t timeout_ms = 0) {
+  const uint32_t opened = S->millis();
   std::vector<Item> items;
   uint32_t refreshed = 0;
   int top = 0;
   for (;;) {
     S->next_frame();
     const uint32_t now = S->millis();
+    if (timeout_ms && now - opened >= timeout_ms) return -2;
     if (items.empty() || now - refreshed >= refresh_ms) {
       items.clear();
       build(items);
@@ -1329,7 +1331,7 @@ void drawQrModules(const uint8_t *qr, int x, int y, int scale) {
         S->gfx_fill_rect(x + col * scale, y + row * scale, scale, scale, 0);
 }
 
-bool idCall(const identity::Request &q, identity::Reply &reply) {
+bool idCall(const identity::Request &q, identity::Reply &reply, bool background = false) {
   const bool ua = lang() == ARC_LANG_UK;
   reply = {};
   if (H->idSubmit(q)) {
@@ -1346,6 +1348,11 @@ bool idCall(const identity::Request &q, identity::Reply &reply) {
     }
   }
   if (reply.status == 200) return true;
+  if (background && (!reply.status || reply.status >= 500)) return false;
+  if (q.op == identity::Op::Lobby && reply.status == 409) {
+    notice("Arclet ID", ua ? "Перевір код, місце й версію гри" : "Check code, seats and version");
+    return false;
+  }
   if (q.op == identity::Op::Social && (reply.status == 401 || reply.status == 409)) {
     notice("Arclet ID", ua ? "Дія недоступна" : "Action unavailable");
     return false;
@@ -1412,6 +1419,7 @@ void accountMenu() {
       rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, false, true});
       rows.push_back({ua ? "Друзі та чат" : "Friends and chat", ">"});
       if (reply.owner) rows.push_back({ua ? "Запити Store" : "Store requests", ">"});
+      rows.push_back({ua ? "Онлайн-лобі" : "Online lobby", ">"});
       rows.push_back({ua ? "Вийти з ID" : "Sign out", ""});
       rows.push_back({T(S_BACK), ""});
     }, action);
@@ -1430,7 +1438,8 @@ void accountMenu() {
       }
       return;
     }
-    if (pick == (reply.owner ? 3 : 2) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
+    if (pick == (reply.owner ? 3 : 2)) return social::lobby();
+    if (pick == (reply.owner ? 4 : 3) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
       idCall(identity::Request(Op::Logout), reply);
     return;
   }

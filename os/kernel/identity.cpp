@@ -49,6 +49,11 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   field(body, "device", device);
   field(body, "nick", q.nick);
   field(body, "action", q.action);
+  field(body, "code", q.code);
+  if (q.op == Op::Lobby && !q.game.empty()) {
+    field(body, "game", q.game);
+    body += ",\"version\":" + std::to_string(q.version);
+  }
   field(body, "text", q.text);
   if (q.cursor) body += ",\"cursor\":" + std::to_string(q.cursor);
   field(body, "password", q.password);
@@ -76,7 +81,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", hal::kv::getStr(key.c_str(), ""));
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   if (q.op == Op::Package) {
@@ -93,7 +98,17 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   out.nick = result["nick"].asString();
   out.owner = result["owner"].b;
   out.unread = int(result["unread"].asNumber());
-  if (q.op == Op::Social || q.op == Op::Links) {
+  if (q.op == Op::Social || q.op == Op::Links || q.op == Op::Lobby) {
+    if (q.op == Op::Lobby) {
+      const auto &room = result["lobby"];
+      out.code = room["code"].asString();
+      out.game = room["game"].asString();
+      out.version = uint32_t(room["version"].asNumber());
+      out.host = room["host"].b;
+      out.started = room["started"].b;
+      out.ticket = result["ticket"].asString();
+      if (q.action == "ticket" && out.ticket.size() != 64) return {};
+    }
     out.next = uint64_t(result["next"].asNumber());
     for (auto &row : result["items"].items) {
       auto &i = out.items.emplace_back();

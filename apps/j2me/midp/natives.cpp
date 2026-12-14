@@ -41,37 +41,48 @@ uint32_t rgb332ToRgb(uint8_t p) {
   return uint32_t((p >> 5) * 255 / 7) << 16 | uint32_t(((p >> 2) & 7) * 255 / 7) << 8 | uint32_t((p & 3) * 85);
 }
 
-uint8_t rgb332Level(uint8_t p) {
+static uint32_t rgb332Luma(uint8_t p) {
   const uint32_t c = rgb332ToRgb(p);
-  const uint32_t y = (((c >> 16) & 0xFF) * 77 + ((c >> 8) & 0xFF) * 151 + (c & 0xFF) * 28) >> 8;
-  return uint8_t((y * 16 + 127) / 255);
+  return (((c >> 16) & 0xFF) * 77 + ((c >> 8) & 0xFF) * 151 + (c & 0xFF) * 28) >> 8;
+}
+
+uint8_t rgb332Level(uint8_t p) {
+  return uint8_t((rgb332Luma(p) * 16 + 127) / 255);
 }
 
 void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024]) {
   static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-  static uint8_t level[256];
-  static bool init = false;
-  if (!init) {
-    // Increase contrast on a one-bit panel: keep dithering around mid-grey
-    // but render shadows and highlights as solid areas for every MIDlet.
-    for (int i = 0; i < 256; i++)
-      level[i] = uint8_t(std::clamp(2 * int(rgb332Level(uint8_t(i))) - 8, 0, 16));
-    init = true;
-  }
+  struct MonoLevels {
+    uint8_t luma[256];
+    uint8_t native[256];
+  };
+  static const auto levels = [] {
+    MonoLevels table{};
+    for (int i = 0; i < 256; i++) {
+      table.luma[i] = uint8_t(rgb332Luma(uint8_t(i)));
+      const int level = (table.luma[i] * 16 + 127) / 255;
+      table.native[i] = uint8_t(std::clamp(2 * level - 8, 0, 16));
+    }
+    return table;
+  }();
   memset(out, 0, 1024);
   if (w <= 0 || h <= 0) return;
-  if (w == 128 && h == 64) {
-    for (int y = 0; y < h; y++)
+  if (w <= 128 && h <= 64) {
+    const int left = (128 - w) / 2, top = (64 - h) / 2;
+    for (int y = 0; y < h; y++) {
+      uint8_t *row = out + ((top + y) >> 3) * 128 + left;
+      const uint8_t bit = uint8_t(1 << ((top + y) & 7));
       for (int x = 0; x < w; x++)
-        if (level[*px++] > bayer[y & 3][x & 3]) out[(y >> 3) * 128 + x] |= uint8_t(1 << (y & 7));
+        if (levels.native[*px++] > bayer[y & 3][x & 3]) row[x] |= bit;
+    }
     return;
   }
   int cw = std::min(w, 128), ch = std::min(h, 64);
   if (int64_t(cw) * h > int64_t(ch) * w) cw = std::max<int64_t>(1, int64_t(ch) * w / h);
   else ch = std::max<int64_t>(1, int64_t(cw) * h / w);
   const int left = (128 - cw) / 2, top = (64 - ch) / 2;
-  // Average each source region so thin lines survive downsampling. Compute
-  // column boundaries once; no division in the inner pixel loop.
+  // Average luma before quantizing, and dither only between 102 and 162
+  // (out of 255). A wider band obscures small features on the reduced frame.
   int columns[129];
   for (int x = 0; x <= cw; x++) columns[x] = int(int64_t(x) * w / cw);
   for (int y = 0; y < ch; y++) {
@@ -80,9 +91,10 @@ void rgb332ToMono(const uint8_t *px, int w, int h, uint8_t out[1024]) {
       uint64_t sum = 0;
       for (int sy = first; sy < end; sy++)
         for (int sx = columns[x]; sx < columns[x + 1]; sx++)
-          sum += level[px[size_t(sy) * w + sx]];
+          sum += levels.luma[px[size_t(sy) * w + sx]];
       const uint64_t count = uint64_t(end - first) * (columns[x + 1] - columns[x]);
-      if (sum > count * bayer[y & 3][x & 3])
+      const unsigned threshold = 102 + 4 * bayer[y & 3][x & 3];
+      if (sum >= count * threshold)
         out[((top + y) >> 3) * 128 + left + x] |= uint8_t(1 << ((top + y) & 7));
     }
   }

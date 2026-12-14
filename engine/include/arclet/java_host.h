@@ -22,4 +22,7 @@ struct ArcJavaHost {
   double (*parse_double)(const char *, char **);
   void (*fail)(); /* abort the runtime invocation, returning control to the runner */
   void (*fail_memory)(); /* optional on the original 0.1.8 host */
+  /* Optional: the host chooses the pool and preserves room for native VM data. */
+  uint8_t *(*heap_chunk)(uint32_t maximum, uint32_t *actual);
+  void (*png_scratch)(bool active); /* optional: tag transient allocations during PNG decoding */
 };

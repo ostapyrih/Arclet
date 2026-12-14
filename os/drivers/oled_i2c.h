@@ -34,6 +34,7 @@ class OledI2c : public hal::DisplayDevice {
   bool sh1106_;
   uint8_t pending_[hal::kMonoBytes], sending_[hal::kMonoBytes], shown_[hal::kMonoBytes];
   bool shown_valid_ = false;
+  bool queued_ = false;  // producer, renderer and supervisor share the game core
   hal::Sem *slot_free_ = nullptr, *ready_ = nullptr;
   hal::Task *task_ = nullptr;
   volatile uint32_t clock_request_ = 0;

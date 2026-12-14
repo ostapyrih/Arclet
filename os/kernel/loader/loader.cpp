@@ -29,7 +29,6 @@ const char *errorName(Error e) {
     case Error::UntrustedKey: return "signed with an unknown key";
     case Error::BadCert: return "publisher certificate is not valid";
     case Error::WrongDisplay: return "the game does not support this display";
-    case Error::NoRamBudget: return "not enough memory for this game";
     case Error::WrongArch: return "no code for this chip in the module";
   }
   return "?";
@@ -173,8 +172,8 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   if (uint64_t(s.offset) + body > signed_len) return Error::Truncated;
 
   if (!(m.display_modes & display_modes)) return Error::WrongDisplay;
-  const size_t need = size_t(s.data_size) + s.bss_size + m.ram_min;
-  if (check_ram && hal::memInfo().data_largest < need) return Error::NoRamBudget;
+  const uint64_t need = uint64_t(s.data_size) + s.bss_size + 4;
+  if (check_ram && hal::memInfo().data_largest < need) return Error::NoDataMemory;
   return Error::None;
 }
 
@@ -287,9 +286,6 @@ Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes)
 Error loadFile(FILE *file, size_t size, Module &m, uint32_t display_modes) {
   m = Module{};
   if (const Error e = verifyInstall(file, size, display_modes, m.info); e != Error::None) return e;
-  const auto &s = m.info.segment;
-  if (uint64_t(s.data_size) + s.bss_size + m.info.manifest.ram_min > hal::memInfo().data_largest)
-    return Error::NoRamBudget;
   return loadSegment([&](size_t at, void *dst, size_t n) {
     return fseek(file, long(at), SEEK_SET) == 0 && fread(dst, 1, n, file) == n;
   }, m);

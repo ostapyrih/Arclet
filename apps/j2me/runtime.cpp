@@ -34,7 +34,7 @@ extern "C" _reent *__getreent() { static _reent r = _REENT_INIT(r); return &r; }
 extern "C" void __assert_func(const char *, int, const char *, const char *) { abort(); }
 extern "C" void abort() { host->fail(); __builtin_unreachable(); }
 [[noreturn]] static void noMemory() {
-  if (host->size >= sizeof(ArcJavaHost) && host->fail_memory) host->fail_memory();
+  if (host->size >= offsetof(ArcJavaHost, heap_chunk) && host->fail_memory) host->fail_memory();
   abort();
 }
 void *operator new(size_t n) { if (void *p = malloc(n ? n : 1)) return p; noMemory(); }
@@ -67,7 +67,10 @@ extern "C" int game_main(const SystemApi *api) {
       app->java_host->size < offsetof(ArcJavaHost, fail_memory)) return -1;
   host = app->java_host;
   Program program;
-  if (!program.open(host->image, host->image_size)) return -1;
+  if (!program.open(host->image, host->image_size)) {
+    host->log("[java] failure=image incompatible or invalid\n");
+    return -1;
+  }
   MidpHost midp;
   const ArcCaps &caps = *sys->caps();
   midp.color = caps.display_class == ARC_DISPLAY_COLOR;
@@ -79,6 +82,7 @@ extern "C" int game_main(const SystemApi *api) {
   midp.buttons = host->buttons;
   midp.should_exit = [] { return sys->should_exit() != 0; };
   midp.present = host->present;
+  if (host->size >= sizeof(ArcJavaHost)) midp.png_scratch = host->png_scratch;
   midp.vibrate = [](int ms) { if (sys->rumble) sys->rumble(ms); };
   midp.rms_capacity = ARC_SAVE_QUOTA;
   midp.rms_load = [](void *p, uint32_t n) { return sys->kv_get("rms", p, n); };
@@ -97,7 +101,15 @@ extern "C" int game_main(const SystemApi *api) {
   options.heap_bytes = 0;
   options.stack_slots = 1024;
   uint32_t heap = 0;
-  {
+  if (host->size >= offsetof(ArcJavaHost, png_scratch) && host->heap_chunk) {
+    while (heap < 4 * 1024 * 1024) {
+      uint32_t size = 0;
+      auto *chunk = host->heap_chunk(4 * 1024 * 1024 - heap, &size);
+      if (!chunk) break;
+      options.chunks.push_back({chunk, size});
+      heap += size;
+    }
+  } else {
     uint32_t available, largest;
     for (;;) {
       host->memory(&available, &largest);
@@ -115,11 +127,18 @@ extern "C" int game_main(const SystemApi *api) {
   }
   host->log("[java] heap %u KB in %u chunks, screen %dx%d %s\n", unsigned(heap / 1024),
             unsigned(options.chunks.size()), midp.width, midp.height, midp.color ? "colour" : "mono");
-  if (!heap) return ARC_JAVA_NO_MEMORY;
+  if (!heap) {
+    host->log("[java] failure=heap setup: no usable segment\n");
+    return ARC_JAVA_NO_MEMORY;
+  }
   Vm vm(program, h, options);
   vm.user = &midp;
-  if (!vm.ready()) return -1;
+  if (!vm.ready()) {
+    host->log("[java] failure=VM initialization\n");
+    return -1;
+  }
   const int result = vm.runMain("com/arclet/midp/Main");
   if (used) flush();
+  if (result == ARC_JAVA_NO_MEMORY) host->log("[java] failure=OutOfMemoryError\n");
   return result;
 }

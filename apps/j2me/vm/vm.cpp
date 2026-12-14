@@ -339,7 +339,7 @@ Ref Vm::alloc(uint32_t bytes) {
     collect();
     r = heap_.alloc(bytes);
     if (!r && host_.profileLog)
-      host_.profileLog("[java] allocation %u B failed: %u B free, largest %u B\n",
+      host_.profileLog("[java] Java heap allocation %u B failed: %u B free, largest %u B\n",
                        unsigned(bytes), unsigned(heap_.freeBytes()), unsigned(heap_.largestBlock()));
   }
   return r;
@@ -743,8 +743,11 @@ bool Vm::pushFrame(Thread &t, int32_t method, uint32_t base) {
   if (top > t.capacity || !t.stack) {
     const uint32_t capacity = std::min(opt_.stack_slots, std::max(top, std::max<uint32_t>(64, t.capacity * 2)));
     // Two scratch slots for native constructor chaining and exception delivery.
-    auto *stack = static_cast<int32_t *>(realloc(t.stack, (size_t(capacity) + 2) * sizeof(int32_t)));
+    const size_t bytes = (size_t(capacity) + 2) * sizeof(int32_t);
+    auto *stack = static_cast<int32_t *>(realloc(t.stack, bytes));
     if (!stack) {
+      if (host_.profileLog)
+        host_.profileLog("[java] failure=native allocation stage=thread-stack bytes=%u\n", unsigned(bytes));
       throwNew("java/lang/OutOfMemoryError", "thread stack");
       return false;
     }

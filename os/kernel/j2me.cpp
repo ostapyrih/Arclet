@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <deque>
 #include <memory>
 #include <new>
 
@@ -20,6 +19,7 @@
 #include "kernel/sysapp.h"
 #include "boards/board.h"
 #include "hal/devices.h"
+#include "engine/api.h"
 #include "engine/gfx.h"
 #include "hal/hal.h"
 #include "hal/ota.h"
@@ -133,66 +133,48 @@ struct CacheLease {
 
 // ---- the game task's state (one game at a time)
 const SystemApi *g_api = nullptr;
-std::deque<int> g_events;
+uint8_t g_events[64];  // bounded queue of (edge << 4) | button
+unsigned g_event_read = 0, g_event_count = 0;
 uint32_t g_last_buttons = 0;
 uint32_t g_frames = 0;
-std::vector<uint8_t> g_mono;      // 1024-byte frame for mono displays
-std::vector<uint16_t> g_palette;  // RGB332 -> RGB565 for colour displays
-std::vector<uint8_t> g_levels;
+uint8_t *g_mono;
+uint16_t *g_palette;
+uint8_t *g_levels;
 const uint8_t *g_image = nullptr;
 size_t g_image_size = 0;
 GameMainFn g_runtime = nullptr;
 jmp_buf g_failed;
 
-struct alignas(8) Allocation { Allocation *prev, *next; };
-Allocation *g_allocations = nullptr;
-void *allocate(size_t n) {
-  if (n > SIZE_MAX - sizeof(Allocation)) return nullptr;
-  hal::TaskSwitchGuard guard;
-  const size_t bytes = n + sizeof(Allocation);
-  auto *p = static_cast<Allocation *>(n >= 2048 ? hal::allocExternal(bytes) : nullptr);
-  if (!p) p = static_cast<Allocation *>(hal::allocData(bytes));
-  if (!p) return nullptr;
-  p->prev = nullptr;
-  p->next = g_allocations;
-  if (p->next) p->next->prev = p;
-  g_allocations = p;
-  return p + 1;
-}
-void release(void *ptr) {
-  if (!ptr) return;
-  hal::TaskSwitchGuard guard;
-  auto *p = static_cast<Allocation *>(ptr) - 1;
-  if (p->next) p->next->prev = p->prev;
-  if (p->prev) p->prev->next = p->next;
-  else g_allocations = p->next;
-  hal::freeMem(p);
-}
-void *resize(void *ptr, size_t n) {
-  if (!ptr) return allocate(n);
-  if (!n) { release(ptr); return nullptr; }
-  if (n > SIZE_MAX - sizeof(Allocation)) return nullptr;
-  hal::TaskSwitchGuard guard;
-  auto *p = static_cast<Allocation *>(realloc(static_cast<Allocation *>(ptr) - 1, n + sizeof(Allocation)));
-  if (!p) return nullptr;
-  if (p->next) p->next->prev = p;
-  if (p->prev) p->prev->next = p;
-  else g_allocations = p;
-  return p + 1;
+void javaLog(const char *format, ...) {
+  engine::CriticalGameCall guard;
+  va_list args;
+  va_start(args, format);
+  hal::logV(format, args);
+  va_end(args);
 }
 
 void poll() {
   g_api->input_update();
   const uint32_t b = g_api->buttons_held();
   const uint32_t changed = b ^ g_last_buttons;
-  for (int i = 0; i < 16; i++)
-    if (changed & (1u << i)) g_events.push_back(((b >> i) & 1 ? 1 : 2) << 16 | i);
+  for (unsigned i = 0; i < 16; ++i) {
+    if (!(changed & (1u << i))) continue;
+    if (g_event_count == sizeof g_events) {
+      g_event_read = (g_event_read + 1) % sizeof g_events;
+      --g_event_count;
+    }
+    const unsigned slot = (g_event_read + g_event_count++) % sizeof g_events;
+    g_events[slot] = (((b >> i) & 1) ? 1 : 2) << 4 | i;
+  }
   g_last_buttons = b;
 }
 
 int gameMain(const SystemApi *api) {
+  using Kind = engine::GameMemory::Kind;
+  static bool decoding;
+  decoding = false;
   g_api = api;
-  g_events.clear();
+  g_event_read = g_event_count = 0;
   g_last_buttons = 0;
   g_frames = 0;
   const ArcCaps &caps = *api->caps();
@@ -201,30 +183,61 @@ int gameMain(const SystemApi *api) {
   h.size = sizeof(h);
   h.image = g_image;
   h.image_size = g_image_size;
-  h.allocate = allocate;
-  h.resize = resize;
-  h.release = release;
+  h.allocate = [](size_t bytes) {
+    return runner::allocateTagged(bytes ? bytes : 1, bytes >= 2048, decoding ? Kind::JavaDecode : Kind::JavaNative);
+  };
+  h.resize = [](void *ptr, size_t bytes) {
+    return runner::resizeTagged(ptr, bytes, bytes >= 2048, decoding ? Kind::JavaDecode : Kind::JavaNative);
+  };
+  h.png_scratch = [](bool active) { decoding = active; };
+  h.release = runner::release;
   h.memory = [](uint32_t *available, uint32_t *largest) {
-    const auto m = hal::memInfo();
-    const bool external = m.psram_free > 0;
-    *available = external ? m.psram_free : m.data_free;
-    const uint32_t block = external ? hal::largestExternal() : m.data_largest;
-    *largest = block > 16 ? block - 16 : 0;
+    ArcMemoryStats memory;
+    runner::memoryStats(&memory);
+    const auto &pool = memory.external.largest >= 2048 && memory.external.available >= 33 * 1024
+                           ? memory.external : memory.internal;
+    *available = pool.available;
+    *largest = pool.largest;
+  };
+  h.heap_chunk = [](uint32_t maximum, uint32_t *actual) -> uint8_t * {
+    ArcMemoryStats memory;
+    runner::memoryStats(&memory);
+    const size_t external = std::min<size_t>(maximum, memory.external.largest) & ~size_t(7);
+    if (external >= 2048) {
+      if (auto *ptr = runner::allocateExternal(external, Kind::JavaHeap)) {
+        *actual = external;
+        return static_cast<uint8_t *>(ptr);
+      }
+    }
+    // Keep the previous combined DRAM reserve for native VM data and the OS.
+    constexpr size_t vm_reserve = 31 * 1024 - runner::kSystemMemoryReserve;
+    if (memory.internal.available <= vm_reserve) return nullptr;
+    const size_t bytes = std::min<size_t>(maximum,
+        std::min(memory.internal.available - vm_reserve, memory.internal.largest)) & ~size_t(7);
+    if (bytes < 2048) return nullptr;
+    auto *ptr = static_cast<uint8_t *>(runner::allocateTagged(bytes, false, Kind::JavaHeap));
+    if (ptr) *actual = bytes;
+    return ptr;
   };
   h.next_event = [] {
     poll();
-    if (g_events.empty()) return 0;
-    const int e = g_events.front();
-    g_events.pop_front();
-    return e;
+    if (!g_event_count) return 0;
+    const int event = g_events[g_event_read];
+    g_event_read = (g_event_read + 1) % sizeof g_events;
+    --g_event_count;
+    return (event >> 4) << 16 | (event & 15);
   };
   h.buttons = [] {
     poll();
     return g_last_buttons;
   };
   if (color) {
-    g_palette.resize(256);
-    g_levels.resize(256);
+    g_palette = static_cast<uint16_t *>(runner::allocateTagged(256 * sizeof(uint16_t), false, Kind::JavaNative));
+    g_levels = static_cast<uint8_t *>(runner::allocateTagged(256, false, Kind::JavaNative));
+    if (!g_palette || !g_levels) {
+      javaLog("[java] failure=native display allocation\n");
+      return ARC_JAVA_NO_MEMORY;
+    }
     for (int i = 0; i < 256; i++) {
       const uint32_t c = rgb332ToRgb(uint8_t(i));
       g_palette[size_t(i)] = uint16_t(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F));
@@ -237,30 +250,46 @@ int gameMain(const SystemApi *api) {
       f.h = h;
       f.bpp = 8;
       f.fit_to_panel = true;
-      f.palette = g_palette.data();
-      f.mono_levels = g_levels.data();
-      if (board().display) board().display->presentFrame(f);
+      f.palette = g_palette;
+      f.mono_levels = g_levels;
+      if (auto *display = board().display) {
+        display->presentFrame(f);
+        display->waitFrame();  // JVM arrays may be changed or freed as soon as this returns.
+      }
       g_frames++;
     };
   } else {
-    g_mono.assign(1024, 0);
+    g_mono = static_cast<uint8_t *>(runner::allocateTagged(1024, false, Kind::JavaNative));
+    if (!g_mono) {
+      javaLog("[java] failure=native display allocation\n");
+      return ARC_JAVA_NO_MEMORY;
+    }
     h.present = [](const uint8_t *px, int w, int h) {
-      rgb332ToMono(px, w, h, g_mono.data());
-      g_api->present_mono(g_mono.data());
+      rgb332ToMono(px, w, h, g_mono);
+      g_api->present_mono(g_mono);
       g_frames++;
     };
   }
 #if ARCLET_DEV_MODE
   h.profile_session = diagnostics::profileSession;
 #endif
-  h.log = hal::log;
-  h.parse_double = strtod;
+  h.log = javaLog;
+  h.parse_double = [](const char *text, char **end) {
+    engine::CriticalGameCall guard;
+    return strtod(text, end);
+  };
   h.fail = [] { longjmp(g_failed, 1); };
   h.fail_memory = [] { longjmp(g_failed, 2); };
   sysapp::setJavaHost(&h);
   switch (setjmp(g_failed)) {
     case 0: return g_runtime(api);
-    case 2: return ARC_JAVA_NO_MEMORY;
+    case 2: {
+      ArcMemoryStats memory;
+      runner::memoryStats(&memory);
+      javaLog("[java] failure=native allocation stage=%s bytes=%u reason=%d\n",
+              decoding ? "png" : "vm", unsigned(memory.failed_size), memory.failure);
+      return ARC_JAVA_NO_MEMORY;
+    }
     default: return -1;
   }
 }
@@ -501,12 +530,8 @@ int run(const library::Game &g) {
   const int code = runner::run(m, 12 * 1024, ARC_JAVA_NO_MEMORY);
   hal::log("[java] exit %d, %u frames\n", code, unsigned(g_frames));
   sysapp::setJavaHost(nullptr);
-  while (g_allocations) release(g_allocations + 1);
   hal::freeMem(m.data);
   g_runtime = nullptr;
-  std::vector<uint8_t>().swap(g_mono);
-  std::vector<uint16_t>().swap(g_palette);
-  std::vector<uint8_t>().swap(g_levels);
   g_image = nullptr;
   return code;
 }

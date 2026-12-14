@@ -2,6 +2,7 @@
 // The kernel, the drivers and the launcher only include os/hal/*.h; each port
 // (os/port/<chip>/) implements these functions. Today: esp32 (ESP32 and ESP32-S3).
 #pragma once
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -14,6 +15,7 @@ uint64_t micros64();
 void delayMs(uint32_t ms);
 uint32_t random32();
 void log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));  // serial console, no newline added
+void logV(const char *fmt, va_list args);
 int consoleRead();  // next byte from the console, -1 if none
 bool consoleReadExact(uint8_t *data, size_t len);  // binary upload; fails after 5s without data
 int consoleCommand();  // next command byte; arguments and binary transfers use consoleRead
@@ -80,6 +82,7 @@ struct TaskSwitchGuard {
 int taskSelfPriority();
 void taskSetSelfPriority(int prio);
 uint32_t taskPc(Task *t);  // where a suspended task stopped (debugging); 0 if unknown
+uint32_t taskStackFree(Task *t);  // minimum unused stack in bytes, measured after stopping the task
 
 struct Sem;
 Sem *semBinary(bool given);

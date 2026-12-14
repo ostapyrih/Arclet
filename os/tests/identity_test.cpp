@@ -55,6 +55,7 @@ int main() {
   assert(sent["device"].asString() == device && sent["slot"].asNumber() == 1);
   identity::Request sync(Op::Sync);
   sync.games = "\"snake\":123";
+  sync.titles.emplace_back("snake", "Змійка \"Класика\"\\1");
   sync.available = 456;
   sync.job = 8;
   sync.outcome = "done";
@@ -62,6 +63,7 @@ int main() {
   auto task = network::runIdentity(0, sync);
   assert(task.job == 9 && task.operation == "remove" && task.game == "snake");
   assert(sent["games"]["snake"].num == 123 && sent["free"].num == 456 && sent["job"].num == 8);
+  assert(sent["titles"]["snake"].str == sync.titles.front().second);
   assert(sent["token"].str == a && nvs.at("aid_token") == a);
   sync.action = "home";
   sync.award = {"snake", "win", "Five", 5, 2, true};

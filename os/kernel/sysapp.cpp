@@ -20,6 +20,7 @@ std::vector<const launcher::StoreGame *> g_games;  // games only: apps are not l
 bool g_online = false;
 
 void storeStatus(ArcStoreStatus *out) {
+  engine::CriticalGameCall guard;
   g_snap = g_host->store();
   g_online = g_host->net().state == launcher::NetInfo::CONNECTED;
   g_games.clear();
@@ -56,9 +57,18 @@ int storeGame(uint32_t i, ArcStoreGame *out) {
   return 1;
 }
 
-void storeRefresh() { g_host->storeRefresh(); }
-void storeInstall(const char *id) { g_host->storeInstall(id ? id : ""); }
-void launchAfter(const char *id) { g_launch = id ? id : ""; }
+void storeRefresh() {
+  engine::CriticalGameCall guard;
+  g_host->storeRefresh();
+}
+void storeInstall(const char *id) {
+  engine::CriticalGameCall guard;
+  g_host->storeInstall(id ? id : "");
+}
+void launchAfter(const char *id) {
+  engine::CriticalGameCall guard;
+  g_launch = id ? id : "";
+}
 
 ArcSystemApi g_api;
 ArcSystemApi g_java;

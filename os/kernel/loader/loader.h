@@ -24,7 +24,6 @@ enum class Error {
   UntrustedKey,   // signed with a key this firmware does not trust
   BadCert,        // publisher certificate not signed by a trusted root
   WrongDisplay,   // the game does not support this display type
-  NoRamBudget,    // not enough free DRAM for what the game says it needs
   WrongArch,      // no code for this chip in the module
 };
 const char *errorName(Error e);

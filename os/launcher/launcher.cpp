@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "engine/gfx.h"
+#include "engine/api.h"
 #include "launcher/ui_text.h"
 #include "third_party/qrcodegen/qrcodegen.h"
 
@@ -37,7 +38,7 @@ void setupLook() {
     S->gfx_begin(ARC_GFX_MONO);
   } else {
     const ArcCaps *caps = S->caps();
-    engine::gfxBeginUi(caps->display_w ? caps->display_w : 160, caps->display_h ? caps->display_h : 120);
+    engine::beginUi(caps->display_w ? caps->display_w : 160, caps->display_h ? caps->display_h : 120);
   }
   L.w = S->gfx_width();
   L.h = S->gfx_height();
@@ -1708,6 +1709,7 @@ class AppHost : public LauncherHost {
 
 namespace kit {
 void begin() {
+  engine::CriticalGameCall guard;
   H = &g_app_host;
   OX = OY = 0;
   setupLook();
@@ -1727,16 +1729,24 @@ uint32_t color(uint32_t role) {
   return L.fg;
 }
 int metric(uint32_t which) { return which == ARC_UI_BAR_H ? L.bar_h : which == ARC_UI_ROW_H ? L.row_h : L.pad; }
-uint32_t navigation() { return H->navigation(); }
-void status(const char *title) { statusBar(title ? title : ""); }
+uint32_t navigation() {
+  engine::CriticalGameCall guard;
+  return H->navigation();
+}
+void status(const char *title) {
+  engine::CriticalGameCall guard;
+  statusBar(title ? title : "");
+}
 void box(int x, int y, int w, int h, int r, uint32_t c) { rbox(x, y, w, h, r, c); }
 void frame(int x, int y, int w, int h, int r, int t, uint32_t c, uint32_t inside) { rframe(x, y, w, h, r, t, c, inside); }
 const char *fitText(const char *utf8, int max_w, char *out, uint32_t n) {
+  engine::CriticalGameCall guard;
   if (!out || !n) return "";
   snprintf(out, n, "%s", fit(utf8 ? utf8 : "", max_w).c_str());
   return out;
 }
 void tile(const char *id, const char *title, int x, int y, int size, int selected, int unavailable) {
+  engine::CriticalGameCall guard;
   GameEntry e;
   e.id = id ? id : "";
   e.title = title ? title : "";
@@ -1757,6 +1767,7 @@ void progress(int x, int y, int w, int pct) {
   S->text_font(L.font);
 }
 int appList(const char *title, ArcUiListFill fill, void *ctx, int *selected) {
+  engine::CriticalGameCall guard;
   constexpr uint32_t kMax = 64;
   static ArcUiItem buf[kMax];
   std::string msg;
@@ -1780,12 +1791,16 @@ int appList(const char *title, ArcUiListFill fill, void *ctx, int *selected) {
   return r;
 }
 int appDialog(const char *title, const char *message, const char *const *buttons, uint32_t count, int selected) {
+  engine::CriticalGameCall guard;
   std::vector<std::string> b;
   for (uint32_t i = 0; i < count && i < 3; i++) b.push_back(buttons[i] ? buttons[i] : "");
   if (b.empty()) b.push_back(T(S_OK));
   return dialog(title ? title : "", message ? message : "", b, selected);
 }
-void wifi() { wifiScreen(); }
+void wifi() {
+  engine::CriticalGameCall guard;
+  wifiScreen();
+}
 
 const ArcUi kUi = {
     sizeof(ArcUi), 0, begin, mono, color, metric, navigation, status, box, frame, fitText, tile, progress,

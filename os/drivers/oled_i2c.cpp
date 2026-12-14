@@ -82,6 +82,7 @@ void OledI2c::loop() {
   for (;;) {
     hal::semTake(ready_, hal::kForever);
     memcpy(sending_, pending_, hal::kMonoBytes);
+    queued_ = false;
     hal::semGive(slot_free_);  // the game may submit the next frame now
     if (clock_request_) {
       bus_->setClock(clock_request_);
@@ -113,12 +114,14 @@ void OledI2c::loop() {
 void OledI2c::presentMono(const uint8_t *frame) {
   if (!task_) return;
   hal::semTake(slot_free_, hal::kForever);
+  hal::TaskSwitchGuard guard;
   memcpy(pending_, frame, hal::kMonoBytes);
+  queued_ = true;
   hal::semGive(ready_);
 }
 
 void OledI2c::recoverAfterKill() {
-  if (slot_free_) hal::semGive(slot_free_);  // no-op if it is already free
+  if (task_ && !queued_) hal::semGive(slot_free_);  // no-op if it is already free
 }
 
 void OledI2c::setBrightness(uint8_t level) { contrast_request_ = level; }

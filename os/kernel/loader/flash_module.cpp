@@ -81,6 +81,13 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
       (error = copy(true, 0, ro, roAt, true)) != Error::None ||
       (error = copy(true, ro, rw, 0, false)) != Error::None) return error;
   if (it != end) return Error::BadReloc;
+#if defined(ARCLET_STUDIO_QEMU) && defined(CONFIG_IDF_TARGET_ESP32S3)
+  // The S3 emulator can keep the pre-write contents of a mapped flash page.
+  // Reinstall the mappings and check that the relocated addresses still match.
+  hal::ota::spareUnmapRuntime();
+  if (hal::ota::spareMapRuntime(codeAt, s.text_size, true) != code ||
+      hal::ota::spareMapRuntime(roAt, ro, false) != constants) return Error::NoExecMemory;
+#endif
   m.data = data.release();
   m.entry = reinterpret_cast<GameMainFn>(uintptr_t(code) + s.entry);
   return Error::None;

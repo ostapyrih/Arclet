@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <string>
+#include <utility>
 #include <vector>
 #include "achievement.h"
 
@@ -16,6 +17,7 @@ struct Request {
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
   std::string games, firmware, outcome, detail, game;
+  std::vector<std::pair<std::string, std::string>> titles;
   std::string action, text;
   uint64_t cursor = 0;
   explicit Request(Op operation) : op(operation) {}

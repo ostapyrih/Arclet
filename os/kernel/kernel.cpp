@@ -224,6 +224,7 @@ class FirmwareHost : public launcher::LauncherHost {
             g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) continue;
         if (!q.games.empty()) q.games += ",";
         q.games += "\"" + g.id + "\":" + std::to_string(g.manifest.game_version);
+        q.titles.emplace_back(g.id, titleOf(g.manifest));
       }
       return q;
     };
@@ -885,7 +886,12 @@ int launch(const std::string &id) {
     return -1;
   }
   sysapp::setActive(app);
-  const int code = runner::run(m);
+  runner::LaunchStatus launch;
+  const int code = runner::run(m, 8192, -1, &launch);
+  if (launch.error == runner::LaunchStatus::TaskMemory)
+    g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для стека гри" : "Not enough RAM for the game task";
+  if (launch.error == runner::LaunchStatus::HeapBudget)
+    g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для купи гри" : "Not enough RAM for the game heap";
   runner::closeMatch();
   sysapp::setActive(false);
   const std::string next = sysapp::takeLaunch();  // "Play" in the Store

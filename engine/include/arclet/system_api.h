@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 #include <arclet/local.h>
+#include <arclet/memory.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -135,7 +136,8 @@ enum { ARC_SAVE_ENOGAME = -1, ARC_SAVE_EBADNAME = -2, ARC_SAVE_EQUOTA = -3 };
 /* What this device can do right now. Buttons and axes include
    connected gamepads, so they can change while the game runs. */
 enum { ARC_CAP_NET = 1 << 0, ARC_CAP_SD = 1 << 1, ARC_CAP_BLE = 1 << 2, ARC_CAP_PSRAM = 1 << 3, ARC_CAP_RUMBLE = 1 << 4,
-       ARC_CAP_ARCLET_NETWORK = 1 << 5, ARC_CAP_ACHIEVEMENTS = 1 << 6, ARC_CAP_LOCAL = 1 << 7, ARC_CAP_MATCH = 1 << 8, ARC_CAP_SESSIONS = 1 << 9 };
+       ARC_CAP_ARCLET_NETWORK = 1 << 5, ARC_CAP_ACHIEVEMENTS = 1 << 6, ARC_CAP_LOCAL = 1 << 7, ARC_CAP_MATCH = 1 << 8, ARC_CAP_SESSIONS = 1 << 9,
+       ARC_CAP_GAME_MEMORY = 1 << 10 };
 typedef struct ArcCaps {
   uint16_t size;           /* sizeof(ArcCaps): size of this struct */
   uint8_t display_class;   /* ARC_DISPLAY_* */
@@ -294,6 +296,14 @@ typedef struct SystemApi {
   const void *(*system_app)(void);
   int32_t (*achievement)(const char *code, const char *title, uint32_t goal, uint32_t progress);
   int32_t (*local)(int32_t operation, uint32_t argument, ArcLocal *info);
+
+  /* Check ARC_CAP_GAME_MEMORY before using these entries. Game-task only.
+     prefer_external requests PSRAM with internal RAM fallback. Blocks are
+     freed at game exit. Pass only blocks from these functions to free/resize. */
+  void *(*memory_alloc)(size_t bytes, int prefer_external);
+  void *(*memory_resize)(void *ptr, size_t bytes, int prefer_external);
+  void (*memory_free)(void *ptr);
+  void (*memory_stats)(ArcMemoryStats *stats);
 } SystemApi;
 
 /* No new table entries, so games can also query older firmware. */

@@ -87,6 +87,12 @@ esp_partition_mmap_handle_t g_map = 0;
 bool g_mapped = false;
 esp_partition_mmap_handle_t runtime_maps[2];
 bool runtime_mapped[2] = {};
+void unmapRuntime() {
+  for (int i = 0; i < 2; ++i) {
+    if (runtime_mapped[i]) esp_partition_munmap(runtime_maps[i]);
+    runtime_mapped[i] = false;
+  }
+}
 const esp_partition_t *spare() { return pending() ? nullptr : esp_ota_get_next_update_partition(nullptr); }
 }  // namespace
 
@@ -100,10 +106,7 @@ bool spareAcquire() {
 }
 
 void spareRelease() {
-  for (int i = 0; i < 2; ++i) {
-    if (runtime_mapped[i]) esp_partition_munmap(runtime_maps[i]);
-    runtime_mapped[i] = false;
-  }
+  unmapRuntime();
   spareUnmap();
   g_cache = nullptr;
   g_slot_busy = false;
@@ -129,6 +132,10 @@ const void *spareMapRuntime(uint32_t offset, size_t len, bool instructions) {
       instructions ? ESP_PARTITION_MMAP_INST : ESP_PARTITION_MMAP_DATA, &ptr, &runtime_maps[i]) == ESP_OK;
   return runtime_mapped[i] ? ptr : nullptr;
 }
+
+#if defined(ARCLET_STUDIO_QEMU) && defined(CONFIG_IDF_TARGET_ESP32S3)
+void spareUnmapRuntime() { unmapRuntime(); }
+#endif
 
 bool spareReplaceSector(uint32_t offset, const void *sector) {
   constexpr uint32_t size = 4096;

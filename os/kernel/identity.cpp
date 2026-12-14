@@ -24,22 +24,28 @@ std::string installation() {
   return hal::kv::getStr("aid_device", "");
 }
 
-void field(std::string &body, const char *name, const std::string &value) {
-  if (value.empty()) return;
-  body += ",\"";
-  body += name;
-  body += "\":\"";
-  for (char c : value) {
-    if (static_cast<unsigned char>(c)<32) {
-      const char *hex="0123456789abcdef";
+void quoted(std::string &body, const std::string &value) {
+  body += '"';
+  for (unsigned char c : value) {
+    if (c < 32) {
+      constexpr char hex[] = "0123456789abcdef";
       body += "\\u00";
-      body += hex[c>>4]; body += hex[c&15];
+      body += hex[c >> 4];
+      body += hex[c & 15];
       continue;
     }
     if (c == '"' || c == '\\') body += '\\';
     body += c;
   }
   body += '"';
+}
+
+void field(std::string &body, const char *name, const std::string &value) {
+  if (value.empty()) return;
+  body += ",\"";
+  body += name;
+  body += "\":";
+  quoted(body, value);
 }
 }  // namespace
 
@@ -87,6 +93,16 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
       }
     }
     body += ",\"games\":{" + q.games + "},\"free\":" + std::to_string(q.available);
+    if (!q.titles.empty()) {
+      body += ",\"titles\":{";
+      for (const auto &[id, title] : q.titles) {
+        if (body.back() != '{') body += ',';
+        quoted(body, id);
+        body += ':';
+        quoted(body, title);
+      }
+      body += '}';
+    }
     field(body, "firmware", q.firmware);
     field(body, "outcome", q.outcome);
     field(body, "detail", q.detail);

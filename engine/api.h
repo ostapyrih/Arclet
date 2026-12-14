@@ -36,7 +36,13 @@ struct Platform {
   int32_t (*content_size)(const char *name);
   int32_t (*content_erase)(const char *name);
   const void *(*system_app)();  // NULL = no system apps on this platform
-  void *(*alloc_game_frame)(size_t bytes);  // optional preferred memory, released with free()
+  void (*wait_frame)();
+  bool (*memory_active)();
+  void *(*memory_alloc)(size_t, int);
+  void *(*memory_resize)(void *, size_t, int);
+  void (*memory_free)(void *);
+  void (*memory_stats)(ArcMemoryStats *);
+  void (*critical_game_call)(bool entering);
   int32_t (*achievement)(const char *code, const char *title, uint32_t goal, uint32_t progress);
   int32_t (*local)(int32_t operation, uint32_t argument, ArcLocal *info);
 };
@@ -47,6 +53,14 @@ const SystemApi &api();
 // System side of a game's life
 void beginGame();       // fresh engine state before game_main
 void endGame();         // free canvas, stop sound, after the game is gone
+int beginUi(int panel_w, int panel_h);  // canvas for the launcher or a system app
+// Keeps HOME from deleting the game task while a system call owns resources.
+struct CriticalGameCall {
+  CriticalGameCall();
+  ~CriticalGameCall();
+  CriticalGameCall(const CriticalGameCall &) = delete;
+  CriticalGameCall &operator=(const CriticalGameCall &) = delete;
+};
 // A system screen (title + text) in place of the game's picture; the game's canvas is kept
 // and comes back with its next frame. Called from the game task, e.g. while it is paused.
 void showSystemScreen(const char *title, const char *text);

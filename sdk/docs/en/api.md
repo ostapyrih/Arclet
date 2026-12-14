@@ -133,9 +133,25 @@ game to its `store.json` with a pull request. Set `version`, `description` (`en`
 
 ## Module limits
 
-- No C/C++ standard library from the system. `sdk/runtime` provides `memcpy/memset/strlen/...` and `snprintf` (no `%f`). There is no heap (`malloc/new`): use static arrays.
+- No C/C++ standard library from the system. `sdk/runtime` provides `memcpy/memset/strlen/...` and `snprintf` (no `%f`). Use the session heap for dynamic memory.
 - Code lives in IRAM (about 190 KB in total), data in DRAM.
 - System calls only through `SystemApi`. The packer refuses a module that refers to addresses outside itself.
+
+## Session memory
+
+Check `sys->caps()->flags & ARC_CAP_GAME_MEMORY` before using `memory_alloc`,
+`memory_resize`, `memory_free`, or `memory_stats`. Allocations are uninitialised
+and belong to the game until freed or until the session ends. Pass `0` for
+internal RAM or `1` to prefer PSRAM with internal RAM fallback. A failed resize
+returns `NULL` and preserves the original block; a resize to zero frees it.
+A resize may temporarily need enough space for both blocks.
+
+`memory_stats` reports the two pools separately, including bytes charged to
+engine canvases, launch limits, peaks, current headroom, and the largest
+estimated contiguous allocation. Other system activity can change what fits.
+`ram` in `game.json` is the minimum session budget in bytes at launch;
+`ram_wanted` is an advisory target. Use actual stats to size optional caches.
+The desktop simulator accepts `--heap-kib N` and `--psram-kib N` to test budgets.
 
 ## Achievements
 

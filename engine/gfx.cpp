@@ -12,6 +12,7 @@ namespace {
 struct Canvas {
   int w = 0, h = 0, bpp = 8, stride = 0;
   uint8_t *buf[2] = {nullptr, nullptr};
+  void (*release)(void *) = nullptr;
   int back = 0;
   uint16_t pal[256];
   uint16_t pal_frame[2][256];  // palette as it was when each buffer was finished
@@ -99,12 +100,14 @@ struct SystemCanvas {
   int next = 0;
 };
 SystemCanvas *s_sys = nullptr;
+bool s_system_canvas_active = false;
 }  // namespace
 
 bool gfxSystemBegin() {
   if (!s_sys) s_sys = static_cast<SystemCanvas *>(calloc(1, sizeof(SystemCanvas)));
   if (!s_sys) return false;
   s_sys->game = g;
+  s_system_canvas_active = true;
   g.buf[0] = s_sys->buf[s_sys->next];
   g.buf[1] = nullptr;
   setup(128, 64, 4, 64);
@@ -113,33 +116,34 @@ bool gfxSystemBegin() {
 
 FrameRef gfxSystemEnd() {
   FrameRef f;
-  if (!s_sys) return f;
+  if (!s_system_canvas_active) return f;
   memcpy(s_sys->pal, g.pal, sizeof g.pal);
   memcpy(s_sys->mono, g.mono, sizeof g.mono);
   f.pixels = g.buf[0]; f.w = g.w; f.h = g.h; f.bpp = g.bpp;
   f.palette = s_sys->pal; f.mono_levels = s_sys->mono;
   s_sys->next ^= 1;  // the display may still read this one while the next is drawn
   g = s_sys->game;
+  s_system_canvas_active = false;
   return f;
 }
 
 namespace {
-int allocateCanvas(int w, int h, int bpp, void *(*preferred_alloc)(size_t) = nullptr) {
+int allocateCanvas(int w, int h, int bpp, void *(*allocate)(size_t) = nullptr, void (*release)(void *) = nullptr) {
   gfxShutdown();
+  g.release = release;
   const int stride = bpp == 8 ? w : (w + 1) / 2;
   const size_t bytes = size_t(stride) * h;
   for (auto &buffer : g.buf) {
-    if (preferred_alloc) buffer = static_cast<uint8_t *>(preferred_alloc(bytes));
-    if (buffer) memset(buffer, 0, bytes);
-    else buffer = static_cast<uint8_t *>(calloc(1, bytes));
+    buffer = static_cast<uint8_t *>(allocate ? allocate(bytes) : calloc(1, bytes));
     if (!buffer) { gfxShutdown(); return -1; }
+    if (allocate) memset(buffer, 0, bytes);
   }
   setup(w, h, bpp, stride);
   return 0;
 }
 }  // namespace
 
-int gfxBegin(uint32_t mode, uint32_t display_class, void *(*preferred_alloc)(size_t)) {
+int gfxBegin(uint32_t mode, uint32_t display_class, void *(*allocate)(size_t), void (*release)(void *)) {
   int w, h, bpp;
   switch (mode) {
     case ARC_GFX_COLOR16: w = 160; h = 120; bpp = 4; break;
@@ -152,16 +156,24 @@ int gfxBegin(uint32_t mode, uint32_t display_class, void *(*preferred_alloc)(siz
     gfxShutdown();
     return -2;
   }
-  return allocateCanvas(w, h, bpp, preferred_alloc);
+  return allocateCanvas(w, h, bpp, allocate, release);
 }
 
-int gfxBeginUi(int panel_w, int panel_h) {
+int gfxBeginUi(int panel_w, int panel_h, void *(*allocate)(size_t), void (*release)(void *)) {
   const int scale = panel_w > 160 || panel_h > 120 ? 2 : 1;
-  return allocateCanvas(std::max(1, panel_w / scale), std::max(1, panel_h / scale), 4);
+  return allocateCanvas(std::max(1, panel_w / scale), std::max(1, panel_h / scale), 4, allocate, release);
 }
 
 void gfxShutdown() {
-  for (auto &b : g.buf) { free(b); b = nullptr; }
+  if (s_system_canvas_active) {
+    g = s_sys->game;
+    s_system_canvas_active = false;
+  }
+  for (auto &b : g.buf) {
+    if (b) (g.release ? g.release : free)(b);
+    b = nullptr;
+  }
+  g.release = nullptr;
   g.w = g.h = 0;
 }
 

@@ -523,7 +523,10 @@ NATIVE(pngDecodeN) {
   r[0] = 0;
   if (!a[3] || !pngInfo(p, len, &w, &h, &tr) || vm.length(a[3]) < w * h || (a[4] && vm.length(a[4]) < w * h)) return;
   // The decoder allocates outside the Java heap, so the arrays stay where they are.
+  const auto scratch = host(vm).png_scratch;
+  if (scratch) scratch(true);
   r[0] = pngDecode(p, len, vm.data(a[3]), a[4] ? vm.data(a[4]) : nullptr);
+  if (scratch) scratch(false);
 }
 
 // ---- Host

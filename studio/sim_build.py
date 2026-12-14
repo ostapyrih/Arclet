@@ -63,6 +63,8 @@ def main():
     sources += sorted(glob.glob(os.path.join(ROOT, "studio", "simulator", "*.cpp")))
 
     flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function"]
+    if "ram" in meta:
+        flags.append(f"-DARCLET_SIM_RAM_MIN={int(meta['ram'])}")
     if any("local" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):
         flags.append('-DARCLET_LOCAL_GAME="' + game_id + '"')
     if meta.get("sessions") or meta.get("server") or any("match" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):

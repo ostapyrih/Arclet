@@ -13,7 +13,7 @@ import arcpack  # noqa: E402
 import ed25519  # noqa: E402
 
 # loader::Error values
-OK, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 7, 8, 9, 10, 13
+OK, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 7, 8, 9, 10, 12
 
 tmp = tempfile.mkdtemp()
 root, dev, other, pub, pub2 = (os.urandom(32) for _ in range(5))
@@ -30,8 +30,8 @@ with open(os.path.join(tmp, "arc_keys.h"), "w") as f:
 major, minor = arcpack.read_abi()
 
 
-def module(arch=1):
-    manifest = arcpack.pack_manifest("test", None, 0)
+def module(arch=1, ram=0):
+    manifest = arcpack.pack_manifest("test", None, ram)
     hsize = struct.calcsize(arcpack.HEADER_FMT)
     seg_off = hsize + len(manifest)
     body_off = seg_off + struct.calcsize(arcpack.SEGMENT_FMT)
@@ -62,6 +62,9 @@ def case(name, blob, expect, system=""):
 
 
 case("root_signed", sign(module(), root), OK, "s")
+# A signed package is still loadable when its declared working heap exceeds
+# one contiguous DRAM span; actual admission is decided by the runner.
+case("large_session_heap", sign(module(ram=1024 * 1024), root), OK, "s")
 large = sign(module() + bytes(2 * 1024 * 1024 + 1), root)
 case("streamed_signed", large, OK, "s")
 damaged = bytearray(large)

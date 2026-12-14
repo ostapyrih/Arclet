@@ -23,7 +23,7 @@ const ArcCaps &current() {
   for (int i = 0; i < board().input_count; i++) c.axes = uint8_t(c.axes + board().inputs[i]->axesAvailable());
   if (c.axes < gamepad::axes()) c.axes = gamepad::axes();
   c.arch = uint8_t(hal::arch());
-  c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS;
+  c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS | ARC_CAP_GAME_MEMORY;
 #ifndef ARCLET_STUDIO_QEMU
   c.flags |= ARC_CAP_LOCAL | ARC_CAP_MATCH | ARC_CAP_SESSIONS;
 #endif

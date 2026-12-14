@@ -74,12 +74,16 @@ void consoleBoot() {
 }
 
 void log(const char *fmt, ...) {
-  if (!console_on) return;
-  char buf[256];
   va_list ap;
   va_start(ap, fmt);
-  const int n = vsnprintf(buf, sizeof buf, fmt, ap);
+  logV(fmt, ap);
   va_end(ap);
+}
+
+void logV(const char *fmt, va_list args) {
+  if (!console_on) return;
+  char buf[256];
+  const int n = vsnprintf(buf, sizeof buf, fmt, args);
   if (n > 0) uart_write_bytes(UART_NUM_0, buf, size_t(n) < sizeof buf ? size_t(n) : sizeof buf - 1);
 }
 
@@ -200,6 +204,7 @@ void taskDelete(Task *t) { vTaskDelete(reinterpret_cast<TaskHandle_t>(t)); }
 void taskSuspendSelf() { vTaskSuspend(nullptr); }
 int taskSelfPriority() { return int(uxTaskPriorityGet(nullptr)); }
 void taskSetSelfPriority(int prio) { vTaskPrioritySet(nullptr, prio); }
+uint32_t taskStackFree(Task *t) { return uxTaskGetStackHighWaterMark(reinterpret_cast<TaskHandle_t>(t)); }
 
 uint32_t taskPc(Task *t) {
   // Xtensa port: the TCB starts with the saved stack pointer; the exception frame

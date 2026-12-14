@@ -346,9 +346,12 @@ NATIVE(findResource) {
   r[0] = 0;
   if (!a[0] || !a[1] || vm.length(a[1]) < 1) return;
   uint32_t size = 0, id = 0;
-  if (vm.program().resource(vm.stringUtf8(a[0]).c_str(), &size, &id)) {
+  const std::string path = vm.stringUtf8(a[0]);
+  if (vm.program().resource(path.c_str(), &size, &id)) {
     memcpy(vm.data(a[1]), &size, sizeof size);
     r[0] = int32_t(id);
+  } else if (vm.host().profileLog && !path.empty() && path[0] != '\001') {
+    vm.host().profileLog("[java] resource missing: %.120s\n", path.c_str());
   }
 }
 

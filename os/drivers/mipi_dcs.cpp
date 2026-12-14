@@ -112,6 +112,7 @@ void MipiDcs::loop() {
       panel_on = true;
     }
     if (profile && diagnostics::profiling()) diagnostics::frameRendered(start);
+    queued_ = false;
     hal::semGive(slot_free_);
   }
 }
@@ -119,10 +120,12 @@ void MipiDcs::loop() {
 void MipiDcs::submit(const Job &j) {
   if (!task_) return;
   hal::semTake(slot_free_, hal::kForever);  // the previous frame has been sent
+  hal::TaskSwitchGuard guard;
   // Canvas frames are read in place: the engine keeps them until the next present.
   work_.mono = j.mono;
   if (j.mono) memcpy(work_.mono_frame, j.mono_frame, hal::kMonoBytes);
   else work_.frame = j.frame;
+  queued_ = true;
   hal::semGive(ready_);
 }
 
@@ -141,7 +144,13 @@ void MipiDcs::presentFrame(const engine::FrameRef &f) {
 }
 
 void MipiDcs::recoverAfterKill() {
-  if (slot_free_) hal::semGive(slot_free_);
+  if (task_ && !queued_) hal::semGive(slot_free_);
+}
+
+void MipiDcs::waitFrame() {
+  if (!task_) return;
+  hal::semTake(slot_free_, hal::kForever);
+  hal::semGive(slot_free_);
 }
 
 void MipiDcs::setTheme(uint16_t fg, uint16_t bg) {

@@ -9,6 +9,7 @@
 
 #include "boards/board.h"
 #include "engine/api.h"
+#include "engine/game_memory.h"
 #include "hal/hal.h"
 #include "kernel/caps.h"
 #include "kernel/gamepad.h"
@@ -28,6 +29,27 @@ namespace {
 // Game time stops while the system holds the game (the gamepad dropped, spec 6.3).
 uint32_t g_paused_ms = 0;
 bool g_pad_in_game = false;  // a gamepad was connected during this game
+engine::GameMemory game_memory;
+// The supervisor and game remain pinned to the same core. Unlike scheduler
+// suspension, this guard also covers service calls that need to block.
+std::atomic<unsigned> critical_calls{0};
+void criticalGameCall(bool entering) {
+  if (entering) ++critical_calls;
+  else --critical_calls;
+}
+using engine::CriticalGameCall;
+
+template <auto Function, typename... Args>
+auto gameCall(Args... args) {
+  CriticalGameCall guard;
+  return Function(args...);
+}
+
+void memorySpace(bool external, size_t &available, size_t &largest) {
+  const auto m = hal::memInfo();
+  available = external ? m.psram_free : m.data_free;
+  largest = external ? hal::largestExternal() : m.data_largest;
+}
 
 uint32_t pMillis() { return hal::millis() - g_paused_ms; }
 uint32_t pMicros() { return hal::micros() - g_paused_ms * 1000u; }
@@ -43,9 +65,9 @@ void holdWhilePadLost() {
   g_pad_in_game = false;
   const bool buttons = input::anyInput();  // the board can take over
   const int lang = settings::get().language;
-  hal::log("[pad] lost during the game: paused\n");
+  gameCall<hal::log>("[pad] lost during the game: paused\n");
   const uint32_t t0 = hal::millis();
-  engine::mixer::setPaused(true, t0);
+  gameCall<engine::mixer::setPaused>(true, t0);
   engine::showSystemScreen(launcher::uiText(lang, launcher::S_PAD_LOST),
                            launcher::uiText(lang, buttons ? launcher::S_PAD_LOST_HINT_BUTTONS
                                                           : launcher::S_PAD_LOST_HINT));
@@ -59,13 +81,16 @@ void holdWhilePadLost() {
     else if (pressed) break;  // resume on release, so the press does not reach the game
   }
   if (input::sourceConnected(input::Source::Gamepad)) g_pad_in_game = true;
-  engine::mixer::setPaused(false, hal::millis());
+  gameCall<engine::mixer::setPaused>(false, hal::millis());
   g_paused_ms += hal::millis() - t0;
-  hal::log("[pad] game resumed after %u ms\n", unsigned(hal::millis() - t0));
+  gameCall<hal::log>("[pad] game resumed after %u ms\n", unsigned(hal::millis() - t0));
 }
 
 // ---- Platform hooks for the portable engine (engine/api.cpp builds SystemApi).
-void pLog(const char *msg) { hal::log("[game] %s\n", msg); }
+void pLog(const char *msg) {
+  CriticalGameCall guard;
+  hal::log("[game] %s\n", msg);
+}
 uint16_t pButtons() {
   input::update();
   holdWhilePadLost();
@@ -255,28 +280,67 @@ void bindEngine() {
   p.stick = pStick;
   p.present_mono = pPresentMono;
   p.present_frame = pPresentFrame;
-  p.save_get = saves::get;
-  p.save_set = saves::set;
-  p.save_erase = saves::erase;
+  p.save_get = gameCall<saves::get>;
+  p.save_set = gameCall<saves::set>;
+  p.save_erase = gameCall<saves::erase>;
   p.language = pLanguage;
   p.battery = pBattery;
   p.rumble = nullptr;
   p.caps = pCaps;
   p.net_status = online::status;
   p.time_unix = online::timeUnix;
-  p.http_get = online::httpGet;
-  p.content_save = online::contentSave;
-  p.content_load = online::contentLoad;
-  p.content_size = online::contentSize;
-  p.content_erase = online::contentErase;
+  p.http_get = gameCall<online::httpGet>;
+  p.content_save = gameCall<online::contentSave>;
+  p.content_load = gameCall<online::contentLoad>;
+  p.content_size = gameCall<online::contentSize>;
+  p.content_erase = gameCall<online::contentErase>;
 #ifndef ARCLET_STUDIO_QEMU
-  p.local = pLocal;
+  p.local = gameCall<pLocal>;
 #endif
-  p.achievement = saves::achievement;
-  p.system_app = sysapp::api;
-  if (hal::memInfo().psram_total) p.alloc_game_frame = hal::allocExternal;
+  p.achievement = gameCall<saves::achievement>;
+  p.system_app = gameCall<sysapp::api>;
+  p.wait_frame = [] { if (auto *display = board().display) display->waitFrame(); };
+  p.memory_active = [] { return game_memory.active(); };
+  p.memory_alloc = allocate;
+  p.memory_resize = resize;
+  p.memory_free = release;
+  p.memory_stats = memoryStats;
+  p.critical_game_call = criticalGameCall;
   engine::bind(p);
   bound = true;
+}
+
+void *allocate(size_t bytes, int prefer_external) {
+  return allocateTagged(bytes, prefer_external, engine::GameMemory::Kind::Other);
+}
+
+void *allocateTagged(size_t bytes, bool prefer_external, engine::GameMemory::Kind kind) {
+  CriticalGameCall guard;
+  return game_memory.allocate(bytes, prefer_external, kind);
+}
+
+void *allocateExternal(size_t bytes, engine::GameMemory::Kind kind) {
+  CriticalGameCall guard;
+  return game_memory.allocateExternal(bytes, kind);
+}
+
+void *resize(void *ptr, size_t bytes, int prefer_external) {
+  return resizeTagged(ptr, bytes, prefer_external, engine::GameMemory::Kind::Other);
+}
+
+void *resizeTagged(void *ptr, size_t bytes, bool prefer_external, engine::GameMemory::Kind kind) {
+  CriticalGameCall guard;
+  return game_memory.resize(ptr, bytes, prefer_external, kind);
+}
+
+void release(void *ptr) {
+  CriticalGameCall guard;
+  game_memory.release(ptr);
+}
+
+void memoryStats(ArcMemoryStats *stats) {
+  CriticalGameCall guard;
+  *stats = game_memory.stats();
 }
 
 namespace {
@@ -284,22 +348,37 @@ struct RunCtx {
   const loader::Module *m;
   int result;
   hal::Sem *done;
+  LaunchStatus::Error error = LaunchStatus::Ok;
 };
 
 void gameTask(void *arg) {
   auto *ctx = static_cast<RunCtx *>(arg);
-  ctx->result = ctx->m->entry(&engine::api());
+  const auto &manifest = ctx->m->info.manifest;
+  game_memory.begin({
+      [](size_t n, bool external) { return external ? hal::allocExternal(n) : hal::allocData(n); },
+      hal::freeMem, memorySpace}, kSystemMemoryReserve);
+  const auto memory = game_memory.stats();
+  const uint64_t grant = uint64_t(memory.internal.available) + memory.external.available;
+  gameCall<hal::log>("[memory] launch internal=%u largest=%u external=%u largest=%u min=%u wanted=%u\n",
+           unsigned(memory.internal.limit), unsigned(memory.internal.largest),
+           unsigned(memory.external.limit), unsigned(memory.external.largest),
+           unsigned(manifest.ram_min), unsigned(manifest.ram_wanted));
+  if (grant < manifest.ram_min) ctx->error = LaunchStatus::HeapBudget;
+  else ctx->result = ctx->m->entry(&engine::api());
   hal::semGive(ctx->done);
   hal::taskSuspendSelf();  // the runner deletes this task; never return from an RTOS task
 }
 }  // namespace
 
-int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
+int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, LaunchStatus *status) {
   hal::profileLoopHeap("prepare_game_image");
   constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
 
   RunCtx ctx{&m, -1, hal::semBinary(false)};
-  if (!ctx.done) return no_task_memory;
+  if (!ctx.done) {
+    if (status) status->error = LaunchStatus::TaskMemory;
+    return no_task_memory;
+  }
   bindEngine();
   engine::beginGame();
   g_paused_ms = 0;
@@ -321,7 +400,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
 
   uint32_t exit_since = 0;
   bool killed = false;
-  if (!task) ctx.result = no_task_memory;
+  if (!task) ctx.error = LaunchStatus::TaskMemory;
   while (task) {
     if (hal::semTake(ctx.done, 20)) break;  // game returned
 #ifndef ARCLET_STUDIO_QEMU
@@ -342,7 +421,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
       exit_since = hal::millis();
     }
     if (engine::exitRequested() && !exit_since) exit_since = hal::millis();  // exit_to_launcher()
-    if (exit_since && hal::millis() - exit_since > kGraceMs) {
+    if (exit_since && hal::millis() - exit_since > kGraceMs && !critical_calls.load()) {
       // The game ignored should_exit() (e.g. stuck in its own loop): stop it.
       hal::taskSuspend(task);
       const uint32_t pc = hal::taskPc(task), text = reinterpret_cast<uintptr_t>(m.text);
@@ -355,8 +434,9 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
       break;
     }
   }
+  const uint32_t stack_free = task ? hal::taskStackFree(task) : 0;
   if (task) hal::taskDelete(task);  // suspended after returning, or stuck
-  if (killed && board().display) board().display->recoverAfterKill();  // it may have died inside present()
+  if (killed && board().display) board().display->recoverAfterKill();
 #ifndef ARCLET_STUDIO_QEMU
   radio.store(Radio::Idle);
   leaveLocal();
@@ -369,9 +449,25 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory) {
 #endif
   online::endGame();
   engine::endGame();  // stops sound (sequences may point into the game) and frees the canvas
+  if (game_memory.active()) {
+    const auto memory = game_memory.stats();
+    using Kind = engine::GameMemory::Kind;
+    const auto heap = game_memory.usage(Kind::JavaHeap);
+    const auto native = game_memory.usage(Kind::JavaNative);
+    const auto decode = game_memory.usage(Kind::JavaDecode);
+    if (heap.peak || native.peak || decode.peak)
+      hal::log("[java] memory_bytes heap_peak=%u native_peak=%u decode_peak=%u decode_live=%u\n",
+               unsigned(heap.peak), unsigned(native.peak), unsigned(decode.peak), unsigned(decode.used));
+    game_memory.end();
+    hal::log("[memory] peak internal=%u external=%u reclaimed=%u stack_free=%u failed_size=%u failure=%d\n",
+             unsigned(memory.internal.peak), unsigned(memory.external.peak),
+             unsigned(memory.internal.used + memory.external.used), unsigned(stack_free),
+             unsigned(memory.failed_size), memory.failure);
+  }
   hal::crashClear();
   saves::close();  // a stopped game keeps everything it stored before HOME
-  const int result = ctx.result;
+  if (status) status->error = ctx.error;
+  const int result = ctx.error == LaunchStatus::Ok ? ctx.result : no_task_memory;
   hal::semDelete(ctx.done);
   input::clearHome();
   hal::taskSetSelfPriority(old_prio);

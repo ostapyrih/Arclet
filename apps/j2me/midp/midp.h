@@ -26,6 +26,7 @@ struct MidpHost {
   uint32_t rms_capacity = 0;
   int32_t (*rms_load)(void *data, uint32_t size) = nullptr;
   int32_t (*rms_store)(const void *data, uint32_t size) = nullptr;
+  void (*png_scratch)(bool active) = nullptr;
 };
 
 const std::vector<NativeEntry> &midpNatives();

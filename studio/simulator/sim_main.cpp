@@ -24,6 +24,7 @@ static arclet::Match onlineMatch;
 #include <vector>
 
 #include "engine/api.h"
+#include "engine/game_memory.h"
 #include "engine/gfx.h"
 #include "engine/mixer.h"
 #include "image_out.h"
@@ -53,8 +54,11 @@ struct Options {
   int scale = 3;
   uint16_t fg = 0xFFFF, bg = 0x0000;
   bool full_buttons = true;  // --buttons core: only the six Arduboy buttons, like the smallest console
+  size_t heap_bytes = 160 * 1024;
+  size_t psram_bytes = 0;
 } O;
 
+engine::GameMemory game_memory;
 int g_w = 320, g_h = 240;
 std::vector<uint16_t> g_screen;
 int g_frame = 0;  // frames presented so far
@@ -177,7 +181,8 @@ const ArcCaps *pCaps() {
   static ArcCaps c;
   c.size = sizeof c;
   const char *mode = getenv("ARCLET_SIM_NETWORK");
-  c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS;
+  c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS | ARC_CAP_GAME_MEMORY;
+  if (O.psram_bytes) c.flags |= ARC_CAP_PSRAM;
 #ifdef ARCLET_SIM_MATCH
   c.flags |= ARC_CAP_MATCH | ARC_CAP_SESSIONS;
 #endif
@@ -191,7 +196,9 @@ const ArcCaps *pCaps() {
   c.audio = 4;
   c.buttons = O.full_buttons ? 0xFFFFu : ARC_BTN_CORE;
   c.arch = 0x7F;  // host
-  c.ram_free = 160 * 1024;
+  const auto memory = game_memory.stats();
+  c.ram_free = uint32_t(memory.internal.largest);
+  c.psram_free = uint32_t(memory.external.available);
   return &c;
 }
 
@@ -317,6 +324,8 @@ int32_t pContentErase(const char *n) {
 }
 
 void finish(int code) {
+  engine::endGame();
+  game_memory.end();
   if (!O.wav.empty()) {
     sim::writeWav(O.wav, g_audio, engine::mixer::kRate);
     printf("[sim] audio %.2f s -> %s\n", double(g_audio.size()) / engine::mixer::kRate, O.wav.c_str());
@@ -390,9 +399,16 @@ void pumpWindow() {}
 void usage() {
   puts("usage: <game> [--display mono|color] [--window] [--realtime] [--frames N] [--snap 1,30,60] [--out DIR]\n"
        "              [--input FILE] [--record FILE] [--wav FILE] [--saves DIR] [--lang uk|en] [--scale N]\n"
-       "              [--buttons full|core]\n"
+       "              [--buttons full|core] [--heap-kib N] [--psram-kib N]\n"
        "input/record file: lines '<frame> <buttons>', e.g. '30 A+RIGHT', '45 -' (held from that frame on)");
   exit(2);
+}
+
+size_t heapBytes(const std::string &arg) {
+  if (arg.empty() || arg.find_first_not_of("0123456789") != std::string::npos) usage();
+  const unsigned long long kib = strtoull(arg.c_str(), nullptr, 10);
+  if (kib > UINT32_MAX / 1024) usage();
+  return size_t(kib) * 1024;
 }
 }  // namespace
 
@@ -437,6 +453,8 @@ int main(int argc, char **argv) {
     else if (a == "--window") O.window = true;
     else if (a == "--realtime") O.realtime = true;
     else if (a == "--frames") O.frames = atoi(next().c_str());
+    else if (a == "--heap-kib") O.heap_bytes = heapBytes(next());
+    else if (a == "--psram-kib") O.psram_bytes = heapBytes(next());
     else if (a == "--snap") { std::string s = next(); for (char *p = strtok(&s[0], ","); p; p = strtok(nullptr, ",")) O.snaps.insert(atoi(p)); }
     else if (a == "--out") O.out = next();
     else if (a == "--input") O.input = next();
@@ -508,13 +526,29 @@ int main(int argc, char **argv) {
     return progress == goal ? 1 : 0;
   };
   p.system_app = arclet_sim_system_app;
+  game_memory.begin({
+      [](size_t n, bool) { return malloc(n); }, free,
+      [](bool external, size_t &available, size_t &largest) {
+        available = largest = external ? O.psram_bytes : O.heap_bytes;
+      }}, 0);
+  p.memory_alloc = [](size_t n, int external) { return game_memory.allocate(n, external); };
+  p.memory_resize = [](void *ptr, size_t n, int external) { return game_memory.resize(ptr, n, external); };
+  p.memory_free = [](void *ptr) { game_memory.release(ptr); };
+  p.memory_stats = [](ArcMemoryStats *stats) { *stats = game_memory.stats(); };
+  p.memory_active = [] { return game_memory.active(); };
   engine::bind(p);
   engine::beginGame();
   arc_sys = &engine::api();
+#ifdef ARCLET_SIM_RAM_MIN
+  const auto memory = game_memory.stats();
+  if (uint64_t(memory.internal.limit) + memory.external.limit < ARCLET_SIM_RAM_MIN) {
+    fputs("[sim] not enough memory for the declared game heap\n", stderr);
+    finish(-1);
+  }
+#endif
   const int code = game_main(arc_sys);
 #ifdef ARCLET_SIM_MATCH
   onlineMatch.finish();
 #endif
-  engine::endGame();
   finish(code);
 }

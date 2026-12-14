@@ -74,15 +74,16 @@ int32_t aKvSet(const char *k, const void *b, uint32_t n) { return (k && k[0] != 
 uint16_t g_tone_buf[2][3];
 int g_tone_cur = 0;
 void aTone(uint32_t hz, uint32_t ms) {
+  CriticalGameCall guard;
   if (hz == 0 && ms == 0) return mixer::stop(0);
   g_tone_cur ^= 1;
   uint16_t *b = g_tone_buf[g_tone_cur];
   b[0] = uint16_t(hz); b[1] = uint16_t(ms ? ms : 0); b[2] = 0x8000;
   mixer::sequence(b);
 }
-void aToneSeq(const uint16_t *s) { mixer::sequence(s); }
-void aToneStop() { mixer::stop(0); }
-int aTonePlaying() { return mixer::channelBusy(0) ? 1 : 0; }
+void aToneSeq(const uint16_t *s) { CriticalGameCall guard; mixer::sequence(s); }
+void aToneStop() { CriticalGameCall guard; mixer::stop(0); }
+int aTonePlaying() { CriticalGameCall guard; return mixer::channelBusy(0) ? 1 : 0; }
 
 // 0.5
 const char *aVersion() { return P.version; }
@@ -140,7 +141,15 @@ uint16_t aRepeat() { return in.repeat; }
 uint32_t aSources() { return P.input_sources ? P.input_sources() : ARC_INPUT_BUTTONS; }
 int16_t aStick(uint32_t axis) { return P.stick ? P.stick(axis) : 0; }
 
-int aGfxBegin(uint32_t mode) { return gfxBegin(mode, P.display_class, P.alloc_game_frame); }
+void *allocateFrame(size_t bytes) { return P.memory_alloc(bytes, true); }
+bool managedCanvas() { return P.memory_active && P.memory_active(); }
+
+int aGfxBegin(uint32_t mode) {
+  if (P.wait_frame) P.wait_frame();
+  CriticalGameCall guard;
+  if (managedCanvas()) return gfxBegin(mode, P.display_class, allocateFrame, P.memory_free);
+  return gfxBegin(mode, P.display_class);
+}
 void aEndFrame() {
   if (!gfxActive()) return;
   const FrameRef f = gfxSwap();
@@ -164,12 +173,15 @@ const char *aTr(const ArcStrings *t, uint32_t id) {
   return s ? s : "";
 }
 
-void aSndNote(uint32_t ch, uint32_t w, uint32_t hz, uint32_t v, uint32_t ms) { mixer::note(ch, w, hz, v, ms); }
-void aSndSample(uint32_t ch, const ArcSample *s, uint32_t v) { mixer::sample(ch, s, v); }
-void aSndStop(uint32_t ch) { mixer::stop(ch); }
-void aMusicPlay(const ArcSong *s) { mixer::musicPlay(s); }
-void aMusicStop() { mixer::musicStop(); }
-int aMusicPlaying() { return mixer::musicPlaying() ? 1 : 0; }
+void aSndNote(uint32_t ch, uint32_t w, uint32_t hz, uint32_t v, uint32_t ms) {
+  CriticalGameCall guard;
+  mixer::note(ch, w, hz, v, ms);
+}
+void aSndSample(uint32_t ch, const ArcSample *s, uint32_t v) { CriticalGameCall guard; mixer::sample(ch, s, v); }
+void aSndStop(uint32_t ch) { CriticalGameCall guard; mixer::stop(ch); }
+void aMusicPlay(const ArcSong *s) { CriticalGameCall guard; mixer::musicPlay(s); }
+void aMusicStop() { CriticalGameCall guard; mixer::musicStop(); }
+int aMusicPlaying() { CriticalGameCall guard; return mixer::musicPlaying() ? 1 : 0; }
 const ArcCaps *aCaps() {
   static ArcCaps fallback;  // a platform without caps: the Arduboy-class minimum
   if (P.caps) return P.caps();
@@ -208,6 +220,16 @@ int32_t aAchievement(const char *code, const char *title, uint32_t goal, uint32_
 }
 
 const void *aSystemApp() { return P.system_app ? P.system_app() : nullptr; }
+void *aMemoryAlloc(size_t bytes, int external) { return P.memory_alloc ? P.memory_alloc(bytes, external) : nullptr; }
+void *aMemoryResize(void *ptr, size_t bytes, int external) {
+  return P.memory_resize ? P.memory_resize(ptr, bytes, external) : nullptr;
+}
+void aMemoryFree(void *ptr) { if (P.memory_free) P.memory_free(ptr); }
+void aMemoryStats(ArcMemoryStats *stats) {
+  if (!stats) return;
+  if (P.memory_stats) P.memory_stats(stats);
+  else *stats = {};
+}
 
 SystemApi g_api = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
@@ -226,6 +248,7 @@ SystemApi g_api = {
     aCaps,
     aNetStatus, aTimeUnix, aHttpGet, aContentSave, aContentLoad, aContentSize, aContentErase,
     aSystemApp, aAchievement, aLocal,
+    aMemoryAlloc, aMemoryResize, aMemoryFree, aMemoryStats,
 };
 }  // namespace
 
@@ -244,18 +267,40 @@ void beginGame() {
 }
 
 void endGame() {
+  if (P.wait_frame) P.wait_frame();
   mixer::reset();
   gfxShutdown();
 }
 
+CriticalGameCall::CriticalGameCall() {
+  if (P.critical_game_call) P.critical_game_call(true);
+}
+
+CriticalGameCall::~CriticalGameCall() {
+  if (P.critical_game_call) P.critical_game_call(false);
+}
+
+int beginUi(int w, int h) {
+  if (P.wait_frame) P.wait_frame();
+  CriticalGameCall guard;
+  if (managedCanvas()) return gfxBeginUi(w, h, allocateFrame, P.memory_free);
+  return gfxBeginUi(w, h);
+}
+
 void showSystemScreen(const char *title, const char *text) {
-  if (!gfxSystemBegin()) return;
-  constexpr uint32_t kInk = 7;  // white in the default palette
-  gfxClear(0);
-  textDraw(title, 64, 3, kInk, ARC_ALIGN_CENTER);
-  gfxLine(4, 15, 123, 15, kInk);
-  textBox(text, 4, 21, 120, kInk, ARC_ALIGN_CENTER);
-  const FrameRef f = gfxSystemEnd();
+  // The overlay shares one palette between its two pixel buffers.
+  if (P.wait_frame) P.wait_frame();
+  FrameRef f;
+  {
+    CriticalGameCall guard;
+    if (!gfxSystemBegin()) return;
+    constexpr uint32_t kInk = 7;  // white in the default palette
+    gfxClear(0);
+    textDraw(title, 64, 3, kInk, ARC_ALIGN_CENTER);
+    gfxLine(4, 15, 123, 15, kInk);
+    textBox(text, 4, 21, 120, kInk, ARC_ALIGN_CENTER);
+    f = gfxSystemEnd();
+  }
   if (!f.pixels) return;
   if (P.display_class == ARC_DISPLAY_MONO) {
     static uint8_t mono[1024];

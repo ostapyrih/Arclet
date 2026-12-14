@@ -212,6 +212,15 @@ public class RecordStore {
     }
   }
 
+  public int getRecord(int id, byte[] buffer, int offset) throws RecordStoreException {
+    synchronized (LOCK) {
+      checkOpen();
+      byte[] data = ((Record) records.elementAt(recordIndex(id))).data;
+      System.arraycopy(data, 0, buffer, offset, data.length);
+      return data.length;
+    }
+  }
+
   public int getNumRecords() throws RecordStoreNotOpenException {
     synchronized (LOCK) {
       checkOpen();

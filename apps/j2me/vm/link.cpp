@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <tuple>
 
 #include "vm/program.h"
 
@@ -176,7 +177,7 @@ class Linker {
   std::map<std::string, int32_t> by_name_;       // class file number
   std::map<std::string, int32_t> classes_;       // linked class number
   std::map<std::string, uint32_t> selectors_;
-  std::map<std::pair<int32_t, std::string>, FieldRef> fields_;  // (class, name)
+  std::map<std::tuple<int32_t, std::string, std::string>, FieldRef> fields_;  // (class, name, descriptor)
   std::vector<std::string> defining_;            // cycle check
 
   bool fail(const std::string &why) {
@@ -294,7 +295,7 @@ class Linker {
         for (int k = 0; k < (r.wide ? 2 : 1); k++) cl.refs.push_back(ref);
         cl.slots += r.wide ? 2 : 1;
       }
-      fields_[{id, m.name}] = r;
+      fields_[{id, m.name, m.desc}] = r;
       p_.fields.push_back({id, m.name, m.desc, r.slot, r.is_static});
     }
 
@@ -344,15 +345,15 @@ class Linker {
     return uint32_t(p_.strings.size() - 1);
   }
 
-  bool findField(int32_t cls, const std::string &name, FieldRef &out) {
+  bool findField(int32_t cls, const std::string &name, const std::string &desc, FieldRef &out) {
     for (int32_t c = cls; c != kNone; c = p_.classes[c].super) {
-      auto it = fields_.find({c, name});
+      auto it = fields_.find({c, name, desc});
       if (it != fields_.end()) {
         out = it->second;
         return true;
       }
       for (int32_t i : p_.classes[c].interfaces) {  // interface constants
-        auto f = fields_.find({i, name});
+        auto f = fields_.find({i, name, desc});
         if (f != fields_.end()) {
           out = f->second;
           return true;
@@ -440,7 +441,8 @@ class Linker {
           const int32_t oc = classByName(owner);
           if (oc == kNone) return false;
           FieldRef f;
-          if (!findField(oc, cf.utf8(nat.a), f)) return fail("no field " + owner + "." + cf.utf8(nat.a) + " (" + where + ")");
+          if (!findField(oc, cf.utf8(nat.a), cf.utf8(nat.b), f))
+            return fail("no field " + owner + "." + cf.utf8(nat.a) + " " + cf.utf8(nat.b) + " (" + where + ")");
           const bool st = op <= 0xB3;
           if (st != f.is_static) return fail("static mismatch for " + owner + "." + cf.utf8(nat.a));
           static const uint8_t kQ[4] = {Q_GETSTATIC, Q_PUTSTATIC, Q_GETFIELD, Q_PUTFIELD};

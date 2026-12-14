@@ -27,7 +27,8 @@ extern "C" void app_main() {
 #else
   const int core = arclet::hal::kCoreGame;
 #endif
-  // Studio uploads mount scratch storage and verify packages on the launcher stack.
-  const uint32_t loop_stack = arclet::hal::consoleEnabled() ? 12 * 1024 : 8 * 1024;
+  // The launcher verifies signed modules and restores Java ME packages on this
+  // stack in both release firmware and Studio.
+  constexpr uint32_t loop_stack = 12 * 1024;
   xTaskCreatePinnedToCore(loopTask, "loop", loop_stack, nullptr, 2, nullptr, core);
 }

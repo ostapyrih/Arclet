@@ -37,9 +37,17 @@ public class RmsTest extends MIDlet {
       records.reset();
       byte[] first = records.nextRecord();
       check(first.length == 2 && first[0] == 6 && first[1] == 7);
+      byte[] buffer = {1, 0, 0, 2};
+      check(store.getRecord(1, buffer, 1) == 2);
+      check(buffer[0] == 1 && buffer[1] == 6 && buffer[2] == 7 && buffer[3] == 2);
+      try {
+        store.getRecord(1, buffer, 3);
+        throw new RuntimeException("RMS accepted an undersized buffer");
+      } catch (ArrayIndexOutOfBoundsException expected) {}
       check(records.nextRecord()[0] == 7 && !records.hasNextElement());
       records.destroy();
       check(store.addRecord(null, 0, 0) == 3);
+      check(store.getRecord(3, buffer, buffer.length) == 0);
       store.closeRecordStore();
       RecordStore.deleteRecordStore("test");
       check(RecordStore.listRecordStores() == null);

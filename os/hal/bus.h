@@ -29,6 +29,7 @@ struct SpiPanelPins {
   int8_t sclk, mosi, cs, dc;
   uint32_t hz;
   size_t max_transfer;  // largest pixel transfer in bytes
+  int8_t sd_miso, sd_cs;  // -1 when no microSD shares the bus
 };
 class SpiPanelBus {
  public:

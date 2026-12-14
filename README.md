@@ -77,6 +77,20 @@ Start with the SDK documentation: [English](sdk/docs/en/README.md) · [Укра�
 | `gamepad-color` | ILI9341 320×240, SPI, no buttons | piezo | builds; not tried on hardware |
 | `heltec-v3` | Heltec WiFi LoRa 32 V3: SSD1306 128×64, PRG = HOME, no other buttons | none | gamepad-first; being tried |
 | `h1-s3-r1` | Arclet H1: ST7789 320×240, 16 buttons, sticks | I²S amplifier | builds; the board is not made yet |
+| `kodeck-v05` | Kodeck v0.5: ILI9341V 320×240, analog stick and six buttons | MAX98357A I²S | hardware test pending |
+
+**Kodeck v0.5** uses the [official pin map](https://github.com/kodeckproject/kodeck-library/blob/main/src/KodeckConfig.h)
+for the ESP32-S3 board and test bench (16 MB flash, octal PSRAM).
+The stick also acts as a D-pad. Hold **L + R** for 1.5 seconds for HOME.
+Arclet supports the shared SPI microSD slot and battery level; touch and USB power sensing are not used.
+
+```bash
+pio run -e kodeck-v05            # build
+pio run -e kodeck-v05 -t upload  # flash over USB
+```
+
+If USB upload does not enter the bootloader automatically, hold **X (BOOT)** while resetting,
+then release it. Back up the existing firmware and data before the first flash: Arclet uses its own partition layout.
 
 Breadboard prototype: ESP32-WROOM DevKit, 6 buttons to GND (internal pull-ups).
 

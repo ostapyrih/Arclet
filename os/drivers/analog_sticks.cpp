@@ -5,8 +5,15 @@
 namespace arclet::drivers {
 
 namespace {
-constexpr int kInitialSpan = 1200;  // assumed reach until the stick shows more (12-bit ADC)
 constexpr int kDeadZone = 2600;     // of 32767, ~8 %
+constexpr int kPress = 16384;
+constexpr int kRelease = 12288;
+
+uint32_t direction(int value, uint32_t held, uint32_t negative, uint32_t positive) {
+  if (value <= -(held & negative ? kRelease : kPress)) return negative;
+  if (value >= (held & positive ? kRelease : kPress)) return positive;
+  return 0;
+}
 }  // namespace
 
 AnalogSticks::AnalogSticks(const Sticks &cfg) : cfg_(cfg) {
@@ -19,8 +26,8 @@ AnalogSticks::AnalogSticks(const Sticks &cfg) : cfg_(cfg) {
       if (v >= 0) sum += v, n++;
     }
     center_[i] = n ? sum / n : 2048;  // sticks rest at the centre when the console starts
-    lo_[i] = center_[i] - kInitialSpan;
-    hi_[i] = center_[i] + kInitialSpan;
+    lo_[i] = center_[i] - cfg_.initial_span;
+    hi_[i] = center_[i] + cfg_.initial_span;
   }
 }
 
@@ -29,7 +36,11 @@ uint32_t AnalogSticks::read() {
   const int i = next_axis_;
   if (++next_axis_ >= axesAvailable()) next_axis_ = 0;
   sampled_[i] = sampleAxis(i);
-  return 0;
+  if (cfg_.left_as_dpad) {
+    directions_ = direction(axis(0), directions_, BTN_LEFT, BTN_RIGHT) |
+                  direction(axis(1), directions_, BTN_UP, BTN_DOWN);
+  }
+  return directions_;
 }
 
 int16_t AnalogSticks::axis(int i) {

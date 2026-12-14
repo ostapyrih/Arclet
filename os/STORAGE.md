@@ -39,8 +39,10 @@ does not format a card. Use a 3.3 V compatible interface and common ground.
 | --- | --- | --- | --- | --- |
 | breadboard-mono | 14 | 13 | 27 | 26 |
 | h1-s3-r1 | 39 | 40 | 41 | 42 |
+| kodeck-v05 | 12 | 11 | 41 | 39 |
 
-Other boards require all four build flags ARCLET_SD_SCK, ARCLET_SD_MOSI,
+Kodeck shares SPI2 with its display, using separate chip selects. Other boards
+require all four build flags ARCLET_SD_SCK, ARCLET_SD_MOSI,
 ARCLET_SD_MISO and ARCLET_SD_CS on unused GPIOs with SPI3 available.
 
 ## Migrating an existing console via USB

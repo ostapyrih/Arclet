@@ -1,7 +1,9 @@
 #include "hal/hal.h"
 
-#if defined(ARCLET_BOARD_HELTEC_V3)
+#if defined(ARCLET_BOARD_HELTEC_V3) || defined(ARCLET_BOARD_KODECK_V05)
 #include <atomic>
+#endif
+#if defined(ARCLET_BOARD_HELTEC_V3)
 #include <esp_adc/adc_cali_scheme.h>
 #include <esp_adc/adc_oneshot.h>
 
@@ -10,22 +12,15 @@
 
 namespace arclet::hal {
 
-#if defined(ARCLET_BOARD_HELTEC_V3)
+#if defined(ARCLET_BOARD_KODECK_V05)
+int adcReadMillivolts(int pin);  // shares the ADC1 driver with the sticks
+#endif
+
+#if defined(ARCLET_BOARD_HELTEC_V3) || defined(ARCLET_BOARD_KODECK_V05)
 namespace {
 
-constexpr int kDividerEnable = 37;
-constexpr auto kBatteryChannel = ADC_CHANNEL_0;  // ADC1_CH0, GPIO1
-constexpr auto kAttenuation = ADC_ATTEN_DB_2_5;
-constexpr auto kBitWidth = ADC_BITWIDTH_12;
-constexpr uint32_t kSettleUs = 250000;  // high-impedance divider and its filter capacitor
 constexpr uint32_t kSampleIntervalUs = 5000000;
-
-adc_oneshot_unit_handle_t adc = nullptr;
-adc_cali_handle_t calibration = nullptr;
 std::atomic<int> percent{-1};
-uint32_t enabledAt = 0;
-uint32_t lastSample = 0;
-bool dividerEnabled = false;
 
 int estimatePercent(int millivolts) {
   if (millivolts < 2800 || millivolts > 4350) return -1;
@@ -41,6 +36,18 @@ int estimatePercent(int millivolts) {
   }
   return 100;
 }
+
+#if defined(ARCLET_BOARD_HELTEC_V3)
+constexpr int kDividerEnable = 37;
+constexpr auto kBatteryChannel = ADC_CHANNEL_0;  // ADC1_CH0, GPIO1
+constexpr auto kAttenuation = ADC_ATTEN_DB_2_5;
+constexpr auto kBitWidth = ADC_BITWIDTH_12;
+constexpr uint32_t kSettleUs = 250000;  // high-impedance divider and its filter capacitor
+adc_oneshot_unit_handle_t adc = nullptr;
+adc_cali_handle_t calibration = nullptr;
+uint32_t enabledAt = 0;
+uint32_t lastSample = 0;
+bool dividerEnabled = false;
 
 void sample(void *) {
   const uint32_t now = micros();
@@ -74,10 +81,28 @@ void sample(void *) {
     percent.store(estimatePercent((dividerMv * 49 + 5) / 10), std::memory_order_relaxed);
   }
 }
+#else
+void sample(void *) {
+  constexpr int kBatteryPin = 1;
+  constexpr int kSamples = 8;
+  int total = 0, count = 0;
+  for (int i = 0; i < kSamples; ++i) {
+    const int mv = adcReadMillivolts(kBatteryPin);
+    if (mv >= 0) {
+      total += mv;
+      ++count;
+    }
+  }
+  // 100 kΩ over 100 kΩ on the board.
+  percent.store(count >= kSamples / 2 ? estimatePercent((total * 2 + count / 2) / count) : -1,
+                std::memory_order_relaxed);
+}
+#endif
 
 }  // namespace
 
 void batteryBegin() {
+#if defined(ARCLET_BOARD_HELTEC_V3)
   // This profile has no analog sticks; the Heltec battery monitor owns ADC1.
   adc_oneshot_unit_init_cfg_t unit{};
   unit.unit_id = ADC_UNIT_1;
@@ -99,6 +124,11 @@ void batteryBegin() {
   gpioInput(kDividerEnable, false);
   lastSample = micros() - kSampleIntervalUs;
   timerPeriodic("battery", kSettleUs, sample, nullptr);
+#else
+  // Boot samples before the stick timer starts; subsequent reads run on that same timer task.
+  sample(nullptr);
+  timerPeriodic("battery", kSampleIntervalUs, sample, nullptr);
+#endif
 }
 
 int batteryPercent() { return percent.load(std::memory_order_relaxed); }

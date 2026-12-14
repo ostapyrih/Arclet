@@ -13,7 +13,9 @@ class AnalogSticks : public hal::InputDevice {
  public:
   explicit AnalogSticks(const Sticks &cfg);
   const char *name() const override { return "sticks"; }
-  uint32_t buttonsAvailable() const override { return 0; }  // stick presses come from the expander
+  uint32_t buttonsAvailable() const override {
+    return cfg_.left_as_dpad ? BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT : 0;
+  }
   uint8_t axesAvailable() const override { return uint8_t(cfg_.count * 2); }
   uint32_t read() override;
   int16_t axis(int i) override;
@@ -24,6 +26,7 @@ class AnalogSticks : public hal::InputDevice {
   int center_[4], lo_[4], hi_[4];
   std::atomic<int16_t> sampled_[4]{};
   uint8_t next_axis_ = 0;
+  uint32_t directions_ = 0;
   int16_t sampleAxis(int i);
 };
 

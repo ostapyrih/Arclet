@@ -39,6 +39,7 @@ struct SpiDisplay {
   bool swap_xy, mirror_x, mirror_y, invert_colors;
   uint8_t x_gap, y_gap;  // where the visible area starts in controller RAM (ST7735 0.96": 26, 1)
   bool bgr;              // panel wired blue-first (typical for ILI9341 and ST7735)
+  int8_t sd_miso = -1, sd_cs = -1;  // optional microSD on the panel's SPI bus
 };
 
 // Virtual buttons: the game bits are ARC_BTN_* (system_api.h); HOME is the system's.
@@ -83,6 +84,8 @@ struct Sticks {
   uint8_t count;  // 0, 1 or 2
   int8_t lx, ly, rx, ry;
   bool invert_y;  // ADC grows upwards on this board (Arclet sticks: y negative = up)
+  bool left_as_dpad = false;
+  uint16_t initial_span = 1200;  // initial reach on either side of center, in ADC counts
 };
 
 struct BoardDesc {

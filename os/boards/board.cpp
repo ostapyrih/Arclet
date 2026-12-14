@@ -52,7 +52,7 @@ hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
     c.st7735 = d.display == DisplayKind::ST7735_SPI;
     auto *panel = new drivers::MipiDcs(c);
     const hal::SpiPanelPins pins = {s.sclk, s.mosi, s.cs, s.dc, s.hz,
-                                    size_t(s.width) * drivers::MipiDcs::kBandRows * 2};
+                                    size_t(s.width) * drivers::MipiDcs::kBandRows * 2, s.sd_miso, s.sd_cs};
     if (panel->begin(hal::spiPanelOpen(pins, drivers::MipiDcs::onDmaDone, panel))) return panel;
     delete panel;
     return nullptr;

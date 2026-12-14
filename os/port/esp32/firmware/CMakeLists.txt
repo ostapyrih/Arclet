@@ -20,6 +20,9 @@ idf_component_register(
 if(CONFIG_SOC_DAC_SUPPORTED)
   idf_component_optional_requires(PRIVATE esp_driver_dac)
 endif()
+if(CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED)
+  idf_component_optional_requires(PRIVATE esp_driver_usb_serial_jtag)
+endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall)
 # The Java machine: Java float semantics (no fused multiply-add), and found as vm/... too.
 file(GLOB J2ME_SRCS "${ROOT}/apps/j2me/vm/*.cpp" "${ROOT}/apps/j2me/midp/*.cpp")

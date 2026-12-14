@@ -15,6 +15,7 @@
 
 #include "hal/hal.h"
 #include "hal/storage.h"
+#include "port/esp32/sd_card.h"
 
 namespace arclet::hal {
 
@@ -207,25 +208,32 @@ void mountCard() {
   constexpr int pins[] = {-1, -1, -1, -1};
 #endif
   if (pins[0] < 0) return;
-  sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-  host.slot = SPI3_HOST;
   spi_bus_config_t bus = {};
   bus.sclk_io_num = pins[0];
   bus.mosi_io_num = pins[1];
   bus.miso_io_num = pins[2];
   bus.quadwp_io_num = bus.quadhd_io_num = -1;
   if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return;
+  if (!mountSpiCard(SPI3_HOST, pins[3])) spi_bus_free(SPI3_HOST);
+}
+
+}  // namespace
+
+bool mountSpiCard(spi_host_device_t bus, int cs) {
+  sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+  host.slot = bus;
   sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
-  dev.host_id = SPI3_HOST;
-  dev.gpio_cs = gpio_num_t(pins[3]);
+  dev.host_id = bus;
+  dev.gpio_cs = gpio_num_t(cs);
   esp_vfs_fat_mount_config_t cfg = {};
   cfg.max_files = 4;
   sdmmc_card_t *card = nullptr;
-  if (esp_vfs_fat_sdspi_mount("/sd", &host, &dev, &cfg, &card) == ESP_OK)
-    g_card.cardReady();
-  else spi_bus_free(SPI3_HOST);
+  if (esp_vfs_fat_sdspi_mount("/sd", &host, &dev, &cfg, &card) != ESP_OK) return false;
+  g_card.cardReady();
+  return true;
 }
 
+namespace {
 nvs_handle_t prefs() {
   static nvs_handle_t h = 0;
   static bool open = false;

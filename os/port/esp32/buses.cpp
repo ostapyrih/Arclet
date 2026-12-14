@@ -3,6 +3,7 @@
 #include <esp_attr.h>
 #include <driver/i2c_master.h>
 #include <driver/spi_master.h>
+#include <esp_adc/adc_cali_scheme.h>
 #include <esp_adc/adc_oneshot.h>
 #include <esp_lcd_panel_io.h>
 
@@ -10,6 +11,7 @@
 #include <mutex>
 
 #include "hal/bus.h"
+#include "port/esp32/sd_card.h"
 
 namespace arclet::hal {
 
@@ -31,12 +33,11 @@ void gpioOutput(int pin, bool level) {
 bool gpioRead(int pin) { return gpio_get_level(gpio_num_t(pin)) != 0; }
 void gpioWrite(int pin, bool level) { gpio_set_level(gpio_num_t(pin), level); }
 
+namespace {
 // 12-bit reading, full range (12 dB attenuation), as the sticks and battery divider expect.
-int adcRead(int pin) {
+int readAdc(int pin, adc_unit_t &unit, adc_channel_t &ch) {
   static adc_oneshot_unit_handle_t units[2] = {};
   static uint64_t configured = 0;
-  adc_unit_t unit;
-  adc_channel_t ch;
   if (adc_oneshot_io_to_channel(pin, &unit, &ch) != ESP_OK) return -1;
   adc_oneshot_unit_handle_t &u = units[unit == ADC_UNIT_1 ? 0 : 1];
   if (!u) {
@@ -54,6 +55,34 @@ int adcRead(int pin) {
   int v = 0;
   return adc_oneshot_read(u, ch, &v) == ESP_OK ? v : -1;  // ADC2 is busy while Wi-Fi runs (ESP32)
 }
+}  // namespace
+
+int adcRead(int pin) {
+  adc_unit_t unit;
+  adc_channel_t channel;
+  return readAdc(pin, unit, channel);
+}
+
+#if defined(ARCLET_BOARD_KODECK_V05)
+int adcReadMillivolts(int pin) {
+  static adc_cali_handle_t calibration[SOC_ADC_CHANNEL_NUM(0)] = {};
+  adc_unit_t unit;
+  adc_channel_t channel;
+  const int raw = readAdc(pin, unit, channel);
+  if (raw < 0 || unit != ADC_UNIT_1) return -1;
+  auto &handle = calibration[channel];
+  if (!handle) {
+    adc_cali_curve_fitting_config_t config{};
+    config.unit_id = unit;
+    config.chan = channel;
+    config.atten = ADC_ATTEN_DB_12;
+    config.bitwidth = ADC_BITWIDTH_12;
+    if (adc_cali_create_scheme_curve_fitting(&config, &handle) != ESP_OK) return -1;
+  }
+  int mv;
+  return adc_cali_raw_to_voltage(handle, raw, &mv) == ESP_OK ? mv : -1;
+}
+#endif
 
 namespace {
 class MasterBus : public I2cBus {
@@ -147,11 +176,19 @@ SpiPanelBus *spiPanelOpen(const SpiPanelPins &p, DoneFn on_done, void *arg) {
   spi_bus_config_t bus = {};
   bus.sclk_io_num = p.sclk;
   bus.mosi_io_num = p.mosi;
-  bus.miso_io_num = -1;
+  bus.miso_io_num = p.sd_miso;
   bus.quadwp_io_num = -1;
   bus.quadhd_io_num = -1;
   bus.max_transfer_sz = int(p.max_transfer);
+  // Put the SD card in SPI mode before the LCD drives the bus. Until then an
+  // inserted card can respond to clocks even when its chip select is high.
+  if (p.sd_cs >= 0) {
+    gpioOutput(p.cs, true);
+    gpioOutput(p.sd_cs, true);
+  }
   if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return nullptr;
+  const bool cardMounted = p.sd_cs >= 0 && mountSpiCard(SPI2_HOST, p.sd_cs);
+  if (p.sd_cs >= 0 && !cardMounted) gpioOutput(p.sd_cs, true);
   auto *b = new LcdIoBus();
   b->done = on_done;
   b->arg = arg;
@@ -166,6 +203,7 @@ SpiPanelBus *spiPanelOpen(const SpiPanelPins &p, DoneFn on_done, void *arg) {
   cfg.on_color_trans_done = onTransDone;
   cfg.user_ctx = b;
   if (esp_lcd_new_panel_io_spi(SPI2_HOST, &cfg, &b->io) != ESP_OK) {
+    if (!cardMounted) spi_bus_free(SPI2_HOST);
     delete b;
     return nullptr;
   }

@@ -182,6 +182,17 @@ uint32_t largestExternal() { return heap_caps_get_largest_free_block(MALLOC_CAP_
 void *allocDma(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_DMA); }
 void freeMem(void *p) { heap_caps_free(p); }
 
+#ifdef ARCLET_STUDIO_QEMU
+void runtimeMemory(const char *stage) {
+  constexpr unsigned dma = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
+  const auto m = memInfo();
+  log("[probe] %s exec=%u/%u dram=%u/%u dma=%u/%u psram=%u/%u loop_stack=%u\n",
+      stage, unsigned(m.exec_free), unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_EXEC)),
+      unsigned(m.data_free), unsigned(m.data_largest), unsigned(heap_caps_get_free_size(dma)),
+      unsigned(heap_caps_get_largest_free_block(dma)), unsigned(m.psram_free), unsigned(largestExternal()),
+      unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+}
+#endif
 MemInfo memInfo() {
   return {uint32_t(heap_caps_get_free_size(MALLOC_CAP_EXEC)), uint32_t(heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
           uint32_t(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),

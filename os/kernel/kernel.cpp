@@ -644,6 +644,9 @@ class FirmwareHost : public launcher::LauncherHost {
 #include "kernel/cloud.inc"
 
 void printMemory(const char *when) {
+#ifdef ARCLET_STUDIO_QEMU
+  hal::runtimeMemory(when);
+#endif
   const hal::MemInfo m = hal::memInfo();
   hal::log("[memory] %s: exec free %u, DRAM free %u, largest DRAM block %u\n", when, unsigned(m.exec_free),
            unsigned(m.data_free), unsigned(m.data_largest));
@@ -773,6 +776,30 @@ bool receiveStudioGame() {
 void devCommand(int c) {
 #if ARCLET_DEV_MODE
   if (c == 'q') g_launch = kStudioHome;  // unwind nested launcher menus
+#ifdef ARCLET_STUDIO_QEMU
+  // Opt-in synthetic radio pressure for the runtime acceptance test only.
+  if (c == '~') {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    for (unsigned bytes : {16384u, 8192u}) {
+      auto *buf = static_cast<uint8_t *>(hal::allocData(bytes));
+      if (buf) memset(buf, 0, bytes);
+      auto worker = [](void *p) {
+        auto *data = static_cast<volatile uint8_t *>(p);
+        for (;;) {
+          for (int i = 0; i < 8192; i += 16) data[i] = uint8_t(hal::micros());
+          hal::delayMs(10);
+        }
+      };
+      if (!buf || !hal::taskSpawn(bytes==8192 ? "ble-test" : "tls-test", worker, buf, 2048, 2, hal::kCoreSystem)) {
+        hal::log("[probe] pressure failed\n");
+        return;
+      }
+    }
+    hal::log("[probe] pressure ready\n");
+  }
+#endif
   if (c == 'I') startStudioGame(consoleLine());
   if (c == 'T' && !receiveStudioGame()) hal::log("[studio] upload failed\n");
 #endif
@@ -1104,6 +1131,9 @@ void loop() {
   if (g_studio_launch) {
     g_studio_launch = false;
     diagnostics::command('O');
+#ifdef ARCLET_STUDIO_QEMU
+    hal::log("[probe] home_us=%u\n", unsigned(hal::micros() - runner::homeStart));
+#endif
     hal::log("[studio] exit %d\n", code);
   }
 #else

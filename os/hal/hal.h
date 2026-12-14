@@ -51,6 +51,9 @@ struct MemInfo {
   uint32_t psram_total = 0;
 };
 MemInfo memInfo();
+#ifdef ARCLET_STUDIO_QEMU
+void runtimeMemory(const char *stage);
+#endif
 void profileTasksBegin();
 void profileTasksReport();
 void profileTasksEnd();

@@ -5,6 +5,9 @@
 
 namespace arclet::runner {
 
+#ifdef ARCLET_STUDIO_QEMU
+inline uint32_t homeStart = 0;
+#endif
 bool connectMatch(const char *ticket, const std::string &host);
 void closeMatch();
 void bindEngine();  // the engine's platform hooks (also used by the launcher)

@@ -443,6 +443,10 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
       input::consoleKey(c);
     }
     if (!engine::exitRequested() && (input::homeRequested() || serial_q)) {
+#ifdef ARCLET_STUDIO_QEMU
+      homeStart = hal::micros();
+      hal::runtimeMemory("HOME");
+#endif
       engine::requestExit();  // ask nicely first: should_exit() turns true, EXIT event
       exit_since = hal::millis();
     }

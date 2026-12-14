@@ -111,6 +111,7 @@ class LauncherHost {
   virtual void setSetting(const char *key, int value) = 0;
   virtual int themeCount() = 0;
   virtual const char *themeName(int i) = 0;
+  virtual std::string consoleName() { return "Arclet"; }
   // Only the launcher, between games, may change the active player.
   virtual int unread() { return 0; }
   virtual bool idLinked() { return false; }

@@ -7,7 +7,7 @@
 
 namespace arclet::identity {
 // Private to the launcher. Session and installation keys never cross this boundary.
-enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social, Links, Detach, Lobby };
+enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social, Links, Detach, Lobby, ConsoleName };
 struct Request {
   uint8_t sessionLimit = 0, sessionFlags = 0;
   Op op;

@@ -7,6 +7,7 @@
 
 static std::map<std::string,std::string> nvs;
 static arclet::json::Value sent;
+static std::string endpoint;
 static int status = 200;
 static std::string answer;
 static bool connected = true;
@@ -21,6 +22,7 @@ State state() { return connected ? State::Connected : State::Off; }
 bool timeValid() { return true; }
 int postJson(const char *url, const std::string &body, std::string &response) {
   assert(std::string(url).find("https://") == 0);
+  endpoint = url;
   assert(json::parse(body, sent));
   response = answer;
   return status;
@@ -67,10 +69,22 @@ int main() {
   assert(sent["token"].str == a && nvs.at("aid_token") == a);
   sync.action = "home";
   sync.award = {"snake", "win", "Five", 5, 2, true};
-  answer = R"({"next":4,"award":{"game":"snake","code":"win","title":"Five","goal":5,"progress":4}})";
+  answer = R"({"value":"Arclet 1","next":4,"award":{"game":"snake","code":"win","title":"Five","goal":5,"progress":4}})";
   auto progress = network::runIdentity(0, sync);
   assert(sent["pull"].b && sent["award"]["progress"].num == 2);
   assert(progress.next == 4 && progress.award.valid() && progress.award.progress == 4);
+  assert(nvs.at("console_name") == "Arclet 1");
+  identity::Request rename(Op::ConsoleName);
+  rename.action = "rename";
+  rename.text = "Моя консоль";
+  answer = R"({"owner":true,"value":"Моя консоль"})";
+  auto renamed = network::runIdentity(0, rename);
+  assert(endpoint.find("/api/v1/id/console-name") != std::string::npos);
+  assert(sent["action"].str == "rename" && sent["text"].str == rename.text && sent["token"].str == a);
+  assert(renamed.owner && renamed.value == rename.text && nvs.at("console_name") == rename.text);
+  answer = "{}";
+  network::runIdentity(0, sync);
+  assert(nvs.at("console_name") == rename.text);
   answer = R"({"owner":true,"items":[{"nick":"Player2"}]})";
   assert(call(0,Op::Links).items.at(0).nick == "Player2");
   identity::Request lobby(Op::Lobby);

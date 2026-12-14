@@ -758,6 +758,7 @@ std::string library() {
 }
 
 void about();
+void consoleNameScreen();
 
 std::string fmt(Str s, const std::string &arg) {
   char b[160];
@@ -776,7 +777,8 @@ std::string netLine(const NetInfo &n) {
 
 // On-screen keyboard (gamepad: d-pad moves, A types, B deletes; B on an empty
 // field cancels). Three pages: abc, ABC, symbols. Returns false if cancelled.
-bool keyboard(const std::string &title, const std::string &prompt, std::string &out, size_t limit = 63, bool hidden = false) {
+bool keyboard(const std::string &title, const std::string &prompt, std::string &out,
+              size_t limit = 63, bool hidden = false, bool editName = false) {
   static const char *const kPages[3][4] = {
       {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-_."},
       {"1234567890", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM-_."},
@@ -785,8 +787,8 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
   enum { K_SHIFT, K_SYM, K_SPACE, K_DEL, K_OK };
   static const char *const kActions[5] = {"aA", "#+=", "___", "<x", "OK"};
   int page = 0, cx = 0, cy = 1;
-  // Chat adds two Cyrillic pages. Authentication still uses the ASCII layout.
-  const bool chat = limit == 144;
+  // Chat and device names have Cyrillic pages; authentication uses ASCII.
+  const bool cyrillic = limit == 144 || editName;
   static const char *const uk[2][4] = {
     {"йцукенгшщз","фівапролдж","ячсмитьбює","хїґ"},
     {"ЙЦУКЕНГШЩЗ","ФІВАПРОЛДЖ","ЯЧСМИТЬБЮЄ","ХЇҐ"}
@@ -796,7 +798,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     if (row==3 && col>=3) return std::string(1,".,!?'_-"[col-3]);
     return std::string(uk[page-3][row]+2*col,2);
   };
-  std::string text_;
+  std::string text_ = editName ? out : std::string{};
   auto erase = [&] {
     if (text_.empty()) return;
     size_t i=text_.size()-1;
@@ -830,7 +832,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
       } else {
         switch (cx) {
           case K_SHIFT: page = page>=3 ? 7-page : (page == 0 ? 1 : 0); break;
-          case K_SYM: page = page>=3 ? 0 : page==2 ? (chat ? 3 : 0) : 2; break;
+          case K_SYM: page = page>=3 ? 0 : page==2 ? (cyrillic ? 3 : 0) : 2; break;
           case K_SPACE: if (text_.size() < limit) text_ += ' '; break;
           case K_DEL: if (!text_.empty()) erase(); break;
           case K_OK: out = text_; return true;
@@ -850,7 +852,11 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     S->text_font(L.font);
     std::string shown = hidden ? std::string(text_.size(), '*') : text_;
     const int room = L.w - 10 - pw - 6;
-    while (!shown.empty() && S->text_width(shown.c_str()) > room) shown.erase(0, uint8_t(shown[0])<128 ? 1 : 2);
+    while (!shown.empty() && S->text_width(shown.c_str()) > room) {
+      size_t end = 1;
+      while (end < shown.size() && (uint8_t(shown[end]) & 0xc0) == 0x80) ++end;
+      shown.erase(0, end);
+    }
     const int tx = 5 + pw;
     const int tw = S->text_draw(shown.c_str(), tx, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
     if ((S->millis() / 400) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
@@ -868,7 +874,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
         char label[4] = {0};
         const char *lab = label;
         if (r < 4) key(r,i).copy(label,3);
-        else if (i==K_SYM && chat && page>=2) lab=page==2?"УК":"abc";
+        else if (i==K_SYM && cyrillic && page>=2) lab=page==2?"УК":"abc";
         else lab = kActions[i];
         if (r < 4 && label[0] == ' ') continue;
         if (on) rbox(x, y, w - 1, kh - 1, L.mono ? 1 : 3, L.mono ? 7 : 12);
@@ -1228,12 +1234,13 @@ void storageScreen() {
 
 void settings() {
   int sel = 0;
-  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, STORAGE, ABOUT, RESET, BACK };
+  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, NAME, STORAGE, ABOUT, RESET, BACK };
   std::vector<int> tags;
   NetInfo net;
   PadInfo pad;
   bool updateAvailable = false, sampled = false;
   uint32_t lastSample = 0;
+  auto consoleName = H->consoleName();
   for (;;) {
     const int r = list(
         [] { return std::string(T(S_SETTINGS)); },
@@ -1261,6 +1268,8 @@ void settings() {
           if (pad.supported)
             add(S_GAMEPAD, pad.connected ? (pad.name.empty() ? "+" : pad.name) : pad.pairing || pad.connecting ? "..." : "-", PAD, false);
           add(S_SYSTEM_UPDATE, updateAvailable ? "!" : "", UPDATE, false);
+          v.push_back({lang() == ARC_LANG_UK ? "Назва консолі" : "Console name", consoleName});
+          tags.push_back(NAME);
           v.push_back({lang() == ARC_LANG_UK ? "Сховище" : "Storage", ">"});
           tags.push_back(STORAGE);
           add(S_ABOUT, "", ABOUT, false);
@@ -1284,6 +1293,10 @@ void settings() {
         });
     if (r < 0 || tags[r] == BACK) return;
     if (tags[r] == STORAGE) storageScreen();
+    if (tags[r] == NAME) {
+      consoleNameScreen();
+      consoleName = H->consoleName();
+    }
     if (tags[r] == ABOUT) about();
     if (tags[r] == WIFI) wifiScreen();
     if (tags[r] == PAD) padScreen();
@@ -1358,6 +1371,11 @@ bool idCall(const identity::Request &q, identity::Reply &reply, bool background 
     notice("Arclet ID", ua ? "Дія недоступна" : "Action unavailable");
     return false;
   }
+  if (q.op == identity::Op::ConsoleName && (reply.status == 401 || reply.status == 409)) {
+    notice("Arclet ID", reply.status == 401 ? (ua ? "Лише власник" : "Owner only")
+                                            : (ua ? "Неприпустима назва" : "Invalid name"));
+    return false;
+  }
   const char *error = ua ? "Немає зв'язку" : "Service offline";
   switch (reply.status) {
     case 401: error = ua ? "Перевір дані або код" : "Check login or code"; break;
@@ -1367,6 +1385,27 @@ bool idCall(const identity::Request &q, identity::Reply &reply, bool background 
   }
   notice("Arclet ID", error);
   return false;
+}
+
+void consoleNameScreen() {
+  const bool ua = lang() == ARC_LANG_UK;
+  const char *title = ua ? "Назва консолі" : "Console name";
+  if (!H->idLinked()) {
+    notice(title, ua ? "Увійди як власник в Arclet ID" : "Sign in as the owner with Arclet ID");
+    return;
+  }
+  identity::Request q(identity::Op::ConsoleName);
+  identity::Reply reply;
+  q.action = "get";
+  if (!idCall(q, reply)) return;
+  if (!reply.owner) {
+    notice(title, ua ? "Назву змінює власник" : "Only the owner can rename");
+    return;
+  }
+  q.text = reply.value;
+  if (!keyboard(title, ua ? "Назва" : "Name", q.text, 48, false, true) || q.text == reply.value) return;
+  q.action = "rename";
+  if (idCall(q, reply)) notice(title, reply.value);
 }
 
 bool browserPairingScreen(const std::string &code, bool ua) {

@@ -112,7 +112,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", hal::kv::getStr(key.c_str(), ""));
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1&tests=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1&tests=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   if (q.op == Op::Package) {
@@ -132,6 +132,12 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   out.canCreate = result["canCreate"].b;
   out.capacity = int(result["capacity"].asNumber());
   out.unread = int(result["unread"].asNumber());
+  if (q.op == Op::Sync || q.op == Op::ConsoleName) {
+    out.value = result["value"].asString();
+    if (!out.value.empty() && out.value.size() <= 48 && out.value != hal::kv::getStr("console_name", ""))
+      hal::kv::setStr("console_name", out.value.c_str());
+    if (q.op == Op::ConsoleName) return out;
+  }
   if (q.op == Op::Social || q.op == Op::Links || q.op == Op::Lobby) {
     if (q.op == Op::Lobby) {
       const auto &room = result["lobby"];

@@ -198,6 +198,7 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   int themeCount() override { return settings::themeCount(); }
   const char *themeName(int i) override { return settings::theme(i).name; }
+  std::string consoleName() override { return hal::kv::getStr("console_name", "Arclet"); }
   // Only called by the home carousel. Poll in the background, then reserve
   // the launcher and the single Store job while changing the library.
   unsigned generation = 0;
@@ -407,15 +408,15 @@ class FirmwareHost : public launcher::LauncherHost {
     auto key = Profiles::key("aid_token", settings::get().players.active);
     return !hal::kv::getStr(key.c_str(), "").empty();
   }
-  bool waitingLobby = false;
+  bool keepUnread = false;
   bool idSubmit(const identity::Request &q) override {
     if (!network::submitIdentity(settings::get().players.active, q)) return false;
-    waitingLobby = q.op == identity::Op::Lobby;
+    keepUnread = q.op == identity::Op::Lobby || q.op == identity::Op::ConsoleName;
     return true;
   }
   bool idTake(identity::Reply &r) override {
     if (!network::takeIdentity(r)) return false;
-    if (!waitingLobby) messages[settings::get().players.active] = r.unread;
+    if (!keepUnread) messages[settings::get().players.active] = r.unread;
     return true;
   }
   Profiles *profiles() override { return &settings::get().players; }

@@ -29,6 +29,10 @@ struct PlayerHost : SimHost {
   arclet::identity::Reply result;
   std::string idKey() const { return Profiles::key("sim_id", players.active); }
   bool idLinked() override { return !read(idKey()).empty(); }
+  std::string consoleName() override {
+    auto name = read("console_name");
+    return name.empty() ? "Arclet 1" : name;
+  }
   bool idSubmit(const arclet::identity::Request &q) override {
     using arclet::identity::Op;
     auto mode = getenv("ARCLET_SIM_NETWORK");
@@ -46,6 +50,14 @@ struct PlayerHost : SimHost {
         }
         break;
       case Op::Detach: break;
+      case Op::ConsoleName:
+        if (q.action == "rename") {
+          if (!result.owner) result.status = 401;
+          else if (q.text.empty() || q.text.size() > 48) result.status = 409;
+          else if (!write("console_name", q.text)) result.status = 507;
+        }
+        result.value = consoleName();
+        break;
       case Op::Start:
         result.code = "0123abcd";
         result.ticket = "test";
@@ -95,6 +107,7 @@ struct PlayerHost : SimHost {
   }
   void factoryReset() override {
     SimHost::factoryReset();
+    write("console_name", "");
     for (int i = 0; i < Profiles::limit; ++i) {
       write(Profiles::key("player", i), "");
       write(Profiles::key("last", i), "");

@@ -84,7 +84,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.job) body += ",\"job\":" + std::to_string(q.job);
   if (q.op == Op::Sync) {
     if (q.action == "home") {
-      body += ",\"pull\":true,\"privateTests\":true";
+      body += ",\"pull\":true";
       const auto &a = q.award;
       if (a.valid()) {
         body += ",\"award\":{\"goal\":" + std::to_string(a.goal) + ",\"progress\":" + std::to_string(a.progress);
@@ -112,7 +112,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", hal::kv::getStr(key.c_str(), ""));
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1&tests=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   if (q.op == Op::Package) {

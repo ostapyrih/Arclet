@@ -494,24 +494,60 @@ struct Card {
   uint32_t color = 12;
 };
 
+void drawCompanionDownload(const CompanionDownload &download, uint32_t now) {
+  const int w = std::min(L.w - 12, 200);
+  const int barHeight = L.mono ? 7 : 10;
+  const int h = L.font->h + L.small->h + barHeight + 16;
+  const int x = (L.w - w) / 2, y = (L.h - h) / 2;
+  const int barX = x + 7, barY = y + h - barHeight - 6, barWidth = w - 14;
+  rframe(x, y, w, h, 5, 1, 7, L.mono ? 0 : 5);
+
+  S->text_font(L.font);
+  std::string title = download.title;
+  for (char &c : title)
+    if (uint8_t(c) < 32 || c == 127) c = ' ';
+  if (!title.empty()) text(fit(title, w - 12), L.w / 2, y + 5, 7, ARC_ALIGN_CENTER);
+
+  S->text_font(L.small);
+  const int labelY = barY - L.small->h - 2;
+  text(T(S_DOWNLOADING), barX, labelY, 7);
+  rframe(barX, barY, barWidth, barHeight, 2, 1, 7, 0);
+  const int inner = barWidth - 4;
+  if (download.progress >= 0) {
+    const int percent = std::min(download.progress, 100);
+    text(std::to_string(percent) + "%", barX + barWidth, labelY, 7, ARC_ALIGN_RIGHT);
+    const int filled = inner * percent / 100;
+    if (filled) fill(barX + 2, barY + 2, filled, barHeight - 4, L.mono ? 7 : 9);
+  } else {
+    const int span = inner / 4, travel = inner - span;
+    const int tick = (now / 16) % (2 * travel);
+    fill(barX + 2 + std::min(tick, 2 * travel - tick), barY + 2, span, barHeight - 4, L.mono ? 7 : 9);
+  }
+  S->text_font(L.font);
+}
+
 int carousel(const std::string &head, const std::function<std::vector<Card>()> &build, int &sel,
-             bool back_allowed) {
+             bool back_allowed, bool check_companion = false) {
   float pos = sel - 0.7f;  // cards glide in from the right
   std::vector<Card> cards;
   uint32_t refreshed = 0;
+  bool was_downloading = false;
   for (;;) {
     S->next_frame();
     // Library and catalog metadata change independently of the animation.
     const uint32_t now = S->millis();
-    if (cards.empty() || now - refreshed >= 500) {
+    const auto download = check_companion ? H->companion() : CompanionDownload{};
+    if (cards.empty() || (!download.active && (was_downloading || now - refreshed >= 500))) {
       cards = build();
       refreshed = now;
     }
     const int n = int(cards.size());
     if (sel >= n) sel = n - 1;
     if (sel < 0) sel = 0;
-    if (!H->launchRequest().empty()) return -1;
-    const uint32_t nav = H->navigation();
+    if (!download.active && !H->launchRequest().empty()) return -1;
+    const uint32_t input = H->navigation();
+    const uint32_t nav = download.active || was_downloading ? 0 : input;
+    was_downloading = download.active;
     if ((nav & ARC_BTN_LEFT) && sel > 0) sel--;
     if ((nav & ARC_BTN_RIGHT) && sel < n - 1) sel++;
     if (nav & ARC_BTN_A) return sel;
@@ -581,6 +617,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
       if (i == sel) S->gfx_fill_rect(dx - (L.mono ? 2 : 3), dy - 1, L.mono ? 4 : 6, 3, 7);
       else S->gfx_pixel(dx, dy, L.mono ? 7 : 5), S->gfx_pixel(dx - 1, dy, L.mono ? 0 : 5);
     }
+    if (download.active) drawCompanionDownload(download, now);
     S->gfx_end_frame();
   }
 }
@@ -1637,12 +1674,6 @@ std::string home() {
         H->profiles() ? H->profiles()->names[H->profiles()->active] : "Arclet",
         [&] {
           std::vector<Card> v;
-          for (;;) {
-            auto progress = H->companion();
-            if (progress.empty()) break;
-            S->next_frame();
-            showText(S, *H, "Arclet Store", progress.c_str());
-          }
           tags.clear();
           const std::string id = H->lastGame();
           last = id.empty() ? GameEntry{} : H->gameById(id);
@@ -1681,7 +1712,7 @@ std::string home() {
           want = -1;
           return v;
         },
-        sel, false);
+        sel, false, true);
     if (!H->launchRequest().empty()) return H->launchRequest();
     if (r < 0) continue;
     want = tags[r];

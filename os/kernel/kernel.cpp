@@ -220,7 +220,7 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   int messages[Profiles::limit] = {};
   int unread() override { return messages[settings::get().players.active]; }
-  std::string companion() override {
+  launcher::CompanionDownload companion() override {
     enum Phase { Idle, Waiting, Refresh, Confirm, Download, Java, Upload, Test, ReportPending };
     static Phase phase = Idle;
     static uint32_t next = 0;
@@ -241,7 +241,7 @@ class FirmwareHost : public launcher::LauncherHost {
       }
       return q;
     };
-    auto finish = [&](std::string error) -> std::string {
+    auto finish = [&](std::string error) -> launcher::CompanionDownload {
       // A lost response must not reapply a command after a local change.
       auto receipt = std::to_string(command.job) + ":" + error;
       hal::kv::setStr("store_receipt", receipt.c_str());
@@ -297,6 +297,19 @@ class FirmwareHost : public launcher::LauncherHost {
       return {};
     }
     const auto st = network::status();
+    auto downloading = [&](int progress = -1, const std::string &packageTitle = {}) {
+      std::string title = packageTitle;
+      if (title.empty() && st.catalog) {
+        if (const auto *entry = st.catalog->find(command.game))
+          title = settings::get().language == ARC_LANG_UK ? entry->name_uk : entry->name_en;
+      }
+      if (title.empty()) {
+        if (const auto *installed = library::find(command.game.c_str()))
+          title = titleOf(installed->manifest);
+      }
+      if (title == command.game) title.clear();
+      return launcher::CompanionDownload{true, std::move(title), progress};
+    };
     if (phase==ReportPending) {
       identity::Reply result;
       if (network::takeSync(result)) {phase=Idle;next=hal::millis();}
@@ -304,7 +317,7 @@ class FirmwareHost : public launcher::LauncherHost {
     }
     if (phase==Test) {
       identity::Reply result;
-      if (!network::takeSync(result)) return command.game;
+      if (!network::takeSync(result)) return downloading(st.package_progress);
       if (result.status!=200 || started!=generation || slot!=profiles()->active) return finish("test download failed");
       testGame=command.game; testHash=command.code;
       testJob=command.job;
@@ -344,7 +357,7 @@ class FirmwareHost : public launcher::LauncherHost {
         q.operation="test"; q.game=command.game; q.code=command.code; q.job=command.job;
         if (!network::submitSync(slot,std::move(q))) return finish("busy");
         phase=Test;
-        return command.game;
+        return downloading();
       }
       if (command.operation == "import") {
         if (command.game.rfind("java-", 0) != 0 || (installed && !installed->java)) return finish("different game");
@@ -353,7 +366,7 @@ class FirmwareHost : public launcher::LauncherHost {
         q.game = command.game;
         if (!network::submitSync(slot, std::move(q))) return finish("busy");
         phase = Java;
-        return command.game;
+        return downloading();
       }
       if (command.operation == "remove")
         return finish(!installed || deleteGame(command.game) ? "" : "remove failed");
@@ -362,11 +375,11 @@ class FirmwareHost : public launcher::LauncherHost {
       if (!installed && command.operation == "update") return finish("not installed");
       network::storeRefresh();
       phase = Refresh;
-      return command.game;
+      return downloading();
     }
     if (phase == Java) {
       identity::Reply result;
-      if (!network::takeSync(result)) return command.game;
+      if (!network::takeSync(result)) return downloading(st.package_progress, st.package_title);
       if (result.status == 0 || result.status == 503 || result.status == 429) {
         phase = Idle;  // interrupted: leave job running for redelivery
         next = hal::millis() + 15000;
@@ -377,7 +390,7 @@ class FirmwareHost : public launcher::LauncherHost {
       return finish("");
     }
     if (phase == Refresh) {
-      if (st.store == network::Store::Loading) return command.game;
+      if (st.store == network::Store::Loading) return downloading();
       const auto *entry = st.catalog ? st.catalog->find(command.game) : nullptr;
       if (!entry || entry->system || !st.store_error.empty()) return finish("catalog unavailable");
       if (store::systemMisfit(*entry, caps::current().arch, update::parseVersion(network::version())) ||
@@ -394,20 +407,20 @@ class FirmwareHost : public launcher::LauncherHost {
       q.detail = "download";
       if (!network::submitSync(slot, std::move(q))) return finish("busy");
       phase = Confirm;
-      return command.game;
+      return downloading();
     }
     if (phase == Confirm) {
       identity::Reply confirmation;
-      if (!network::takeSync(confirmation)) return command.game;
+      if (!network::takeSync(confirmation)) return downloading();
       if (confirmation.status != 200 || confirmation.job != command.job) {
         phase = Idle;  // leave the running command on the server for redelivery
         return {};
       }
       network::storeInstall(command.game);
       phase = Download;
-      return command.game;
+      return downloading();
     }
-    if (st.job == network::Job::Downloading) return command.game + " " + std::to_string(st.job_progress) + "%";
+    if (st.job == network::Job::Downloading) return downloading(st.job_progress);
     library::scan();
     return finish(st.job == network::Job::Installed ? "" : "install failed");
   }

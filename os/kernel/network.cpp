@@ -577,11 +577,30 @@ void task(void *) {
 void downloadJava(const std::string &url, const std::string &body, identity::Reply &out) {
   out.status = hal::net::postStream(url.c_str(), body, [](void *ctx, uint32_t size, hal::net::Reader read, void *stream) {
     auto &reply = *static_cast<identity::Reply *>(ctx);
+    if (!size) return 422;
+    struct Transfer {
+      hal::net::Reader read;
+      void *stream;
+      uint32_t size, received = 0;
+      int percent = 0;
+    } transfer{read, stream, size};
+    edit([](Status &s) { s.package_progress = 0; });
+    const auto receive = [](void *ctx, uint8_t *data, size_t len) {
+      auto &t = *static_cast<Transfer *>(ctx);
+      if (!t.read(t.stream, data, len)) return false;
+      t.received += len;
+      const int percent = int(uint64_t(t.received) * 100 / t.size);
+      if (percent != t.percent) {
+        t.percent = percent;
+        edit([&](Status &s) { s.package_progress = percent; });
+      }
+      return true;
+    };
     if (reply.operation=="test") {
-      if (!size || size>2097152) return 422;
+      if (size>2097152) return 422;
       auto &flash=hal::fsStorage();
       if (flash.usedBytes()+size+8192>flash.totalBytes()) return 507;
-      return flash.writeStreamAtomic("/.test.arc",size,read,stream)?200:507;
+      return flash.writeStreamAtomic("/.test.arc",size,receive,&transfer)?200:507;
     }
     auto &fs = volumes::target(volumes::Games, "/games/" + reply.game + ".j2p");
     if (!fs.mounted()) return 507;
@@ -591,7 +610,10 @@ void downloadJava(const std::string &url, const std::string &body, identity::Rep
       return 507;
     }
     using j2me_host::Install;
-    switch (j2me_host::installPackage(size, read, stream, reply.game.c_str())) {
+    const auto title = [](const char *name) {
+      edit([&](Status &s) { s.package_title = name; });
+    };
+    switch (j2me_host::installPackage(size, receive, &transfer, reply.game.c_str(), title)) {
       case Install::Ok: return 200;
       case Install::Interrupted: return 0;
       case Install::Invalid: return 422;
@@ -603,6 +625,10 @@ void downloadJava(const std::string &url, const std::string &body, identity::Rep
 bool submitSync(int slot, identity::Request request) {
   Locked l;
   if (g_paused || syncState != IdState::Idle) return false;
+  if (request.op == identity::Op::Package) {
+    g_st.package_title.clear();
+    g_st.package_progress = -1;
+  }
   syncSlot = slot;
   syncRequest = std::move(request);
   syncState = IdState::Queued;

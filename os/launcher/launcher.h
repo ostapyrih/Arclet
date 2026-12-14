@@ -74,6 +74,12 @@ struct StoreInfo {
   int progress = 0;  // DOWNLOADING: 0..100
 };
 
+struct CompanionDownload {
+  bool active = false;
+  std::string title;
+  int progress = -1;  // -1 while waiting for the download, otherwise 0..100
+};
+
 // Bluetooth gamepads (spec 6.3).
 struct PadInfo {
   bool supported = false;  // this console has Bluetooth
@@ -115,7 +121,7 @@ class LauncherHost {
   // Only the launcher, between games, may change the active player.
   virtual int unread() { return 0; }
   virtual bool idLinked() { return false; }
-  virtual std::string companion() { return {}; }
+  virtual CompanionDownload companion() { return {}; }
   virtual bool idSubmit(const identity::Request &) { return false; }
   virtual bool idTake(identity::Reply &) { return false; }
   virtual Profiles *profiles() { return nullptr; }

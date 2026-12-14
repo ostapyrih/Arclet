@@ -44,6 +44,8 @@ struct Status {
   std::string job_id, job_error;
   int job_progress = 0;
   uint32_t installs = 0;  // goes up after every install: the library rescans
+  std::string package_title;
+  int package_progress = -1;  // Companion package stream; separate from catalog downloads
 };
 
 void begin();  // starts the task; joins the saved network

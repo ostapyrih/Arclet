@@ -196,7 +196,12 @@
 ## Онлайн-матчі
 
 У game.json додай `"match"` до `uses.features` для додаткового режиму або до
-`requires.features` для онлайн-гри. На консолі відкрий онлайн-лобі Arclet ID.
+`requires.features` для онлайн-гри. Підключи `<arclet/rooms.h>` у грі. Online Race після
+ініціалізації графіки викликає `arc::rooms::race()`. A запускає швидкий пошук,
+вгору створює приватну кімнату, вниз відкриває введення коду з чату.
+У Tap Race натисни вгору для мережевого меню. Для свого інтерфейсу
+використовуй `arc::Rooms::request` та `poll()`. Сейви синхронізує сама ОС.
+У Studio запускай `./arclet online sdk/examples/online-race --nick PlayerOne --in-game`.
 Для Studio запусти у двох терміналах з різними акаунтами, підставивши код першого гравця.
 
     python3 studio/match.py sdk/examples/tap-race --nick PlayerOne --host
@@ -237,7 +242,7 @@ Network перевіряє підписаний каталог Store кожні 
 
 Шаблон копіює Pixel Yard. Стрілки рухають курсор, A перемикає клітинку, B виходить.
 Для входу потрібна зареєстрована на Network версія. Підстав ID зі списку серверів.
-На консолі відкрий Arclet ID → Онлайн-лобі → Сервери. У Studio для локальної
+Pixel Yard відкриває список серверів у грі через `arc::rooms::yard()`. У Studio для локальної
 розробки додай `--network http://127.0.0.1:8787`. Як завантажити тестовий каталог,
 описано в Arclet-Network/docs/matches.md.
 
@@ -348,7 +353,7 @@ true, коли прийнятий ОС. Викликай `poll()` щокадру
 на диску. Також синхронізуються прапорці сервісів.
 
 ```json
-"services": {"matches": true, "runtime": false, "storage": true, "cloud": true, "awards": false}
+"services": {"matches": true, "runtime": false, "storage": true, "awards": false}
 ```
 
 Підключіть згенерований заголовок `arclet_services.h` та обгорніть потрібний код

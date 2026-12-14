@@ -1,3 +1,4 @@
+#include <arclet/rooms.h>
 #include <arclet/world.h>
 #include "shared.h"
 
@@ -7,6 +8,8 @@ extern "C" int game_main(const SystemApi *sys) {
   arc::frameRate(30);
   arc::font(ARC_FONT_SMALL);
   arc::World<Scene, Move> yard;
+  ArcLocal connection{};
+  if(arc::match(connection)<0 && !arc::rooms::yard())return 0;
   Tile cursor{};
   int cell = arc::height()/8;
   if (cell>arc::width()/16) cell=arc::width()/16;

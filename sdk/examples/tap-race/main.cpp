@@ -1,3 +1,4 @@
+#include <arclet/rooms.h>
 #include <arclet/arclet.h>
 #include <stdio.h>
 
@@ -9,7 +10,7 @@ extern "C" int game_main(const SystemApi *sys) {
   const int w = arc::width(), ink = 7, accent = mono ? 7 : 11;
   const int top = (arc::height() - 64) / 2;
   ArcLocal room{};
-  const bool online = arc::match(room) == 0;
+  bool online = arc::match(room) == 0;
   uint8_t score[4]{}, winner = 0;
   bool failed = false;
   int pick = 0, tick = 0;
@@ -23,7 +24,11 @@ extern "C" int game_main(const SystemApi *sys) {
       label("TAP RACE", 5);
       label("A   Create race", 22);
       label("B   Find race", 34);
-      label(failed ? "Radio unavailable" : "2-4 players", 52);
+      label(failed ? "Radio unavailable" : "Up   Online", 52);
+      if (!online && arc::pressed(ARC_BTN_UP)) {
+        online=arc::rooms::race();
+        if (online) arc::match(room);
+      }
       if (a || b) {
         failed = arc::local(room, a ? ARC_LOCAL_HOST : ARC_LOCAL_SCAN, 1) < 0;
         winner = pick = tick = 0;

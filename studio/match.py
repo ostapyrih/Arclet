@@ -47,23 +47,42 @@ def sessions(base, session, meta, args):
 
     def exchange(data):
         cursor, action, limit, flags, mode, code, tag, save, nick = struct.unpack("<I4B13s25s25s21s", data[:92])
-        if not action:
+        if not 1<=action<=23:
             raise ValueError()
         name = ("session"+actions[action] if action<8 else
-                ["dataRead","dataWrite","dataDelete","dataList","gameRPC"][action-8])
+                ["dataRead","dataWrite","dataDelete","dataList","gameRPC",
+                 "current","create","quick","join","ready","start","ticket","leave",
+                 "worldList","worldCreate","worldJoin"][action-8])
         request = dict(session, action=name, game=meta["id"], version=version,
                        limit=limit, public=bool(flags & 1), late=bool(flags & 2), cursor=cursor,
                        operation=modes[mode], code=string(code), text=string(tag), detail=string(save), nick=string(nick))
-        if action>=8:
+        if action>=13:
+            request.update(operation=("wasm" if meta.get("server") else "relay") if action==19 else "")
+        elif action>=8:
             request.update(job=cursor if action in (9,10) else 0, operation=data[92:].hex(), limit=1)
         page = api(base, "lobby", request)
         items = page.get("items", [])[:4]
-        result = struct.pack("<I13sBB", page.get("next", 0), page.get("code", "").encode(),
+        next_value,code=page.get("next",0),page.get("code","")
+        if 13<=action<=20:
+            room=page.get("lobby",{})
+            next_value=int(room.get("host",False))+2*int(room.get("started",False))
+            code=room.get("code","")
+        if action==21 and len(page.get("items",[]))>4:
+            next_value=items[-1]["id"]
+        result = struct.pack("<I13sBB", next_value, code.encode(),
                              len(items), page.get("canCreate", False))
         if action in (8,12):
             raw = bytes.fromhex(page.get("value", ""))
             result = struct.pack("<I13sBB", page.get("next", 0), b"", len(raw), 0)+raw
         for item in items:
+            if action==21:
+                title=item.get("text") if item.get("nick") else "Official"
+                result += struct.pack("<13s25sBBB", str(item["id"]).encode(), title.encode()[:24],
+                                      item.get("online",0),page["capacity"],0)
+                continue
+            if 13<=action<=20:
+                result += struct.pack("<13s25sBBB", b"", item["nick"].encode(),item["state"]=="ready",0,0)
+                continue
             if action==11:
                 result += struct.pack("<13s25sBBB", str(item["id"]).encode(), item["text"].encode(), 0,0,0)
                 continue
@@ -168,6 +187,7 @@ def main():
     parser.add_argument("--players", type=int, choices=[2, 3, 4], default=2)
     parser.add_argument("--network", default="https://arclet.ostapyrih.com")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--in-game",action="store_true",help="Let the game manage rooms or worlds")
     group.add_argument("--host", action="store_const", const="create", dest="mode")
     group.add_argument("--join", dest="mode", metavar="CODE")
     group.add_argument("--resume", action="store_const", const="resume", dest="mode")
@@ -187,6 +207,9 @@ def main():
         parser.error("Use an HTTPS service")
     if not all(re.fullmatch("[a-zA-Z0-9_]{3,20}", n) for n in args.nick):
         parser.error("Invalid nickname")
+    sys.path.insert(0,str(ROOT / "sdk/tools"))
+    from service_sync import automatic
+    automatic(args.game,watch=True,base=base)
     meta = json.loads((args.game / "game.json").read_text())
     if not re.fullmatch("[a-zA-Z0-9_-]{1,63}",meta["id"]):
         parser.error("Invalid game ID")
@@ -207,7 +230,7 @@ def main():
 
     def launch_client(client):
         session, cloud, params = client
-        if meta.get("sessions"):
+        if meta.get("sessions") or args.in_game or (meta["id"] in ("online-race","pixel-yard","tap-race") and not (args.mode or args.server or args.servers or args.create_server)):
             status = sessions(base,session,meta,params)
         elif meta.get("world"):
             status = world(base,session,meta,params,args.server,args.create_server,args.servers)

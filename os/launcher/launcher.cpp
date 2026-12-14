@@ -1420,7 +1420,6 @@ void accountMenu() {
       rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, false, true});
       rows.push_back({ua ? "Друзі та чат" : "Friends and chat", ">"});
       if (reply.owner) rows.push_back({ua ? "Запити Store" : "Store requests", ">"});
-      rows.push_back({ua ? "Онлайн-лобі" : "Online lobby", ">"});
       rows.push_back({ua ? "Вийти з ID" : "Sign out", ""});
       rows.push_back({T(S_BACK), ""});
     }, action);
@@ -1439,8 +1438,7 @@ void accountMenu() {
       }
       return;
     }
-    if (pick == (reply.owner ? 3 : 2)) return social::lobby();
-    if (pick == (reply.owner ? 4 : 3) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
+    if (pick == (reply.owner ? 3 : 2) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
       idCall(identity::Request(Op::Logout), reply);
     return;
   }

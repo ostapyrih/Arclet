@@ -141,7 +141,7 @@ void switchRadio() {
   if (op == Radio::Idle) return;
   if (op == Radio::Stop) leaveLocal();
   else {
-    restoreOnline = online::wantsNet(*manifest) && online::allowed(manifest->id);
+    restoreOnline = (manifest->uses & ARC_FEAT_MATCH) || (online::wantsNet(*manifest) && online::allowed(manifest->id));
     if (restoreOnline) network::pause();
     localActive = hal::net::localBegin();
     if (!localActive && restoreOnline) network::resume();
@@ -156,21 +156,31 @@ void requestRadio(Radio op) {
 
 uint8_t pendingSession = 0;
 int sessionControl(int op, ArcLocal &msg) {
-  if (!manifest || !(manifest->uses & ARC_FEAT_SESSIONS) || localActive) return -1;
+  if (!manifest || localActive) return -1;
   if (op == ARC_SESSION_BEGIN) {
     ArcSessionRequest r{};
     memcpy(&r,msg.data,sizeof r);
-    if (pendingSession || !r.action || r.action>ARC_GAME_RPC || r.limit>128 || r.mode>2 ||
+    if (pendingSession || !r.action || r.action>ARC_WORLD_JOIN || r.limit>128 || r.mode>2 ||
         r.tag[24] || r.save[24] || r.code[12] || r.nick[20]) return -1;
+    if (r.action>=ARC_WORLD_LIST) {
+      if (!(manifest->uses & ARC_FEAT_WORLD)) return -1;
+    } else if (r.action>=ARC_ROOM_CURRENT) {
+      if (!(manifest->uses & ARC_FEAT_MATCH) || (manifest->uses & (ARC_FEAT_WORLD|ARC_FEAT_SESSIONS))) return -1;
+    } else if (!(manifest->uses & ARC_FEAT_SESSIONS)) return -1;
     static const char *actions[]={"","sessionCreate","sessionFind","sessionJoin","sessionResume",
                                   "sessionStart","sessionInvite","sessionLeave",
-                                  "dataRead","dataWrite","dataDelete","dataList","gameRPC"};
+                                  "dataRead","dataWrite","dataDelete","dataList","gameRPC",
+                                  "current","create","quick","join","ready","start","ticket","leave",
+                                  "worldList","worldCreate","worldJoin"};
     identity::Request q(identity::Op::Lobby);
     q.action=actions[r.action]; q.game=manifest->id; q.version=manifest->game_version;
     q.code=r.code; q.nick=r.nick; q.text=r.tag; q.detail=r.save; q.cursor=r.cursor;
     q.sessionLimit=r.limit; q.sessionFlags=r.flags;
     q.operation=r.mode==2?"wasm":r.mode==1?"relay":"";
-    if (r.action>=ARC_DATA_READ) {
+    if (r.action>=ARC_ROOM_CURRENT) {
+      q.operation.clear();
+      if (r.action==ARC_ROOM_TICKET) q.operation=(manifest->uses & ARC_FEAT_SERVER)?"wasm":"relay";
+    } else if (r.action>=ARC_DATA_READ) {
       q.operation.clear();
       q.sessionLimit=1;
       if (r.action==ARC_DATA_WRITE || r.action==ARC_DATA_DELETE) q.job=r.cursor;
@@ -190,13 +200,17 @@ int sessionControl(int op, ArcLocal &msg) {
   auto action=pendingSession;
   pendingSession=0;
   if (reply.status!=200) return reply.status ? reply.status : -1;
-  if (action==ARC_SESSION_CREATE || action==ARC_SESSION_JOIN || action==ARC_SESSION_RESUME) {
+  if (action==ARC_SESSION_CREATE || action==ARC_SESSION_JOIN || action==ARC_SESSION_RESUME ||
+      action==ARC_ROOM_TICKET || action==ARC_WORLD_JOIN) {
     if (!connectMatch(reply.ticket.c_str(),reply.matchHost)) return -1;
   }
-  if (action==ARC_SESSION_LEAVE) match.finish();
+  if (action==ARC_SESSION_LEAVE || action==ARC_ROOM_LEAVE) match.finish();
   ArcSessionResult result{};
   result.next=reply.next; result.canCreate=reply.canCreate;
   snprintf(result.code,sizeof result.code,"%s",reply.code.c_str());
+  if (action>=ARC_ROOM_CURRENT && action<ARC_WORLD_LIST) {
+    result.next=(reply.host?ARC_ROOM_HOST:0)|(reply.started?ARC_ROOM_STARTED:0);
+  }
   if (action==ARC_DATA_READ || action==ARC_GAME_RPC) {
     if (reply.value.size()>256 || reply.value.size()%2) return -1;
     auto bytes=reinterpret_cast<unsigned char *>(result.entries);
@@ -209,6 +223,18 @@ int sessionControl(int op, ArcLocal &msg) {
   } else for (auto &row:reply.items) {
     if (result.count==4) break;
     auto &e=result.entries[result.count++];
+    if (action==ARC_WORLD_LIST) {
+      snprintf(e.code,sizeof e.code,"%u",unsigned(row.id));
+      snprintf(e.tag,sizeof e.tag,"%.24s",row.nick.empty()?"Official":row.text.c_str());
+      e.count=row.online; e.limit=reply.capacity;
+      if (result.count==4 && reply.items.size()>4) result.next=row.id;
+      continue;
+    }
+    if (action>=ARC_ROOM_CURRENT) {
+      snprintf(e.tag,sizeof e.tag,"%.20s",row.nick.c_str());
+      e.count=row.state=="ready";
+      continue;
+    }
     if (action==ARC_DATA_LIST) {
       snprintf(e.tag,sizeof e.tag,"%s",row.text.c_str());
       snprintf(e.code,sizeof e.code,"%u",unsigned(row.id));

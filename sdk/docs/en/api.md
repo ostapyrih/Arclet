@@ -194,8 +194,13 @@ For scripted headless matches pass `--realtime` with `--input` to each process.
 ## Online matches
 
 Add `"match"` to uses.features in game.json for optional multiplayer or to
-requires.features for an online game. Open Online lobby in Arclet ID on the
-console. In Studio use two accounts and the same game version. Replace CODE
+requires.features for an online game. Use `<arclet/rooms.h>` from the game. Online Race calls
+`arc::rooms::race()` after graphics initialization for quick play (A),
+a private room (Up) or an invitation code (Down). Tap Race opens the same
+screen with Up. For a custom UI use `arc::Rooms::request` and poll it.
+Arclet ID chat shows codes. The OS synchronizes saves automatically.
+Run `./arclet online sdk/examples/online-race --nick PlayerOne --in-game`
+to try the in-game controls. In Studio use two accounts and the same game version. Replace CODE
 with the first player's room code.
 
     python3 studio/match.py sdk/examples/tap-race --nick PlayerOne --host
@@ -237,8 +242,7 @@ on every module change. WASM matches need that exact version registered.
 
 Use the ID from the list after registering the exact game version on Network.
 For local Studio development add `--network http://127.0.0.1:8787` and see
-Arclet-Network/docs/matches.md for test catalog setup. On console open Arclet ID
-→ Online lobby → Servers. The Pixel Yard starter uses arrows to move, A to
+Arclet-Network/docs/matches.md for test catalog setup. Pixel Yard calls `arc::rooms::yard()` for server selection inside the game. The Pixel Yard starter uses arrows to move, A to
 toggle a tile and B to leave.
 
 Set `"server":"server/yard.cpp"` and
@@ -341,7 +345,7 @@ Achievements and server paths sync, but the code and local source settings
 stay on disk. The following service flags also sync.
 
 ```json
-"services": {"matches": true, "runtime": false, "storage": true, "cloud": true, "awards": false}
+"services": {"matches": true, "runtime": false, "storage": true, "awards": false}
 ```
 
 Include the generated header `arclet_services.h` and guard optional code

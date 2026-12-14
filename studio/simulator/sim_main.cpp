@@ -424,8 +424,8 @@ static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
   if (op==ARC_SESSION_BEGIN && !controlAction) {
     ArcSessionRequest req;
     memcpy(&req,msg->data,sizeof req);
-    if (req.limit>128 || !req.action || req.action>ARC_GAME_RPC) return -1;
-    int bytes=sizeof req+(req.action>=ARC_DATA_READ ? req.limit : 0);
+    if (req.limit>128 || !req.action || req.action>ARC_WORLD_JOIN) return -1;
+    int bytes=sizeof req+(req.action>=ARC_DATA_READ && req.action<=ARC_GAME_RPC ? req.limit : 0);
     if (send(sessionFD,msg->data,bytes,MSG_DONTWAIT)!=bytes) return -1;
     controlAction=req.action;
     return 0;
@@ -440,7 +440,7 @@ static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
   if (n<4) return -1;
   if (reply.status!=200) return reply.status;
   if (reply.ticket[0] && !onlineMatch.open(reply.host,reply.ticket,pMillis())) return -1;
-  if (action==ARC_SESSION_LEAVE) onlineMatch.finish();
+  if (action==ARC_SESSION_LEAVE || action==ARC_ROOM_LEAVE) onlineMatch.finish();
   memcpy(msg->data,&reply.result,sizeof reply.result);
   return 200;
 }

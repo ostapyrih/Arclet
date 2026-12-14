@@ -1,3 +1,4 @@
+#include <arclet/rooms.h>
 #include <arclet/arclet.h>
 #include <stdio.h>
 
@@ -7,6 +8,7 @@ extern "C" int game_main(const SystemApi *sys) {
   arc::frameRate(30);
   arc::font(ARC_FONT_SMALL);
   ArcLocal room{};
+  if(arc::match(room)<0 && !arc::rooms::race()) return 0;
   int winner = 0, taps = 0, frame = 0;
   unsigned char scores[4]{};
   const int w = arc::width(), top = (arc::height()-64)/2;
@@ -19,7 +21,7 @@ extern "C" int game_main(const SystemApi *sys) {
       winner=room.data[4];
     }
     if (status<0 || room.state!=ARC_LOCAL_PLAYING) {
-      arc::text(status<0 ? "Open online lobby" : room.state==ARC_LOCAL_LOST ? "Match ended" : "Waiting for players",
+      arc::text(status<0 ? "Match unavailable" : room.state==ARC_LOCAL_LOST ? "Match ended" : "Waiting for players",
                 w/2,top+24,7,ARC_ALIGN_CENTER);
     } else {
       if (taps<scores[room.slot]) taps=scores[room.slot];

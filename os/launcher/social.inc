@@ -75,7 +75,7 @@ std::string readable(std::string text) {
 // The compact screen has room for two lines above the dialog button.
 void readMessage(const SocialItem &m) {
   auto text = m.game.empty() ? readable(m.text) : label("invite") + " " + m.game;
-  if (!m.game.empty() && m.text.size()==12) text=m.text+" "+text;
+  if (!m.game.empty() && (m.text.size()==12 || m.text.size()==8)) text=m.text+" "+text;
   for (size_t pos=0; pos<text.size();) {
     auto start = pos;
     for (int i=0; i<(L.compact ? 16 : 32) && pos<text.size(); ++i) {
@@ -86,7 +86,7 @@ void readMessage(const SocialItem &m) {
   }
 }
 
-#include "lobby.inc"
+
 
 void chat(const std::string &nick) {
   const bool ua = lang()==ARC_LANG_UK;
@@ -106,14 +106,12 @@ void chat(const std::string &nick) {
     rows.push_back(ua?"Швидкі відповіді":"Quick replies");
     rows.push_back(ua?"Емодзі":"Emoji");
     rows.push_back(label("refresh"));
-    rows.push_back(label("invite"));
     if (r.next) rows.push_back(label("next"));
     int pick=choose(nick,rows);
     if (pick<0 || pick>=int(rows.size())) return;
     if (pick<base) {
       auto &m = r.items[pick];
-      if (!m.game.empty() && m.text.size() == 8) lobby(m.text, m.game);
-      else readMessage(m);
+      readMessage(m);
       continue;
     }
     std::string text;
@@ -136,7 +134,6 @@ void chat(const std::string &nick) {
         break;
       }
       case 3: cursor=0; continue;
-      case 4: lobby({}, {}, nick); cursor=0; continue;
       default: cursor=r.next; continue;
     }
     if (!call(r,"send",nick,text)) return;
@@ -167,7 +164,7 @@ void profile(const std::string &nick) {
   for (;;) {
     std::vector<std::string> keys;
     if (p.state=="self") keys={"status","avatar","activity"};
-    if (p.state=="friend") keys={"history","invite","activity","contacts","remove"};
+    if (p.state=="friend") keys={"history","activity","contacts","remove"};
     if (p.state=="none") keys={"request"};
     if (p.state=="incoming") keys={"accept","reject"};
     if (p.state=="outgoing") keys={"cancel"};
@@ -194,8 +191,6 @@ void profile(const std::string &nick) {
       int i=choose(label(op),{"1","2","3","4","5","6"});
       if (i<0 || i>=6) continue;
       value=std::to_string(i);
-    } else if (op=="invite") {
-      return lobby({}, {}, nick);
     } else if (op=="report") {
       if (!keyboard(p.nick,label(op),value,144) || value.empty()) continue;
     } else if (dialog(p.nick,label(op)+"?",{T(S_YES),T(S_NO)},1)!=0) continue;

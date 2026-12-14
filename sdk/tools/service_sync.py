@@ -14,10 +14,13 @@ from urllib import error, request
 from project_sync import reconcile
 from developer_cli import CredentialStore, DEFAULT_NETWORK, NoRedirect, origin
 
-KEYS = ("matches", "runtime", "storage", "cloud", "awards")
+KEYS = ("matches", "runtime", "storage", "awards")
 
 
 def flags(value):
+    # Old local manifests may contain a cloud hint. Leave it on disk only.
+    if isinstance(value, dict):
+        value = {k:v for k,v in value.items() if k != 'cloud'}
     if not isinstance(value, dict) or any(k not in KEYS or type(v) is not bool for k, v in value.items()):
         raise ValueError("services must contain only boolean flags: " + ", ".join(KEYS))
     return value
@@ -92,7 +95,7 @@ class Project:
                               headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.token})
         with request.build_opener(NoRedirect).open(req, timeout=5) as response:
             result = json.load(response)
-        flags(result['services'])
+        result['services'] = flags(result['services'])
         return result
 
     def sync(self, prefer=None):
@@ -111,7 +114,7 @@ class Project:
         defaults = {k: v for k, v in inferred(result).items() if k not in remote and k not in previous}
         combined = merge({**defaults, **local}, remote, previous, prefer)
         if combined != local:
-            result['services'] = combined
+            result['services'] = {**meta.get('services', {}), **combined}
         if combined != remote or patch:
             if self.path.read_bytes() != raw:
                 raise ValueError('game.json changed during sync; retry')

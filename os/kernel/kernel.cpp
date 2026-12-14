@@ -42,7 +42,6 @@ namespace arclet::kernel {
 namespace {
 
 std::string g_message;  // shown by the launcher next time it opens
-std::string matchTicket, matchGame, matchHost;
 std::string g_launch;   // dev console: start this game
 #if ARCLET_DEV_MODE
 bool g_studio_launch = false;
@@ -126,9 +125,6 @@ class FirmwareHost : public launcher::LauncherHost {
     e.title = titleOf(g.manifest);
     e.author = g.manifest.author;
     e.version = g.manifest.game_version;
-    e.multiplayer = (g.manifest.uses & ARC_FEAT_MATCH) != 0 && !(g.manifest.uses & ARC_FEAT_SESSIONS);
-    e.server = (g.manifest.uses & ARC_FEAT_SERVER) != 0;
-    e.world = (g.manifest.uses & ARC_FEAT_WORLD) != 0;
     e.size = g.size;
     e.save_bytes = g.save_bytes;
     e.builtin = g.builtin;
@@ -406,11 +402,6 @@ class FirmwareHost : public launcher::LauncherHost {
     if (st.job == network::Job::Downloading) return command.game + " " + std::to_string(st.job_progress) + "%";
     library::scan();
     return finish(st.job == network::Job::Installed ? "" : "install failed");
-  }
-  void launchMatch(const std::string &game, const std::string &ticket, const std::string &host) override {
-    matchTicket = ticket;
-    matchHost = host;
-    g_launch = matchGame = game;
   }
   bool idLinked() override {
     auto key = Profiles::key("aid_token", settings::get().players.active);
@@ -916,14 +907,13 @@ int launch(const std::string &id) {
   // Every other game gets the radio's RAM (spec 4.5).
   // A system app (the Store) keeps the radio and asks nothing: it uses the store's own calls.
   const bool app = g->manifest.kind == ARC_KIND_SYSTEM;
-  const bool match = matchGame == id && matchTicket.size() == 64;
-  const bool sessions = (g->manifest.uses & ARC_FEAT_SESSIONS) != 0;
-  bool online_game = app || match || sessions;
+  const bool multiplayer = (g->manifest.uses & (ARC_FEAT_MATCH | ARC_FEAT_WORLD | ARC_FEAT_SESSIONS)) != 0;
+  bool online_game = app || multiplayer;
   if (!app && online::wantsNet(g->manifest)) {
     const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));
     if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::api(), g_host, title, hosts))
       online::setAllowed(id.c_str(), true);
-    online_game = sessions || match || online::allowed(id.c_str());
+    online_game = multiplayer || online::allowed(id.c_str());
   }
   if (!app) announce();
   if (!online_game) network::pause();
@@ -963,12 +953,6 @@ int launch(const std::string &id) {
     settings::save();
   }
   printMemory("game loaded");
-  if (match && (!(m.info.manifest.uses & ARC_FEAT_MATCH) || !runner::connectMatch(matchTicket.c_str(), matchHost))) {
-    loader::unload(m);
-    network::resume();
-    g_message = lang == ARC_LANG_UK ? "Матч недоступний" : "Match unavailable";
-    return -1;
-  }
   sysapp::setActive(app);
   runner::LaunchStatus launch;
   const int code = runner::run(m, 8192, -1, &launch);
@@ -1115,9 +1099,6 @@ void loop() {
     cloud::player=settings::get().players.active;
     cloud::pending.push_back(id);
   }
-  matchGame.clear();
-  matchTicket.clear();
-  matchHost.clear();
 #if ARCLET_DEV_MODE
   if (g_studio_launch) {
     g_studio_launch = false;

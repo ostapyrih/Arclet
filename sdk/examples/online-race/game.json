@@ -1,5 +1,5 @@
 {
  "id":"online-race","version":"0.1.0","type":"native","author":"Arclet","license":"MIT",
  "name":{"en":"Online Race","uk":"Онлайн-перегони"},"display":["mono","color"],
- "requires":{"buttons":["a"],"features":["match"]},"server":"server/race.cpp"
+ "requires":{"buttons":["a","b","dpad"],"features":["match"]},"server":"server/race.cpp"
 }

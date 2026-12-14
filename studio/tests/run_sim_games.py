@@ -39,6 +39,16 @@ r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "c
 ok = "store installed ardubreakout" in r.stdout
 print(f"{'ok  ' if ok else 'FAIL'} store app installs a game")
 fails += not ok
+# The compact catalog shows two cards. Page to the incompatible third game,
+# inspect it, return to the first, then select and install the second.
+open(script, "w").write("70 RIGHT\n72 -\n80 A\n82 -\n90 B\n92 -\n100 LEFT\n102 -\n"
+                        "110 DOWN\n112 -\n120 A\n122 -\n130 A\n132 -\n")
+r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "mono", "--lang", "uk",
+                    "--frames", "210", "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
+                   env=dict(env, ARCLET_SIM_LANG="1"))
+ok = r.returncode == 0 and "store installed snake" in r.stdout and "store install racer-s3" not in r.stdout
+print(f"{'ok  ' if ok else 'FAIL'} compact Store paging and installation")
+fails += not ok
 # Launcher: pick Ukrainian at first run, go to the Settings card, change the
 # language back on a fresh library.
 subprocess.run([sys.executable, os.path.join(ROOT, "studio", "sim_build.py"), "launcher"], check=True, stdout=subprocess.DEVNULL)

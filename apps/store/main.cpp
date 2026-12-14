@@ -23,7 +23,7 @@ void sizeText(uint32_t bytes, char *out, size_t n) {
 }
 
 const char *stateText(const ArcStoreGame &g) {
-  if (g.missing[0]) return "-";
+  if (g.missing[0]) return T("Unavailable", "Недоступно");
   if (g.state == ARC_GAME_INSTALLED) return T("Installed", "Встановлено");
   if (g.state == ARC_GAME_UPDATE) return T("Update", "Оновити");
   return T("Install", "Встановити");
@@ -64,12 +64,11 @@ bool installScreen(const char *id, const char *title) {
     const int W = S->gfx_width(), H = S->gfx_height();
     const bool compact = W < 160 || H < 120;
     S->gfx_clear(U->color(ARC_UI_BG));
-    U->status_bar(kStore());
+    U->status_bar(T("Installing", "Встановлюю"));
     S->text_font(S->font_builtin(ARC_FONT_MAIN));
     const int cy = H / 2 - (compact ? 4 : 8);
-    snprintf(msg, sizeof msg, "%s %s", T("Installing", "Встановлюю"), title);
     char fitted[160];
-    S->text_draw(U->fit(msg, W - 8, fitted, sizeof fitted), W / 2, cy - S->font_builtin(ARC_FONT_MAIN)->h - 4,
+    S->text_draw(U->fit(title, W - 8, fitted, sizeof fitted), W / 2, cy - S->font_builtin(ARC_FONT_MAIN)->h - 4,
                  U->color(ARC_UI_FG), ARC_ALIGN_CENTER);
     const int bw = W - (compact ? 16 : 30);
     U->progress((W - bw) / 2, cy, bw, mine ? st.progress : 0);
@@ -82,10 +81,11 @@ bool installScreen(const char *id, const char *title) {
 void gameScreen(const char *id) {
   enum { GET, PLAY, BACK };
   int sel = 0;
+  ArcStoreGame g;
+  if (!findGame(id, g)) return;
   while (!S->should_exit()) {
     S->next_frame();
-    ArcStoreGame g;
-    if (!findGame(id, g)) return;
+
     int acts[3], n = 0;
     const char *names[3];
     if (!g.missing[0] && g.state != ARC_GAME_INSTALLED) {
@@ -96,8 +96,8 @@ void gameScreen(const char *id) {
     if (sel >= n) sel = n - 1;
 
     const uint32_t nav = U->navigation();
-    if (nav & ARC_BTN_UP) sel = (sel + n - 1) % n;
-    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % n;
+    if (nav & (ARC_BTN_UP | ARC_BTN_LEFT)) sel = (sel + n - 1) % n;
+    if (nav & (ARC_BTN_DOWN | ARC_BTN_RIGHT)) sel = (sel + 1) % n;
     if (nav & ARC_BTN_B) return;
     if (nav & ARC_BTN_A) {
       if (acts[sel] == BACK) return;
@@ -109,6 +109,7 @@ void gameScreen(const char *id) {
       char title[64];
       snprintf(title, sizeof title, "%s", g.title);
       if (installScreen(id, title)) sel = 0;
+      if (!findGame(id, g)) return;
       continue;
     }
 
@@ -119,90 +120,177 @@ void gameScreen(const char *id) {
     char buf[200], fitted[200];
     S->gfx_clear(U->color(ARC_UI_BG));
     U->status_bar(kStore());
-    const int ts = compact ? 30 : 52, tx = compact ? 2 : 8, ty = U->metric(ARC_UI_BAR_H) + (compact ? 1 : 6);
-    U->game_tile(g.id, g.title, tx, ty, ts, !U->mono(), g.missing[0] != 0);
+    const int ts = compact ? 28 : 44, tx = compact ? 3 : 6, ty = U->metric(ARC_UI_BAR_H) + (compact ? 2 : 5);
+    U->game_tile(g.id, g.title, tx, ty, ts, 0, *g.missing != 0);
     const int rx = tx + ts + (compact ? 5 : 8), rw = W - rx - 3;
     S->text_font(main);
     S->text_draw(U->fit(g.title, rw, fitted, sizeof fitted), rx, ty, fg, ARC_ALIGN_LEFT);
     S->text_font(small);
+    char size[16];
+    sizeText(g.size, size, sizeof size);
+    snprintf(buf, sizeof buf, "v%s  /  %s", g.version, size);
+    int line = ty + main->h + 2;
+    S->text_draw(U->fit(buf, rw, fitted, sizeof fitted), rx, line, dim, ARC_ALIGN_LEFT);
+    line += small->h + 2;
+    if (*g.missing) snprintf(buf, sizeof buf, "%s: %s", T("Needs", "Потрібно"), g.missing);
+    else snprintf(buf, sizeof buf, "%s", g.author);
+    S->text_draw(U->fit(buf, rw, fitted, sizeof fitted), rx, line,
+                 *g.missing ? U->color(ARC_UI_WARN) : dim, ARC_ALIGN_LEFT);
     if (!compact) {
-      if (g.author[0]) snprintf(buf, sizeof buf, "%s %s %s", g.version, T("by", "від"), g.author);
-      else snprintf(buf, sizeof buf, "%s", g.version);
-      S->text_draw(U->fit(buf, rw, fitted, sizeof fitted), rx, ty + main->h + 2, dim, ARC_ALIGN_LEFT);
-      char size[16];
-      sizeText(g.size, size, sizeof size);
-      snprintf(buf, sizeof buf, "%s%s%s%s%s", size, g.genre[0] ? ", " : "", g.genre, g.license[0] ? ", " : "",
-               g.license);
-      S->text_draw(U->fit(buf, rw, fitted, sizeof fitted), rx, ty + main->h + 2 + small->h + 2, dim, ARC_ALIGN_LEFT);
-    } else {
-      S->text_draw(U->fit(g.version, rw, fitted, sizeof fitted), rx, ty + main->h + 1, fg, ARC_ALIGN_LEFT);
+      snprintf(buf, sizeof buf, "%s%s%s", g.genre, *g.genre && *g.license ? " / " : "", g.license);
+      S->text_draw(U->fit(buf, rw, fitted, sizeof fitted), rx, line + small->h + 2, dim, ARC_ALIGN_LEFT);
     }
-    int y = compact ? H - small->h - 1 : ty + ts + 6;
-    if (g.missing[0]) {
-      const int mx = compact ? rx : tx;
-      snprintf(buf, sizeof buf, "%s: %s", T("Needs", "Потрібно"), g.missing);
-      S->text_draw(U->fit(buf, W - mx - 3, fitted, sizeof fitted), mx, y, U->color(ARC_UI_WARN), ARC_ALIGN_LEFT);
-      y += small->h + 3;
-    } else if (!compact && g.description[0]) {  // the main font: the small one is capitals only
-      S->text_font(main);
-      const int box = 2 * (main->h + main->line_gap + 1);
-      S->gfx_clip(0, y, W, box);
-      const int h = S->text_box(g.description, tx, y, W - 2 * tx, dim, ARC_ALIGN_LEFT);
-      S->gfx_clip(0, 0, 0, 0);
-      y += (h < box ? h : box) + 3;
-    }
+    const int button = main->h + (compact ? 5 : 9), ay = H - button - 2;
     S->text_font(main);
-    const int ay = compact ? ty + 11 + main->h : y + 2;
-    const int ax = compact ? rx : tx, aw = compact ? rw : W - 2 * tx, rh = main->h + (compact ? 1 : 3);
-    const int rows = (H - ay) / rh;
-    const int top = sel >= rows ? sel - rows + 1 : 0;
-    for (int i = top; i < n && i - top < rows; i++) {
-      const int yy = ay + (i - top) * rh;
-      const bool on = i == sel;
-      if (on) U->box(ax - 2, yy - 1, aw + 2, rh, compact ? 2 : 4, U->color(ARC_UI_SEL_BG));
-      S->text_draw(U->fit(names[i], aw - 4, fitted, sizeof fitted), ax + 2, yy + (compact ? 0 : 1),
-                   on ? U->color(ARC_UI_SEL_FG) : fg, ARC_ALIGN_LEFT);
+    if (!compact && *g.description) {
+      const int y = ty + ts + 5;
+      const int step = main->h + main->line_gap;
+      const int box = (ay - y - 2) / step * step;
+      S->gfx_clip(0, y, W, box);
+      S->text_box(g.description, tx, y, W - 2 * tx, dim, ARC_ALIGN_LEFT);
+      S->gfx_clip(0, 0, 0, 0);
+    }
+    // Reserve room for the translated primary action ("Встановити").
+    const int primary = n == 1 ? W - 4 : (W - 4) / 2;
+    const int rest = n == 1 ? 0 : (W - 4 - primary) / (n - 1);
+    for (int i = 0; i < n; ++i) {
+      const int x = i ? 2 + primary + (i - 1) * rest : 2;
+      const int width = (i ? rest : primary) - 1;
+      U->box(x, ay, width, button, 3, U->color(i == sel ? ARC_UI_SEL_BG : ARC_UI_PANEL));
+      S->text_draw(U->fit(names[i], width - 2, fitted, sizeof fitted), x + width / 2,
+                   ay + (button - main->h) / 2, i == sel ? U->color(ARC_UI_SEL_FG) : fg, ARC_ALIGN_CENTER);
     }
     S->gfx_end_frame();
   }
 }
 
-// ---- the list: every game in the catalog, then Wi-Fi / Refresh and Back
-enum { TAG_REFRESH = 10000, TAG_WIFI, TAG_BACK };
-constexpr uint32_t kMaxRows = 64;
-int g_tags[kMaxRows];
-char g_msg[160];
+// A snapshot owns every string until the next store_status call. Read only
+// visible games and keep selection independent of the old list widget's limit.
+void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
+  const auto fg = U->color(on ? ARC_UI_SEL_FG : ARC_UI_FG);
+  const auto sub = on ? fg : U->color(g.missing[0] ? ARC_UI_WARN : ARC_UI_DIM);
+  const int tile = h - 6, x = tile + 9;
+  U->box(1, y, w - 2, h, 4, U->color(on ? ARC_UI_SEL_BG : ARC_UI_PANEL));
+  U->game_tile(g.id, g.title, 4, y + 3, tile, 0, *g.missing != 0);
 
-uint32_t fill(void *, ArcUiItem *items, uint32_t max, const char **message) {
-  ArcStoreStatus st;
-  A->store_status(&st);
-  uint32_t n = 0;
-  if (max > kMaxRows) max = kMaxRows;
-  for (uint32_t i = 0; i < st.count && n + 2 < max; i++) {
-    ArcStoreGame g;
-    if (!A->store_game(i, &g)) continue;
-    items[n] = ArcUiItem{g.title, stateText(g), 1, 0, {0, 0}};
-    g_tags[n++] = int(i);
+  const ArcFont *main = S->font_builtin(ARC_FONT_MAIN), *small = S->font_builtin(ARC_FONT_SMALL);
+  const int top = y + (h - main->h - small->h - 2) / 2;
+  char fit[96], size[16];
+  S->text_font(main);
+  S->text_draw(U->fit(g.title, w - x - 15, fit, sizeof fit), x, top, fg, ARC_ALIGN_LEFT);
+  S->text_font(small);
+  sizeText(g.size, size, sizeof size);
+  const int sy = top + main->h + 2;
+  const int right = w - 7;
+  S->text_draw(size, right, sy, sub, ARC_ALIGN_RIGHT);
+  const char *label = stateText(g);
+  S->text_draw(U->fit(label, right - x - S->text_width(size) - 3, fit, sizeof fit),
+               x, sy, !on && g.state == ARC_GAME_UPDATE && !*g.missing ? U->color(ARC_UI_ACCENT) : sub, ARC_ALIGN_LEFT);
+  if (on) {
+    const int mid = top + main->h / 2;
+    S->gfx_line(right - 3, mid - 3, right, mid, fg);
+    S->gfx_line(right, mid, right - 3, mid + 3, fg);
   }
-  if (!st.online) items[n] = ArcUiItem{T("Wi-Fi", "Wi-Fi"), nullptr, 1, 0, {0, 0}}, g_tags[n++] = TAG_WIFI;
-  else if (st.state != ARC_STORE_LOADING)
-    items[n] = ArcUiItem{T("Refresh", "Оновити список"), nullptr, 1, 0, {0, 0}}, g_tags[n++] = TAG_REFRESH;
-  items[n] = ArcUiItem{T("Back", "Назад"), nullptr, 1, 0, {0, 0}}, g_tags[n++] = TAG_BACK;
+}
 
-  g_msg[0] = 0;
-  if (st.state == ARC_STORE_LOADING) {
-    snprintf(g_msg, sizeof g_msg, "%s", T("Loading the store...", "Завантажую магазин..."));
-  } else if (!st.count) {
-    if (!st.online) snprintf(g_msg, sizeof g_msg, "%s", T("Connect to Wi-Fi to see the games.", "Підключи Wi-Fi, щоб побачити ігри."));
-    else if (st.state == ARC_STORE_FAILED) snprintf(g_msg, sizeof g_msg, "%s: %s", T("Store unavailable", "Магазин недоступний"), st.error);
-    else if (st.state == ARC_STORE_READY) snprintf(g_msg, sizeof g_msg, "%s", T("No games yet.", "Ігор поки немає."));
-  } else if (st.cached && !st.online) {
-    snprintf(g_msg, sizeof g_msg, T("Offline: the list from %s.", "Офлайн: список від %s."), st.date);
-  } else if (st.error && st.error[0]) {
-    snprintf(g_msg, sizeof g_msg, "%s: %s", T("Store unavailable", "Магазин недоступний"), st.error);
+void catalog() {
+  int sel = 0, top = 0;
+  const int w = S->gfx_width(), h = S->gfx_height(), bar = U->metric(ARC_UI_BAR_H);
+  const bool compact = w < 160 || h < 120;
+  const ArcFont *main = S->font_builtin(ARC_FONT_MAIN), *small = S->font_builtin(ARC_FONT_SMALL);
+  ArcStoreStatus st{};
+  bool refresh = true, wasOffline = false;
+  uint32_t last = 0;
+  while (!S->should_exit()) {
+    S->next_frame();
+    const uint32_t nav = U->navigation();
+    if (nav & ARC_BTN_B) return;
+    if (refresh || st.state == ARC_STORE_LOADING || S->millis() - last >= 500) {
+      A->store_status(&st);
+      if (wasOffline && st.online && st.state != ARC_STORE_LOADING &&
+          (st.cached || st.state == ARC_STORE_EMPTY || st.state == ARC_STORE_FAILED)) {
+        A->store_refresh();
+        refresh = true;
+        wasOffline = false;
+        continue;
+      }
+      wasOffline = !st.online;
+      last = S->millis();
+      refresh = false;
+    }
+    const int games = int(st.count);
+    const bool loading = st.state == ARC_STORE_LOADING;
+    const bool action = !st.online || !loading;
+    const int count = games + int(action) + 1;
+    const char *tool = st.online ? T("Refresh", "Оновити список") : "Wi-Fi";
+    char msg[160] = {};
+    if (loading) snprintf(msg, sizeof msg, "%s", T("Loading...", "Завантажую..."));
+    else if (!st.online && !games) snprintf(msg, sizeof msg, "%s", T("Connect to Wi-Fi", "Підключи Wi-Fi"));
+    else if (!st.online) snprintf(msg, sizeof msg, "%s %s", T("Offline", "Офлайн"), st.date);
+    else if (st.error && *st.error) snprintf(msg, sizeof msg, "%s", st.error);
+    else if (st.state == ARC_STORE_FAILED) snprintf(msg, sizeof msg, "%s", T("Store unavailable", "Магазин недоступний"));
+    else if (!games) snprintf(msg, sizeof msg, "%s", T("No games yet", "Ігор поки немає"));
+
+    const int start = bar + 1 + (*msg ? small->h + 3 : 0);
+    const int rows = (h - start) / (compact ? 22 : 33);
+    const int visible = rows > 0 ? rows : 1;
+    const int pitch = (h - start) / visible;
+    if (sel >= count) sel = 0;
+    if (nav & ARC_BTN_UP) sel = (sel + count - 1) % count;
+    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % count;
+    if (nav & ARC_BTN_LEFT) sel = sel < visible ? 0 : sel - visible;
+    if (nav & ARC_BTN_RIGHT) sel = sel + visible < count ? sel + visible : count - 1;
+    if (nav & ARC_BTN_A) {
+      if (sel == count - 1) return;
+      if (sel == games) {
+        if (st.online) A->store_refresh();
+        else U->wifi_settings();
+      } else {
+        ArcStoreGame g;
+        if (A->store_game(sel, &g)) {
+          char id[32];
+          snprintf(id, sizeof id, "%s", g.id);
+          gameScreen(id);
+        }
+      }
+      refresh = true;
+      continue;
+    }
+    if (top + visible > count) top = count > visible ? count - visible : 0;
+    if (sel < top) top = sel;
+    if (sel >= top + visible) top = sel - visible + 1;
+
+    char title[48], fit[160];
+    snprintf(title, sizeof title, "%s  %d/%d", kStore(), sel + 1, games);
+    S->gfx_clear(U->color(ARC_UI_BG));
+    U->status_bar(sel < games ? title : kStore());
+    if (*msg) {
+      S->text_font(small);
+      S->text_draw(U->fit(msg, w - 6, fit, sizeof fit), 3, bar + 1, U->color(ARC_UI_DIM), ARC_ALIGN_LEFT);
+    }
+    const int width = w - (visible < count ? 4 : 0);
+    for (int i = top; i < count && i < top + visible; ++i) {
+      const int y = start + (i - top) * pitch;
+      const int height = pitch - (compact ? 1 : 3);
+      if (i < games) {
+        ArcStoreGame g;
+        if (A->store_game(i, &g)) card(g, y, width, height, sel == i);
+      } else {
+        S->text_font(main);
+        if (sel == i) U->box(1, y, width - 2, height, 4, U->color(ARC_UI_SEL_BG));
+        const char *label = i == count - 1 ? T("Back", "Назад") : tool;
+        S->text_draw(U->fit(label, width - 8, fit, sizeof fit), width / 2, y + (height - main->h) / 2,
+                     U->color(sel == i ? ARC_UI_SEL_FG : ARC_UI_DIM), ARC_ALIGN_CENTER);
+      }
+    }
+    if (visible < count) {
+      int track = h - start - 2;
+      int thumb = track * visible / count;
+      if (thumb < 4) thumb = 4;
+      S->gfx_fill_rect(w - 3, start + top * (track - thumb) / (count - visible), 2, thumb, U->color(ARC_UI_ACCENT));
+    }
+    S->gfx_end_frame();
   }
-  *message = g_msg[0] ? g_msg : nullptr;
-  return n;
 }
 
 }  // namespace
@@ -221,20 +309,8 @@ extern "C" int game_main(const SystemApi *sys) {
     A->store_status(&st);
     if ((st.state == ARC_STORE_EMPTY || st.state == ARC_STORE_FAILED || st.cached) && st.online) A->store_refresh();
   }
-  int sel = 0;
-  while (!S->should_exit()) {
-    const int r = U->list(kStore(), fill, nullptr, &sel);
-    if (r < 0 || g_tags[r] == TAG_BACK) break;
-    if (g_tags[r] == TAG_REFRESH) A->store_refresh();
-    else if (g_tags[r] == TAG_WIFI) U->wifi_settings();
-    else {
-      ArcStoreGame g;
-      if (A->store_game(uint32_t(g_tags[r]), &g)) {
-        char id[32];
-        snprintf(id, sizeof id, "%s", g.id);
-        gameScreen(id);
-      }
-    }
-  }
+  // Keep the static catalog and progress screens below the launcher’s 60 Hz.
+  S->set_frame_rate(24);
+  catalog();
   return 0;
 }

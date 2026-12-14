@@ -39,7 +39,7 @@ int64_t unixTime();
 // HTTP(S) GET, streamed: `sink` gets the body in pieces and returns false to stop.
 // HTTPS checks the server with the built-in CA bundle. Follows redirects.
 // Returns the HTTP status (200...), or a negative number on a network error.
-int postJson(const char *url, const std::string &body, std::string &response);
+int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit = 0);
 using Sink = bool (*)(void *ctx, const uint8_t *data, size_t len);
 int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length = nullptr, bool probe = false);
 

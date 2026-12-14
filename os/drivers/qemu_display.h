@@ -1,5 +1,7 @@
 // Espressif QEMU's virtual RGB peripheral (ESP32 machine).
 #pragma once
+#include <string.h>
+
 #include "hal/bus.h"
 #include "hal/devices.h"
 #include "hal/hal.h"
@@ -61,15 +63,47 @@ class QemuOledBus final : public hal::I2cBus {
 class QemuDisplay final : public hal::DisplayDevice {
  public:
   QemuDisplay(int w, int h) : w_(w), h_(h) { QemuPanel::init(w, h); }
+  bool begin() {
+    slot_free_ = hal::semBinary(true);
+    ready_ = hal::semBinary(false);
+    if (slot_free_ && ready_ &&
+        hal::taskSpawn("display", taskEntry, this, 4096, hal::kPrioDisplay, hal::kCoreSystem)) return true;
+    if (slot_free_) hal::semDelete(slot_free_);
+    if (ready_) hal::semDelete(ready_);
+    return false;
+  }
   const char *name() const override { return "QEMU RGB"; }
   bool color() const override { return true; }
   int width() const override { return w_; }
   int height() const override { return h_; }
-  void recoverAfterKill() override {}
-  void presentMono(const uint8_t *frame) override { render(frame, nullptr); }
-  void presentFrame(const engine::FrameRef &f) override { render(nullptr, &f); }
+  void presentMono(const uint8_t *frame) override {
+    hal::semTake(slot_free_, hal::kForever);
+    memcpy(mono_, frame, sizeof mono_);
+    frame_ = {};
+    hal::semGive(ready_);
+  }
+  void presentFrame(const engine::FrameRef &f) override {
+    hal::semTake(slot_free_, hal::kForever);
+    frame_ = f;
+    hal::semGive(ready_);
+  }
+  void waitFrame() override {
+    hal::semTake(slot_free_, hal::kForever);
+    hal::semGive(slot_free_);
+  }
  private:
   int w_, h_;
+  uint8_t mono_[hal::kMonoBytes];
+  engine::FrameRef frame_;
+  hal::Sem *slot_free_, *ready_;
+  static void taskEntry(void *arg) {
+    auto &self = *static_cast<QemuDisplay *>(arg);
+    for (;;) {
+      hal::semTake(self.ready_, hal::kForever);
+      self.render(self.mono_, self.frame_.pixels ? &self.frame_ : nullptr);
+      hal::semGive(self.slot_free_);
+    }
+  }
   void render(const uint8_t *mono, const engine::FrameRef *f) {
     const uint32_t start = hal::micros();
     const int scale = engine::fitScale(f ? f->w : 128, f ? f->h : 64, width(), height());

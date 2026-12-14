@@ -111,7 +111,7 @@ def cmd_build(args):
         sys.exit("usage: arclet build <game dir>")
     from service_sync import automatic
     automatic(args[0])
-    py("build_game.py", args[0])
+    py("build_game.py", args[0], "--memory-report")
 
 
 def cmd_services(args):

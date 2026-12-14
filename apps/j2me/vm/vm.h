@@ -99,6 +99,7 @@ class Vm {
   int32_t &field(Ref r, uint32_t slot) { return reinterpret_cast<int32_t *>(data(r))[slot]; }
   Ref newObject(int32_t cls);
   Ref newArray(int32_t cls, int32_t n);
+  Ref tryNewByteArray(int32_t n);
   Ref newString(const std::u16string &s);
   Ref newStringUtf8(const std::string &s);
   std::u16string string(Ref s);

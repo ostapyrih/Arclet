@@ -14,6 +14,7 @@ void bindEngine();  // the engine's platform hooks (also used by the launcher)
 
 // Provisional internal-RAM floor, pending the board and radio measurements.
 inline constexpr size_t kSystemMemoryReserve = 8 * 1024;
+inline constexpr uint32_t kNativeGameStackBytes = 8192;
 void *allocate(size_t bytes, int prefer_external);
 void *allocateTagged(size_t bytes, bool prefer_external, engine::GameMemory::Kind kind);
 void *allocateExternal(size_t bytes, engine::GameMemory::Kind kind);
@@ -28,7 +29,7 @@ struct LaunchStatus {
   enum Error { Ok, TaskMemory, HeapBudget };
   Error error = Ok;
 };
-int run(const loader::Module &m, uint32_t stack_bytes = 8192, int no_task_memory = -1,
+int run(const loader::Module &m, uint32_t stack_bytes = kNativeGameStackBytes, int no_task_memory = -1,
         LaunchStatus *status = nullptr);
 
 }  // namespace arclet::runner

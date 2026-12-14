@@ -298,7 +298,8 @@ bool timeValid() { return time(nullptr) > 1700000000; }
 int64_t unixTime() { return int64_t(time(nullptr)); }
 
 // Fixed-origin identity requests. No redirect, retry, body logging or game access.
-static int post(const char *url, const std::string &body, std::string *response, Receive receive, void *ctx) {
+static int post(const char *url, const std::string &body, std::string *response, Receive receive, void *ctx,
+                size_t responseLimit = 0) {
   esp_http_client_config_t cfg = {};
   cfg.url = url;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
@@ -334,7 +335,8 @@ static int post(const char *url, const std::string &body, std::string *response,
         }, &stream);
       }
     } else if (status == 200) {
-      response->resize((strstr(url, "/social") || strstr(url, "/lobby")) ? 2048 : 768);
+      const size_t limit = responseLimit ? responseLimit : (strstr(url, "/social") || strstr(url, "/lobby")) ? 2048 : 768;
+      response->resize(limit);
       int n = esp_http_client_read_response(c, response->data(), response->size());
       if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
       else response->resize(n);
@@ -345,8 +347,8 @@ static int post(const char *url, const std::string &body, std::string *response,
   return status;
 }
 
-int postJson(const char *url, const std::string &body, std::string &response) {
-  return post(url, body, &response, nullptr, nullptr);
+int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit) {
+  return post(url, body, &response, nullptr, nullptr, responseLimit);
 }
 
 int postStream(const char *url, const std::string &body, Receive receive, void *ctx) {

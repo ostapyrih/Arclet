@@ -16,6 +16,8 @@ SECTIONS
   .data 0x20000000 : ALIGN(4)
   {
     KEEP(*(.arc.xip))
+    KEEP(*(.arc.resources))
+    __arc_ram_offset = ABSOLUTE(. - 0x20000000);
     *(.rodata .rodata.*)
     . = ALIGN(8);
     __arc_writable_offset = ABSOLUTE(. - 0x20000000);

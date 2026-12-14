@@ -71,7 +71,7 @@ bool OledI2c::begin() {
   init();
   slot_free_ = hal::semBinary(true);
   ready_ = hal::semBinary(false);
-  task_ = hal::taskSpawn("display", taskEntry, this, 3072, hal::kPrioDisplay, hal::kCoreGame);
+  task_ = hal::taskSpawn("display", taskEntry, this, 3072, hal::kPrioDisplay, hal::kCoreSystem);
   return task_ != nullptr;
 }
 
@@ -82,17 +82,14 @@ void OledI2c::loop() {
   for (;;) {
     hal::semTake(ready_, hal::kForever);
     memcpy(sending_, pending_, hal::kMonoBytes);
-    queued_ = false;
     hal::semGive(slot_free_);  // the game may submit the next frame now
-    if (clock_request_) {
-      bus_->setClock(clock_request_);
-      clock_request_ = 0;
+    if (const auto clock = clock_request_.exchange(0)) {
+      bus_->setClock(clock);
       shown_valid_ = false;
     }
-    if (contrast_request_ >= 0) {
-      const uint8_t c[] = {0x81, uint8_t(contrast_request_)};
+    if (const int contrast = contrast_request_.exchange(-1); contrast >= 0) {
+      const uint8_t c[] = {0x81, uint8_t(contrast)};
       command(c, 2);
-      contrast_request_ = -1;
     }
     const bool profile = diagnostics::profiling();
     const uint32_t t0 = profile ? hal::micros() : 0;
@@ -114,14 +111,8 @@ void OledI2c::loop() {
 void OledI2c::presentMono(const uint8_t *frame) {
   if (!task_) return;
   hal::semTake(slot_free_, hal::kForever);
-  hal::TaskSwitchGuard guard;
   memcpy(pending_, frame, hal::kMonoBytes);
-  queued_ = true;
   hal::semGive(ready_);
-}
-
-void OledI2c::recoverAfterKill() {
-  if (task_ && !queued_) hal::semGive(slot_free_);  // no-op if it is already free
 }
 
 void OledI2c::setBrightness(uint8_t level) { contrast_request_ = level; }

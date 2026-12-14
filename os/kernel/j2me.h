@@ -8,6 +8,7 @@ namespace arclet::j2me_host {
 
 void scan(std::vector<library::Game> &out);
 void adoptLegacy();  // make a previous USB installation durable where there is room
+uint32_t spareOccupied();  // protected prefix of the inactive OTA slot, with its lease held
 bool installUsb();  // receive a prepared package over the developer serial console
 enum class Install { Ok, Invalid, NoRoom, Interrupted, WriteFailed };
 Install installPackage(uint32_t size, hal::Fs::Source source, void *ctx, const char *expected = nullptr);

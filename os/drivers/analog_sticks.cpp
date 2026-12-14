@@ -24,8 +24,20 @@ AnalogSticks::AnalogSticks(const Sticks &cfg) : cfg_(cfg) {
   }
 }
 
+uint32_t AnalogSticks::read() {
+  // One ADC conversion per 1 ms input tick keeps even four axes up to date.
+  const int i = next_axis_;
+  if (++next_axis_ >= axesAvailable()) next_axis_ = 0;
+  sampled_[i] = sampleAxis(i);
+  return 0;
+}
+
 int16_t AnalogSticks::axis(int i) {
-  if (i < 0 || i > 3 || pin_[i] < 0) return 0;
+  return i >= 0 && i < axesAvailable() ? sampled_[i].load() : 0;
+}
+
+int16_t AnalogSticks::sampleAxis(int i) {
+  if (pin_[i] < 0) return 0;
   const int v = hal::adcRead(pin_[i]);
   if (v < 0) return 0;
   if (v < lo_[i]) lo_[i] = v;

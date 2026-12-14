@@ -7,6 +7,8 @@
 #include <string.h>
 
 #include <mutex>
+#include <cerrno>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "kernel/j2me.h"
 #include "kernel/library.h"
 #include "kernel/loader/loader.h"
+#include "kernel/loader/flash_module.h"
 #include "kernel/loader/sha512.h"
 #include "kernel/network.h"
 #include "kernel/online.h"
@@ -94,7 +97,11 @@ void updateApps(const network::Status &st) {
   }
 }
 
-namespace cloud { bool enqueue(int); void complete(uint64_t); }
+namespace cloud {
+bool enqueue(int slot);
+bool uploading();
+void complete(const identity::Reply &result, bool samePlayer);
+}
 class FirmwareHost : public launcher::LauncherHost {
   std::mutex usage_mutex_;
   hal::Fs::Usage storage_usage_, card_usage_;
@@ -262,14 +269,14 @@ class FirmwareHost : public launcher::LauncherHost {
           return {};
         }
       }
-      static bool yieldToInventory=false;
-      if (!yieldToInventory && slot==active && cloud::enqueue(slot)) {
-        yieldToInventory=true;
+      static unsigned cloudBurst=0;
+      if (cloudBurst < 8 && slot==active && cloud::enqueue(slot)) {
+        ++cloudBurst;
         phase=Upload;
         started=generation;
         return {};
       }
-      yieldToInventory=false;
+      cloudBurst=0;
       auto q = inventory();
       syncing = slot == active;
       started = generation;
@@ -308,22 +315,22 @@ class FirmwareHost : public launcher::LauncherHost {
     }
     if (phase==Upload) {
       if (!network::takeSync(command)) return {};
-      if (started==generation && slot==profiles()->active && command.status==200)
-        cloud::complete(command.next);
+      cloud::complete(command, started==generation && slot==profiles()->active);
       phase=Idle;
+      next=hal::millis();
       return {};
     }
     if (phase == Waiting) {
       if (st.job == network::Job::Downloading || !network::takeSync(command)) return {};
       phase = Idle;
-      next = hal::millis() + 15000;
+      next = hal::millis() + (cloud::uploading() ? 0 : 15000);
       if (started != generation) return {};
       if (command.status == 200) {
         messages[slot] = command.unread;
         if (syncing && slot == settings::get().players.active && idLinked()) {
           if (saves::acknowledge(sent, command.award) && command.next)
             hal::kv::setStr(Profiles::key("ach_rev", slot).c_str(), std::to_string(command.next).c_str());
-          if (sent.goal || command.next) next = hal::millis() + 1500;
+          if (!cloud::uploading() && (sent.goal || command.next)) next = hal::millis() + 1500;
         }
       }
       if (command.status != 200 || !command.job) return {};
@@ -864,14 +871,14 @@ int launch(const std::string &id) {
     auto &flash=hal::fsStorage();
     FILE *file=flash.openRead("/.test.arc");
     auto err=loader::loadTest(file,g_host.testGame.c_str(),g_host.testHash.c_str(),test,caps::displayModes());
-    if (file) fclose(file);
-    flash.remove("/.test.arc");
     g_host.testHash.clear();
     int result=-1;
     if (err==loader::Error::None) {
       result=runner::run(test);
       loader::unload(test);
     } else g_message=loader::errorName(err);
+    if (file) fclose(file);
+    flash.remove("/.test.arc");
     auto receipt=std::to_string(g_host.testJob)+":"+(result<0?"test failed":"");
     hal::kv::setStr("store_receipt",receipt.c_str());
     network::resume();
@@ -950,22 +957,33 @@ int launch(const std::string &id) {
   const uint32_t t0 = hal::micros();
   const size_t size = g->size;
   loader::Error err = loader::Error::Truncated;
+  std::unique_ptr<FILE, decltype(&fclose)> file(nullptr, fclose);
   if (g->builtin) {
     err = loader::load(g->image, size, m, caps::displayModes());
-  } else if (FILE *file = volumes::disk(g->card).openRead(g->path.c_str())) {
-    err = loader::loadFile(file, size, m, caps::displayModes());
-    fclose(file);
+  } else {
+    file.reset(volumes::disk(g->card).openRead(g->path.c_str()));
+    if (file) err = loader::loadNativeFile(file.get(), size, caps::displayModes(), m);
+    if (!m.resource_file) file.reset();
   }
   const uint32_t t1 = hal::micros();
   if (err != loader::Error::None) {
     hal::log("[loader] %s: %s\n", id.c_str(), loader::errorName(err));
-    g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED) + "\n" + loader::errorName(err);
+    const bool uk = lang == ARC_LANG_UK;
+    if (err == loader::Error::NoExecMemory)
+      g_message = uk ? "Бракує EXEC RAM для коду" : "Not enough EXEC RAM for code";
+    else if (err == loader::Error::NoDataMemory)
+      g_message = uk ? "Бракує DRAM для даних гри" : "Not enough DRAM for game data";
+    else if (err == loader::Error::NoDataBlock)
+      g_message = uk ? "Замалий суцільний блок DRAM" : "Contiguous DRAM block too small";
+    else
+      g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED) + "\n" + loader::errorName(err);
     network::resume();
     return -1;
   }
   hal::log("[loader] '%s' %u B image: text %u B @%p, data+bss %u B @%p, loaded in %u us\n", m.name,
-           unsigned(size), unsigned(m.text_size), m.text, unsigned(m.data_size + m.bss_size), m.data,
-           unsigned(t1 - t0));
+           unsigned(size), unsigned(m.text_size), reinterpret_cast<void *>(m.textAddress()),
+           unsigned(m.data_size + m.bss_size), m.data, unsigned(t1 - t0));
+  if (m.release_flash) hal::log("[loader] flash XIP, %u B of mapped resources\n", unsigned(m.info.flash.resource_size));
   hal::log("[loader] v%u.%u.%u, %s\n", unsigned(m.info.manifest.game_version >> 16),
            unsigned(m.info.manifest.game_version >> 8 & 0xFF), unsigned(m.info.manifest.game_version & 0xFF),
            m.info.signer ? m.info.signer : "UNSIGNED (developer mode)");
@@ -983,9 +1001,9 @@ int launch(const std::string &id) {
   printMemory("game loaded");
   sysapp::setActive(app);
   runner::LaunchStatus launch;
-  const int code = runner::run(m, 8192, -1, &launch);
+  const int code = runner::run(m, runner::kNativeGameStackBytes, -1, &launch);
   if (launch.error == runner::LaunchStatus::TaskMemory)
-    g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для стека гри" : "Not enough RAM for the game task";
+    g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для задачі або стека гри" : "Not enough RAM for the game task or stack";
   if (launch.error == runner::LaunchStatus::HeapBudget)
     g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для купи гри" : "Not enough RAM for the game heap";
   runner::closeMatch();
@@ -993,6 +1011,7 @@ int launch(const std::string &id) {
   const std::string next = sysapp::takeLaunch();  // "Play" in the Store
   if (!next.empty()) g_launch = next;
   loader::unload(m);
+  file.reset();
   hal::log("[loader] game exited with code %d\n", code);
   printMemory("after unload");
   network::resume();
@@ -1029,6 +1048,7 @@ void setup() {
   hal::log("\nArclet OS (%s) -- board %s, %s, %u KB flash\n", ARCLET_BUILD_ID, d.name, hal::chipName(),
            unsigned(hal::flashSize() / 1024));
   boardInit();
+  hal::batteryBegin();
   hal::profileLoopHeap("board_display");
   if (!board().display) hal::log("[display] display did not start\n");
   input::begin();

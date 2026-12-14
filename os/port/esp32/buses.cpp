@@ -60,7 +60,7 @@ class MasterBus : public I2cBus {
  public:
   i2c_master_bus_handle_t bus = nullptr;
   uint32_t hz = 400000;
-  // Shared by the display task (core 0) and input (core 1): one transfer at a time.
+  // Serialise transfers from the display task and the input sampler.
   bool probe(uint8_t addr) override {
     std::lock_guard<std::mutex> l(m_);
     return i2c_master_probe(bus, addr, kTimeoutMs) == ESP_OK;

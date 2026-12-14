@@ -1,6 +1,7 @@
 // SH1106 / SSD1306 128x64 mono OLED on an I2C bus. Portable: only hal/ is used.
 // Frames are sent by a task on the system core, so the game keeps drawing.
 #pragma once
+#include <atomic>
 #include "hal/bus.h"
 #include "hal/devices.h"
 #include "hal/hal.h"
@@ -18,7 +19,6 @@ class OledI2c : public hal::DisplayDevice {
   int height() const override { return hal::kMonoH; }
   void presentMono(const uint8_t *frame) override;
   void presentFrame(const engine::FrameRef &) override {}  // the engine dithers to mono first
-  void recoverAfterKill() override;
   void setBrightness(uint8_t level) override;
   void setBusClock(uint32_t hz) override { clock_request_ = hz; }
 
@@ -34,11 +34,10 @@ class OledI2c : public hal::DisplayDevice {
   bool sh1106_;
   uint8_t pending_[hal::kMonoBytes], sending_[hal::kMonoBytes], shown_[hal::kMonoBytes];
   bool shown_valid_ = false;
-  bool queued_ = false;  // producer, renderer and supervisor share the game core
   hal::Sem *slot_free_ = nullptr, *ready_ = nullptr;
   hal::Task *task_ = nullptr;
-  volatile uint32_t clock_request_ = 0;
-  volatile int contrast_request_ = -1;
+  std::atomic<uint32_t> clock_request_{0};
+  std::atomic<int> contrast_request_{-1};
 };
 
 }  // namespace arclet::drivers

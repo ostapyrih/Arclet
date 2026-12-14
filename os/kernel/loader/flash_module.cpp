@@ -5,6 +5,7 @@
 #include <new>
 #include "hal/hal.h"
 #include "hal/ota.h"
+#include "kernel/j2me.h"
 
 namespace arclet::loader {
 namespace {
@@ -12,22 +13,12 @@ constexpr uint32_t page = 65536, sector = 4096;
 bool readAt(FILE *f, uint32_t off, void *buf, size_t n) {
   return fseek(f, long(off), SEEK_SET) == 0 && fread(buf, 1, n, f) == n;
 }
-}
 
-Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied, Module &m) {
-  Error error = verifyInstall(f, size, modes, m.info);
-  if (error != Error::None) return error;
-  if (!m.info.signer || !systemTrusted(m.info) || m.info.manifest.kind != ARC_KIND_SYSTEM ||
-      strcmp(m.info.manifest.id, "j2me")) return Error::UntrustedKey;
+Error loadMapped(FILE *f, uint32_t occupied, uint32_t ro, Module &m) {
   const ArcSegment &s = m.info.segment;
   if (s.abi_minor != ARCLET_ABI_MINOR || s.abi_major != ARCLET_ABI_MAJOR) return Error::AbiMismatch;
-  if (!s.text_size || s.entry >= s.text_size || (s.entry & 3) || (s.text_size & 3) ||
-      uint64_t(s.offset) + s.text_size + s.data_size + uint64_t(s.reloc_count) * 4 > size) return Error::BadHeader;
-  uint32_t header[2];
-  if (s.data_size < sizeof header || !readAt(f, s.offset + s.text_size, header, sizeof header) ||
-      header[0] != 0x31504958 || header[1] < sizeof header || header[1] > s.data_size || (header[1] & 7))
-    return Error::BadHeader;
-  const uint32_t ro = header[1], rw = s.data_size - ro;
+  if (!s.text_size || s.entry >= s.text_size || (s.entry & 3) || (s.text_size & 3)) return Error::BadHeader;
+  const uint32_t rw = s.data_size - ro;
   const uint32_t slot = hal::ota::slotSize();
   if (s.text_size > slot || ro > slot) return Error::Truncated;
   const uint32_t roPages = (ro + page - 1) / page, codePages = (s.text_size + page - 1) / page;
@@ -37,9 +28,9 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
   const void *code = hal::ota::spareMapRuntime(codeAt, s.text_size, true);
   const void *constants = hal::ota::spareMapRuntime(roAt, ro, false);
   if (!code || !constants) return Error::NoExecMemory;
-  if (uint64_t(rw) + s.bss_size > hal::memInfo().data_largest) return Error::NoDataMemory;
+  if (uint64_t(rw) + s.bss_size + 4 > hal::memInfo().data_largest) return Error::NoDataMemory;
   std::unique_ptr<uint8_t, decltype(&hal::freeMem)> data(
-      static_cast<uint8_t *>(hal::allocData(rw + s.bss_size)), hal::freeMem);
+       static_cast<uint8_t *>(hal::allocData(rw + s.bss_size + 4)), hal::freeMem);
   std::unique_ptr<uint8_t[]> scratch(new (std::nothrow) uint8_t[sector]);
   if (!data || !scratch) return Error::NoDataMemory;
   memset(data.get() + rw, 0, s.bss_size);
@@ -54,6 +45,7 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
   const auto end = it + s.reloc_count;
   std::sort(it, end, [&](uint32_t a, uint32_t b) { return location(a) < location(b); });
   auto copy = [&](bool isData, uint32_t start, uint32_t len, uint32_t destination, bool flash) {
+    uint32_t previous = UINT32_MAX;
     for (uint32_t n = 0; n < len;) {
       const uint32_t off = start + n, bytes = std::min(sector, len - n);
       uint8_t *p = flash ? scratch.get() : data.get() + n;
@@ -61,10 +53,12 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
       if (!readAt(f, s.offset + (isData ? s.text_size : 0) + off, p, bytes)) return Error::Truncated;
       while (it != end && bool(*it & ARC_RELOC_IN_DATA) == isData && (*it & mask) < off + bytes) {
         uint32_t r = *it++, pos = r & mask, v;
-        if (pos < off || (pos & 3) || off + bytes - pos < 4) return Error::BadReloc;
+        if (pos < off || pos == previous || (flash && (pos & 3)) || off + bytes - pos < 4 ||
+            (isData && pos < m.info.flash.ram_offset)) return Error::BadReloc;
+        previous = pos;
         memcpy(&v, p + pos - off, 4);
         if (r & ARC_RELOC_TO_DATA) {
-          if (v > s.data_size + uint64_t(s.bss_size)) return Error::BadReloc;
+          if (v < m.info.flash.ram_offset || v > s.data_size + uint64_t(s.bss_size)) return Error::BadReloc;
           v = v < ro ? uintptr_t(constants) + v : uintptr_t(data.get()) + (v - ro);
         } else {
           if (v > s.text_size) return Error::BadReloc;
@@ -77,6 +71,7 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
     }
     return Error::None;
   };
+  Error error;
   if ((error = copy(false, 0, s.text_size, codeAt, true)) != Error::None ||
       (error = copy(true, 0, ro, roAt, true)) != Error::None ||
       (error = copy(true, ro, rw, 0, false)) != Error::None) return error;
@@ -90,6 +85,44 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
 #endif
   m.data = data.release();
   m.entry = reinterpret_cast<GameMainFn>(uintptr_t(code) + s.entry);
+  m.text_size = s.text_size;
+  m.data_size = rw;
+  m.bss_size = s.bss_size;
+  if (m.info.flash.resource_size)
+    m.resource_bytes = static_cast<const uint8_t *>(constants) + sizeof(ArcFlashLayout);
   return Error::None;
+}
+}
+
+Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied, Module &m) {
+  const auto error = verifyInstall(f, size, modes, m.info);
+  if (error != Error::None) return error;
+  if (!m.info.signer || !systemTrusted(m.info) || m.info.manifest.kind != ARC_KIND_SYSTEM ||
+      strcmp(m.info.manifest.id, "j2me")) return Error::UntrustedKey;
+  const auto &s = m.info.segment;
+  uint32_t header[2];
+  if (s.data_size < sizeof header || !readAt(f, s.offset + s.text_size, header, sizeof header) ||
+      header[0] != 0x31504958 || header[1] < sizeof header || header[1] > s.data_size || (header[1] & 7))
+    return Error::BadHeader;
+  return loadMapped(f, occupied, header[1], m);
+}
+
+Error loadNativeFile(FILE *f, uint32_t size, uint32_t modes, Module &m) {
+  const auto verified = verifyInstall(f, size, modes, m.info);
+  if (verified != Error::None) return verified;
+  const auto &s = m.info.segment;
+  if (m.info.flash.ram_offset && !(s.reserved[2] & ARC_SEGMENT_STREAM) &&
+      m.info.manifest.kind == ARC_KIND_GAME && hal::ota::spareAcquire()) {
+    const auto error = loadMapped(f, j2me_host::spareOccupied(), m.info.flash.writable_offset, m);
+    if (error == Error::None) {
+      memcpy(m.name, m.info.manifest.id, sizeof m.name);
+      m.release_flash = hal::ota::spareRelease;
+      return Error::None;
+    }
+    hal::ota::spareRelease();
+    hal::log("[loader] flash unavailable: %s; trying RAM\n", errorName(error));
+    if (error == Error::BadHeader || error == Error::AbiMismatch) return error;
+  }
+  return loadVerifiedFile(f, m);
 }
 }

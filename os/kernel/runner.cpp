@@ -30,8 +30,9 @@ namespace {
 uint32_t g_paused_ms = 0;
 bool g_pad_in_game = false;  // a gamepad was connected during this game
 engine::GameMemory game_memory;
-// The supervisor and game remain pinned to the same core. Unlike scheduler
-// suspension, this guard also covers service calls that need to block.
+const loader::Module *game_module = nullptr;  // published before game task creation
+// The stop callback checks this on the game core, where the game cannot enter
+// a protected call between the check and suspension.
 std::atomic<unsigned> critical_calls{0};
 void criticalGameCall(bool entering) {
   if (entering) ++critical_calls;
@@ -111,9 +112,11 @@ int16_t pStick(uint32_t axis) {
   return gamepad::axis(int(axis));  // after the board's own sticks
 }
 void pPresentMono(const uint8_t *f) {
+  CriticalGameCall guard;
   if (board().display) board().display->presentMono(f);
 }
 void pPresentFrame(const engine::FrameRef &f) {
+  CriticalGameCall guard;
   if (board().display) board().display->presentFrame(f);
 }
 #ifndef ARCLET_STUDIO_QEMU
@@ -309,12 +312,18 @@ void bindEngine() {
   p.save_get = gameCall<saves::get>;
   p.save_set = gameCall<saves::set>;
   p.save_erase = gameCall<saves::erase>;
+  p.named_save_read = gameCall<saves::readNamed>;
+  p.named_save_list = gameCall<saves::listNamed>;
+  p.named_save_delete = gameCall<saves::deleteNamed>;
+  p.named_save_begin = gameCall<saves::beginNamed>;
+  p.named_save_append = gameCall<saves::appendNamed>;
+  p.named_save_finish = gameCall<saves::finishNamed>;
   p.language = pLanguage;
   p.battery = pBattery;
   p.rumble = nullptr;
   p.caps = pCaps;
-  p.net_status = online::status;
-  p.time_unix = online::timeUnix;
+  p.net_status = gameCall<online::status>;
+  p.time_unix = gameCall<online::timeUnix>;
   p.http_get = gameCall<online::httpGet>;
   p.content_save = gameCall<online::contentSave>;
   p.content_load = gameCall<online::contentLoad>;
@@ -325,12 +334,21 @@ void bindEngine() {
 #endif
   p.achievement = gameCall<saves::achievement>;
   p.system_app = gameCall<sysapp::api>;
-  p.wait_frame = [] { if (auto *display = board().display) display->waitFrame(); };
+  p.wait_frame = [] {
+    CriticalGameCall guard;
+    if (auto *display = board().display) display->waitFrame();
+  };
   p.memory_active = [] { return game_memory.active(); };
   p.memory_alloc = allocate;
   p.memory_resize = resize;
   p.memory_free = release;
   p.memory_stats = memoryStats;
+  p.resource_size = [] { return game_module ? game_module->info.flash.resource_size : 0; };
+  p.resource_map = [] { return game_module ? game_module->resource_bytes : nullptr; };
+  p.resource_read = [](uint32_t offset, void *buf, uint32_t size) -> int32_t {
+    CriticalGameCall guard;
+    return game_module ? loader::readResource(*game_module, offset, buf, size) : -1;
+  };
   p.critical_game_call = criticalGameCall;
   engine::bind(p);
   bound = true;
@@ -377,20 +395,37 @@ struct RunCtx {
   LaunchStatus::Error error = LaunchStatus::Ok;
 };
 
+bool stopGameTask(hal::Task *task) {
+  if (critical_calls.load()) return false;
+  struct Stop {
+    hal::Task *task;
+    bool stopped = false;
+  } stop{task};
+  return hal::taskCallOnGameCore([](void *arg) {
+    auto &request = *static_cast<Stop *>(arg);
+    if (critical_calls.load()) return;
+    hal::taskSuspend(request.task);
+    request.stopped = true;
+  }, &stop) && stop.stopped;
+}
+
 void gameTask(void *arg) {
   auto *ctx = static_cast<RunCtx *>(arg);
   const auto &manifest = ctx->m->info.manifest;
-  game_memory.begin({
-      [](size_t n, bool external) { return external ? hal::allocExternal(n) : hal::allocData(n); },
-      hal::freeMem, memorySpace}, kSystemMemoryReserve);
-  const auto memory = game_memory.stats();
-  const uint64_t grant = uint64_t(memory.internal.available) + memory.external.available;
-  gameCall<hal::log>("[memory] launch internal=%u largest=%u external=%u largest=%u min=%u wanted=%u\n",
-           unsigned(memory.internal.limit), unsigned(memory.internal.largest),
-           unsigned(memory.external.limit), unsigned(memory.external.largest),
-           unsigned(manifest.ram_min), unsigned(manifest.ram_wanted));
-  if (grant < manifest.ram_min) ctx->error = LaunchStatus::HeapBudget;
-  else ctx->result = ctx->m->entry(&engine::api());
+  {
+    CriticalGameCall guard;
+    game_memory.begin({
+        [](size_t n, bool external) { return external ? hal::allocExternal(n) : hal::allocData(n); },
+        hal::freeMem, memorySpace}, kSystemMemoryReserve);
+    const auto memory = game_memory.stats();
+    const uint64_t grant = uint64_t(memory.internal.available) + memory.external.available;
+    hal::log("[memory] launch internal=%u largest=%u external=%u largest=%u min=%u wanted=%u\n",
+             unsigned(memory.internal.limit), unsigned(memory.internal.largest),
+             unsigned(memory.external.limit), unsigned(memory.external.largest),
+             unsigned(manifest.ram_min), unsigned(manifest.ram_wanted));
+    if (grant < manifest.ram_min) ctx->error = LaunchStatus::HeapBudget;
+  }
+  if (ctx->error == LaunchStatus::Ok) ctx->result = ctx->m->entry(&engine::api());
   hal::semGive(ctx->done);
   hal::taskSuspendSelf();  // the runner deletes this task; never return from an RTOS task
 }
@@ -416,19 +451,26 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
 #endif
   online::beginGame(m.info.manifest);
   hal::crashSet(m.name);
-  // The runner (system) must outrank the game on the shared core, or a game that
-  // never blocks starves it and HOME stops working. It sleeps 20 ms at a time.
+  // The game-core stop callback inherits this priority so it can preempt a
+  // busy game. On single-core builds the runner preempts it directly.
   const int old_prio = hal::taskSelfPriority();
   hal::taskSetSelfPriority(hal::kPrioGame + 1);
   hal::profileLoopHeap("runner_saves_engine");
+  game_module = &m;
   hal::Task *task = hal::taskSpawn("game", gameTask, &ctx, stack_bytes, hal::kPrioGame, hal::kCoreGame);
   hal::profileLoopHeap("create_game_task");
 
   uint32_t exit_since = 0;
-  bool killed = false;
+  bool finished = false;
   if (!task) ctx.error = LaunchStatus::TaskMemory;
   while (task) {
-    if (hal::semTake(ctx.done, 20)) break;  // game returned
+    finished = finished || hal::semTake(ctx.done, 20);
+    if (finished) {
+      // The game can still be between signaling completion and suspending itself.
+      if (stopGameTask(task)) break;
+      hal::delayMs(1);
+      continue;
+    }
 #ifndef ARCLET_STUDIO_QEMU
     switchRadio();
 #endif
@@ -451,22 +493,20 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
       exit_since = hal::millis();
     }
     if (engine::exitRequested() && !exit_since) exit_since = hal::millis();  // exit_to_launcher()
-    if (exit_since && hal::millis() - exit_since > kGraceMs && !critical_calls.load()) {
-      // The game ignored should_exit() (e.g. stuck in its own loop): stop it.
-      hal::taskSuspend(task);
-      const uint32_t pc = hal::taskPc(task), text = reinterpret_cast<uintptr_t>(m.text);
+    if (exit_since && hal::millis() - exit_since > kGraceMs && stopGameTask(task)) {
+      if (hal::semTake(ctx.done, 0)) break;  // returned while the stop was being sent
+      const uint32_t pc = hal::taskPc(task), text = m.textAddress();
       if (pc >= text && pc < text + m.text_size)
         hal::log("[runner] game did not exit in time, stopped at text+%x\n", unsigned(pc - text));
       else
         hal::log("[runner] game did not exit in time, stopped in system code at %08x\n", unsigned(pc));
       ctx.result = -1;
-      killed = true;
       break;
     }
   }
   const uint32_t stack_free = task ? hal::taskStackFree(task) : 0;
-  if (task) hal::taskDelete(task);  // suspended after returning, or stuck
-  if (killed && board().display) board().display->recoverAfterKill();
+  if (task) hal::taskDelete(task);  // the game is suspended and can no longer submit a frame
+  game_module = nullptr;
 #ifndef ARCLET_STUDIO_QEMU
   radio.store(Radio::Idle);
   leaveLocal();

@@ -133,6 +133,7 @@ uint32_t Heap::largestBlock() const {
 // overflow bucket. All mutations and reporting happen on the VM thread.
 struct Vm::Profile {
   int32_t imageClass = kNone, pixels = kNone, alpha = kNone, mutableFlag = kNone;
+  int32_t imageAsset = kNone, imageWidth = kNone, imageHeight = kNone;
   struct Row {
     int32_t method = kNone;
     uint32_t us = 0, bytes = 0, allocs = 0;
@@ -192,6 +193,9 @@ void Vm::pollProfile(bool final) {
         profile_->pixels = p_.fieldSlot(image, "pixels");
         profile_->alpha = p_.fieldSlot(image, "alpha");
         profile_->mutableFlag = p_.fieldSlot(image, "mutable");
+        profile_->imageAsset = p_.fieldSlot(image, "asset");
+        profile_->imageWidth = p_.fieldSlot(image, "width");
+        profile_->imageHeight = p_.fieldSlot(image, "height");
         profile_->start = host_.micros();
       }
       else host_.profileLog("[profile] java method counters unavailable: low RAM\n");
@@ -207,6 +211,7 @@ void Vm::pollProfile(bool final) {
   // Walk between interpreter slices on the VM thread. These are occupied
   // blocks (including unreachable objects not yet collected), not GC roots.
   uint32_t mutablePixels = 0, immutablePixels = 0, masks = 0;
+  uint32_t packedBytes = 0, unpackedBytes = 0;
   for (const auto &piece : heap_.chunks_) {
     for (uint32_t b = piece.base ? piece.base : 8; b < piece.base + piece.size;) {
       const auto cls = rd32(Ref(b));
@@ -224,6 +229,20 @@ void Vm::pollProfile(bool final) {
             else immutablePixels += length(pixels);
           }
           if (alpha) masks += length(alpha);
+          if (p.imageAsset != kNone && p.imageWidth != kNone && p.imageHeight != kNone) {
+            const int32_t asset = field(Ref(b), p.imageAsset);
+            if (asset >= -3 && asset < 0) {
+              const uint32_t area = uint32_t(field(Ref(b), p.imageWidth)) * field(Ref(b), p.imageHeight);
+              if (pixels && (-asset & 1)) {
+                packedBytes += length(pixels);
+                unpackedBytes += area;
+              }
+              if (alpha && (-asset & 2)) {
+                packedBytes += length(alpha);
+                unpackedBytes += area;
+              }
+            }
+          }
         }
         b += size;
       }
@@ -233,6 +252,8 @@ void Vm::pollProfile(bool final) {
   if (p.imageClass != kNone)
     host_.profileLog("[profile] image_arrays mutable_pixel_bytes=%u immutable_pixel_bytes=%u alpha_bytes=%u\n",
                      mutablePixels, immutablePixels, masks);
+  if (packedBytes)
+    host_.profileLog("[profile] image_compression packed_bytes=%u original_bytes=%u\n", packedBytes, unpackedBytes);
   for (unsigned i = 0; i < 6; i++) {
     auto &g = p.memory[i];
     if (g.live || g.allocated)
@@ -465,6 +486,19 @@ Ref Vm::newArray(int32_t cls, int32_t n) {
   }
   const uint32_t h[2] = {uint32_t(cls), uint32_t(n)};
   memcpy(heap_.at(r), h, 8);
+  return r;
+}
+
+Ref Vm::tryNewByteArray(int32_t n) {
+  // An optional optimization must not trigger GC or throw on allocation failure.
+  const int32_t cls = prim_array[4];
+  const uint32_t bytes = 8 + uint32_t(n);
+  const Ref r = n >= 0 && bytes < heap_.size() ? heap_.alloc(bytes) : 0;
+  if (r) {
+    if (kProfile && profile_) profileAllocation(cls, bytes, r);
+    const uint32_t h[2] = {uint32_t(cls), uint32_t(n)};
+    memcpy(heap_.at(r), h, sizeof h);
+  }
   return r;
 }
 

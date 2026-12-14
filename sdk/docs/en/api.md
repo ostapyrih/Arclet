@@ -87,14 +87,28 @@ A piezo plays channel 0 only. The output (none / piezo / DAC / I²S) comes from 
 
 ## Saves
 
-Each game has up to 4 KB: 4 slots plus key-value entries.
+Check `sys->caps()->flags & ARC_CAP_NAMED_SAVES` before using the named-save API.
+Saves belong to the active player and game ID. Names are 1–32 bytes; the SDK
+does not cap the number of records or impose a per-game storage quota.
 
 | Function | Description |
 |---|---|
-| `save_load(slot, buf, n)` / `save_store` / `save_erase` | slots 0..3 |
-| `kv_get(key, buf, n)` / `kv_set` | key of 1..32 characters, not starting with `#` |
+| `arc_save_write(sys, name, buf, n)` | Write and commit a small save in one call. |
+| `named_save_read(name, offset, buf, n)` | Read a chunk; returns bytes, `0` at EOF or `ARC_SAVE_ENOTFOUND` for a missing name. |
+| `named_save_list(index, &entry)` | Start at `0`; returns `1` with the name and size or `0` at the end. Finish listing before changing saves. |
+| `named_save_delete(name)` | Returns `1` if deleted or `0` if absent. |
+| `named_save_begin(name, total)` → `named_save_append(buf, n)` → `named_save_finish(1)` | Write exactly `total` bytes in chunks. Only one write can be open at a time. |
 
-Result: bytes, 0 = no such entry, <0 = error (`ARC_SAVE_EQUOTA` etc.).
+Begin, finish and `arc_save_write` return `0` on success; append returns bytes
+written. A negative result is an error. Call `named_save_finish(0)` to cancel.
+The previous save stays readable until commit. The selected volume must have
+room for the replacement archive while the old one still exists. Exiting the
+game discards an unfinished write. Private one-shot test launches cannot
+modify the player's persistent saves.
+
+Legacy `save_load` / `save_store` / `save_erase` (slots 0–3), `kv_get` / `kv_set`,
+EEPROM and RMS still work. Arclet Cloud transfers archives in chunks. A new
+revision is visible only after the entire archive passes checksum verification.
 
 ## Online
 
@@ -155,6 +169,20 @@ engine canvases, launch limits, peaks, current headroom, and the largest
 estimated contiguous allocation. Other system activity can change what fits.
 `ram` in `game.json` is the minimum session budget in bytes at launch;
 `ram_wanted` is an advisory target. Use actual stats to size optional caches.
+
+#### Package resources
+
+Set `"resources": "maps.bin"` in a native game's `game.json` to include one
+read-only byte range in its signed `.arc`. The game defines its own index and
+block format. After checking `ARC_CAP_PACKAGE_RESOURCES`, use `resource_size()`
+and `resource_read(offset, buffer, size)` to read a block. Reads stop at the end
+of the resource and return `-1` on I/O failure.
+
+`resource_map()` can return a read-only view valid until game exit. Keep a
+`resource_read` path for consoles that cannot map it. With resources, flash
+execution (XIP) is attempted by default; set `"flash_xip": false` to use RAM
+code and file reads. `"flash_xip": true` also works without resources. The
+desktop simulator uses file reads; use Studio's QEMU profiles to test mapping.
 The desktop simulator accepts `--heap-kib N` and `--psram-kib N` to test budgets.
 
 ## Achievements

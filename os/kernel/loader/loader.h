@@ -25,12 +25,14 @@ enum class Error {
   BadCert,        // publisher certificate not signed by a trusted root
   WrongDisplay,   // the game does not support this display type
   WrongArch,      // no code for this chip in the module
+  NoDataBlock,    // enough DRAM in total, but no single block large enough
 };
 const char *errorName(Error e);
 
 struct Info {
   ArcManifest manifest = {};
   ArcSegment segment = {};       // the one for this architecture (arch 0 = none)
+  ArcFlashLayout flash = {};
   const char *signer = nullptr;  // "project", "dev", or the publisher's name; nullptr = unsigned
   char signer_buf[40] = {};
   char cert_name[24] = {};       // signed through a publisher certificate: its name; "" = by a root itself
@@ -63,17 +65,26 @@ Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t 
 struct Module {
   bool privateTest = false;
   char name[28] = {};
-  uint32_t *text = nullptr;  // executable RAM
+  uint32_t *text = nullptr;  // owned executable RAM
   uint8_t *data = nullptr;   // DRAM: data followed by bss
   uint32_t text_size = 0, data_size = 0, bss_size = 0;
   GameMainFn entry = nullptr;
   Info info;
+  FILE *resource_file = nullptr;     // borrowed until the game exits
+  const uint8_t *resource_bytes = nullptr;
+  void (*release_flash)() = nullptr; // releases the inactive slot lease
+
+  uintptr_t textAddress() const {
+    return release_flash ? uintptr_t(entry) - info.segment.entry : uintptr_t(text);
+  }
 };
 
 // Verifies, copies and relocates a module image. On success the module is ready to call.
 Error load(const uint8_t *image, size_t size, Module &out, uint32_t display_modes);
 Error loadFile(FILE *file, size_t size, Module &out, uint32_t display_modes);
+Error loadVerifiedFile(FILE *file, Module &out);
 Error loadTest(FILE *,const char *game,const char *pin,Module &,uint32_t modes);
+int32_t readResource(const Module &m, uint32_t offset, void *buf, uint32_t size);
 void unload(Module &m);
 
 }  // namespace arclet::loader

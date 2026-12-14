@@ -307,6 +307,7 @@ NATIVE(sysGetProperty) {
                   : k == "microedition.encoding" ? "UTF-8"
                   : k == "microedition.configuration" ? "CLDC-1.1"
                   : k == "microedition.profiles" ? "MIDP-2.0"
+                  : k == "arclet.midp.imageCompression" ? "1"
                   : k == "microedition.locale" ? "en-US" : nullptr;
   r[0] = v ? vm.newStringUtf8(v) : 0;
 }

@@ -13,7 +13,7 @@ import arcpack  # noqa: E402
 import ed25519  # noqa: E402
 
 # loader::Error values
-OK, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 7, 8, 9, 10, 12
+OK, BAD_HEADER, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 1, 7, 8, 9, 10, 12
 
 tmp = tempfile.mkdtemp()
 root, dev, other, pub, pub2 = (os.urandom(32) for _ in range(5))
@@ -62,6 +62,23 @@ def case(name, blob, expect, system=""):
 
 
 case("root_signed", sign(module(), root), OK, "s")
+resource = b"map!" + bytes(128 * 1024 - 4) + b"end"
+ram_start = (16 + len(resource) + 15) & ~15
+body = bytearray(module())
+segment = len(body) - 8 - struct.calcsize(arcpack.SEGMENT_FMT)
+body[segment + 3] = 1
+struct.pack_into("<II", body, segment + 16, ram_start + 4, 4)  # data, bss
+struct.pack_into("<I", body, segment + 28, 1)
+struct.pack_into("<I", body, len(body) - 4, ram_start)        # text points at first RAM data word
+body += struct.pack("<4sIII", b"XIP2", ram_start, len(resource), ram_start)
+body += resource.ljust(ram_start - 16, b"\0") + struct.pack("<II", 0xAABBCCDD, (1 << 30) | 4)
+signed_resource = sign(body, root)
+case("package_resource", signed_resource, OK, "s")
+changed = bytearray(signed_resource)
+changed[segment + 32 + 8 + 16] ^= 1
+case("package_resource_tampered", changed, BAD_SIG)
+struct.pack_into("<I", body, segment + 32 + 8 + 8, ram_start)
+case("package_resource_invalid_length", sign(body, root), BAD_HEADER)
 # A signed package is still loadable when its declared working heap exceeds
 # one contiguous DRAM span; actual admission is decided by the runner.
 case("large_session_heap", sign(module(ram=1024 * 1024), root), OK, "s")

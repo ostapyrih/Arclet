@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <arclet/block_codec.h>
 
 #include "midp/midp.h"
 #include "manifest.h"
@@ -240,10 +241,106 @@ inline void mapTransform(int tr, int i, int j, int rw, int rh, int &sx, int &sy)
   }
 }
 
+constexpr unsigned kPlaneBlock = 128;
+constexpr unsigned kPackedPixels = 1, kPackedAlpha = 2;
+
+uint32_t readWord(const uint8_t *p) {
+  uint32_t word;
+  memcpy(&word, p, sizeof word);
+  return word;
+}
+
+void writeWord(uint8_t *p, uint32_t word) { memcpy(p, &word, sizeof word); }
+
+unsigned planeIndexSize(unsigned length) {
+  return (2 + (length + kPlaneBlock - 1) / kPlaneBlock) * sizeof(uint32_t);
+}
+
+// Count first, then emit into the exact final byte array. Incompressible
+// blocks are stored verbatim; a plane must save at least one heap cell.
+unsigned packPlane(const uint8_t *src, unsigned length, uint8_t *dst) {
+  uint8_t encoded[kPlaneBlock];
+  unsigned used = planeIndexSize(length);
+  if (dst) {
+    writeWord(dst, length);
+    writeWord(dst + 4, used);
+  }
+  for (unsigned offset = 0, block = 0; offset < length; offset += kPlaneBlock, ++block) {
+    const unsigned raw = std::min(kPlaneBlock, length - offset);
+    const unsigned stored = block_codec::encode(src + offset, raw, encoded);
+    if (dst) {
+      memcpy(dst + used, stored < raw ? encoded : src + offset, stored);
+      writeWord(dst + (block + 2) * 4, used + stored);
+    }
+    used += stored;
+  }
+  return used;
+}
+
+NATIVE(packPlaneN) {
+  r[0] = 0;
+  if (!a[0] || vm.length(a[0]) < 20) return;
+  const unsigned length = vm.length(a[0]);
+  const uint8_t *src = vm.data(a[0]);
+  const unsigned size = packPlane(src, length, nullptr);
+  if ((size + 7) / 8 >= (length + 7) / 8) return;
+  const Ref packed = vm.tryNewByteArray(size);
+  if (!packed) return;
+  packPlane(src, length, vm.data(packed));
+  r[0] = packed;
+}
+
+struct PlaneReader {
+  PlaneReader(const uint8_t *data, unsigned size, unsigned rawLength, bool compressed)
+      : bytes(data), stored(size), length(rawLength), packed(compressed) {}
+
+  const uint8_t *bytes;
+  unsigned stored, length;
+  bool packed;
+  unsigned cached = UINT32_MAX;
+  const uint8_t *view = nullptr;
+  uint8_t buffer[kPlaneBlock];
+
+  const uint8_t *block(unsigned id) {
+    if (id == cached) return view;
+    cached = id;
+    const unsigned start = readWord(bytes + (id + 1) * 4);
+    const unsigned end = readWord(bytes + (id + 2) * 4);
+    const unsigned raw = std::min(kPlaneBlock, length - id * kPlaneBlock);
+    if (start <= end && end <= stored) {
+      if (end - start == raw) return view = bytes + start;
+      if (block_codec::decode(bytes + start, end - start, buffer, raw)) return view = buffer;
+    }
+    memset(buffer, 0, raw);
+    return view = buffer;
+  }
+
+  uint8_t at(unsigned offset) {
+    if (!packed) return bytes[offset];
+    return block(offset / kPlaneBlock)[offset % kPlaneBlock];
+  }
+
+  void copy(uint8_t *dst, unsigned offset, unsigned count) {
+    if (!packed) {
+      memmove(dst, bytes + offset, count);
+      return;
+    }
+    while (count) {
+      const unsigned inBlock = offset % kPlaneBlock;
+      const unsigned n = std::min(count, kPlaneBlock - inBlock);
+      memcpy(dst, block(offset / kPlaneBlock) + inBlock, n);
+      dst += n;
+      offset += n;
+      count -= n;
+    }
+  }
+};
+
 struct ImageSource {
   const uint8_t *pixels = nullptr;
   const uint8_t *alpha = nullptr;
   int width = 0, height = 0, length = 0;
+  unsigned pixelBytes = 0, alphaBytes = 0, packed = 0;
 };
 
 ImageSource pngResource(const uint8_t *data, uint32_t size) {
@@ -273,20 +370,31 @@ NATIVE(pngResourceInfo) {
   r[0] = int32_t(id);
 }
 
-ImageSource imageSource(Vm &vm, Ref pixels, Ref alpha, int width, uint32_t asset) {
-  if (asset) {
+unsigned planeLength(const uint8_t *data, unsigned stored, bool packed) {
+  if (!packed) return stored;
+  if (stored < 12) return 0;
+  const unsigned length = readWord(data);
+  return length <= INT32_MAX && planeIndexSize(length) <= stored ? length : 0;
+}
+
+ImageSource imageSource(Vm &vm, Ref pixels, Ref alpha, int width, int32_t asset) {
+  if (asset > 0) {
     uint32_t len = 0;
     const uint8_t *bytes = vm.program().resource(asset, &len);
     const ImageSource src = pngResource(bytes, len);
     return src.width == width ? src : ImageSource{};
   }
   if (!pixels || width <= 0) return {};
-  const int len = vm.length(pixels);
-  if (alpha && vm.length(alpha) < len) return {};
-  return {vm.data(pixels), alpha ? vm.data(alpha) : nullptr, width, len / width, len};
+  if (asset < -3) return {};
+  const unsigned flags = -asset;
+  const unsigned pixelBytes = vm.length(pixels), alphaBytes = alpha ? vm.length(alpha) : 0;
+  const uint8_t *px = vm.data(pixels), *mask = alpha ? vm.data(alpha) : nullptr;
+  const int len = planeLength(px, pixelBytes, flags & kPackedPixels);
+  if (!len || (alpha && planeLength(mask, alphaBytes, flags & kPackedAlpha) < unsigned(len))) return {};
+  return {px, mask, width, len / width, len, pixelBytes, alphaBytes, flags};
 }
 
-void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
+void blitSource(Vm &vm, const int32_t *a, int32_t asset, int mode) {
   const Target t = target(vm, a);
   if (!t.ok) return;
   if (!a[7] && !asset) {
@@ -298,6 +406,9 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   const uint8_t *src = mode == 2 ? image.alpha : image.pixels;
   const uint8_t *alpha = (mode == 0 || mode == 3) ? image.alpha : nullptr;
   if (!src || rw <= 0 || rh <= 0 || sx0 < 0 || sy0 < 0 || rw > sw - sx0 || rh > image.height - sy0) return;
+  PlaneReader source{src, mode == 2 ? image.alphaBytes : image.pixelBytes, unsigned(image.length),
+                     bool(image.packed & (mode == 2 ? kPackedAlpha : kPackedPixels))};
+  PlaneReader mask{alpha, image.alphaBytes, unsigned(image.length), bool(image.packed & kPackedAlpha)};
   const bool turn = tr == 4 || tr == 5 || tr == 6 || tr == 7;
   const int dw = turn ? rh : rw, dh = turn ? rw : rh;
   const int x0 = std::max<int>(t.x0, dx), x1 = std::min<int>(t.x1, dx + dw);
@@ -305,20 +416,20 @@ void blitSource(Vm &vm, const int32_t *a, uint32_t asset, int mode) {
   for (int y = y0; y < y1; y++) {
     uint8_t *out = t.px + y * t.w;
     if (tr == 0 && !alpha && mode != 3) {
-      if (x1 > x0) memmove(out + x0, src + (sy0 + y - dy) * sw + sx0 + (x0 - dx), size_t(x1 - x0));
+      if (x1 > x0) source.copy(out + x0, (sy0 + y - dy) * sw + sx0 + (x0 - dx), x1 - x0);
       continue;
     }
     for (int x = x0; x < x1; x++) {
       int sx, sy;
       mapTransform(tr, x - dx, y - dy, rw, rh, sx, sy);
       const int o = (sy0 + sy) * sw + sx0 + sx;
-      if (!alpha || alpha[o]) out[x] = mode == 3 ? 1 : src[o];
+      if (!alpha || mask.at(o)) out[x] = mode == 3 ? 1 : source.at(o);
     }
   }
 }
 
 NATIVE(blit) { (void)r; blitSource(vm, a, 0, 0); }
-NATIVE(blitImage) { (void)r; blitSource(vm, a, uint32_t(a[17]), a[18]); }
+NATIVE(blitImage) { (void)r; blitSource(vm, a, a[17], a[18]); }
 
 // ---- text
 
@@ -439,7 +550,7 @@ NATIVE(drawRGB) {
   }
 }
 
-void readRGB(Vm &vm, const int32_t *a, uint32_t asset) {
+void readRGB(Vm &vm, const int32_t *a, int32_t asset) {
   if ((!a[0] && !asset) || !a[3]) {
     vm.throwNew("java/lang/NullPointerException");
     return;
@@ -447,6 +558,8 @@ void readRGB(Vm &vm, const int32_t *a, uint32_t asset) {
   const int w = a[2];
   const ImageSource image = imageSource(vm, a[0], a[1], w, asset);
   if (!image.pixels) return;
+  PlaneReader pixels{image.pixels, image.pixelBytes, unsigned(image.length), bool(image.packed & kPackedPixels)};
+  PlaneReader mask{image.alpha, image.alphaBytes, unsigned(image.length), bool(image.packed & kPackedAlpha)};
   int32_t *out = reinterpret_cast<int32_t *>(vm.data(a[3]));
   const int64_t n = vm.length(a[3]);
   const int off = a[4], scan = a[5], x0 = a[6], y0 = a[7], rw = a[8], rh = a[9];
@@ -459,12 +572,12 @@ void readRGB(Vm &vm, const int32_t *a, uint32_t asset) {
         return;
       }
       const int o = (y0 + j) * w + x0 + i;
-      out[k] = int32_t(((image.alpha && !image.alpha[o]) ? 0u : 0xFF000000u) | rgb332ToRgb(image.pixels[o]));
+      out[k] = int32_t(((image.alpha && !mask.at(o)) ? 0u : 0xFF000000u) | rgb332ToRgb(pixels.at(o)));
     }
 }
 
 NATIVE(getRGB) { (void)r; readRGB(vm, a, 0); }
-NATIVE(getImageRGB) { (void)r; readRGB(vm, a, uint32_t(a[10])); }
+NATIVE(getImageRGB) { (void)r; readRGB(vm, a, a[10]); }
 
 NATIVE(fromRGB) {
   (void)r;
@@ -584,6 +697,7 @@ const std::vector<NativeEntry> &midpNatives() {
       E(R "getRGB([B[BI[IIIIIII)V", getRGB),
       E(R "getImageRGB([B[BI[IIIIIIII)V", getImageRGB),
       E(R "fromRGB([III[B[B)V", fromRGB),
+      E(R "packPlane([B)[B", packPlaneN),
       E(R "pngInfo([BII[I)Z", pngInfoN),
       E(R "pngResourceInfo(Ljava/lang/String;[I)I", pngResourceInfo),
       E(R "pngDecode([BII[B[B)Z", pngDecodeN),

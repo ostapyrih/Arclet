@@ -3,6 +3,10 @@
 #include "kernel/settings.h"
 
 #include <string.h>
+#include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <memory>
 
 #include "hal/hal.h"
 #include "hal/storage.h"
@@ -13,11 +17,9 @@
 namespace arclet::saves {
 
 namespace {
-// File format: "ARCS", u8 version, u8 count, then per record:
-// u8 name_len, name bytes, u16 data_len (little endian), data bytes.
-constexpr uint8_t kMagic[4] = {'A', 'R', 'C', 'S'};
-constexpr uint8_t kVersion = 1;
-constexpr size_t kMaxName = 32;
+// ARCS: magic, version, count, then name length (u8), name, length, data.
+// Version 1 has a u8 count and u16 lengths.
+// Version 2 uses u32 counts and lengths. All integers are little-endian.
 constexpr uint32_t kQuietMs = 1000;   // flush after this long without writes...
 constexpr uint32_t kMaxDelayMs = 5000;  // ...but no later than this after the first one
 
@@ -31,8 +33,11 @@ bool g_mounted = false;
 bool g_transient = false;
 hal::Fs *g_volume = nullptr;
 std::string g_id;  // empty: no game open
+std::string g_path, g_stage;
 uint32_t g_quota = kDefaultQuota;
-std::vector<Record> g_records;
+std::vector<Record> g_records;  // only pending legacy writes, never a whole archive
+FILE *g_writer = nullptr;
+uint32_t g_remaining = 0;
 bool g_dirty = false;
 uint32_t g_first_dirty = 0, g_last_dirty = 0;
 
@@ -40,9 +45,6 @@ struct Lock {
   Lock() { hal::semTake(g_lock, hal::kForever); }
   ~Lock() { hal::semGive(g_lock); }
 };
-
-// Slot zero keeps the original directory, including pre-profile Java ME saves.
-std::string path(const char *ext) { return directory() + "/" + g_id + ext; }
 
 Record *find(const char *name) {
   for (auto &r : g_records)
@@ -57,40 +59,210 @@ uint32_t used() {
 }
 
 bool validName(const char *name) {
-  const size_t n = strnlen(name, kMaxName + 1);
-  return n > 0 && n <= kMaxName;
+  return name && *name && strnlen(name, ARC_SAVE_NAME_MAX + 1) <= ARC_SAVE_NAME_MAX;
 }
 
-void load() {
-  g_records.clear();
-  std::vector<uint8_t> b;
-  if (!g_volume->read(path(".sav").c_str(), b)) return;
-  if (b.size() < 6 || memcmp(b.data(), kMagic, 4) != 0 || b[4] != kVersion) {
-    hal::log("[saves] %s.sav: unknown format, ignored\n", g_id.c_str());
-    return;
-  }
-  size_t at = 6;
-  for (int i = 0; i < b[5]; i++) {
-    if (at >= b.size()) break;
-    const uint8_t nl = b[at++];
-    if (nl == 0 || nl > kMaxName || at + nl + 2 > b.size()) break;
-    Record r;
-    r.name.assign(reinterpret_cast<const char *>(&b[at]), nl);
-    at += nl;
-    const size_t len = b[at] | (b[at + 1] << 8);
-    at += 2;
-    if (at + len > b.size()) break;
-    r.data.assign(b.begin() + at, b.begin() + at + len);
-    at += len;
-    g_records.push_back(std::move(r));
-  }
+using File = std::unique_ptr<FILE, decltype(&fclose)>;
+
+bool getNumber(FILE *f, unsigned bytes, uint32_t &value) {
+  uint8_t b[4];
+  if (fread(b, 1, bytes, f) != bytes) return false;
+  value = 0;
+  for (unsigned i = 0; i < bytes; ++i) value |= uint32_t(b[i]) << (8 * i);
+  return true;
 }
+
+bool putNumber(FILE *f, unsigned bytes, uint32_t value) {
+  uint8_t b[4];
+  for (unsigned i = 0; i < bytes; ++i) b[i] = uint8_t(value >> (8 * i));
+  return fwrite(b, 1, bytes, f) == bytes;
+}
+
+struct Archive {
+  File file{nullptr, fclose};
+  long end = 0;
+  unsigned lengthBytes = 2;
+  uint32_t left = 0;
+
+  bool open() {
+    if (!g_volume || !g_volume->mounted()) return false;
+    errno = 0;
+    file.reset(g_volume->openRead(g_path.c_str()));
+    if (!file) return errno == ENOENT;
+    auto *f = file.get();
+    if (fseek(f, 0, SEEK_END) || (end = ftell(f)) < 6 || fseek(f, 0, SEEK_SET)) return false;
+    char header[5];
+    if (fread(header, 1, sizeof header, f) != sizeof header || memcmp(header, "ARCS", 4)) return false;
+    if (header[4] == 2) lengthBytes = 4;
+    else if (header[4] != 1) return false;
+    return getNumber(f, lengthBytes == 2 ? 1 : 4, left);
+  }
+
+  // 1: record positioned at its payload, 0: end, -1: invalid/incomplete file.
+  int next(ArcSaveEntry &entry) {
+    auto *f = file.get();
+    if (!left) return !f || ftell(f) == end ? 0 : -1;
+    --left;
+    const int n = fgetc(f);
+    if (n <= 0 || n > ARC_SAVE_NAME_MAX || fread(entry.name, 1, n, f) != size_t(n) ||
+        memchr(entry.name, 0, n) || !getNumber(f, lengthBytes, entry.size)) return -1;
+    entry.name[n] = 0;
+    const long pos = ftell(f);
+    return pos >= 0 && pos <= end && entry.size <= uint64_t(end - pos) ? 1 : -1;
+  }
+
+  bool skip(uint32_t size) { return fseek(file.get(), long(size), SEEK_CUR) == 0; }
+};
 
 void markDirty() {
   const uint32_t now = hal::millis();
   if (!g_dirty) g_first_dirty = now;
   g_last_dirty = now;
   g_dirty = true;
+}
+
+int32_t lookup(const char *name, uint32_t offset, void *buf, uint32_t size) {
+  Archive archive;
+  if (!archive.open()) return ARC_SAVE_EIO;
+  ArcSaveEntry entry{};
+  for (int result; (result = archive.next(entry)) != 0;) {
+    if (result < 0) return ARC_SAVE_EIO;
+    if (!strcmp(entry.name, name)) {
+      if (offset >= entry.size || !size) return 0;
+      const uint32_t n = std::min(size, entry.size - offset);
+      return archive.skip(offset) && fread(buf, 1, n, archive.file.get()) == n ? int32_t(n) : ARC_SAVE_EIO;
+    }
+    if (!archive.skip(entry.size)) return ARC_SAVE_EIO;
+  }
+  return ARC_SAVE_ENOTFOUND;
+}
+
+bool unchanged(const char *name, const void *buf, uint32_t size) {
+  Archive archive;
+  if (!archive.open()) return false;
+  ArcSaveEntry entry{};
+  for (int result; (result = archive.next(entry)) > 0;) {
+    if (!strcmp(entry.name, name)) {
+      if (entry.size != size) return false;
+      uint8_t chunk[hal::kFileStreamChunk];
+      const auto *expected = static_cast<const uint8_t *>(buf);
+      while (size) {
+        const auto n = std::min<uint32_t>(size, sizeof chunk);
+        if (fread(chunk, 1, n, archive.file.get()) != n || memcmp(chunk, expected, n)) return false;
+        size -= n;
+        expected += n;
+      }
+      return true;
+    }
+    if (!archive.skip(entry.size)) return false;
+  }
+  return false;
+}
+
+bool putEntry(FILE *f, unsigned width, const char *name, uint32_t size) {
+  const auto n = strlen(name);
+  return putNumber(f, 1, n) && fwrite(name, 1, n, f) == n && putNumber(f, width, size);
+}
+
+bool copyPayload(FILE *from, FILE *to, uint32_t size) {
+  uint8_t buf[hal::kFileStreamChunk];
+  while (size) {
+    const auto n = std::min<uint32_t>(size, sizeof buf);
+    if (fread(buf, 1, n, from) != n || fwrite(buf, 1, n, to) != n) return false;
+    size -= n;
+  }
+  return true;
+}
+
+bool publish() {
+  auto &flash = hal::fsStorage();
+  const auto tag = g_path + ".sd";
+  if (g_volume == &hal::fsCard() && !flash.exists(tag.c_str()) && !flash.writeAtomic(tag.c_str(), "1", 1))
+    return false;
+  return g_volume->renameFile(g_stage.c_str(), g_path.c_str());
+}
+
+// Make a new archive, excluding replaced/deleted records. It contains the
+// unchanged records plus pending legacy writes or the new stream's header.
+// Returns 0 for a deletion of a missing entry (no stage), 1 for a ready stage.
+int32_t rebuild(const char *name, bool deleting, uint32_t size, FILE *&stage) {
+  auto replaced = [&](const char *key) { return name ? !strcmp(name, key) : find(key) != nullptr; };
+  uint64_t count = 0, payload = 0, names = 0;
+  auto add = [&](size_t len, uint32_t bytes) { ++count; names += 1 + len; payload += bytes; };
+  if (!name) {
+    for (const auto &r : g_records) add(r.name.size(), r.data.size());
+  } else if (!deleting) {
+    add(strlen(name), size);
+  }
+  bool removed = false;
+  {
+    Archive archive;
+    if (!archive.open()) return ARC_SAVE_EIO;
+    ArcSaveEntry entry{};
+    for (int result; (result = archive.next(entry)) != 0;) {
+      if (result < 0) return ARC_SAVE_EIO;
+      if (replaced(entry.name)) removed = true;
+      else add(strlen(entry.name), entry.size);
+      if (!archive.skip(entry.size)) return ARC_SAVE_EIO;
+    }
+  }
+  if (deleting && !removed) return 0;
+  constexpr unsigned width = 4;
+  if (payload + names + width * count + 9 > LONG_MAX) return ARC_SAVE_EIO;
+  File out(g_volume->openStage(g_stage.c_str()), fclose);
+  if (!out) return ARC_SAVE_EIO;
+  auto *f = out.get();
+  if (fwrite("ARCS", 1, 4, f) != 4 || fputc(2, f) == EOF ||
+      !putNumber(f, width, uint32_t(count))) return ARC_SAVE_EIO;
+  Archive archive;
+  if (!archive.open()) return ARC_SAVE_EIO;
+  ArcSaveEntry entry{};
+  for (int result; (result = archive.next(entry)) != 0;) {
+    if (result < 0) return ARC_SAVE_EIO;
+    if (replaced(entry.name)) {
+      if (!archive.skip(entry.size)) return ARC_SAVE_EIO;
+    } else if (!putEntry(f, width, entry.name, entry.size) || !copyPayload(archive.file.get(), f, entry.size)) {
+      return ARC_SAVE_EIO;
+    }
+  }
+  if (!name) {
+    for (const auto &r : g_records)
+      if (!putEntry(f, width, r.name.c_str(), r.data.size()) ||
+          fwrite(r.data.data(), 1, r.data.size(), f) != r.data.size()) return ARC_SAVE_EIO;
+  } else if (!deleting && !putEntry(f, width, name, size)) {
+    return ARC_SAVE_EIO;
+  }
+  stage = out.release();
+  return 1;
+}
+
+bool flushLocked() {
+  if (g_transient || !g_dirty || g_id.empty()) return true;
+  if (g_writer) return false;
+  FILE *stage = nullptr;
+  const bool ok = rebuild(nullptr, false, 0, stage) > 0 && fclose(stage) == 0 && publish();
+  if (ok) {
+    g_dirty = false;
+    g_records.clear();
+  } else if (g_volume) {
+    g_volume->remove(g_stage.c_str());
+  }
+  return ok;
+}
+
+int32_t namedStatus() {
+  if (g_id.empty()) return ARC_SAVE_ENOGAME;
+  return g_volume && g_volume->mounted() ? 0 : ARC_SAVE_EIO;
+}
+
+int32_t finishLocked(bool commit) {
+  if (!g_writer) return commit ? ARC_SAVE_EINVAL : 0;
+  const bool closed = fclose(g_writer) == 0;
+  g_writer = nullptr;
+  if (commit && !g_remaining && closed && publish()) return 0;
+  g_volume->remove(g_stage.c_str());
+  if (!commit) return 0;
+  return g_remaining ? ARC_SAVE_EINVAL : ARC_SAVE_EIO;
 }
 }  // namespace
 
@@ -116,57 +288,77 @@ void open(const char *game_id, uint32_t quota, bool transient) {
   g_transient = transient;
   g_quota = quota;
   g_dirty = false;
-  if (g_mounted && !g_transient) {
-    g_volume = &volumes::target(volumes::Saves, path(".sav"));
+  g_volume = nullptr;
+  g_records.clear();
+  if (!g_transient) {
+    g_path = directory() + "/" + game_id + ".sav";
+    g_stage = g_path + ".tmp";
+    g_volume = &volumes::target(volumes::Saves, g_path);
     g_volume->mkdir(directory().c_str());
-    load();
-  } else g_records.clear();
+    if (g_volume->exists(g_stage.c_str())) g_volume->remove(g_stage.c_str());
+  }
 }
 
 void close() {
-  flush();
   Lock l;
+  finishLocked(false);
+  if (!flushLocked()) hal::log("[saves] %s.sav: write failed\n", g_id.c_str());
   g_id.clear();
+  g_volume = nullptr;
   g_records.clear();
   g_records.shrink_to_fit();
 }
 
 int32_t get(const char *name, void *buf, uint32_t size) {
   if (!validName(name)) return kErrBadName;
+  if (!buf && size) return ARC_SAVE_EINVAL;
   Lock l;
   if (g_id.empty()) return kErrNoGame;
   const Record *r = find(name);
-  if (!r) return 0;
-  const uint32_t n = r->data.size() < size ? r->data.size() : size;
-  memcpy(buf, r->data.data(), n);
+  if (!r) {
+    if (g_transient) return 0;
+    const int32_t bytes = lookup(name, 0, buf, std::min<uint32_t>(size, INT32_MAX));
+    return bytes == ARC_SAVE_ENOTFOUND ? 0 : bytes;
+  }
+  const auto n = std::min<size_t>(r->data.size(), size);
+  if (n) memcpy(buf, r->data.data(), n);
   return n;
 }
 
 int32_t set(const char *name, const void *buf, uint32_t size) {
   if (!validName(name)) return kErrBadName;
+  if (!buf && size) return ARC_SAVE_EINVAL;
   Lock l;
   if (g_id.empty()) return kErrNoGame;
+  if (g_writer) return ARC_SAVE_EBUSY;
+  if (size > g_quota) return kErrQuota;
   Record *r = find(name);
+  if (!r && !g_transient && unchanged(name, buf, size)) return size;
   const uint32_t old = r ? r->data.size() : 0;
-  if (used() - old + size > g_quota) return kErrQuota;
-  if (r && r->data.size() == size && memcmp(r->data.data(), buf, size) == 0) return size;  // no change
+  if (size > g_quota - (used() - old) || (!r && g_records.size() >= UINT8_MAX)) {
+    if (g_transient) return kErrQuota;
+    if (!flushLocked()) return ARC_SAVE_EIO;
+    r = nullptr;
+  }
+  if (r && r->data.size() == size && (!size || memcmp(r->data.data(), buf, size) == 0)) return size;
   if (!r) {
     g_records.push_back({name, {}});
     r = &g_records.back();
   }
-  r->data.assign(static_cast<const uint8_t *>(buf), static_cast<const uint8_t *>(buf) + size);
+  r->data.resize(size);
+  if (size) memcpy(r->data.data(), buf, size);
   markDirty();
   return size;
 }
 
 int32_t erase(const char *name) {
   if (!validName(name)) return kErrBadName;
+  if (!g_transient) return deleteNamed(name);
   Lock l;
   if (g_id.empty()) return kErrNoGame;
   for (size_t i = 0; i < g_records.size(); i++) {
     if (g_records[i].name == name) {
       g_records.erase(g_records.begin() + i);
-      markDirty();
       return 1;
     }
   }
@@ -174,48 +366,95 @@ int32_t erase(const char *name) {
 }
 
 bool flush() {
-  // Snapshot under the lock; the slow flash write happens without it.
-  std::vector<uint8_t> blob;
-  std::string dst, id;
-  {
-    Lock l;
-    if (g_transient || !g_dirty || g_id.empty() || !g_mounted) return true;
-    blob.insert(blob.end(), kMagic, kMagic + 4);
-    blob.push_back(kVersion);
-    blob.push_back(uint8_t(g_records.size()));
-    for (auto &r : g_records) {
-      blob.push_back(uint8_t(r.name.size()));
-      blob.insert(blob.end(), r.name.begin(), r.name.end());
-      blob.push_back(uint8_t(r.data.size()));
-      blob.push_back(uint8_t(r.data.size() >> 8));
-      blob.insert(blob.end(), r.data.begin(), r.data.end());
-    }
-    g_dirty = false;
-    dst = path(".sav");
-    id = g_id;
-  }
-  const uint32_t t0 = hal::millis();
-  auto &flash = hal::fsStorage();
-  const auto tag = dst + ".sd";
-  const bool tagged = g_volume != &hal::fsCard() || flash.exists(tag.c_str()) || flash.writeAtomic(tag.c_str(), "1", 1);
-  const bool ok = tagged && g_volume->writeAtomic(dst.c_str(), blob.data(), blob.size());
-  hal::log("[saves] %s.sav: %u B written in %u ms%s\n", id.c_str(), unsigned(blob.size()),
-           unsigned(hal::millis() - t0), ok ? "" : " -- FAILED");
-  if (!ok) {
-    Lock l;
-    if (g_id == id) markDirty();  // try again on the next poll
-  }
-  return ok;
+  Lock l;
+  return flushLocked();
 }
 
 void poll() {
-  bool due;
-  {
-    Lock l;
-    const uint32_t now = hal::millis();
-    due = g_dirty && (now - g_last_dirty >= kQuietMs || now - g_first_dirty >= kMaxDelayMs);
+  Lock l;
+  const uint32_t now = hal::millis();
+  if (g_dirty && !g_transient && (now - g_last_dirty >= kQuietMs || now - g_first_dirty >= kMaxDelayMs) &&
+      !flushLocked()) g_first_dirty = g_last_dirty = now;
+}
+
+int32_t readNamed(const char *name, uint32_t offset, void *buf, uint32_t size) {
+  if (!validName(name)) return ARC_SAVE_EBADNAME;
+  if ((!buf && size) || size > INT32_MAX) return ARC_SAVE_EINVAL;
+  Lock l;
+  const auto status = namedStatus();
+  if (status < 0) return status;
+  if (const auto *record = find(name)) {
+    const auto n = offset < record->data.size() ? std::min<size_t>(size, record->data.size() - offset) : 0;
+    if (n) memcpy(buf, record->data.data() + offset, n);
+    return n;
   }
-  if (due) flush();
+  return lookup(name, offset, buf, size);
+}
+
+int32_t listNamed(uint32_t index, ArcSaveEntry *entry) {
+  if (!entry) return ARC_SAVE_EINVAL;
+  Lock l;
+  const auto status = namedStatus();
+  if (status < 0) return status;
+  if (!flushLocked()) return ARC_SAVE_EIO;
+  Archive archive;
+  if (!archive.open()) return ARC_SAVE_EIO;
+  for (;;) {
+    const auto result = archive.next(*entry);
+    if (result <= 0) return result < 0 ? ARC_SAVE_EIO : 0;
+    if (index-- == 0) return 1;
+    if (!archive.skip(entry->size)) return ARC_SAVE_EIO;
+  }
+}
+
+int32_t deleteNamed(const char *name) {
+  if (!validName(name)) return ARC_SAVE_EBADNAME;
+  Lock l;
+  const auto status = namedStatus();
+  if (status < 0) return status;
+  if (g_writer) return ARC_SAVE_EBUSY;
+  if (!flushLocked()) return ARC_SAVE_EIO;
+  FILE *stage = nullptr;
+  const auto result = rebuild(name, true, 0, stage);
+  if (!result) return 0;
+  if (result > 0 && fclose(stage) == 0 && publish()) return 1;
+  g_volume->remove(g_stage.c_str());
+  return ARC_SAVE_EIO;
+}
+
+int32_t beginNamed(const char *name, uint32_t size) {
+  if (!validName(name)) return ARC_SAVE_EBADNAME;
+  Lock l;
+  const auto status = namedStatus();
+  if (status < 0) return status;
+  if (g_writer) return ARC_SAVE_EBUSY;
+  if (!flushLocked()) return ARC_SAVE_EIO;
+  if (rebuild(name, false, size, g_writer) < 0) {
+    g_volume->remove(g_stage.c_str());
+    return ARC_SAVE_EIO;
+  }
+  g_remaining = size;
+  return 0;
+}
+
+int32_t appendNamed(const void *buf, uint32_t size) {
+  Lock l;
+  if (!g_writer) return ARC_SAVE_EINVAL;
+  if ((!buf && size) || size > INT32_MAX || size > g_remaining) {
+    finishLocked(false);
+    return ARC_SAVE_EINVAL;
+  }
+  if (size && fwrite(buf, 1, size, g_writer) != size) {
+    finishLocked(false);
+    return ARC_SAVE_EIO;
+  }
+  g_remaining -= size;
+  return size;
+}
+
+int32_t finishNamed(int commit) {
+  Lock l;
+  return finishLocked(commit != 0);
 }
 
 void list() {

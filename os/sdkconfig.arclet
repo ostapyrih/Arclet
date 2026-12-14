@@ -1,12 +1,13 @@
 # ESP-IDF settings for Arclet, all boards (CMakeLists.txt adds os/sdkconfig.<chip>).
 #
-# Base: 240 MHz, 1 kHz FreeRTOS tick, A/B updates with rollback, the main loop on core 1
-# without the idle watchdog there (a game may keep core 1 busy).
+# Base: 240 MHz, 1 kHz FreeRTOS tick, A/B updates with rollback. The game runs
+# on core 1 without an idle watchdog there; input is sampled on core 0.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set
 CONFIG_ESP_TIMER_TASK_STACK_SIZE=8192
+CONFIG_ESP_TIMER_TASK_AFFINITY_CPU0=y
 CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
 CONFIG_ESP_IPC_TASK_STACK_SIZE=2048
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
@@ -16,7 +17,7 @@ CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
 CONFIG_LWIP_SNTP_MAX_SERVERS=3
 CONFIG_LWIP_DHCP_GET_NTP_SRV=y
 # CONFIG_LWIP_SNTP_STARTUP_DELAY is not set
-# Keep TCP/IP on the radio core so packet processing does not preempt the UI.
+# Keep TCP/IP on the radio core so packet processing does not preempt the game.
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 #
 # The 1.5 MB system slots of 4 MB boards: code built for size, errors-only logs, TLS

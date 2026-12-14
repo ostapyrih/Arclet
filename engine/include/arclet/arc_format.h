@@ -27,6 +27,16 @@
 #define ARC_RELOC_IN_DATA (1u << 31)   /* the word lives in data (else in text) */
 #define ARC_RELOC_TO_DATA (1u << 30)   /* the word points into data/bss (else into text) */
 
+#define ARC_SEGMENT_FLASH 1            /* reserved[2]: native flash layout */
+#define ARC_SEGMENT_STREAM 2           /* reserved[2]: prefer RAM code / file reads */
+#define ARC_FLASH_MAGIC 0x32504958u    /* "XIP2" */
+typedef struct ArcFlashLayout {
+  uint32_t magic;
+  uint32_t writable_offset;           /* within initialized data */
+  uint32_t resource_size;             /* immediately after this header */
+  uint32_t ram_offset;                /* first byte copied by the RAM fallback */
+} ArcFlashLayout;
+
 /* CPU architectures of code segments (same values as hal::Arch). */
 #define ARC_ARCH_XTENSA_ESP32 1    /* ESP32 (LX6) */
 #define ARC_ARCH_XTENSA_ESP32S3 2  /* ESP32-S3 (LX7) */

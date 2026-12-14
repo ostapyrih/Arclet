@@ -42,9 +42,18 @@ struct Platform {
   void *(*memory_resize)(void *, size_t, int);
   void (*memory_free)(void *);
   void (*memory_stats)(ArcMemoryStats *);
+  uint32_t (*resource_size)();
+  int32_t (*resource_read)(uint32_t, void *, uint32_t);
+  const uint8_t *(*resource_map)();
   void (*critical_game_call)(bool entering);
   int32_t (*achievement)(const char *code, const char *title, uint32_t goal, uint32_t progress);
   int32_t (*local)(int32_t operation, uint32_t argument, ArcLocal *info);
+  int32_t (*named_save_read)(const char *, uint32_t, void *, uint32_t);
+  int32_t (*named_save_list)(uint32_t, ArcSaveEntry *);
+  int32_t (*named_save_delete)(const char *);
+  int32_t (*named_save_begin)(const char *, uint32_t);
+  int32_t (*named_save_append)(const void *, uint32_t);
+  int32_t (*named_save_finish)(int);
 };
 
 void bind(const Platform &p);

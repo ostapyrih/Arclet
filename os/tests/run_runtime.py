@@ -33,7 +33,7 @@ def test(profile, package, cycles, pressure):
     slot = 0x300000 if profile == "h1" else 0x180000
     filesystem = volume(slot) + volume((board.flash_mb << 20) - 2 * slot - 0x10000)
     with run.emulator(binary, True, profile, board, isolated=True,
-                      filesystem=filesystem, icount=True) as (conn, proc):
+                      filesystem=(0x10000 + slot, filesystem), icount=True) as (conn, proc):
         run.deploy(conn, proc, package.read_bytes(), pressure=pressure)
         for i in range(1, cycles * 2 + 1):
             if i > 1:

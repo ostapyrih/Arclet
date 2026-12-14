@@ -93,7 +93,9 @@ class QemuConsole:
 
 
 @contextmanager
-def emulator(binary, headless, name, profile, monitor=None, isolated=False, filesystem=None, icount=False):
+def emulator(binary, headless, name, profile, monitor=None, isolated=False, *, filesystem=None, icount=False):
+    if filesystem is not None and not isolated:
+        raise ValueError("A seeded filesystem requires isolated emulator flash.")
     folder = ROOT / "build/studio"
     folder.mkdir(parents=True, exist_ok=True)
     factory = (profile.build_dir / "firmware.factory.bin").read_bytes()
@@ -111,10 +113,6 @@ def emulator(binary, headless, name, profile, monitor=None, isolated=False, file
         # Update only boot code, OTA data and system_a, keeping games and saves.
         if not flash.exists():
             flash.write_bytes(b"\xff" * capacity)
-            if isolated and filesystem:
-                with flash.open("r+b") as image:
-                    image.seek(capacity - len(filesystem))
-                    image.write(filesystem)
         system_b = 0x310000 if profile.machine == "esp32s3" else 0x190000
         if flash.stat().st_size != capacity or not 0x10000 < len(factory) <= system_b:
             raise ValueError(f"Invalid emulator flash layout: {flash}")
@@ -126,6 +124,12 @@ def emulator(binary, headless, name, profile, monitor=None, isolated=False, file
             image.write(factory[:0x9000])
             image.seek(0xe000)
             image.write(factory[0xe000:])
+            if filesystem is not None:
+                offset, contents = filesystem
+                if offset < system_b or offset + len(contents) > capacity:
+                    raise ValueError("The filesystem does not fit in emulator flash.")
+                image.seek(offset)
+                image.write(contents)
         args = [binary, "-M", profile.machine, "-monitor", "none", "-serial", "stdio",
                  "-nic", "none" if isolated else "user,model=open_eth",
                 "-drive", f"file={flash},if=mtd,format=raw", "-no-reboot"]

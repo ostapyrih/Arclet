@@ -1,5 +1,6 @@
 #include "engine/api.h"
 
+#include <atomic>
 #include <string.h>
 
 #include "engine/mixer.h"
@@ -8,7 +9,7 @@ namespace arclet::engine {
 
 namespace {
 Platform P;
-volatile bool g_exit = false;
+std::atomic<bool> g_exit{false};
 bool g_exit_reported = false;
 volatile int g_event = ARC_EVENT_NONE;
 
@@ -231,6 +232,18 @@ void aMemoryStats(ArcMemoryStats *stats) {
   else *stats = {};
 }
 
+uint32_t aResourceSize() { return P.resource_size ? P.resource_size() : 0; }
+int32_t aResourceRead(uint32_t offset, void *buf, uint32_t size) {
+  return P.resource_read ? P.resource_read(offset, buf, size) : 0;
+}
+const uint8_t *aResourceMap() { return P.resource_map ? P.resource_map() : nullptr; }
+
+template <auto Hook, typename... Args>
+int32_t namedSave(Args... args) {
+  auto call = P.*Hook;
+  return call ? call(args...) : ARC_SAVE_EIO;
+}
+
 SystemApi g_api = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
     aMillis, aDelay, aInputUpdate, aHeld, aPressed, aPresentMono, aShouldExit, aLog,
@@ -249,6 +262,10 @@ SystemApi g_api = {
     aNetStatus, aTimeUnix, aHttpGet, aContentSave, aContentLoad, aContentSize, aContentErase,
     aSystemApp, aAchievement, aLocal,
     aMemoryAlloc, aMemoryResize, aMemoryFree, aMemoryStats,
+    aResourceSize, aResourceRead, aResourceMap,
+    namedSave<&Platform::named_save_read>, namedSave<&Platform::named_save_list>,
+    namedSave<&Platform::named_save_delete>, namedSave<&Platform::named_save_begin>,
+    namedSave<&Platform::named_save_append>, namedSave<&Platform::named_save_finish>,
 };
 }  // namespace
 

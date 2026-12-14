@@ -93,6 +93,18 @@ def load_meta(game_dir):
     return json.load(open(path)) if os.path.exists(path) else {}
 
 
+def resource_path(game_dir, meta):
+    if "resources" not in meta:
+        return None
+    name = meta["resources"]
+    if not isinstance(name, str) or not name:
+        raise ValueError("resources must name a file inside the game directory")
+    path = os.path.realpath(os.path.join(game_dir, name))
+    if not path.startswith(os.path.realpath(game_dir) + os.sep) or not os.path.isfile(path):
+        raise ValueError("resources must name a file inside the game directory")
+    return path
+
+
 def achievement_header(meta, obj_dir):
     awards = meta.get("achievements", [])
     if not isinstance(awards, list):
@@ -143,6 +155,24 @@ def main():
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
     sources += sorted(glob.glob(os.path.join(ROOT, "sdk", "runtime", "*.c*")))
     java_runtime = os.path.realpath(game_dir) == os.path.join(ROOT, "apps", "j2me")
+    # A resource file is a byte range; the game defines its block format and index.
+    flash = meta.get("flash_xip", False) or "resources" in meta
+    assembly = None
+    if flash:
+        if kind != "native" or java_runtime:
+            sys.exit("build_game: flash_xip and resources are for native games")
+        path = resource_path(game_dir, meta)
+        binary = os.path.join(obj_dir, "resources.bin")
+        if path:
+            shutil.copyfile(path, binary)
+        else:
+            open(binary, "wb").close()
+        assembly = os.path.join(obj_dir, "flash.S")
+        with open(assembly, "w") as f:
+            f.write('.section .arc.xip,"a"\n.long 0x32504958, __arc_writable_offset\n'
+                    f'.long {os.path.getsize(binary)}, __arc_ram_offset\n'
+                    f'.section .arc.resources,"a"\n.incbin {json.dumps(binary)}\n.balign 16\n')
+        sources.append(assembly)
     libraries = []
     if java_runtime:
         sources += [os.path.join(src_dir, name + ".cpp") for name in
@@ -169,8 +199,11 @@ def main():
         objs = []
         for i, src in enumerate(sources):
             obj = os.path.join(arch_dir, f"{i:02d}_{os.path.basename(src)}.o")
-            is_c = src.endswith(".c")
-            run([tc + ("gcc" if is_c else "g++"), *COMMON, *(C if is_c else CXX), *incs, "-c", src, "-o", obj])
+            if src == assembly:
+                run([tc + "gcc", "-c", src, "-o", obj])
+            else:
+                is_c = src.endswith(".c")
+                run([tc + ("gcc" if is_c else "g++"), *COMMON, *(C if is_c else CXX), *incs, "-c", src, "-o", obj])
             objs.append(obj)
         elf = os.path.join(BUILD, "games", f"{game_id}.{arch}.elf")
         run([tc + "gcc", "-nostdlib", "-T", os.path.join(ROOT, "sdk", "ld", "arc_module.ld"),
@@ -181,11 +214,18 @@ def main():
     import arckeys
     key = os.environ.get("ARCLET_SIGN_KEY") or arckeys.dev_key()  # release builds pass the project key
     pack = [sys.executable, os.path.join(ROOT, "sdk", "tools", "arcpack.py"),
-            os.path.join(BUILD, "games", f"{game_id}.arc"), game_id, *elfs, "--key", key]
+            os.path.join(BUILD, "games", f"{game_id}.arc"), game_id, *elfs]
+    if "--memory-report" in sys.argv[2:] and not java_runtime:
+        pack += ["--memory-report"]
+    pack += ["--key", key]
     if os.environ.get("ARCLET_SIGN_CERT"):
         pack += ["--cert", os.environ["ARCLET_SIGN_CERT"]]
     if os.path.exists(meta_path):
         pack += ["--meta", meta_path]
+    if flash:
+        pack += ["--flash"]
+        if not meta.get("flash_xip", True):
+            pack += ["--stream-resources"]
     if meta.get("server"):
         source = os.path.realpath(os.path.join(game_dir, meta["server"]))
         if not source.startswith(os.path.realpath(game_dir) + os.sep + "server" + os.sep) or not source.endswith(".cpp"):

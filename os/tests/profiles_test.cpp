@@ -2,9 +2,11 @@
 #include "kernel/loader/sha512.h"
 // Exercise the firmware's settings and save code without an ESP32.
 #include <cassert>
+#include <cerrno>
 #include "kernel/volumes.h"
 #include <map>
 #include <cstring>
+#include <memory>
 #include "kernel/j2me.h"
 #include "kernel/loader/loader.h"
 #include "boards/board.h"
@@ -35,9 +37,15 @@ void clearAll() { values.clear(); }
 
 struct Storage final : Fs {
   std::map<std::string, std::vector<uint8_t>> files;
+  std::map<std::string, std::string> stages;
+  bool noSpace = false;
+  bool failPublish = false;
   bool ready = true;
+  ~Storage() override {
+    for (const auto &stage : stages) std::remove(stage.second.c_str());
+  }
   bool mounted() override { return ready; }
-  bool exists(const char *p) override { return ready && files.count(p); }
+  bool exists(const char *p) override { return ready && (files.count(p) || stages.count(p)); }
   bool read(const char *p, std::vector<uint8_t> &out) override {
     if (!exists(p)) return false;
     out = files.at(p);
@@ -49,11 +57,30 @@ struct Storage final : Fs {
     return true;
   }
   bool renameFile(const char *from, const char *to) override {
-    if (!exists(from)) return false;
+    if (failPublish || !exists(from)) return false;
+    const auto stage = stages.find(from);
+    if (stage != stages.end()) {
+      std::unique_ptr<FILE, decltype(&fclose)> f(fopen(stage->second.c_str(), "rb"), fclose);
+      assert(f && !fseek(f.get(), 0, SEEK_END));
+      const long size = ftell(f.get());
+      assert(size >= 0 && !fseek(f.get(), 0, SEEK_SET));
+      auto &data = files[to];
+      data.resize(size);
+      assert(fread(data.data(), 1, data.size(), f.get()) == data.size());
+      return remove(from);
+    }
     files[to] = files.at(from);
     return remove(from);
   }
-  bool remove(const char *p) override { return files.erase(p); }
+  bool remove(const char *p) override {
+    auto stage = stages.find(p);
+    if (stage != stages.end()) {
+      std::remove(stage->second.c_str());
+      stages.erase(stage);
+      return true;
+    }
+    return files.erase(p);
+  }
   std::vector<Entry> list(const char *dir) override {
     const std::string prefix = std::string(dir) + "/";
     std::vector<Entry> entries;
@@ -69,9 +96,21 @@ struct Storage final : Fs {
     memcpy(out, files[p].data() + pos, n);
     return n;
   }
-  FILE *openStage(const char *) override { return nullptr; }
+  FILE *openStage(const char *path) override {
+    const char *temp = getenv("TMPDIR");
+    std::string tmp = std::string(temp ? temp : "/tmp") + "/arclet-save-test-XXXXXX";
+    if (!ready || noSpace) return nullptr;
+    remove(path);
+    const int fd = mkstemp(tmp.data());
+    assert(fd >= 0);
+    stages[path] = tmp;
+    return fdopen(fd, "w+b");
+  }
   FILE *openRead(const char *p) override {
-    if (!exists(p)) return nullptr;
+    if (!exists(p)) {
+      errno = ready ? ENOENT : EIO;
+      return nullptr;
+    }
     auto *f = tmpfile();
     assert(f && fwrite(files[p].data(), 1, files[p].size(), f) == files[p].size());
     return f;
@@ -109,6 +148,63 @@ void scan(std::vector<library::Game> &out) {
 #include "cloud_test.inc"
 using namespace arclet;
 
+static void testNamedSaves() {
+  const char *path = "/saves/named.sav";
+  // A Cloud-compatible ARCS v1 save from older firmware.
+  hal::storage.files[path] = {'A','R','C','S',1,2,2,'#','E',1,0,9,3,'r','m','s',1,0,42};
+  saves::open("named");
+  uint8_t chunk[256];
+  constexpr unsigned pieces = 280;
+  assert(saves::beginNamed("world", pieces * sizeof chunk) == 0);
+  assert(saves::beginNamed("another", 0) == ARC_SAVE_EBUSY);
+  assert(saves::readNamed("world", 0, chunk, 1) == ARC_SAVE_ENOTFOUND);
+  for (unsigned i = 0; i < pieces; ++i) {
+    memset(chunk, i, sizeof chunk);
+    assert(saves::appendNamed(chunk, sizeof chunk) == sizeof chunk);
+  }
+  assert(saves::finishNamed(1) == 0);
+  for (int i = 0; i < 260; ++i) {
+    const auto name = std::to_string(i);
+    assert(saves::beginNamed(name.c_str(), 0) == 0 && saves::finishNamed(1) == 0);
+  }
+  saves::close();
+  assert(hal::storage.files.at(path)[4] == 2);
+  settings::selectPlayer(1);
+  saves::open("named");
+  ArcSaveEntry entry{};
+  assert(saves::listNamed(0, &entry) == 0);
+  saves::close();
+  settings::selectPlayer(0);
+  saves::open("named");
+  assert(saves::get("#E", chunk, 1) == 1 && chunk[0] == 9);
+  assert(saves::get("rms", chunk, 1) == 1 && chunk[0] == 42);
+  assert(saves::set("rms", "r", 1) == 1 && saves::flush());
+  assert(saves::listNamed(262, &entry) == 1 && saves::listNamed(263, &entry) == 0);
+  assert(saves::readNamed("world", 255, chunk, 3) == 3 && chunk[0] == 0 && chunk[1] == 1 && chunk[2] == 1);
+  assert(saves::readNamed("world", pieces * sizeof chunk, chunk, 1) == 0);
+  const auto old = hal::storage.files.at(path);
+  hal::storage.noSpace = true;
+  assert(saves::beginNamed("world", 1) == ARC_SAVE_EIO);
+  hal::storage.noSpace = false;
+  assert(saves::beginNamed("world", 2) == 0 && saves::appendNamed("x", 1) == 1);
+  assert(saves::finishNamed(1) == ARC_SAVE_EINVAL && hal::storage.files.at(path) == old);
+  assert(saves::beginNamed("world", 1) == 0 && saves::appendNamed("x", 1) == 1);
+  hal::storage.failPublish = true;
+  assert(saves::finishNamed(1) == ARC_SAVE_EIO && hal::storage.files.at(path) == old);
+  hal::storage.failPublish = false;
+  assert(saves::beginNamed("world", 1) == 0 && saves::appendNamed("x", 1) == 1);
+  saves::close();
+  assert(hal::storage.files.at(path) == old && !hal::storage.exists("/saves/named.sav.tmp"));
+  saves::open("named");
+  assert(saves::deleteNamed("world") == 1 && saves::deleteNamed("world") == 0);
+  for (int i = 0; i < 260; ++i) assert(saves::deleteNamed(std::to_string(i).c_str()) == 1);
+  saves::close();
+  kernel::cloud::Save cloud;
+  assert(hal::storage.files.at(path)[4] == 2 && cloud.load("named") && !cloud.hash.empty());
+  assert(saves::eraseGame("named"));
+  puts("ok   named saves: 70 KiB stream, 263 names, profiles, legacy records, rollback and Cloud");
+}
+
 int main() {
   saves::begin();
   hal::kv::setStr("last", "native");
@@ -117,6 +213,7 @@ int main() {
   auto &p = settings::get().players;
   assert(p.count == 2 && p.active == 0 && p.names[1] == "Alice");
   kernel::testCloud();
+  testNamedSaves();
   saves::open("private",4096,true);
   assert(saves::set("test","ok",2)==2);
   assert(saves::achievement("win","Win",1,1)<0);

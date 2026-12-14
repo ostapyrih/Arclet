@@ -15,8 +15,12 @@ static arclet::Match onlineMatch;
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <chrono>
+#include <algorithm>
+#include <climits>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <string>
@@ -69,6 +73,18 @@ uint64_t g_audio_done = 0;  // samples rendered (headless)
 std::map<int, uint16_t> g_script;  // frame -> held buttons from then on
 uint16_t g_live_buttons = 0, g_rec_last = 0xFFFF;
 FILE *g_rec = nullptr;
+#ifdef ARCLET_SIM_RESOURCES
+FILE *g_resource = nullptr;
+uint32_t g_resource_size = 0;
+
+int32_t readResource(uint32_t offset, void *buf, uint32_t size) {
+  if (offset >= g_resource_size || !size) return 0;
+  if (!buf) return -1;
+  size = std::min(size, g_resource_size - offset);
+  return fseek(g_resource, long(offset), SEEK_SET) == 0 && fread(buf, 1, size, g_resource) == size
+      ? int32_t(size) : -1;
+}
+#endif
 int g_exit_frame = -1;
 
 const struct { const char *name; uint16_t bit; } kButtons[] = {
@@ -181,7 +197,8 @@ const ArcCaps *pCaps() {
   static ArcCaps c;
   c.size = sizeof c;
   const char *mode = getenv("ARCLET_SIM_NETWORK");
-  c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS | ARC_CAP_GAME_MEMORY;
+c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS | ARC_CAP_GAME_MEMORY | ARC_CAP_PACKAGE_RESOURCES;
+  c.flags |= ARC_CAP_NAMED_SAVES;
   if (O.psram_bytes) c.flags |= ARC_CAP_PSRAM;
 #ifdef ARCLET_SIM_MATCH
   c.flags |= ARC_CAP_MATCH | ARC_CAP_SESSIONS;
@@ -245,19 +262,145 @@ void showFrame() {
 }
 
 // ---- saves: one file per record under <saves>/
-std::string savePath(const char *name) {
-  if (getenv("ARCLET_CLOUD")) {
-    std::string key;
-    const char *digits="0123456789abcdef";
-    for (auto c=(const unsigned char *)name;*c;c++) {
-      key+=digits[*c>>4]; key+=digits[*c&15];
-    }
-    return O.saves+"/"+key+".bin";
+std::string hexSaveName(const char *name) {
+  constexpr char digits[] = "0123456789abcdef";
+  std::string key;
+  for (auto c = reinterpret_cast<const unsigned char *>(name); *c; ++c) {
+    key += digits[*c >> 4];
+    key += digits[*c & 15];
   }
+  return key;
+}
+
+std::string savePath(const char *name) {
+  if (getenv("ARCLET_CLOUD")) return O.saves + "/" + hexSaveName(name) + ".bin";
+  const auto named = O.saves + "/" + hexSaveName(name) + ".named";
+  struct stat st;
+  if (!stat(named.c_str(), &st)) return named;
   std::string n = name;
   for (char &c : n) if (c == '/' || c == '\\') c = '_';
   return O.saves + "/" + n + ".bin";
 }
+
+bool validSaveName(const char *name) {
+  return name && *name && strnlen(name, ARC_SAVE_NAME_MAX + 1) <= ARC_SAVE_NAME_MAX;
+}
+
+std::string namedSavePath(const char *name, bool writing = false) {
+  if (getenv("ARCLET_CLOUD")) return savePath(name);
+  const auto encoded = O.saves + "/" + hexSaveName(name) + ".named";
+  struct stat st;
+  if (!stat(encoded.c_str(), &st) || strpbrk(name, "/\\")) return encoded;
+  const auto old = savePath(name);
+  return !writing || !stat(old.c_str(), &st) ? old : encoded;
+}
+
+FILE *saveWriter;
+std::string saveDestination, saveStage;
+uint32_t saveRemaining;
+
+int32_t pNamedRead(const char *name, uint32_t offset, void *buf, uint32_t size) {
+  if (!validSaveName(name)) return ARC_SAVE_EBADNAME;
+  if ((!buf && size) || size > INT32_MAX) return ARC_SAVE_EINVAL;
+  FILE *f = fopen(namedSavePath(name).c_str(), "rb");
+  if (!f) return errno == ENOENT ? ARC_SAVE_ENOTFOUND : ARC_SAVE_EIO;
+  int32_t result = ARC_SAVE_EIO;
+  if (!fseek(f, 0, SEEK_END)) {
+    const long end = ftell(f);
+    if (end >= 0 && offset >= uint64_t(end)) result = 0;
+    else if (end >= 0 && !fseek(f, long(offset), SEEK_SET)) {
+      result = size ? int32_t(fread(buf, 1, size, f)) : 0;
+      if (ferror(f)) result = ARC_SAVE_EIO;
+    }
+  }
+  fclose(f);
+  return result;
+}
+
+int32_t pNamedList(uint32_t index, ArcSaveEntry *entry) {
+  if (!entry) return ARC_SAVE_EINVAL;
+  namespace fs = std::filesystem;
+  std::error_code error;
+  std::map<std::string, uint32_t> entries;
+  const bool cloud = getenv("ARCLET_CLOUD");
+  fs::directory_iterator cursor(O.saves, error), end;
+  if (error == std::errc::no_such_file_or_directory) return 0;
+  for (; !error && cursor != end; cursor.increment(error)) {
+    const auto &path = cursor->path();
+    const auto ext = path.extension();
+    if ((ext != ".bin" && ext != ".named") || (cloud && ext != ".bin")) continue;
+    if (!cursor->is_regular_file(error)) continue;
+    auto name = path.stem().string();
+    if (cloud || ext == ".named") {
+      if (name.size() % 2 || name.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+      std::string decoded;
+      for (size_t i = 0; i < name.size(); i += 2)
+        decoded += char(strtoul(name.substr(i, 2).c_str(), nullptr, 16));
+      name = std::move(decoded);
+    }
+    if (name.find('\0') != std::string::npos || !validSaveName(name.c_str())) continue;
+    const auto size = cursor->file_size(error);
+    if (!error && size <= UINT32_MAX && (ext == ".named" || !entries.count(name))) entries[name] = size;
+  }
+  if (error) return ARC_SAVE_EIO;
+  if (index >= entries.size()) return 0;
+  auto found = entries.begin();
+  std::advance(found, index);
+  strcpy(entry->name, found->first.c_str());
+  entry->size = found->second;
+  return 1;
+}
+
+int32_t pNamedDelete(const char *name) {
+  if (!validSaveName(name)) return ARC_SAVE_EBADNAME;
+  if (saveWriter) return ARC_SAVE_EBUSY;
+  if (remove(namedSavePath(name).c_str()) == 0) return 1;
+  return errno == ENOENT ? 0 : ARC_SAVE_EIO;
+}
+
+int32_t pNamedBegin(const char *name, uint32_t size) {
+  if (!validSaveName(name)) return ARC_SAVE_EBADNAME;
+  if (saveWriter) return ARC_SAVE_EBUSY;
+  mkdir(O.saves.c_str(), 0755);
+  saveDestination = namedSavePath(name, true);
+  saveStage = O.saves + "/.save-stage-XXXXXX";
+  const int fd = mkstemp(saveStage.data());
+  if (fd < 0) return ARC_SAVE_EIO;
+  saveWriter = fdopen(fd, "wb");
+  if (!saveWriter) {
+    close(fd);
+    remove(saveStage.c_str());
+    return ARC_SAVE_EIO;
+  }
+  saveRemaining = size;
+  return saveWriter ? 0 : ARC_SAVE_EIO;
+}
+
+int32_t pNamedFinish(int commit) {
+  if (!saveWriter) return commit ? ARC_SAVE_EINVAL : 0;
+  const bool synced = commit && !saveRemaining && fflush(saveWriter) == 0 && fsync(fileno(saveWriter)) == 0;
+  const bool closed = fclose(saveWriter) == 0;
+  saveWriter = nullptr;
+  if (synced && closed && rename(saveStage.c_str(), saveDestination.c_str()) == 0) return 0;
+  remove(saveStage.c_str());
+  if (!commit) return 0;
+  return saveRemaining ? ARC_SAVE_EINVAL : ARC_SAVE_EIO;
+}
+
+int32_t pNamedAppend(const void *buf, uint32_t size) {
+  if (!saveWriter) return ARC_SAVE_EINVAL;
+  if ((!buf && size) || size > INT32_MAX || size > saveRemaining) {
+    pNamedFinish(0);
+    return ARC_SAVE_EINVAL;
+  }
+  if (size && fwrite(buf, 1, size, saveWriter) != size) {
+    pNamedFinish(0);
+    return ARC_SAVE_EIO;
+  }
+  saveRemaining -= size;
+  return size;
+}
+
 int32_t pSaveGet(const char *name, void *buf, uint32_t size) {
   FILE *f = fopen(savePath(name).c_str(), "rb");
   if (!f) return -1;
@@ -266,6 +409,7 @@ int32_t pSaveGet(const char *name, void *buf, uint32_t size) {
   return int32_t(n);
 }
 int32_t pSaveSet(const char *name, const void *buf, uint32_t size) {
+  if (saveWriter) return ARC_SAVE_EBUSY;
   mkdir(O.saves.c_str(), 0755);
   FILE *f = fopen(savePath(name).c_str(), "wb");
   if (!f) return -1;
@@ -273,7 +417,10 @@ int32_t pSaveSet(const char *name, const void *buf, uint32_t size) {
   fclose(f);
   return int32_t(size);
 }
-int32_t pSaveErase(const char *name) { return remove(savePath(name).c_str()) == 0 ? 0 : -1; }
+int32_t pSaveErase(const char *name) {
+  if (saveWriter) return ARC_SAVE_EBUSY;
+  return remove(savePath(name).c_str()) == 0 ? 0 : -1;
+}
 int pLanguage() { return O.lang; }
 int pBattery() { return 100; }
 
@@ -324,6 +471,7 @@ int32_t pContentErase(const char *n) {
 }
 
 void finish(int code) {
+  pNamedFinish(0);
   engine::endGame();
   game_memory.end();
   if (!O.wav.empty()) {
@@ -331,6 +479,9 @@ void finish(int code) {
     printf("[sim] audio %.2f s -> %s\n", double(g_audio.size()) / engine::mixer::kRate, O.wav.c_str());
   }
   if (g_rec) fclose(g_rec);
+#ifdef ARCLET_SIM_RESOURCES
+  if (g_resource) fclose(g_resource);
+#endif
   printf("[sim] exit code %d after %d frames, %u ms\n", code, g_frame, realTime() ? pMillis() : unsigned(g_now_us / 1000));
   fflush(stdout);
   exit(code < 0 ? 1 : 0);
@@ -513,6 +664,8 @@ int main(int argc, char **argv) {
   p.buttons = pButtons; p.input_sources = pSources; p.stick = pStick;
   p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
   p.save_get = pSaveGet; p.save_set = pSaveSet; p.save_erase = pSaveErase;
+  p.named_save_read = pNamedRead; p.named_save_list = pNamedList; p.named_save_delete = pNamedDelete;
+  p.named_save_begin = pNamedBegin; p.named_save_append = pNamedAppend; p.named_save_finish = pNamedFinish;
   p.language = pLanguage; p.battery = pBattery; p.caps = pCaps;
   p.net_status = pNetStatus; p.time_unix = pTimeUnix; p.http_get = pHttpGet;
   p.content_save = pContentSave; p.content_load = pContentLoad; p.content_size = pContentSize;
@@ -536,6 +689,18 @@ int main(int argc, char **argv) {
   p.memory_free = [](void *ptr) { game_memory.release(ptr); };
   p.memory_stats = [](ArcMemoryStats *stats) { *stats = game_memory.stats(); };
   p.memory_active = [] { return game_memory.active(); };
+#ifdef ARCLET_SIM_RESOURCES
+  g_resource = fopen(ARCLET_SIM_RESOURCES, "rb");
+  const long bytes = g_resource && fseek(g_resource, 0, SEEK_END) == 0 ? ftell(g_resource) : -1;
+  if (bytes < 0 || bytes > INT32_MAX) {
+    fputs("[sim] could not open package resources\n", stderr);
+    if (g_resource) fclose(g_resource);
+    return 1;
+  }
+  g_resource_size = uint32_t(bytes);
+  p.resource_size = [] { return g_resource_size; };
+  p.resource_read = readResource;
+#endif
   engine::bind(p);
   engine::beginGame();
   arc_sys = &engine::api();

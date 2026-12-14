@@ -10,6 +10,8 @@ The ELF must be linked with sdk/ld/arc_module.ld and -Wl,--emit-relocs,--no-rela
 Every R_XTENSA_32 word becomes a loader reloc; PC-relative relocs must stay inside text.
 """
 import os
+from pathlib import Path
+import re
 import struct
 import sys
 
@@ -107,7 +109,7 @@ def pack_segment(elf_path):
         if where is None:
             continue  # reloc in a section we do not load
         if rtype == R_XTENSA_32:
-            if syms[sym_idx][0] == "__arc_writable_offset" and syms[sym_idx][2] == 0xfff1:
+            if syms[sym_idx][0] in ("__arc_writable_offset", "__arc_ram_offset") and syms[sym_idx][2] == 0xfff1:
                 continue  # absolute byte count, not a pointer
             buf, local = (text_bytes, off) if where == "text" else (data_bytes, off - DATA_BASE)
             if local + 4 > len(buf):
@@ -142,6 +144,35 @@ SEGMENT_FMT = "<B3xHHIIIIII"             # ArcSegment
 ARC_MAGIC, ARC_FORMAT, ARC_CERT_MAGIC = 0x304C4341, 0, 0x43435241
 
 
+def report_memory(segs, flash, stream, ram_min, ram_wanted, modes):
+    print("Static module allocations (per target, before allocator overhead):")
+    for arch, name, text, data, bss, _, _ in segs:
+        if arch == 128:
+            continue  # the server does not run on the console
+        writable, resources, prefix = struct.unpack_from("<III", data, 4) if flash else (0, 0, 0)
+        ram_data = len(data) - prefix + bss + 4  # loader's allocation includes a four-byte tail
+        label = "RAM fallback" if flash and not stream else "RAM load"
+        print(f"  {name} {label}: EXEC {len(text)} B; DRAM {ram_data} B (data + BSS + loader tail)")
+        if flash and not stream:
+            print(f"  {name} XIP: DRAM {len(data) - writable + bss + 4} B; "
+                  f"code and read-only data mapped from flash ({resources} B of resources)")
+        elif resources:
+            print(f"  {name} resources: {resources} B read from the package")
+
+    runner = Path(__file__).resolve().parents[2] / "os/kernel/runner.h"
+    stack = int(re.search(r"kNativeGameStackBytes = (\d+);", runner.read_text()).group(1))
+    print("Runtime budget (separate from the static module; excludes OS and allocator overhead):")
+    print(f"  Game task stack: {stack} B reserved; actual usage depends on the game.")
+    print(f"  Game heap: ram_min {ram_min} B required; ram_wanted {ram_wanted} B advisory.")
+    print("  Standard canvas estimates (two buffers, within the game heap when used):")
+    if modes & 1:
+        print("    Mono 128x64, 4 bpp: 8192 B (2 x 4096 B)")
+    if modes & 2:
+        print("    Color16 160x120, 4 bpp: 19200 B (2 x 9600 B)")
+        print("    Color256 160x120, 8 bpp: 38400 B (2 x 19200 B)")
+    print("  The build cannot predict the chosen canvas or other runtime allocations.")
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(description="Pack module ELFs (one per architecture) into a .arc file.")
@@ -150,10 +181,13 @@ def main():
     ap.add_argument("--elf", action="append", required=True, metavar="ARCH=ELF",
                     help=f"code for one architecture ({', '.join(ARCHES)}); repeat for each")
     ap.add_argument("--server", help="WASM server module")
+    ap.add_argument("--flash", action="store_true", help="native ELF uses the flash/resource layout")
+    ap.add_argument("--stream-resources", action="store_true", help="use RAM code and file reads")
     ap.add_argument("--meta", help="game.json")
     ap.add_argument("--key", help="Ed25519 signing key (sdk/tools/arckeys.py)")
     ap.add_argument("--cert", help="publisher certificate (arckeys.py cert); --key is then the publisher key")
     ap.add_argument("--ram", type=int, default=0, help="extra DRAM the game needs at run time")
+    ap.add_argument("--memory-report", action="store_true", help="show native module and runtime memory budgets")
     args = ap.parse_args()
 
     segs = []
@@ -168,7 +202,7 @@ def main():
         if not wasm.startswith(b"\0asm\1\0\0\0") or len(wasm) > 65536:
             die("expected a WASM v1 module up to 64 KiB")
         segs.append((128, "wasm", wasm, b"", 0, 0, []))
-    manifest, policy = manifest_with_policy(args.name, args.meta, args.ram)
+    manifest, policy, memory = manifest_with_policy(args.name, args.meta, args.ram)
     if policy and bool(policy & 4) != bool(args.server):
         die("session policy does not match server segment")
     hsize = struct.calcsize(HEADER_FMT)
@@ -177,8 +211,16 @@ def main():
     table, bodies = b"", b""
     major, minor = read_abi()
     for arch_id, _, text, data, bss, entry, relocs in segs:
-        table += struct.pack(SEGMENT_FMT, arch_id, major, minor, body_off + len(bodies), len(text), len(data), bss,
-                             entry, len(relocs))
+        segment = struct.pack(SEGMENT_FMT, arch_id, major, minor, body_off + len(bodies),
+                              len(text), len(data), bss, entry, len(relocs))
+        if args.flash and arch_id != 128:
+            if len(data) < 16:
+                die("missing native flash header")
+            magic, writable, resources, ram = struct.unpack_from("<4sIII", data)
+            if magic != b"XIP2" or not 16 + resources <= ram <= writable <= len(data) or ram % 16 or writable % 8:
+                die("invalid native flash header")
+            segment = segment[:3] + bytes([3 if args.stream_resources else 1]) + segment[4:]
+        table += segment
         bodies += text + data + struct.pack(f"<{len(relocs)}I", *relocs)
         while len(bodies) % 4:
             bodies += b"\0"
@@ -201,6 +243,8 @@ def main():
     parts = ", ".join(f"{name}: text {len(t)} B, data {len(d)} B, bss {b} B, {len(r)} relocs"
                       for _, name, t, d, b, _, r in segs)
     print(f"arcpack: {args.out}: {len(blob)} B ({parts}){signed}")
+    if args.memory_report:
+        report_memory(segs, args.flash, args.stream_resources, *memory)
 
 
 ARC_MANIFEST_MAGIC, ARC_SIG_MAGIC = 0x4D435241, 0x47535241
@@ -284,6 +328,7 @@ def manifest_with_policy(name, meta_path, ram):
     fmt = "<IHHIBBBBIIIIIIHHI28s32s48s32s64sI"
     size = struct.calcsize(fmt)
     ram_min = int(meta.get("ram", ram))
+    ram_wanted = int(meta.get("ram_wanted", ram_min))
     encoded = 0
     if "sessions" in meta:
         encoded = 0x53010000 | (policy["max_players"] << 8)
@@ -291,9 +336,10 @@ def manifest_with_policy(name, meta_path, ram):
             encoded |= policy[key] << i
     return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
                        mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
-                       int(meta.get("ram_wanted", ram_min)), 0, 0, 0, utf8_field(name, 28),
+                       ram_wanted, 0, 0, 0, utf8_field(name, 28),
                        utf8_field(titles.get("en", name), 32), utf8_field(titles.get("uk", titles.get("en", name)), 48),
-                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64), KINDS[app_kind]), encoded
+                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64), KINDS[app_kind]), encoded, (
+                           ram_min, ram_wanted, mode_bits)
 
 
 def read_abi():

@@ -150,5 +150,20 @@ for kb, status in [(96, 253), (1024, 0)]:  # POSIX exit byte for ARC_JAVA_NO_MEM
         print("FAIL %d KiB memory probe: %d\n%s%s" % (kb, got.returncode, got.stdout, got.stderr))
     else:
         print("ok   %d KiB memory probe" % kb)
+images = os.path.join(tmp, "images")
+images_jar = images + ".jar"
+with open(images + ".mf", "w") as f:
+    f.write("MIDlet-Name: Packed Images\nMIDlet-Vendor: Arclet\nMIDlet-Version: 1.0\n"
+            "MIDlet-1: Packed Images, , images.PackedImages\n")
+subprocess.run(["javac", "-Xlint:-options", "-source", "8", "-target", "8", "-bootclasspath", lib,
+                "-d", images, os.path.join(src, "images", "PackedImages.java")], check=True)
+subprocess.run(["jar", "cfm", images_jar, images + ".mf", "-C", images, "."], check=True)
+got = subprocess.run([midp, lib, images_jar], capture_output=True, text=True, timeout=30)
+if got.returncode != 0 or got.stdout.strip() != "packed images OK":
+    failed = True
+    print("FAIL packed images (exit %d)\n%s%s" % (got.returncode, got.stdout, got.stderr[-2000:]))
+else:
+    print("ok   packed images")
+
 print("j2me: FAILED" if failed else "j2me: all ok")
 sys.exit(1 if failed else 0)

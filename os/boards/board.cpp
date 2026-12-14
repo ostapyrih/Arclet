@@ -32,7 +32,7 @@ hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
 #else
   static drivers::QemuDisplay display(160, 120);
 #endif
-  return &display;
+  return display.begin() ? &display : nullptr;
 #else
   if (isSpiColor(d.display)) {
     const SpiDisplay &s = d.spi;

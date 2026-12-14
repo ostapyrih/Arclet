@@ -132,12 +132,18 @@ enum { ARC_INPUT_BUTTONS = 1, ARC_INPUT_GAMEPAD = 2 }; /* input_sources() bits *
 #define ARC_SAVE_EEPROM 0xEE /* the Arduboy EEPROM image, used by sdk/arduino EEPROM.h */
 #define ARC_SAVE_QUOTA 4096
 enum { ARC_SAVE_ENOGAME = -1, ARC_SAVE_EBADNAME = -2, ARC_SAVE_EQUOTA = -3 };
+enum { ARC_SAVE_EIO = -4, ARC_SAVE_ENOTFOUND = -5, ARC_SAVE_EBUSY = -6, ARC_SAVE_EINVAL = -7 };
+#define ARC_SAVE_NAME_MAX 32
+typedef struct {
+  char name[ARC_SAVE_NAME_MAX + 1];
+  uint32_t size;
+} ArcSaveEntry;
 
 /* What this device can do right now. Buttons and axes include
    connected gamepads, so they can change while the game runs. */
 enum { ARC_CAP_NET = 1 << 0, ARC_CAP_SD = 1 << 1, ARC_CAP_BLE = 1 << 2, ARC_CAP_PSRAM = 1 << 3, ARC_CAP_RUMBLE = 1 << 4,
        ARC_CAP_ARCLET_NETWORK = 1 << 5, ARC_CAP_ACHIEVEMENTS = 1 << 6, ARC_CAP_LOCAL = 1 << 7, ARC_CAP_MATCH = 1 << 8, ARC_CAP_SESSIONS = 1 << 9,
-       ARC_CAP_GAME_MEMORY = 1 << 10 };
+       ARC_CAP_GAME_MEMORY = 1 << 10, ARC_CAP_PACKAGE_RESOURCES = 1 << 11, ARC_CAP_NAMED_SAVES = 1 << 12 };
 typedef struct ArcCaps {
   uint16_t size;           /* sizeof(ArcCaps): size of this struct */
   uint8_t display_class;   /* ARC_DISPLAY_* */
@@ -191,9 +197,9 @@ typedef struct SystemApi {
   uint32_t (*micros)(void);
   uint32_t (*random32)(void);  /* hardware RNG */
 
-  /* --- saves (spec 7.2) ---
-     Each game has its own storage: ARC_SAVE_SLOTS slots plus key-value entries,
-     ARC_SAVE_QUOTA bytes in total. Writes land in RAM at once and reach flash
+  /* --- legacy saves (spec 7.2) ---
+     Each game has ARC_SAVE_SLOTS numbered slots plus key-value entries.
+     Small writes (up to ARC_SAVE_QUOTA bytes each) reach storage
      atomically a moment later (and when the game exits), so a power loss costs
      at most the last seconds. Results: bytes read/stored, 0 = no such entry,
      negative = error (ARC_SAVE_E*). */
@@ -304,7 +310,41 @@ typedef struct SystemApi {
   void *(*memory_resize)(void *ptr, size_t bytes, int prefer_external);
   void (*memory_free)(void *ptr);
   void (*memory_stats)(ArcMemoryStats *stats);
+
+  /* Check ARC_CAP_PACKAGE_RESOURCES before using these entries. Game-task only.
+     Reads return bytes copied (0 at end), or -1 on failure. map returns NULL
+     when unavailable. The read-only view lasts until the game exits. */
+  uint32_t (*resource_size)(void);
+  int32_t (*resource_read)(uint32_t offset, void *buf, uint32_t size);
+  const uint8_t *(*resource_map)(void);
+
+  /* Check ARC_CAP_NAMED_SAVES. Game-task only; names are 1..32 bytes.
+     Read returns bytes (0 at EOF); list returns 1 for an entry or 0 at end.
+     Enumerate from index 0 without modifying the saves between calls.
+     Delete returns 1 if removed, or 0 if absent.
+     Begin, commit and abort return 0 on success; append returns bytes written.
+     One unpublished write per game session. Begin declares the exact length.
+     Failed writes and game exit discard unfinished data. */
+  int32_t (*named_save_read)(const char *name, uint32_t offset, void *buf, uint32_t size);
+  int32_t (*named_save_list)(uint32_t index, ArcSaveEntry *entry);
+  int32_t (*named_save_delete)(const char *name);
+  int32_t (*named_save_begin)(const char *name, uint32_t size);
+  int32_t (*named_save_append)(const void *buf, uint32_t size);
+  int32_t (*named_save_finish)(int commit);
 } SystemApi;
+
+/* Convenience for small saves. For large saves, append in chunks. */
+static inline int32_t arc_save_write(const SystemApi *sys, const char *name, const void *buf, uint32_t size) {
+  if (!(sys->caps()->flags & ARC_CAP_NAMED_SAVES)) return ARC_SAVE_EIO;
+  int32_t result = sys->named_save_begin(name, size);
+  if (result < 0) return result;
+  result = sys->named_save_append(buf, size);
+  if (result < 0) {
+    sys->named_save_finish(0);
+    return result;
+  }
+  return sys->named_save_finish(1);
+}
 
 /* No new table entries, so games can also query older firmware. */
 enum { ARC_NETWORK_UNAVAILABLE = 4 };

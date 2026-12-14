@@ -18,20 +18,19 @@ Board *g_board = nullptr;
 uint32_t g_raw_last = 0;
 uint8_t g_stable_ms[17] = {};  // 16 game buttons plus HOME
 uint32_t g_debounced = 0;
-volatile uint32_t g_source[size_t(Source::Count)] = {};
-volatile bool g_source_on[size_t(Source::Count)] = {};
-volatile uint32_t g_inject = 0;
-volatile uint64_t g_inject_until = 0;
+constexpr uint32_t kConnected = 1u << 31;
+std::atomic<uint32_t> g_source[size_t(Source::Count)]{};
+// Serial injection and the sampler both run on the system core.
+std::atomic<uint32_t> g_inject{0}, g_inject_until{0};
 std::atomic<uint32_t> g_merged{0}, g_nav_pending{0};
 
-volatile bool g_home = false;
+std::atomic<bool> g_home{false};
 uint32_t g_combo_ms = 0;
-
-uint32_t g_prev = 0, g_now = 0, g_nav_pressed = 0;
-uint32_t g_combo_since = 0;
 bool g_combo_fired = false;
 
-// Runs in a system timer context, every 1 ms.
+uint32_t g_prev = 0, g_now = 0, g_nav_pressed = 0;
+
+// Runs in the core 0 timer task, even when the game isn't polling input.
 void sample(void *) {
   uint32_t raw = 0, clean = 0;
   for (int i = 0; i < g_board->input_count; i++) {
@@ -52,21 +51,30 @@ void sample(void *) {
   }
   g_raw_last = raw;
   uint32_t all = g_debounced | clean;
-  for (size_t i = 0; i < size_t(Source::Count); i++)
-    if (g_source_on[i]) all |= g_source[i];
-  if (g_inject && hal::micros64() < g_inject_until) all |= g_inject;
-  const uint32_t previous = g_merged.load(std::memory_order_relaxed);  // only the sampler writes
-  g_merged.store(all, std::memory_order_relaxed);
-  const uint32_t presses = all & ~previous & BTN_CORE;
-  if (presses) g_nav_pending.fetch_or(presses, std::memory_order_relaxed);
+  for (const auto &source : g_source) all |= source.load() & ~kConnected;
+  if (const uint32_t injected = g_inject.load()) {
+    if (int32_t(g_inject_until.load() - hal::millis()) > 0) all |= injected;
+    else g_inject.store(0);
+  }
 
   if (all & BTN_HOME) g_home = true;
   const uint32_t combo = g_desc->home_combo;
   if (combo && (all & combo) == combo) {
-    if (++g_combo_ms == g_desc->home_combo_ms) g_home = true;
+    if (++g_combo_ms == g_desc->home_combo_ms) {
+      g_combo_fired = true;
+      g_home = true;
+    }
   } else {
     g_combo_ms = 0;
+    if (!(all & combo)) g_combo_fired = false;
   }
+  if (g_combo_fired) {
+    all = (all & ~combo) | BTN_HOME;
+    g_nav_pending.fetch_and(~combo);
+  }
+  const uint32_t previous = g_merged.exchange(all);
+  const uint32_t presses = all & ~previous & BTN_CORE;
+  if (presses) g_nav_pending.fetch_or(presses);
 }
 }  // namespace
 
@@ -80,21 +88,8 @@ void begin() {
 void update() {
   g_nav_pressed = g_nav_pending.exchange(0, std::memory_order_relaxed);
   g_prev = g_now;
-  uint32_t s = g_merged.load(std::memory_order_relaxed);
-  // System combo -> HOME. Combo buttons stay hidden from the game while it fires.
-  const uint32_t combo = g_desc ? g_desc->home_combo : 0;
-  if (combo && (s & combo) == combo) {
-    if (!g_combo_since) g_combo_since = hal::millis() | 1;
-    if (hal::millis() - g_combo_since >= g_desc->home_combo_ms) g_combo_fired = true;
-  } else {
-    g_combo_since = 0;
-    if ((s & combo) == 0) g_combo_fired = false;
-  }
-  if (g_combo_fired) {
-    s = (s & ~combo) | BTN_HOME;
-    g_nav_pressed &= ~combo;
-  }
-  g_now = s;
+  g_now = g_merged.load();
+  if (g_now & BTN_HOME) g_nav_pressed &= ~g_desc->home_combo;
 }
 
 uint32_t held() { return g_now; }
@@ -105,14 +100,13 @@ bool homeRequested() { return g_home; }
 void clearHome() { g_home = false; }
 
 void setSource(Source src, uint32_t buttons, bool connected) {
-  const size_t i = size_t(src);
-  g_source[i] = connected ? buttons : 0;
-  g_source_on[i] = connected;
+  g_source[size_t(src)] = connected ? buttons | kConnected : 0;
 }
-bool sourceConnected(Source src) { return g_source_on[size_t(src)]; }
+bool sourceConnected(Source src) { return g_source[size_t(src)].load() & kConnected; }
 
 void inject(uint32_t buttons, uint32_t ms) {
-  g_inject_until = hal::micros64() + uint64_t(ms) * 1000;
+  g_inject = 0;
+  g_inject_until = hal::millis() + ms;
   g_inject = buttons;
 }
 
@@ -130,7 +124,7 @@ uint32_t available() {
   uint32_t m = 0;
   for (int i = 0; i < g_board->input_count; i++)
     if (g_board->inputs[i]->connected()) m |= g_board->inputs[i]->buttonsAvailable();
-  if (g_source_on[size_t(Source::Gamepad)]) m |= BTN_GAME_MASK;
+  if (sourceConnected(Source::Gamepad)) m |= BTN_GAME_MASK;
 #if ARCLET_DEV_MODE
   if (hal::consoleEnabled()) m |= BTN_CORE;
 #endif

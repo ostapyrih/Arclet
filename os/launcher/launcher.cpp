@@ -250,29 +250,34 @@ struct Enter {
   }
 };
 
-// Returns where it starts (x), or `right` when there is no battery to show.
+// Returns the left edge of the battery indicator.
 int battery(int right, int y) {
-  const int bat = H->battery();
-  if (bat < 0) return right;
-  const uint32_t c = L.mono ? 7 : (bat <= 15 ? 8 : 6);
+  const int reading = H->battery();
+  const bool unknown = reading < 0;
+  const int bat = std::clamp(reading, 0, 100);
+  const uint32_t c = L.mono ? 7 : (!unknown && bat <= 15 ? 8 : 6);
   const int w = 11, h = 5, x = right - w - 1;
   S->gfx_rect(x, y, w, h, c);
   S->gfx_fill_rect(x + w, y + 1, 1, h - 2, c);
-  S->gfx_fill_rect(x + 2, y + 2, (w - 4) * bat / 100 + (bat > 0), h - 4, c);
-  if (!L.mono) {
-    char b[8];
-    snprintf(b, sizeof b, "%d%%", bat);
-    S->text_font(L.small);
-    S->text_draw(b, x - 3, y, 6, ARC_ALIGN_RIGHT);
-    return x - 3 - S->text_width(b);
+  if (unknown) {
+    // Fixed charging glyph for boards without battery telemetry.
+    S->gfx_fill_rect(x + 5, y + 1, 2, 1, c);
+    S->gfx_fill_rect(x + 4, y + 2, 3, 1, c);
+    S->gfx_fill_rect(x + 4, y + 3, 2, 1, c);
+  } else if (bat > 0) {
+    S->gfx_fill_rect(x + 2, y + 2, (w - 4) * bat / 100 + 1, h - 4, c);
   }
-  return x;
+  char b[8];
+  snprintf(b, sizeof b, "%d%%", bat);
+  S->text_font(L.small);
+  S->text_draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
+  return x - 3 - S->text_width(b);
 }
 
 // Wi-Fi: three rising bars while connected (one blinking while it connects), nothing when off.
-void wifiIcon(int right, int y) {
+int wifiIcon(int right, int y) {
   const auto state = H->netState();
-  if (state != NetInfo::CONNECTED && state != NetInfo::CONNECTING) return;
+  if (state != NetInfo::CONNECTED && state != NetInfo::CONNECTING) return right;
   const uint32_t on = L.mono ? 7 : 6, off = L.mono ? 0 : 5;
   const int x = right - 7;
   for (int i = 0; i < 3; i++) {
@@ -282,6 +287,7 @@ void wifiIcon(int right, int y) {
     if (lit) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, on);
     else if (!L.mono) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, off);
   }
+  return x;
 }
 
 void statusBar(const std::string &title) {
@@ -289,8 +295,9 @@ void statusBar(const std::string &title) {
   if (!L.mono) S->gfx_fill_rect(0, 0, L.w, L.bar_h, 0);
   S->text_font(L.small);
   const int y = L.compact ? 1 : 3;
-  S->text_draw(fit(title, L.w * 2 / 3).c_str(), L.pad, y, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
-  wifiIcon(battery(L.w - L.pad, y) - 4, y);
+  const int indicators = wifiIcon(battery(L.w - L.pad, y) - 4, y);
+  const int titleWidth = std::min(L.w * 2 / 3, indicators - L.pad - 2);
+  S->text_draw(fit(title, titleWidth).c_str(), L.pad, y, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
   if (L.mono) S->gfx_fill_rect(0, L.bar_h - 2, L.w, 1, 7);
   S->text_font(L.font);
 }
@@ -1234,13 +1241,12 @@ void storageScreen() {
 
 void settings() {
   int sel = 0;
-  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, NAME, STORAGE, ABOUT, RESET, BACK };
+  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, STORAGE, ABOUT, RESET, BACK };
   std::vector<int> tags;
   NetInfo net;
   PadInfo pad;
   bool updateAvailable = false, sampled = false;
   uint32_t lastSample = 0;
-  auto consoleName = H->consoleName();
   for (;;) {
     const int r = list(
         [] { return std::string(T(S_SETTINGS)); },
@@ -1268,8 +1274,6 @@ void settings() {
           if (pad.supported)
             add(S_GAMEPAD, pad.connected ? (pad.name.empty() ? "+" : pad.name) : pad.pairing || pad.connecting ? "..." : "-", PAD, false);
           add(S_SYSTEM_UPDATE, updateAvailable ? "!" : "", UPDATE, false);
-          v.push_back({lang() == ARC_LANG_UK ? "Назва консолі" : "Console name", consoleName});
-          tags.push_back(NAME);
           v.push_back({lang() == ARC_LANG_UK ? "Сховище" : "Storage", ">"});
           tags.push_back(STORAGE);
           add(S_ABOUT, "", ABOUT, false);
@@ -1293,10 +1297,6 @@ void settings() {
         });
     if (r < 0 || tags[r] == BACK) return;
     if (tags[r] == STORAGE) storageScreen();
-    if (tags[r] == NAME) {
-      consoleNameScreen();
-      consoleName = H->consoleName();
-    }
     if (tags[r] == ABOUT) about();
     if (tags[r] == WIFI) wifiScreen();
     if (tags[r] == PAD) padScreen();
@@ -1309,17 +1309,18 @@ void settings() {
   }
 }
 
-// Rows the cursor can walk through (the list scrolls with it, so the top rows can be
-// seen on 128x64 too); only Back does something.
+// Keep the system details scrollable on the 128x64 display.
 void about() {
   H->refreshStorageInfo();
   int sel = 0;
   for (;;) {
+    const auto name = H->consoleName();
     int back = -1;
     const int r = list([] { return std::string(T(S_ABOUT)); },
                        [&](std::vector<Item> &v) {
                          const SystemInfo s = H->info();
                          auto line = [&](Str label, const std::string &value) { v.push_back({T(label), value}); };
+                         line(S_NAME, name);
                          line(S_VERSION, s.version);
                          line(S_BOARD, s.board);
                          line(S_CHIP, s.chip);
@@ -1334,6 +1335,7 @@ void about() {
                        },
                        sel, nullptr, nullptr, true, 250);
     if (r < 0 || r == back) return;
+    if (r == 0) consoleNameScreen();
   }
 }
 
@@ -1389,7 +1391,7 @@ bool idCall(const identity::Request &q, identity::Reply &reply, bool background 
 
 void consoleNameScreen() {
   const bool ua = lang() == ARC_LANG_UK;
-  const char *title = ua ? "Назва консолі" : "Console name";
+  const char *title = T(S_NAME);
   if (!H->idLinked()) {
     notice(title, ua ? "Увійди як власник в Arclet ID" : "Sign in as the owner with Arclet ID");
     return;
@@ -1403,7 +1405,7 @@ void consoleNameScreen() {
     return;
   }
   q.text = reply.value;
-  if (!keyboard(title, ua ? "Назва" : "Name", q.text, 48, false, true) || q.text == reply.value) return;
+  if (!keyboard(title, title, q.text, 48, false, true) || q.text == reply.value) return;
   q.action = "rename";
   if (idCall(q, reply)) notice(title, reply.value);
 }
@@ -1607,7 +1609,7 @@ void playerMenu(Profiles &players, bool boot) {
       const bool add = r == players.count && r < Profiles::limit;
       slot = add ? players.vacant() : players.active;
       std::string name;
-      if (!keyboard(add ? T(S_ADD_PLAYER) : players.names[slot], T(S_PLAYER_NAME), name,
+      if (!keyboard(add ? T(S_ADD_PLAYER) : players.names[slot], T(S_NAME), name,
                     Profiles::nameLimit)) continue;
       if (!players.available(slot, name)) {
         notice(T(S_PLAYERS), T(S_INVALID_PLAYER));

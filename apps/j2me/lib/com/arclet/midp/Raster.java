@@ -12,7 +12,8 @@ public final class Raster {
                                      int x1, int y1, int x2, int y2, int c);
   public static native void arc(byte[] px, int w, int h, int cx0, int cy0, int cx1, int cy1, int x, int y, int aw,
                                 int ah, int start, int angle, int c, boolean fill);
-  // asset 0 reads the arrays; mode 0 blends, 1 copies pixels, 2 copies the alpha mask.
+  // Positive assets refer to flash. Negative values encode which planes are packed.
+  // Mode 0 blends, 1 copies pixels, 2 copies alpha, 3 updates destination alpha.
   public static native void blitImage(byte[] px, int w, int h, int cx0, int cy0, int cx1, int cy1, byte[] src,
                                      byte[] alpha, int sw, int sx, int sy, int rw, int rh, int transform, int dx,
                                      int dy, int asset, int mode);
@@ -26,6 +27,7 @@ public final class Raster {
   public static native void getImageRGB(byte[] px, byte[] alpha, int w, int[] rgb, int off, int scan, int x, int y,
                                        int rw, int rh, int asset);
   public static native void fromRGB(int[] rgb, int w, int h, byte[] px, byte[] alpha);
+  public static native byte[] packPlane(byte[] raw);
   // PNG: info[0..2] = width, height, has transparency; false if it is not a PNG we read.
   public static native boolean pngInfo(byte[] data, int off, int len, int[] info);
   public static native int pngResourceInfo(String name, int[] info);

@@ -18,7 +18,6 @@ class DisplayDevice {
   // Hands a frame to the display task; blocks only while the previous one is not picked up.
   virtual void presentMono(const uint8_t *frame) = 0;
   virtual void presentFrame(const engine::FrameRef &f) = 0;  // colour displays; held until the next present
-  virtual void recoverAfterKill() = 0;  // a killed game may have died inside present()
   virtual void waitFrame() {}           // no further access to caller-owned frame data
   virtual void setTheme(uint16_t fg, uint16_t bg) {}  // RGB565 for mono frames on colour panels
   virtual void setBrightness(uint8_t level) {}        // 0..255

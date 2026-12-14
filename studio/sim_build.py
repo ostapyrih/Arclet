@@ -6,6 +6,7 @@
 Window mode is compiled in when `sdl2-config` is on PATH; otherwise headless only.
 """
 import glob
+import json
 import os
 import shutil
 import subprocess
@@ -65,6 +66,10 @@ def main():
     sources += sorted(glob.glob(os.path.join(ROOT, "studio", "simulator", "*.cpp")))
 
     flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function"]
+    if resource := bg.resource_path(game_dir, meta):
+        bundled = os.path.join(obj_dir, "resources.bin")
+        shutil.copyfile(resource, bundled)
+        flags.append("-DARCLET_SIM_RESOURCES=" + json.dumps(bundled))
     if "ram" in meta:
         flags.append(f"-DARCLET_SIM_RAM_MIN={int(meta['ram'])}")
     if any("local" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):

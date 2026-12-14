@@ -32,7 +32,6 @@ class MipiDcs : public hal::DisplayDevice {
   int height() const override { return cfg_.height; }
   void presentMono(const uint8_t *frame) override;
   void presentFrame(const engine::FrameRef &f) override;
-  void recoverAfterKill() override;
   void waitFrame() override;
   void setTheme(uint16_t fg, uint16_t bg) override;
   void setBrightness(uint8_t level) override;
@@ -59,7 +58,6 @@ class MipiDcs : public hal::DisplayDevice {
   hal::Task *task_ = nullptr;
   uint16_t fg_ = 0xFFFF, bg_ = 0x0000, border_ = 0x0000;
   Job work_;
-  bool queued_ = false;  // producer, renderer and supervisor share the game core
   uint32_t band_hash_[kMaxBands];
   bool hash_valid_ = false;
 };

@@ -4,6 +4,7 @@
 #include <esp_chip_info.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
+#include <esp_ipc.h>
 #include <esp_random.h>
 #include <esp_system.h>
 #include <esp_timer.h>
@@ -145,9 +146,6 @@ uint32_t flashSize() {
 
 void reboot() { esp_restart(); }
 
-TaskSwitchGuard::TaskSwitchGuard() { vTaskSuspendAll(); }
-TaskSwitchGuard::~TaskSwitchGuard() { xTaskResumeAll(); }
-
 // ---- memory
 // ESP32: code goes to the IRAM heap (32-bit stores only). ESP32-S3: IRAM and DRAM
 // are one SRAM seen at two addresses; heap_caps returns the instruction-bus
@@ -213,6 +211,14 @@ void taskSuspend(Task *t) { vTaskSuspend(reinterpret_cast<TaskHandle_t>(t)); }
 void taskResume(Task *t) { vTaskResume(reinterpret_cast<TaskHandle_t>(t)); }
 void taskDelete(Task *t) { vTaskDelete(reinterpret_cast<TaskHandle_t>(t)); }
 void taskSuspendSelf() { vTaskSuspend(nullptr); }
+bool taskCallOnGameCore(TaskFn fn, void *arg) {
+#if !CONFIG_FREERTOS_UNICORE
+  if (xPortGetCoreID() != kCoreGame)
+    return esp_ipc_call_blocking(kCoreGame, fn, arg) == ESP_OK;
+#endif
+  fn(arg);
+  return true;
+}
 int taskSelfPriority() { return int(uxTaskPriorityGet(nullptr)); }
 void taskSetSelfPriority(int prio) { vTaskPrioritySet(nullptr, prio); }
 uint32_t taskStackFree(Task *t) { return uxTaskGetStackHighWaterMark(reinterpret_cast<TaskHandle_t>(t)); }
@@ -252,6 +258,5 @@ void timerPeriodic(const char *name, uint32_t period_us, void (*fn)(void *), voi
   esp_timer_start_periodic(t, period_us);
 }
 
-int batteryPercent() { return -1; }  // fuel gauge / VBAT divider: per board, later
 
 }  // namespace arclet::hal

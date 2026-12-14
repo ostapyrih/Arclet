@@ -66,8 +66,8 @@ inline void profileLoopHeap(const char *, bool = false) {}
 #endif
 
 // ---- tasks and synchronisation (an RTOS underneath, one or two cores)
-constexpr int kCoreSystem = 0;  // radio, background network work, audio
-constexpr int kCoreGame = 1;    // launcher, display, game; single-core ports map both to 0
+constexpr int kCoreSystem = 0;  // launcher, game supervisor, display, input, audio and radio
+constexpr int kCoreGame = 1;    // game task; single-core builds map both to 0
 constexpr int kPrioGame = 3, kPrioDisplay = 5, kPrioAudio = 7;
 struct Task;
 using TaskFn = void (*)(void *);
@@ -76,12 +76,9 @@ void taskSuspend(Task *t);
 void taskResume(Task *t);
 void taskDelete(Task *t);  // nullptr deletes the calling task
 void taskSuspendSelf();
-// Keep a short, nonblocking operation on the game core indivisible with
-// respect to the runner suspending/deleting that task on the same core.
-struct TaskSwitchGuard {
-  TaskSwitchGuard();
-  ~TaskSwitchGuard();
-};
+// Run a short callback at the caller's priority on the game core and wait
+// for it to finish. The caller must outrank the game task.
+bool taskCallOnGameCore(TaskFn fn, void *arg);
 int taskSelfPriority();
 void taskSetSelfPriority(int prio);
 uint32_t taskPc(Task *t);  // where a suspended task stopped (debugging); 0 if unknown
@@ -123,6 +120,7 @@ bool audioBegin(const AudioOutput &o);  // also starts the 1 kHz mixer control t
 const char *audioName();
 
 // ---- power
+void batteryBegin();
 int batteryPercent();  // -1 = unknown
 
 }  // namespace arclet::hal

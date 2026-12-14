@@ -2,13 +2,14 @@
 //   "#0".."#3"  save slots (SystemApi save_load/save_store)
 //   "#E"        Arduboy EEPROM image (sdk/arduino EEPROM.h)
 //   other names key-value entries (SystemApi kv_get/kv_set)
-// Games write into a RAM copy; the system writes it to flash later (flush),
-// atomically: <id>.tmp, then rename over <id>.sav.
+// The legacy API buffers small writes. Named saves stream into a replacement
+// archive, which becomes visible only after a successful commit.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
 #include <vector>
+#include <arclet/system_api.h>
 #include "achievement.h"
 
 namespace arclet::saves {
@@ -23,7 +24,7 @@ bool eraseProfile();
 
 bool begin();  // after hal::fsBegin()
 
-// Load the game's records into RAM. Called by the runner before the game starts.
+// Select the active profile and volume. Called before the game starts.
 void open(const char *game_id, uint32_t quota = kDefaultQuota, bool transient = false);
 // Flush and forget. Called by the runner after the game is gone.
 void close();
@@ -34,6 +35,12 @@ enum : int32_t { kErrNoGame = -1, kErrBadName = -2, kErrQuota = -3 };
 int32_t get(const char *name, void *buf, uint32_t size);
 int32_t set(const char *name, const void *buf, uint32_t size);
 int32_t erase(const char *name);
+int32_t readNamed(const char *name, uint32_t offset, void *buf, uint32_t size);
+int32_t listNamed(uint32_t index, ArcSaveEntry *entry);
+int32_t deleteNamed(const char *name);
+int32_t beginNamed(const char *name, uint32_t size);
+int32_t appendNamed(const void *buf, uint32_t size);
+int32_t finishNamed(int commit);
 
 // Write dirty data to flash if it has been quiet long enough (or waited too long).
 // Runs in the runner task, never in the game task.

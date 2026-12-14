@@ -253,6 +253,7 @@ int gameMain(const SystemApi *api) {
       f.palette = g_palette;
       f.mono_levels = g_levels;
       if (auto *display = board().display) {
+        engine::CriticalGameCall guard;
         display->presentFrame(f);
         display->waitFrame();  // JVM arrays may be changed or freed as soon as this returns.
       }
@@ -477,6 +478,13 @@ bool installUsb() {
     s.pos += len;
     return true;
   }, &usb) == Install::Ok;
+}
+
+uint32_t spareOccupied() {
+  CacheHeader h;
+  if (!hal::ota::spareRead(0, &h, sizeof h)) return hal::ota::slotSize();
+  if (h.version == kInstalledCacheVersion) h.version = kCacheVersion;
+  return validGame(h) ? kCacheImageOffset + h.image_size : 0;
 }
 
 int run(const library::Game &g) {

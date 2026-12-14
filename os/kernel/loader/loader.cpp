@@ -23,6 +23,7 @@ const char *errorName(Error e) {
     case Error::Truncated: return "truncated image";
     case Error::NoExecMemory: return "not enough executable RAM for code";
     case Error::NoDataMemory: return "not enough DRAM for data";
+    case Error::NoDataBlock: return "no large enough contiguous DRAM block for game data";
     case Error::BadReloc: return "bad relocation";
     case Error::Unsigned: return "unsigned module (allowed only in developer mode)";
     case Error::BadSignature: return "signature does not match (damaged or modified)";
@@ -51,6 +52,10 @@ const TrustedKey *rootKey(uint32_t id) {
 }
 
 bool in(size_t off, size_t len, size_t size) { return off <= size && len <= size - off; }
+
+Error dataMemoryError(uint64_t bytes, const hal::MemInfo &mem) {
+  return mem.data_free >= bytes && mem.data_largest < bytes ? Error::NoDataBlock : Error::NoDataMemory;
+}
 }  // namespace
 
 Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig_bytes, size_t sig_len, const char **signer,
@@ -170,10 +175,21 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   if (!s.arch) return Error::WrongArch;
   const uint64_t body = uint64_t(s.text_size) + s.data_size + uint64_t(s.reloc_count) * 4;
   if (uint64_t(s.offset) + body > signed_len) return Error::Truncated;
+  if (s.reserved[2] & ARC_SEGMENT_FLASH) {
+    auto &f = info.flash;
+    if (s.data_size < sizeof f || !read(size_t(s.offset) + s.text_size, &f, sizeof f) ||
+        f.magic != ARC_FLASH_MAGIC || f.ram_offset > f.writable_offset || f.writable_offset > s.data_size ||
+        f.ram_offset < sizeof f || f.resource_size > f.ram_offset - sizeof f ||
+        f.resource_size > INT32_MAX || (f.ram_offset & 15) || (f.writable_offset & 7))
+      return Error::BadHeader;
+  }
 
   if (!(m.display_modes & display_modes)) return Error::WrongDisplay;
-  const uint64_t need = uint64_t(s.data_size) + s.bss_size + 4;
-  if (check_ram && hal::memInfo().data_largest < need) return Error::NoDataMemory;
+  const uint64_t need = uint64_t(s.data_size - info.flash.ram_offset) + s.bss_size + 4;
+  if (check_ram) {
+    const auto mem = hal::memInfo();
+    if (mem.data_largest < need) return dataMemoryError(need, mem);
+  }
   return Error::None;
 }
 
@@ -220,20 +236,27 @@ static Error loadSegment(Read read, Module &m) {
 
   const size_t data_at = size_t(s.offset) + s.text_size;
   const size_t reloc_at = data_at + s.data_size;
-  if (uint64_t(s.data_size) + s.bss_size + 4 > SIZE_MAX) return Error::BadHeader;
+  const uint32_t skip = m.info.flash.ram_offset;
+  const uint32_t data_size = s.data_size - skip;
+  if (uint64_t(data_size) + s.bss_size + 4 > SIZE_MAX) return Error::BadHeader;
 
   m.text = static_cast<uint32_t *>(hal::allocExec(s.text_size));
   if (!m.text) return Error::NoExecMemory;
-  m.data = static_cast<uint8_t *>(hal::allocData(s.data_size + s.bss_size + 4));
-  if (!m.data) { unload(m); return Error::NoDataMemory; }
+  const size_t data_bytes = size_t(data_size) + s.bss_size + 4;
+  m.data = static_cast<uint8_t *>(hal::allocData(data_bytes));
+  if (!m.data) {
+    const auto error = dataMemoryError(data_bytes, hal::memInfo());
+    unload(m);
+    return error;
+  }
   m.text_size = s.text_size;
-  m.data_size = s.data_size;
+  m.data_size = data_size;
   m.bss_size = s.bss_size;
   memcpy(m.name, m.info.manifest.id, sizeof(m.name));
   m.name[sizeof(m.name) - 1] = 0;
 
-  if (!read(data_at, m.data, s.data_size)) { unload(m); return Error::Truncated; }
-  memset(m.data + s.data_size, 0, s.bss_size);
+  if (!read(data_at + skip, m.data, data_size)) { unload(m); return Error::Truncated; }
+  memset(m.data + data_size, 0, s.bss_size);
 
   uint32_t chunk[128];
   for (size_t pos = 0; pos < s.text_size;) {
@@ -254,17 +277,22 @@ static Error loadSegment(Read read, Module &m) {
     }
     const uint32_t r = chunk[i % count];
     const uint32_t off = r & ARC_RELOC_OFFSET_MASK;
-    const uint32_t base = (r & ARC_RELOC_TO_DATA) ? data_base : text_base;
+    const bool to_data = r & ARC_RELOC_TO_DATA;
+    const uint32_t base = to_data ? data_base - skip : text_base;
     if (r & ARC_RELOC_IN_DATA) {
-      if (off + 4 > s.data_size) { err = Error::BadReloc; break; }
+      if (off < skip || off + 4 > s.data_size) { err = Error::BadReloc; break; }
+      uint8_t *word = m.data + off - skip;
       uint32_t v;
-      memcpy(&v, m.data + off, 4);
+      memcpy(&v, word, 4);
+      if (skip && to_data && v < skip) { err = Error::BadReloc; break; }
       v += base;
-      memcpy(m.data + off, &v, 4);
+      memcpy(word, &v, 4);
     } else {
       if ((off & 3) || off + 4 > s.text_size) { err = Error::BadReloc; break; }
       uint32_t *word = m.text + off / 4;
-      const uint32_t value = hal::readExecWord(word) + base;
+      const uint32_t offset = hal::readExecWord(word);
+      if (skip && to_data && offset < skip) { err = Error::BadReloc; break; }
+      const uint32_t value = offset + base;
       hal::writeExec(word, &value, sizeof(value));
     }
   }
@@ -277,6 +305,8 @@ static Error loadSegment(Read read, Module &m) {
 Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes) {
   m = Module{};
   if (const Error e = verify(image, size, display_modes, m.info); e != Error::None) return e;
+  if (m.info.flash.resource_size)
+    m.resource_bytes = image + size_t(m.info.segment.offset) + m.info.segment.text_size + sizeof(ArcFlashLayout);
   return loadSegment([&](size_t at, void *dst, size_t n) {
     memcpy(dst, image + at, n);
     return true;
@@ -286,9 +316,31 @@ Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes)
 Error loadFile(FILE *file, size_t size, Module &m, uint32_t display_modes) {
   m = Module{};
   if (const Error e = verifyInstall(file, size, display_modes, m.info); e != Error::None) return e;
-  return loadSegment([&](size_t at, void *dst, size_t n) {
+  return loadVerifiedFile(file, m);
+}
+
+Error loadVerifiedFile(FILE *file, Module &m) {
+  const auto result = loadSegment([&](size_t at, void *dst, size_t n) {
     return fseek(file, long(at), SEEK_SET) == 0 && fread(dst, 1, n, file) == n;
   }, m);
+  if (result == Error::None && m.info.flash.resource_size) m.resource_file = file;
+  return result;
+}
+
+int32_t readResource(const Module &m, uint32_t offset, void *buf, uint32_t size) {
+  const uint32_t available = m.info.flash.resource_size;
+  if (offset >= available || !size) return 0;
+  if (!buf) return -1;
+  size = std::min(size, available - offset);
+  if (m.resource_bytes) {
+    memcpy(buf, m.resource_bytes + offset, size);
+  } else {
+    const auto &s = m.info.segment;
+    const size_t at = size_t(s.offset) + s.text_size + sizeof(ArcFlashLayout) + offset;
+    if (!m.resource_file || fseek(m.resource_file, long(at), SEEK_SET) ||
+        fread(buf, 1, size, m.resource_file) != size) return -1;
+  }
+  return size;
 }
 
 // Single-use private test. The pin comes from the authenticated owner queue,
@@ -322,11 +374,12 @@ Error loadTest(FILE *file, const char *game, const char *pin, Module &m, uint32_
   a.uses=a.needs=0;
   m.privateTest=true;
   snprintf(a.id,sizeof a.id,"test_%.20s",pin);
-  return loadSegment(read,m);
+  return loadVerifiedFile(file,m);
 }
 
 void unload(Module &m) {
-  if (m.text) hal::freeExec(m.text);
+  if (m.release_flash) m.release_flash();
+  else if (m.text) hal::freeExec(m.text);
   if (m.data) hal::freeMem(m.data);
   m = Module{};
 }

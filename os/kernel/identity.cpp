@@ -121,7 +121,8 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     downloadJava(url, body, out);
     return out;
   }
-  out.status = hal::net::postJson(url.c_str(), body, response);
+  constexpr size_t cloudPartReply = 2*identity::kCloudChunkBytes + 512;  // hex payload plus JSON envelope
+  out.status = hal::net::postJson(url.c_str(), body, response, q.action == "cloudPart" ? cloudPartReply : 0);
   if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout || q.op == Op::Sync))
     hal::kv::setStr(key.c_str(), "");
   if (out.status != 200) return out;

@@ -1,5 +1,5 @@
 // Entry point of the ESP32 port (ESP-IDF app_main): NVS, the serial console, then the
-// kernel's loop on the foreground core with the display.
+// kernel's launcher and supervisor on the system core.
 #include "hal/hal.h"
 #include <esp_err.h>
 #include <freertos/FreeRTOS.h>
@@ -22,13 +22,8 @@ extern "C" void app_main() {
     nvs_flash_init();
   }
   arclet::hal::consoleBoot();
-#if CONFIG_FREERTOS_UNICORE
-  const int core = 0;
-#else
-  const int core = arclet::hal::kCoreGame;
-#endif
   // The launcher verifies signed modules and restores Java ME packages on this
   // stack in both release firmware and Studio.
   constexpr uint32_t loop_stack = 12 * 1024;
-  xTaskCreatePinnedToCore(loopTask, "loop", loop_stack, nullptr, 2, nullptr, core);
+  xTaskCreatePinnedToCore(loopTask, "loop", loop_stack, nullptr, 2, nullptr, arclet::hal::kCoreSystem);
 }

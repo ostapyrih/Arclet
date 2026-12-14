@@ -20,7 +20,7 @@ void confirm();     // self-check passed: keep this version
 void rollback();    // self-check failed: back to the previous version (reboots)
 bool rolledBack();  // an update was rolled back since this slot was installed
 
-// The inactive slot as a cache (J2ME games converted for this console, apps/j2me/DESIGN.md).
+// The inactive slot caches mapped native modules and Java ME images.
 // Not while pending(): a rollback needs that slot. An update overwrites it.
 bool spareRead(uint32_t offset, void *buf, size_t len);
 const uint8_t *spareMap(uint32_t offset, size_t len);  // read-only, from flash; nullptr = failed

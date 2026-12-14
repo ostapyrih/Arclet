@@ -20,10 +20,12 @@ void setStr(const char *k, const char *v) { nvs[k] = v; }
 namespace net {
 State state() { return connected ? State::Connected : State::Off; }
 bool timeValid() { return true; }
-int postJson(const char *url, const std::string &body, std::string &response) {
+int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit) {
   assert(std::string(url).find("https://") == 0);
   endpoint = url;
   assert(json::parse(body, sent));
+  if (sent["action"].str == "cloudPart") assert(responseLimit >= answer.size());
+  else assert(responseLimit == 0);
   response = answer;
   return status;
 }
@@ -111,6 +113,15 @@ int main() {
   auto result=network::runIdentity(0,lobby);
   assert(result.next==4 && result.value=="01ef" && result.code=="0123456789ab");
   assert(sent["public"].b && sent["job"].num==3 && sent["detail"].str=="slot");
+  identity::Request cloudPart(Op::Lobby);
+  cloudPart.game = "snake";
+  cloudPart.action = "cloudPart";
+  cloudPart.job = 5;
+  cloudPart.cursor = identity::kCloudChunkBytes;
+  std::string chunk(2 * identity::kCloudChunkBytes, 'a');
+  answer = "{\"value\":\"" + chunk + "\"}";
+  assert(network::runIdentity(0, cloudPart).value == chunk);
+  assert(sent["cursor"].num == identity::kCloudChunkBytes && sent["job"].num == 5);
   identity::Request download(Op::Package);
   download.game = "java-12345678";
   download.job = 9;

@@ -13,6 +13,7 @@ public class Image {
   final int asset;
   private final boolean transparent;
   private static int discardedMaskBytes;
+  private static final boolean PACK_IMAGES = "1".equals(System.getProperty("arclet.midp.imageCompression"));
 
   // Drawing can cover transparent pixels, but cannot turn an opaque pixel
   // transparent again. Small atlas tiles often become opaque on the first blit.
@@ -35,6 +36,14 @@ public class Image {
 
   private Image(int w, int h, byte[] px, byte[] a, boolean m) {
     this(w, h, px, a, m, 0, a != null);
+  }
+  private static Image immutable(int w, int h, byte[] px, byte[] alpha) {
+    if (!PACK_IMAGES) return new Image(w, h, px, alpha, false);
+    byte[] packedPixels = Raster.packPlane(px);
+    byte[] packedAlpha = alpha == null ? null : Raster.packPlane(alpha);
+    int packed = (packedPixels != null ? 1 : 0) | (packedAlpha != null ? 2 : 0);
+    return new Image(w, h, packedPixels != null ? packedPixels : px, packedAlpha != null ? packedAlpha : alpha,
+                     false, -packed, alpha != null);
   }
   private Image(int w, int h, byte[] px, byte[] a, boolean m, int asset, boolean transparent) {
     width = w;
@@ -84,7 +93,7 @@ public class Image {
     byte[] px = new byte[info[0] * info[1]];
     byte[] a = info[2] != 0 ? new byte[px.length] : null;
     if (!Raster.pngDecode(data, off, len, px, a)) throw new IllegalArgumentException("bad PNG image");
-    return new Image(info[0], info[1], px, a, false);
+    return immutable(info[0], info[1], px, a);
   }
   public static Image createImage(Image src, int x, int y, int w, int h, int transform) {
     if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > src.width || y + h > src.height)
@@ -100,7 +109,7 @@ public class Image {
     }
     Raster.blitImage(px, dw, dh, 0, 0, dw, dh, src.pixels, src.alpha, src.width, x, y, w, h,
                      transform, 0, 0, src.asset, 1);
-    return new Image(dw, dh, px, a, false);
+    return immutable(dw, dh, px, a);
   }
   public static Image createRGBImage(int[] rgb, int w, int h, boolean processAlpha) {
     if (w <= 0 || h <= 0) throw new IllegalArgumentException();
@@ -108,7 +117,7 @@ public class Image {
     byte[] px = new byte[w * h];
     byte[] a = processAlpha ? new byte[w * h] : null;
     Raster.fromRGB(rgb, w, h, px, a);
-    return new Image(w, h, px, a, false);
+    return immutable(w, h, px, a);
   }
   public Graphics getGraphics() {
     if (!mutable) throw new IllegalStateException();
@@ -121,5 +130,11 @@ public class Image {
     if (x < 0 || y < 0 || x + w > width || y + h > height) throw new IllegalArgumentException();
     Raster.getImageRGB(pixels, alpha, width, rgb, off, scan, x, y, w, h, asset);
   }
-  public byte[] pixelsForHost() { return pixels; }
+  public byte[] pixelsForHost() {
+    if (asset >= 0 || (-asset & 1) == 0) return pixels;
+    byte[] raw = new byte[width * height];
+    Raster.blitImage(raw, width, height, 0, 0, width, height, pixels, alpha, width, 0, 0, width, height,
+                     0, 0, 0, asset, 1);
+    return raw;
+  }
 }

@@ -317,3 +317,26 @@ percentage apply to incoming UDP. `--cut 10` disconnects both directions after
 10 seconds. Stats report seat, presence, state, bytes, drops and queue depth.
 Use `--cloud` to sync account-specific saves before and after a successful run,
 including offline titles. Linked consoles automatically sync ARCS including RMS.
+
+### Developer Console service settings
+
+Sign in with `./arclet login` as the owner of the matching Game ID. Run
+`./arclet run games/my-game` or `./arclet sim games/my-game` to sync on startup
+and every four seconds while Studio is open. For an external editor use
+`./arclet services games/my-game --watch`. Omit `--watch` for one exchange.
+`./arclet build` syncs once when signed in. Set ARCLET_NETWORK for a separate
+Studio instance and use the same origin with `login --network`.
+Only the following flags in game.json travel to the console website.
+
+```json
+"services": {"matches": true, "runtime": false, "storage": true, "cloud": true, "awards": false}
+```
+
+Include the generated header `arclet_services.h` and guard optional code
+with `#if ARCLET_SERVICE_STORAGE` or the matching uppercase flag. Rebuild to use
+new values. Existing sessions, match features, server and achievements can seed
+unset flags. Flags do not implement gameplay, alter signed policies, remove
+server code or disable profile cloud sync. Keep the sessions and server fields
+and achievement definitions in source. Use explicit false to disable a flag.
+Independent changes merge. For conflicts compare both copies before running
+`./arclet services games/my-game --prefer local` or `--prefer remote`.

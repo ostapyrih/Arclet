@@ -14,6 +14,7 @@
                                             (options: --window --display mono --frames N --snap 1,60 ...)
   ./arclet build <game dir>                 build the signed .arc module (build/games/<id>.arc)
   ./arclet login / logout                   connect or disconnect the CLI from Arclet ID
+  ./arclet services <game dir> [--watch]    sync game.json service flags
   ./arclet upload <game dir | .arc>
                                             upload a private build to your developer project
   ./arclet flash                            build the console firmware and flash
@@ -93,9 +94,11 @@ def cmd_new(args):
 def cmd_sim(args):
     if not args:
         sys.exit("usage: arclet sim <game dir> [options]")
+    from service_sync import automatic
+    automatic(args[0], watch=True)
     py(os.path.join("..", "..", "studio", "sim_build.py"), args[0])
     exe = os.path.join(ROOT, "build", "sim", game_id(args[0]))
-    os.execv(exe, [exe, *args[1:]])
+    sys.exit(subprocess.run([exe, *args[1:]]).returncode)
 
 
 def cmd_run(args):
@@ -106,7 +109,14 @@ def cmd_run(args):
 def cmd_build(args):
     if not args:
         sys.exit("usage: arclet build <game dir>")
+    from service_sync import automatic
+    automatic(args[0])
     py("build_game.py", args[0])
+
+
+def cmd_services(args):
+    py("service_sync.py", *args)
+
 
 def cmd_upload(args):
     py("developer_upload.py", *args)
@@ -170,7 +180,7 @@ def cmd_release(args):
 
 
 def main():
-    cmds = {"new": cmd_new, "online": cmd_online, "run": cmd_run, "sim": cmd_sim, "build": cmd_build, "upload": cmd_upload, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
+    cmds = {"services": cmd_services, "new": cmd_new, "online": cmd_online, "run": cmd_run, "sim": cmd_sim, "build": cmd_build, "upload": cmd_upload, "flash": cmd_flash, "j2me": cmd_j2me, "test": cmd_test,
             "release": cmd_release, "login": cmd_login, "logout": cmd_logout}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)

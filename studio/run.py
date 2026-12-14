@@ -264,6 +264,7 @@ def test_package(package):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", nargs="?", type=Path, help="Game source directory or built .arc")
+    parser.add_argument("--network", help="Developer service settings origin")
     parser.add_argument("--installed", metavar="ID", help="Launch an existing library ID, including an installed MIDlet")
     parser.add_argument("--port", help="Run on this USB serial device instead of QEMU")
     parser.add_argument("--devices", action="store_true", help="List serial devices and exit")
@@ -304,6 +305,8 @@ def main():
     name = args.profile or DEFAULT_PROFILE
     profile = PROFILES[name]
     if path and path.is_dir():
+        from service_sync import automatic
+        automatic(path, watch=True, base=args.network)
         subprocess.run([sys.executable, TOOLS / "build_game.py", path.resolve()], check=True)
         path = ROOT / "build/games" / (game_id(path) + ".arc")
     package = path.read_bytes() if path else b""

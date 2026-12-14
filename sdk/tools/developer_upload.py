@@ -35,6 +35,9 @@ def main():
         game = game_id(source)
         if not isinstance(game, str) or not ID.fullmatch(game):
             parser.error("invalid Game ID in game.json")
+        if token:
+            from service_sync import Project
+            Project(source, base, token).sync()
         subprocess.run([sys.executable, str(Path(TOOLS) / "build_game.py"), str(source)], check=True)
         source = Path(ROOT) / "build" / "games" / f"{game}.arc"
     if source.suffix != ".arc" or not source.is_file():

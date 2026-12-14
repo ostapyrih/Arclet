@@ -32,6 +32,8 @@ def main():
     os.makedirs(obj_dir)
 
     incs = ["-I" + os.path.join(ROOT, p) for p in (".", "engine/include", "sdk/include", "studio/simulator")] + ["-I" + src_dir]
+    from service_sync import header
+    header(meta, obj_dir)
     bg.achievement_header(meta, obj_dir)
     incs.append("-I" + obj_dir)
     if os.path.exists(os.path.join(game_dir, "assets.json")):  # -> #include "assets.h"

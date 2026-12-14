@@ -63,7 +63,7 @@ typedef struct ArcHeader {
   uint32_t manifest_size;
   uint32_t segment_offset;  /* ArcSegment table */
   uint32_t segment_count;
-  uint32_t flags;           /* reserved, 0 */
+  uint32_t flags;           /* 0 or 0x5301MMFR: session policy v1, capacity, flags */
 } ArcHeader;
 
 #define ARC_MANIFEST_MAGIC 0x4D435241u /* "ARCM" */

@@ -577,6 +577,12 @@ void task(void *) {
 void downloadJava(const std::string &url, const std::string &body, identity::Reply &out) {
   out.status = hal::net::postStream(url.c_str(), body, [](void *ctx, uint32_t size, hal::net::Reader read, void *stream) {
     auto &reply = *static_cast<identity::Reply *>(ctx);
+    if (reply.operation=="test") {
+      if (!size || size>2097152) return 422;
+      auto &flash=hal::fsStorage();
+      if (flash.usedBytes()+size+8192>flash.totalBytes()) return 507;
+      return flash.writeStreamAtomic("/.test.arc",size,read,stream)?200:507;
+    }
     auto &fs = volumes::target(volumes::Games, "/games/" + reply.game + ".j2p");
     if (!fs.mounted()) return 507;
     uint64_t need = uint64_t(fs.usedBytes()) + size + 8192;
@@ -657,6 +663,7 @@ bool setUpdateUrl(const std::string &url) {
 }
 
 void begin() {
+  hal::fsStorage().remove("/.test.arc");
   for (bool sd : {false, true}) volumes::disk(sd).remove(kGameStage);  // reclaim an interrupted download after power loss
   g_lock = hal::mutexNew();
   g_step_lock = hal::mutexNew();

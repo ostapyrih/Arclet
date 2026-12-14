@@ -170,6 +170,7 @@ std::string run(const SystemApi *sys, LauncherHost &host);
 void showBoot(const SystemApi *sys);
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text);
 // Before a game first goes online (spec 7.4): "X wants to reach: hosts". True = allowed.
+bool confirmTest(const std::string &,const std::string &);
 int chooseCloud(const SystemApi *, LauncherHost &, const std::string &, const std::string &);
 bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts);
 

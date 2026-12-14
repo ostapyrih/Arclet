@@ -61,6 +61,7 @@ Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t 
                      const char *cert_name = nullptr);
 
 struct Module {
+  bool privateTest = false;
   char name[28] = {};
   uint32_t *text = nullptr;  // executable RAM
   uint8_t *data = nullptr;   // DRAM: data followed by bss
@@ -72,6 +73,7 @@ struct Module {
 // Verifies, copies and relocates a module image. On success the module is ready to call.
 Error load(const uint8_t *image, size_t size, Module &out, uint32_t display_modes);
 Error loadFile(FILE *file, size_t size, Module &out, uint32_t display_modes);
+Error loadTest(FILE *,const char *game,const char *pin,Module &,uint32_t modes);
 void unload(Module &m);
 
 }  // namespace arclet::loader

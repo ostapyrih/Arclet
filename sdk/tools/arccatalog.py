@@ -44,8 +44,8 @@ def names(mask, table):
 
 def read_arc(path):
     """The manifest and segment fields the catalog repeats."""
-    blob = open(path, "rb").read()
-    magic, fmt, _, m_off, _, s_off, s_count, _ = struct.unpack_from(HEADER_FMT, blob)
+    blob = Path(path).read_bytes()
+    magic, fmt, _, m_off, _, s_off, s_count, policy = struct.unpack_from(HEADER_FMT, blob)
     if magic != 0x304C4341:
         sys.exit(f"arccatalog: {path}: not an .arc module")
     (_, _, _, version, _, modes, a_req, _, b_req, _, f_req, f_use, ram, _, _, _, _, gid, _, _, author, hosts, kind) = \
@@ -61,7 +61,16 @@ def read_arc(path):
         abis.add(f"{major}.{minor}")
     if len(abis) != 1:
         sys.exit(f"arccatalog: {path}: segments built for different ABIs")
+    extra = {}
+    if policy:
+        capacity = policy >> 8 & 255
+        if (policy & 0xffff00f0 != 0x53010000 or not 1 <= capacity <= 32 or
+                not f_req & 256 or not policy & 6 or bool(policy & 4) != server or policy & 8 and not server):
+            sys.exit(f"invalid sessions header in {path}")
+        extra["sessions"] = dict(max_players=capacity, player_create=bool(policy & 1),
+                                 relay=bool(policy & 2), wasm=server, save=bool(policy & 8))
     return {
+        **extra,
         "id": gid.rstrip(b"\0").decode(), "version": f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
         # Older Store clients reject unknown strings in the features arrays.
         **({"match": "required" if f_req & 32 else "optional"} if f_use & 32 else {}),
@@ -77,7 +86,7 @@ def read_arc(path):
 
 
 def entry(game_dir, arc_path, base_url, out):
-    meta = json.load(open(os.path.join(game_dir, "game.json")))
+    meta = json.loads((Path(game_dir)/"game.json").read_text(encoding="utf-8"))
     arc_path = arc_path or os.path.join(ROOT, "build", "games", meta["id"] + ".arc")
     arc = read_arc(arc_path)
     if arc["version"] == "0.0.0":
@@ -87,7 +96,7 @@ def entry(game_dir, arc_path, base_url, out):
     name = meta.get("name", {})
     fname = f"{arc['id']}-{arc['version']}.arc"
     os.makedirs(os.path.join(out, "games"), exist_ok=True)
-    open(os.path.join(out, "games", fname), "wb").write(arc.pop("blob"))
+    (Path(out)/"games"/fname).write_bytes(arc.pop("blob"))
     e = {"id": arc["id"], "version": arc["version"],
          "name": {"en": name.get("en", arc["id"]), "uk": name.get("uk", name.get("en", arc["id"]))},
          "description": meta.get("description", {}), "author": arc["author"] or meta.get("author", ""),
@@ -95,6 +104,8 @@ def entry(game_dir, arc_path, base_url, out):
          "source_url": meta.get("source_url", ""), "min_system": meta.get("min_system", "0.0.0")}
     e.update(arc)
     if "sessions" in meta:
+        if "sessions" in arc and arc["sessions"] != meta["sessions"]:
+            sys.exit("sessions policy differs from package")
         e["sessions"] = meta["sessions"]
     if "world" in meta:
         if not arc.get("server"):

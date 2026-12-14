@@ -24,7 +24,7 @@ bool eraseProfile();
 bool begin();  // after hal::fsBegin()
 
 // Load the game's records into RAM. Called by the runner before the game starts.
-void open(const char *game_id, uint32_t quota = kDefaultQuota);
+void open(const char *game_id, uint32_t quota = kDefaultQuota, bool transient = false);
 // Flush and forget. Called by the runner after the game is gone.
 void close();
 

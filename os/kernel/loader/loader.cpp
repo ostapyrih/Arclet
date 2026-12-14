@@ -111,7 +111,7 @@ bool systemTrusted(const Info &info) {
 
 template <class Read, class CheckSignature>
 static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, uint32_t display_modes,
-                         bool check_ram, Info &info) {
+                         bool check_ram, Info &info, bool pinnedTest=false) {
   info = Info{};
   ArcHeader h;
   if (size < sizeof(h) || !read(0, &h, sizeof(h))) return Error::Truncated;
@@ -121,7 +121,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   size_t signed_len = size;
   ArcSignature sig;
   if (size >= sizeof(h) + sizeof(sig) && !read(size - sizeof(sig), &sig, sizeof(sig))) return Error::Truncated;
-  if (size >= sizeof(h) + sizeof(sig) && sig.magic == ARC_SIG_MAGIC) {
+  if (!pinnedTest && size >= sizeof(h) + sizeof(sig) && sig.magic == ARC_SIG_MAGIC) {
     signed_len = size - sizeof(sig);
     ArcCert cert;
     if (signed_len >= sizeof(cert) && !read(signed_len - sizeof(cert), &cert, sizeof(cert))) return Error::Truncated;
@@ -147,7 +147,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
       info.signer = key->name;
     }
   }
-  if (!info.signer && !ARCLET_DEV_MODE) return Error::Unsigned;
+  if (!pinnedTest && !info.signer && !ARCLET_DEV_MODE) return Error::Unsigned;
 
   // ---- manifest
   ArcManifest &m = info.manifest;
@@ -289,6 +289,40 @@ Error loadFile(FILE *file, size_t size, Module &m, uint32_t display_modes) {
   return loadSegment([&](size_t at, void *dst, size_t n) {
     return fseek(file, long(at), SEEK_SET) == 0 && fread(dst, 1, n, file) == n;
   }, m);
+}
+
+// Single-use private test. The pin comes from the authenticated owner queue,
+// never from the file or its trailer. No installed-file entry point uses this path.
+Error loadTest(FILE *file, const char *game, const char *pin, Module &m, uint32_t modes) {
+  m=Module{};
+  if (!file || strlen(pin)!=128 || fseek(file,0,SEEK_END)) return Error::BadSignature;
+  long size=ftell(file);
+  if (size<=0 || size>2097152 || fseek(file,0,SEEK_SET)) return Error::Truncated;
+  Sha512 hash;
+  hash.init();
+  uint8_t bytes[512], digest[64];
+  for (long left=size; left>0;) {
+    size_t n=std::min<long>(left,sizeof bytes);
+    if (fread(bytes,1,n,file)!=n) return Error::Truncated;
+    hash.update(bytes,n);
+    left-=n;
+  }
+  hash.final(digest);
+  const char *hex="0123456789abcdef";
+  for (unsigned i=0;i<64;i++)
+    if (pin[2*i]!=hex[digest[i]>>4] || pin[2*i+1]!=hex[digest[i]&15]) return Error::BadSignature;
+  auto read=[&](size_t at,void *dst,size_t n) {
+    return fseek(file,long(at),SEEK_SET)==0 && fread(dst,1,n,file)==n;
+  };
+  auto reject=[](const uint8_t *,size_t,const uint8_t *){return false;};
+  auto e=verifyImage(read,reject,size,modes,true,m.info,true);
+  if (e!=Error::None) return e;
+  auto &a=m.info.manifest;
+  if (a.kind!=ARC_KIND_GAME || strcmp(a.id,game)) return Error::BadHeader;
+  a.uses=a.needs=0;
+  m.privateTest=true;
+  snprintf(a.id,sizeof a.id,"test_%.20s",pin);
+  return loadSegment(read,m);
 }
 
 void unload(Module &m) {

@@ -73,6 +73,8 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     field(body, "game", q.game);
     body += ",\"version\":" + std::to_string(q.version);
   }
+  if (q.op==Op::Social && q.version) body += ",\"version\":"+std::to_string(q.version);
+  if (q.op==Op::Package && q.operation=="test") field(body,"game",q.game);
   field(body, "text", q.text);
   if (q.cursor) body += ",\"cursor\":" + std::to_string(q.cursor);
   field(body, "password", q.password);
@@ -82,7 +84,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.job) body += ",\"job\":" + std::to_string(q.job);
   if (q.op == Op::Sync) {
     if (q.action == "home") {
-      body += ",\"pull\":true";
+      body += ",\"pull\":true,\"privateTests\":true";
       const auto &a = q.award;
       if (a.valid()) {
         body += ",\"award\":{\"goal\":" + std::to_string(a.goal) + ",\"progress\":" + std::to_string(a.progress);
@@ -115,6 +117,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   if (q.op == Op::Package) {
     out.game = q.game;
+    out.operation=q.operation;
     downloadJava(url, body, out);
     return out;
   }
@@ -169,6 +172,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     const auto &command = result["command"];
     out.job = uint64_t(command["id"].asNumber());
     out.game = command["game"].asString();
+    out.code = command["hash"].asString();
     out.operation = command["operation"].asString();
     out.requester = command["nick"].asString();
     return out;

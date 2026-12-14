@@ -28,6 +28,7 @@ struct Record {
 
 hal::Sem *g_lock = nullptr;
 bool g_mounted = false;
+bool g_transient = false;
 hal::Fs *g_volume = nullptr;
 std::string g_id;  // empty: no game open
 uint32_t g_quota = kDefaultQuota;
@@ -109,12 +110,13 @@ bool begin() {
   return true;
 }
 
-void open(const char *game_id, uint32_t quota) {
+void open(const char *game_id, uint32_t quota, bool transient) {
   Lock l;
   g_id = game_id;
+  g_transient = transient;
   g_quota = quota;
   g_dirty = false;
-  if (g_mounted) {
+  if (g_mounted && !g_transient) {
     g_volume = &volumes::target(volumes::Saves, path(".sav"));
     g_volume->mkdir(directory().c_str());
     load();
@@ -177,7 +179,7 @@ bool flush() {
   std::string dst, id;
   {
     Lock l;
-    if (!g_dirty || g_id.empty() || !g_mounted) return true;
+    if (g_transient || !g_dirty || g_id.empty() || !g_mounted) return true;
     blob.insert(blob.end(), kMagic, kMagic + 4);
     blob.push_back(kVersion);
     blob.push_back(uint8_t(g_records.size()));
@@ -261,7 +263,7 @@ bool storeAward(const Achievement &a) {
 int32_t achievement(const char *code, const char *title, uint32_t goal, uint32_t progress) {
   Lock l;
   Achievement a{g_id, code ? code : "", title ? title : "", goal, progress, true}, old;
-  if (!g_mounted || !a.valid()) return -1;
+  if (g_transient || !g_mounted || !a.valid()) return -1;
   if (readAward(awardPath(a), old)) {
     if (old.goal != goal) return -1;
     if (old.progress >= progress) return 0;

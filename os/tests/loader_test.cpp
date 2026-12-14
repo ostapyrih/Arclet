@@ -1,6 +1,8 @@
 // Host test for the .arc loader: signature, publisher certificates, segment choice.
 // Built by run_loader.py with a generated arc_keys.h; HAL memory is plain malloc here.
 #include <stdio.h>
+#include <cassert>
+#include "kernel/loader/sha512.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,6 +39,23 @@ int main(int argc, char **argv) {
     rewind(f);
     std::vector<uint8_t> b(static_cast<size_t>(size));
     if (fread(b.data(), 1, b.size(), f) != b.size()) return 1;
+    if (strstr(argv[i],"/unsigned.arc")) {
+      Sha512 hash;
+      hash.init();
+      hash.update(b.data(),b.size());
+      uint8_t bytes[64];
+      hash.final(bytes);
+      char pin[129];
+      for (int j=0;j<64;j++) snprintf(pin+2*j,3,"%02x",bytes[j]);
+      loader::Module trial;
+      assert(loader::loadTest(f,"test",pin,trial,ARC_MODE_MONO)==loader::Error::None);
+      assert(trial.privateTest && !trial.info.signer && !trial.info.manifest.uses);
+      loader::unload(trial);
+      assert(loader::loadTest(f,"other",pin,trial,ARC_MODE_MONO)==loader::Error::BadHeader);
+      pin[0]^=1;
+      assert(loader::loadTest(f,"test",pin,trial,ARC_MODE_MONO)==loader::Error::BadSignature);
+      puts("ok   private test requires the exact package and game");
+    }
     fclose(f);
     loader::Module m;
     const loader::Error e = loader::load(b.data(), b.size(), m, ARC_MODE_MONO);

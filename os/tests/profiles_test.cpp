@@ -117,6 +117,11 @@ int main() {
   auto &p = settings::get().players;
   assert(p.count == 2 && p.active == 0 && p.names[1] == "Alice");
   kernel::testCloud();
+  saves::open("private",4096,true);
+  assert(saves::set("test","ok",2)==2);
+  assert(saves::achievement("win","Win",1,1)<0);
+  saves::close();
+  assert(!hal::storage.exists("/saves/private.sav"));
   assert(!p.available(0, "Alice") && !p.available(2, "") && !p.available(2, " "));
   assert(p.available(2, "Bob") && !p.available(Profiles::limit, "Bob"));
 

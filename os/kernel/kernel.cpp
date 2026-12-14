@@ -205,10 +205,19 @@ class FirmwareHost : public launcher::LauncherHost {
   // Only called by the home carousel. Poll in the background, then reserve
   // the launcher and the single Store job while changing the library.
   unsigned generation = 0;
+  std::string testGame,testHash,directInstall;
+  bool directUpdate=false;
+  uint64_t activity=0, testJob=0;
+  uint32_t playStart=0;
+  struct Report { int slot; identity::Request request; };
+  std::vector<Report> reports;
+  void report(identity::Request q) {
+    if (reports.size()<16 && idLinked()) reports.push_back({profiles()->active,std::move(q)});
+  }
   int messages[Profiles::limit] = {};
   int unread() override { return messages[settings::get().players.active]; }
   std::string companion() override {
-    enum Phase { Idle, Waiting, Refresh, Confirm, Download, Java, Upload };
+    enum Phase { Idle, Waiting, Refresh, Confirm, Download, Java, Upload, Test, ReportPending };
     static Phase phase = Idle;
     static uint32_t next = 0;
     static identity::Reply command;
@@ -247,6 +256,15 @@ class FirmwareHost : public launcher::LauncherHost {
       if (!idLinked()) for (slot = 0; slot < Profiles::limit; ++slot)
         if (!hal::kv::getStr(Profiles::key("aid_token", slot).c_str(), "").empty()) break;
       if (slot == Profiles::limit) return {};
+      if (!reports.empty()) {
+        auto &event=reports.front();
+        if (event.slot!=active) reports.erase(reports.begin());
+        else if (network::submitSync(active,event.request)) {
+          reports.erase(reports.begin());
+          phase=ReportPending;
+          return {};
+        }
+      }
       static bool yieldToInventory=false;
       if (!yieldToInventory && slot==active && cloud::enqueue(slot)) {
         yieldToInventory=true;
@@ -275,6 +293,22 @@ class FirmwareHost : public launcher::LauncherHost {
       return {};
     }
     const auto st = network::status();
+    if (phase==ReportPending) {
+      identity::Reply result;
+      if (network::takeSync(result)) {phase=Idle;next=hal::millis();}
+      return {};
+    }
+    if (phase==Test) {
+      identity::Reply result;
+      if (!network::takeSync(result)) return command.game;
+      if (result.status!=200 || started!=generation || slot!=profiles()->active) return finish("test download failed");
+      testGame=command.game; testHash=command.code;
+      testJob=command.job;
+      g_launch=":test";
+      phase=Idle;
+      next=hal::millis();
+      return {};
+    }
     if (phase==Upload) {
       if (!network::takeSync(command)) return {};
       if (started==generation && slot==profiles()->active && command.status==200)
@@ -299,6 +333,15 @@ class FirmwareHost : public launcher::LauncherHost {
       const auto *installed = library::find(command.game.c_str());
       if (installed && (installed->builtin || installed->manifest.kind == ARC_KIND_SYSTEM))
         return finish("protected");
+      if (command.operation=="test") {
+        if (!syncing || !command.owner || command.code.size()!=128 || slot!=profiles()->active ||
+            !launcher::confirmTest(command.game,command.code)) return finish("declined");
+        identity::Request q(identity::Op::Package);
+        q.operation="test"; q.game=command.game; q.code=command.code; q.job=command.job;
+        if (!network::submitSync(slot,std::move(q))) return finish("busy");
+        phase=Test;
+        return command.game;
+      }
       if (command.operation == "import") {
         if (command.game.rfind("java-", 0) != 0 || (installed && !installed->java)) return finish("different game");
         identity::Request q(identity::Op::Package);
@@ -394,6 +437,7 @@ class FirmwareHost : public launcher::LauncherHost {
   bool erasePlayer() override {
     const int slot = profiles()->active;
     ++generation;
+    reports.clear();
     if (!saves::eraseProfile()) return false;
     for (auto base : {"aid_token", "last", "ach_rev"}) {
       auto key = Profiles::key(base, slot);
@@ -434,6 +478,17 @@ class FirmwareHost : public launcher::LauncherHost {
     if (st.installs != seen_installs) {  // a game arrived: the library shows it at once
       seen_installs = st.installs;
       library::scan();
+      if (!directInstall.empty() && directInstall==st.job_id) {
+        auto *installed=library::find(directInstall.c_str());
+        if (installed && installed->manifest.kind==ARC_KIND_GAME) {
+          identity::Request q(identity::Op::Social);
+          q.text=directInstall;
+          q.version=installed->manifest.game_version;
+          q.action=directUpdate?"consoleUpdate":"consoleInstall";
+          report(q);
+        }
+        directInstall.clear();
+      }
     }
     launcher::StoreInfo o;
     o.state = launcher::StoreInfo::State(int(st.store));
@@ -470,7 +525,11 @@ class FirmwareHost : public launcher::LauncherHost {
     return g && g->manifest.kind == ARC_KIND_SYSTEM;
   }
   void storeRefresh() override { network::storeRefresh(); }
-  void storeInstall(const std::string &id) override { network::storeInstall(id); }
+  void storeInstall(const std::string &id) override {
+    directInstall=id;
+    directUpdate=library::find(id.c_str())!=nullptr;
+    network::storeInstall(id);
+  }
 
   launcher::NetInfo net() override {
     const network::Status st = network::status();
@@ -779,6 +838,26 @@ void devCommand(int c) {
 }
 
 int launch(const std::string &id) {
+  g_host.activity=0;
+  if (id==":test" && !g_host.testHash.empty()) {
+    network::pause();
+    loader::Module test;
+    auto &flash=hal::fsStorage();
+    FILE *file=flash.openRead("/.test.arc");
+    auto err=loader::loadTest(file,g_host.testGame.c_str(),g_host.testHash.c_str(),test,caps::displayModes());
+    if (file) fclose(file);
+    flash.remove("/.test.arc");
+    g_host.testHash.clear();
+    int result=-1;
+    if (err==loader::Error::None) {
+      result=runner::run(test);
+      loader::unload(test);
+    } else g_message=loader::errorName(err);
+    auto receipt=std::to_string(g_host.testJob)+":"+(result<0?"test failed":"");
+    hal::kv::setStr("store_receipt",receipt.c_str());
+    network::resume();
+    return result;
+  }
   const library::Game *g = library::find(id.c_str());
   if (!g || g->incompatible) return -1;
   const std::string title = titleOf(g->manifest);
@@ -796,9 +875,14 @@ int launch(const std::string &id) {
     if (!network::serviceAvailable() || !g_host.idLinked()) return;
     identity::Request q(identity::Op::Social);
     q.action = "play";
+    q.version=g->manifest.game_version;
     q.text = id;
     identity::Reply reply;
-    if (g_host.idSubmit(q)) while (!g_host.idTake(reply)) hal::delayMs(10);
+    if (g_host.idSubmit(q)) {
+      while (!g_host.idTake(reply)) hal::delayMs(10);
+      g_host.activity=reply.next;
+      g_host.playStart=hal::millis();
+    }
   };
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
     engine::beginGame();
@@ -1021,7 +1105,13 @@ void loop() {
   hal::log("[launcher] start %s\n", id.c_str());
   hal::profileLoopHeap("since_boot_to_launch", true);
   const int code = launch(id);
-  if (code>=0 && g_host.idLinked()) {
+  if (g_host.activity && code>=0) {
+    identity::Request event(identity::Op::Social);
+    event.action="playEnd";event.job=g_host.activity;
+    event.cursor=(hal::millis()-g_host.playStart)/1000;
+    g_host.report(event);
+  }
+  if (code>=0 && g_host.idLinked() && id!=":test") {
     cloud::player=settings::get().players.active;
     cloud::pending.push_back(id);
   }

@@ -1857,6 +1857,13 @@ void showText(const SystemApi *sys, LauncherHost &host, const char *title, const
   S->gfx_end_frame();
 }
 
+bool confirmTest(const std::string &game,const std::string &pin) {
+  const bool ua=lang()==ARC_LANG_UK;
+  if (dialog(game,(ua?"Доступ до пам’яті!":"Can read memory!") + ("\n"+pin.substr(0,12)),
+             {T(S_BACK),ua?"Тест":"Test"},0)!=1) return false;
+  return dialog(game,ua?"Довіряєте коду?":"Trust this code?",{T(S_NO),T(S_YES)},0)==1;
+}
+
 int chooseCloud(const SystemApi *sys, LauncherHost &host, const std::string &id, const std::string &remote) {
   S=sys;
   H=&host;

@@ -168,7 +168,9 @@ def main():
         if not wasm.startswith(b"\0asm\1\0\0\0") or len(wasm) > 65536:
             die("expected a WASM v1 module up to 64 KiB")
         segs.append((128, "wasm", wasm, b"", 0, 0, []))
-    manifest = pack_manifest(args.name, args.meta, args.ram)
+    manifest, policy = manifest_with_policy(args.name, args.meta, args.ram)
+    if policy and bool(policy & 4) != bool(args.server):
+        die("session policy does not match server segment")
     hsize = struct.calcsize(HEADER_FMT)
     seg_off = hsize + len(manifest)
     body_off = seg_off + len(segs) * struct.calcsize(SEGMENT_FMT)
@@ -180,7 +182,7 @@ def main():
         bodies += text + data + struct.pack(f"<{len(relocs)}I", *relocs)
         while len(bodies) % 4:
             bodies += b"\0"
-    header = struct.pack(HEADER_FMT, ARC_MAGIC, ARC_FORMAT, hsize, hsize, len(manifest), seg_off, len(segs), 0)
+    header = struct.pack(HEADER_FMT, ARC_MAGIC, ARC_FORMAT, hsize, hsize, len(manifest), seg_off, len(segs), policy)
     blob = header + manifest + table + bodies
     signed = ""
     if args.key:
@@ -230,6 +232,10 @@ KINDS = {"game": 0, "system": 1}
 
 
 def pack_manifest(name, meta_path, ram):
+    return manifest_with_policy(name, meta_path, ram)[0]
+
+
+def manifest_with_policy(name, meta_path, ram):
     import json
     meta = json.load(open(meta_path)) if meta_path else {}
     kind = meta.get("type", "native")
@@ -278,11 +284,16 @@ def pack_manifest(name, meta_path, ram):
     fmt = "<IHHIBBBBIIIIIIHHI28s32s48s32s64sI"
     size = struct.calcsize(fmt)
     ram_min = int(meta.get("ram", ram))
+    encoded = 0
+    if "sessions" in meta:
+        encoded = 0x53010000 | (policy["max_players"] << 8)
+        for i, key in enumerate(("player_create", "relay", "wasm", "save")):
+            encoded |= policy[key] << i
     return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
                        mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
                        int(meta.get("ram_wanted", ram_min)), 0, 0, 0, utf8_field(name, 28),
                        utf8_field(titles.get("en", name), 32), utf8_field(titles.get("uk", titles.get("en", name)), 48),
-                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64), KINDS[app_kind])
+                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64), KINDS[app_kind]), encoded
 
 
 def read_abi():

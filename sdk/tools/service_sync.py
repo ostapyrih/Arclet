@@ -1,4 +1,4 @@
-"""Synchronize only game.json service flags with the owner's project."""
+"""Synchronize SDK settings, services and draft Store listing with the owner's project."""
 import argparse
 import hashlib
 import json
@@ -11,6 +11,7 @@ import threading
 import time
 from urllib import error, request
 
+from project_sync import reconcile
 from developer_cli import CredentialStore, DEFAULT_NETWORK, NoRedirect, origin
 
 KEYS = ("matches", "runtime", "storage", "cloud", "awards")
@@ -100,24 +101,29 @@ class Project:
         if meta.get('id') != self.game or self.path.is_symlink():
             raise ValueError('project changed or symlinked; reopen Studio')
         local = flags(meta.get('services', {}))
-        previous = flags(json.loads(self.state.read_bytes())) if self.state.exists() else {}
+        state = json.loads(self.state.read_bytes()) if self.state.exists() else {}
+        previous = flags(state.get('services', state))
         snapshot = self.exchange({})
         remote = snapshot['services']
-        # Legacy manifests can seed an unset flag, never override a web preference.
-        defaults = {k: v for k, v in inferred(meta).items() if k not in remote and k not in previous}
+        if 'manifest' not in snapshot or 'listing' not in snapshot:
+            raise ValueError('Arclet Network needs the project sync update')
+        result, draft, patch = reconcile(self, meta, snapshot, state.get('draft'), prefer)
+        defaults = {k: v for k, v in inferred(result).items() if k not in remote and k not in previous}
         combined = merge({**defaults, **local}, remote, previous, prefer)
-        if combined != remote:
+        if combined != local:
+            result['services'] = combined
+        if combined != remote or patch:
             if self.path.read_bytes() != raw:
                 raise ValueError('game.json changed during sync; retry')
-            self.exchange({'revision': snapshot['revision'], 'services': combined})
-        if combined != local:
-            meta['services'] = combined
-            replace(self.path, (json.dumps(meta, ensure_ascii=False, indent=2)+'\n').encode(), raw)
-        if previous != combined:
+            self.exchange(dict(patch, revision=snapshot['revision'], services=combined))
+        if result != meta:
+            replace(self.path, (json.dumps(result, ensure_ascii=False, indent=2)+'\n').encode(), raw)
+        new_state = dict(services=combined, draft=draft)
+        if state != new_state:
             self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            replace(self.state, json.dumps(combined).encode())
-        if combined != remote or combined != local:
-            print('Arclet services:', self.game, combined, flush=True)
+            replace(self.state, json.dumps(new_state).encode())
+        if combined != remote or patch or result != meta:
+            print('Arclet project synced:', self.game, flush=True)
         return combined
 
     def watch(self):

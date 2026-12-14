@@ -326,7 +326,19 @@ and every four seconds while Studio is open. For an external editor use
 `./arclet services games/my-game --watch`. Omit `--watch` for one exchange.
 `./arclet build` syncs once when signed in. Set ARCLET_NETWORK for a separate
 Studio instance and use the same origin with `login --network`.
-Only the following flags in game.json travel to the console website.
+Studio syncs the matching owner's draft. Store listing fields are `name` and
+`description` (en/uk), `cover` (relative PNG/JPEG path) and `screenshots`
+(an ordered array of up to six relative PNG/JPEG paths, each up to 1 MiB and
+2048 × 2048). Downloads go into store-media/. Removing a draft image keeps
+the file on disk. Existing SVG/WebP covers stay local. Keep titles within
+31 UTF-8 bytes for English and 47 for Ukrainian.
+
+The Builds page reads `requires`, `uses`, `display`, RAM, network hosts and
+package metadata. Matchmaking edits `sessions.max_players` (1–32),
+`player_create`, `relay` and `save`. WASM follows the relative server source
+path. For world projects use `world.max_players` and `world.player_servers`.
+Achievements and server paths sync, but the code and local source settings
+stay on disk. The following service flags also sync.
 
 ```json
 "services": {"matches": true, "runtime": false, "storage": true, "cloud": true, "awards": false}

@@ -14,7 +14,7 @@
                                             (options: --window --display mono --frames N --snap 1,60 ...)
   ./arclet build <game dir>                 build the signed .arc module (build/games/<id>.arc)
   ./arclet login / logout                   connect or disconnect the CLI from Arclet ID
-  ./arclet services <game dir> [--watch]    sync game.json service flags
+  ./arclet services <game dir> [--watch]    sync SDK settings and Store draft
   ./arclet upload <game dir | .arc>
                                             upload a private build to your developer project
   ./arclet flash                            build the console firmware and flash

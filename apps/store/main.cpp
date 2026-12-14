@@ -309,8 +309,6 @@ extern "C" int game_main(const SystemApi *sys) {
     A->store_status(&st);
     if ((st.state == ARC_STORE_EMPTY || st.state == ARC_STORE_FAILED || st.cached) && st.online) A->store_refresh();
   }
-  // Keep the static catalog and progress screens below the launcher’s 60 Hz.
-  S->set_frame_rate(24);
   catalog();
   return 0;
 }

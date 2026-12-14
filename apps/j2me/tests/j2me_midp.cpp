@@ -210,7 +210,7 @@ int main(int argc, char **argv) {
     g_frames++;
   };
   if (!g_save.empty()) g_rms = readFile(g_save);
-  mh.rms_capacity = ARC_SAVE_QUOTA;
+  mh.rms_capacity = kRmsCapacity;
   mh.rms_load = [](void *data, uint32_t size) -> int32_t {
     if (g_rms.size() > size) return -1;
     if (!g_rms.empty()) memcpy(data, g_rms.data(), g_rms.size());

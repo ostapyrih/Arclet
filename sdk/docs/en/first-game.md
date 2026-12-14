@@ -31,7 +31,7 @@ extern "C" int game_main(const SystemApi *sys) {
 ```
 
 - `gfx_begin` creates the canvas: `ARC_GFX_COLOR16` (160×120, 16 colours), `ARC_GFX_COLOR256` (160×120, 256 colours) or `ARC_GFX_MONO` (128×64). On a colour screen the canvas is scaled by a whole number (160×120 → 320×240). A colour game does not start on a mono screen, so check `display_class()` and pick the mode as the template does. In mono mode colours become grey levels with ordered dithering. Draw important text in colour 0 (black) or 7 (white), because mid colours dither into a mesh.
-- When the player presses HOME, `arc::running()` turns false. Save and return from `game_main`. A game that has not returned after 0.5 s is stopped by the system (whatever it stored with `kv_set` / `save_store` is kept).
+- When the player presses HOME, `arc::running()` turns false. Return from `game_main`; the system stops a game that has not returned after 0.5 s. Commit important saves as you play so that a forced exit cannot discard them.
 
 ## 3. Buttons
 
@@ -85,17 +85,18 @@ There are 4 channels. A console with only a piezo plays channel 0, so put the im
 
 ```cpp
 uint32_t best = 0;
-arc::kvGet("best", best);     // read (false if not there yet)
-arc::kvSet("best", best);     // write
-arc::store(0, progress);      // slots 0..3 for bigger structures
-arc::load(0, progress);
+arc::saveRead("best", best);  // false if absent or unreadable
+if (!arc::saveWrite("best", best)) { /* Show a save error. */ }
 ```
 
-Each game has its own storage, up to 4 KB. Writes reach flash atomically a moment after the call and on exit, so a power loss costs at most the last few seconds.
+The template uses an atomic named save for its high score. In C, use
+`arc_save_write` and `named_save_read` through `SystemApi`.
+
+Named saves have no fixed per-game quota or record count. For large saves, stream chunks instead of holding the whole save in RAM. See [Saves](api.md#saves) for reading, listing, deleting and committing streamed saves.
 
 ## 8. On the console
 
 ```bash
-./arclet build games/jumper   # build/games/jumper.arc
-./arclet flash                # firmware with every game in games/
+./arclet build games/jumper                               # signed .arc + memory report
+./arclet run games/jumper --port /dev/ttyUSB0              # try the game on a developer board
 ```

@@ -55,14 +55,14 @@ extern "C" int game_main(const SystemApi *sys) {
   const uint32_t fg = 7, bg = mono ? 0 : 1, accent = mono ? 7 : 10, dim = mono ? 7 : 6;
   arc::frameRate(10);
   int tz = 2;  // hours from UTC; Kyiv in winter
-  arc::kvGet("tz", tz);
+  arc::saveRead("tz", tz);
   loadCached();
   bool want_fetch = sys->net_status() == ARC_NET_ONLINE && !motd[0];
 
   while (arc::running()) {
     arc::nextFrame();
-    if (arc::pressed(ARC_BTN_LEFT) && tz > -12) tz--, arc::kvSet("tz", tz);
-    if (arc::pressed(ARC_BTN_RIGHT) && tz < 14) tz++, arc::kvSet("tz", tz);
+    if (arc::pressed(ARC_BTN_LEFT) && tz > -12) tz--, arc::saveWrite("tz", tz);
+    if (arc::pressed(ARC_BTN_RIGHT) && tz < 14) tz++, arc::saveWrite("tz", tz);
     if (arc::pressed(ARC_BTN_A)) want_fetch = true;
 
     const uint32_t now = sys->time_unix();

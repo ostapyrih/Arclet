@@ -18,15 +18,7 @@ namespace arclet::saves {
 
 namespace {
 // ARCS: magic, version, count, then name length (u8), name, length, data.
-// Version 1 has a u8 count and u16 lengths.
 // Version 2 uses u32 counts and lengths. All integers are little-endian.
-constexpr uint32_t kQuietMs = 1000;   // flush after this long without writes...
-constexpr uint32_t kMaxDelayMs = 5000;  // ...but no later than this after the first one
-
-struct Record {
-  std::string name;
-  std::vector<uint8_t> data;
-};
 
 hal::Sem *g_lock = nullptr;
 bool g_mounted = false;
@@ -34,29 +26,13 @@ bool g_transient = false;
 hal::Fs *g_volume = nullptr;
 std::string g_id;  // empty: no game open
 std::string g_path, g_stage;
-uint32_t g_quota = kDefaultQuota;
-std::vector<Record> g_records;  // only pending legacy writes, never a whole archive
 FILE *g_writer = nullptr;
 uint32_t g_remaining = 0;
-bool g_dirty = false;
-uint32_t g_first_dirty = 0, g_last_dirty = 0;
 
 struct Lock {
   Lock() { hal::semTake(g_lock, hal::kForever); }
   ~Lock() { hal::semGive(g_lock); }
 };
-
-Record *find(const char *name) {
-  for (auto &r : g_records)
-    if (r.name == name) return &r;
-  return nullptr;
-}
-
-uint32_t used() {
-  uint32_t n = 0;
-  for (auto &r : g_records) n += r.data.size();
-  return n;
-}
 
 bool validName(const char *name) {
   return name && *name && strnlen(name, ARC_SAVE_NAME_MAX + 1) <= ARC_SAVE_NAME_MAX;
@@ -81,7 +57,6 @@ bool putNumber(FILE *f, unsigned bytes, uint32_t value) {
 struct Archive {
   File file{nullptr, fclose};
   long end = 0;
-  unsigned lengthBytes = 2;
   uint32_t left = 0;
 
   bool open() {
@@ -90,12 +65,14 @@ struct Archive {
     file.reset(g_volume->openRead(g_path.c_str()));
     if (!file) return errno == ENOENT;
     auto *f = file.get();
-    if (fseek(f, 0, SEEK_END) || (end = ftell(f)) < 6 || fseek(f, 0, SEEK_SET)) return false;
+    if (fseek(f, 0, SEEK_END) || (end = ftell(f)) < 5 || fseek(f, 0, SEEK_SET)) return false;
     char header[5];
     if (fread(header, 1, sizeof header, f) != sizeof header || memcmp(header, "ARCS", 4)) return false;
-    if (header[4] == 2) lengthBytes = 4;
-    else if (header[4] != 1) return false;
-    return getNumber(f, lengthBytes == 2 ? 1 : 4, left);
+    if (header[4] == 1) {
+      file.reset();  // Retired format: start with an empty archive.
+      return true;
+    }
+    return header[4] == 2 && getNumber(f, 4, left);
   }
 
   // 1: record positioned at its payload, 0: end, -1: invalid/incomplete file.
@@ -105,7 +82,7 @@ struct Archive {
     --left;
     const int n = fgetc(f);
     if (n <= 0 || n > ARC_SAVE_NAME_MAX || fread(entry.name, 1, n, f) != size_t(n) ||
-        memchr(entry.name, 0, n) || !getNumber(f, lengthBytes, entry.size)) return -1;
+        memchr(entry.name, 0, n) || !getNumber(f, 4, entry.size)) return -1;
     entry.name[n] = 0;
     const long pos = ftell(f);
     return pos >= 0 && pos <= end && entry.size <= uint64_t(end - pos) ? 1 : -1;
@@ -113,13 +90,6 @@ struct Archive {
 
   bool skip(uint32_t size) { return fseek(file.get(), long(size), SEEK_CUR) == 0; }
 };
-
-void markDirty() {
-  const uint32_t now = hal::millis();
-  if (!g_dirty) g_first_dirty = now;
-  g_last_dirty = now;
-  g_dirty = true;
-}
 
 int32_t lookup(const char *name, uint32_t offset, void *buf, uint32_t size) {
   Archive archive;
@@ -135,28 +105,6 @@ int32_t lookup(const char *name, uint32_t offset, void *buf, uint32_t size) {
     if (!archive.skip(entry.size)) return ARC_SAVE_EIO;
   }
   return ARC_SAVE_ENOTFOUND;
-}
-
-bool unchanged(const char *name, const void *buf, uint32_t size) {
-  Archive archive;
-  if (!archive.open()) return false;
-  ArcSaveEntry entry{};
-  for (int result; (result = archive.next(entry)) > 0;) {
-    if (!strcmp(entry.name, name)) {
-      if (entry.size != size) return false;
-      uint8_t chunk[hal::kFileStreamChunk];
-      const auto *expected = static_cast<const uint8_t *>(buf);
-      while (size) {
-        const auto n = std::min<uint32_t>(size, sizeof chunk);
-        if (fread(chunk, 1, n, archive.file.get()) != n || memcmp(chunk, expected, n)) return false;
-        size -= n;
-        expected += n;
-      }
-      return true;
-    }
-    if (!archive.skip(entry.size)) return false;
-  }
-  return false;
 }
 
 bool putEntry(FILE *f, unsigned width, const char *name, uint32_t size) {
@@ -183,17 +131,12 @@ bool publish() {
 }
 
 // Make a new archive, excluding replaced/deleted records. It contains the
-// unchanged records plus pending legacy writes or the new stream's header.
+// unchanged records plus the new stream's header when writing.
 // Returns 0 for a deletion of a missing entry (no stage), 1 for a ready stage.
 int32_t rebuild(const char *name, bool deleting, uint32_t size, FILE *&stage) {
-  auto replaced = [&](const char *key) { return name ? !strcmp(name, key) : find(key) != nullptr; };
   uint64_t count = 0, payload = 0, names = 0;
   auto add = [&](size_t len, uint32_t bytes) { ++count; names += 1 + len; payload += bytes; };
-  if (!name) {
-    for (const auto &r : g_records) add(r.name.size(), r.data.size());
-  } else if (!deleting) {
-    add(strlen(name), size);
-  }
+  if (!deleting) add(strlen(name), size);
   bool removed = false;
   {
     Archive archive;
@@ -201,7 +144,7 @@ int32_t rebuild(const char *name, bool deleting, uint32_t size, FILE *&stage) {
     ArcSaveEntry entry{};
     for (int result; (result = archive.next(entry)) != 0;) {
       if (result < 0) return ARC_SAVE_EIO;
-      if (replaced(entry.name)) removed = true;
+      if (!strcmp(name, entry.name)) removed = true;
       else add(strlen(entry.name), entry.size);
       if (!archive.skip(entry.size)) return ARC_SAVE_EIO;
     }
@@ -219,35 +162,17 @@ int32_t rebuild(const char *name, bool deleting, uint32_t size, FILE *&stage) {
   ArcSaveEntry entry{};
   for (int result; (result = archive.next(entry)) != 0;) {
     if (result < 0) return ARC_SAVE_EIO;
-    if (replaced(entry.name)) {
+    if (!strcmp(name, entry.name)) {
       if (!archive.skip(entry.size)) return ARC_SAVE_EIO;
     } else if (!putEntry(f, width, entry.name, entry.size) || !copyPayload(archive.file.get(), f, entry.size)) {
       return ARC_SAVE_EIO;
     }
   }
-  if (!name) {
-    for (const auto &r : g_records)
-      if (!putEntry(f, width, r.name.c_str(), r.data.size()) ||
-          fwrite(r.data.data(), 1, r.data.size(), f) != r.data.size()) return ARC_SAVE_EIO;
-  } else if (!deleting && !putEntry(f, width, name, size)) {
+  if (!deleting && !putEntry(f, width, name, size)) {
     return ARC_SAVE_EIO;
   }
   stage = out.release();
   return 1;
-}
-
-bool flushLocked() {
-  if (g_transient || !g_dirty || g_id.empty()) return true;
-  if (g_writer) return false;
-  FILE *stage = nullptr;
-  const bool ok = rebuild(nullptr, false, 0, stage) > 0 && fclose(stage) == 0 && publish();
-  if (ok) {
-    g_dirty = false;
-    g_records.clear();
-  } else if (g_volume) {
-    g_volume->remove(g_stage.c_str());
-  }
-  return ok;
 }
 
 int32_t namedStatus() {
@@ -282,14 +207,11 @@ bool begin() {
   return true;
 }
 
-void open(const char *game_id, uint32_t quota, bool transient) {
+void open(const char *game_id, bool transient) {
   Lock l;
   g_id = game_id;
   g_transient = transient;
-  g_quota = quota;
-  g_dirty = false;
   g_volume = nullptr;
-  g_records.clear();
   if (!g_transient) {
     g_path = directory() + "/" + game_id + ".sav";
     g_stage = g_path + ".tmp";
@@ -302,79 +224,8 @@ void open(const char *game_id, uint32_t quota, bool transient) {
 void close() {
   Lock l;
   finishLocked(false);
-  if (!flushLocked()) hal::log("[saves] %s.sav: write failed\n", g_id.c_str());
   g_id.clear();
   g_volume = nullptr;
-  g_records.clear();
-  g_records.shrink_to_fit();
-}
-
-int32_t get(const char *name, void *buf, uint32_t size) {
-  if (!validName(name)) return kErrBadName;
-  if (!buf && size) return ARC_SAVE_EINVAL;
-  Lock l;
-  if (g_id.empty()) return kErrNoGame;
-  const Record *r = find(name);
-  if (!r) {
-    if (g_transient) return 0;
-    const int32_t bytes = lookup(name, 0, buf, std::min<uint32_t>(size, INT32_MAX));
-    return bytes == ARC_SAVE_ENOTFOUND ? 0 : bytes;
-  }
-  const auto n = std::min<size_t>(r->data.size(), size);
-  if (n) memcpy(buf, r->data.data(), n);
-  return n;
-}
-
-int32_t set(const char *name, const void *buf, uint32_t size) {
-  if (!validName(name)) return kErrBadName;
-  if (!buf && size) return ARC_SAVE_EINVAL;
-  Lock l;
-  if (g_id.empty()) return kErrNoGame;
-  if (g_writer) return ARC_SAVE_EBUSY;
-  if (size > g_quota) return kErrQuota;
-  Record *r = find(name);
-  if (!r && !g_transient && unchanged(name, buf, size)) return size;
-  const uint32_t old = r ? r->data.size() : 0;
-  if (size > g_quota - (used() - old) || (!r && g_records.size() >= UINT8_MAX)) {
-    if (g_transient) return kErrQuota;
-    if (!flushLocked()) return ARC_SAVE_EIO;
-    r = nullptr;
-  }
-  if (r && r->data.size() == size && (!size || memcmp(r->data.data(), buf, size) == 0)) return size;
-  if (!r) {
-    g_records.push_back({name, {}});
-    r = &g_records.back();
-  }
-  r->data.resize(size);
-  if (size) memcpy(r->data.data(), buf, size);
-  markDirty();
-  return size;
-}
-
-int32_t erase(const char *name) {
-  if (!validName(name)) return kErrBadName;
-  if (!g_transient) return deleteNamed(name);
-  Lock l;
-  if (g_id.empty()) return kErrNoGame;
-  for (size_t i = 0; i < g_records.size(); i++) {
-    if (g_records[i].name == name) {
-      g_records.erase(g_records.begin() + i);
-      return 1;
-    }
-  }
-  return 0;
-}
-
-bool flush() {
-  Lock l;
-  return flushLocked();
-}
-
-void poll() {
-  Lock l;
-  const uint32_t now = hal::millis();
-  if (g_dirty && !g_transient && (now - g_last_dirty >= kQuietMs || now - g_first_dirty >= kMaxDelayMs) &&
-      !flushLocked()) g_first_dirty = g_last_dirty = now;
 }
 
 int32_t readNamed(const char *name, uint32_t offset, void *buf, uint32_t size) {
@@ -383,11 +234,6 @@ int32_t readNamed(const char *name, uint32_t offset, void *buf, uint32_t size) {
   Lock l;
   const auto status = namedStatus();
   if (status < 0) return status;
-  if (const auto *record = find(name)) {
-    const auto n = offset < record->data.size() ? std::min<size_t>(size, record->data.size() - offset) : 0;
-    if (n) memcpy(buf, record->data.data() + offset, n);
-    return n;
-  }
   return lookup(name, offset, buf, size);
 }
 
@@ -396,7 +242,6 @@ int32_t listNamed(uint32_t index, ArcSaveEntry *entry) {
   Lock l;
   const auto status = namedStatus();
   if (status < 0) return status;
-  if (!flushLocked()) return ARC_SAVE_EIO;
   Archive archive;
   if (!archive.open()) return ARC_SAVE_EIO;
   for (;;) {
@@ -413,7 +258,6 @@ int32_t deleteNamed(const char *name) {
   const auto status = namedStatus();
   if (status < 0) return status;
   if (g_writer) return ARC_SAVE_EBUSY;
-  if (!flushLocked()) return ARC_SAVE_EIO;
   FILE *stage = nullptr;
   const auto result = rebuild(name, true, 0, stage);
   if (!result) return 0;
@@ -428,7 +272,6 @@ int32_t beginNamed(const char *name, uint32_t size) {
   const auto status = namedStatus();
   if (status < 0) return status;
   if (g_writer) return ARC_SAVE_EBUSY;
-  if (!flushLocked()) return ARC_SAVE_EIO;
   if (rebuild(name, false, size, g_writer) < 0) {
     g_volume->remove(g_stage.c_str());
     return ARC_SAVE_EIO;
@@ -463,7 +306,7 @@ void list() {
       hal::log("[saves] %s %s  %u B\n", card ? "SD" : "Flash", e.name.c_str(), unsigned(e.size));
 }
 
-// Achievement files are private OS data. Games cannot modify them with kv_set.
+// Achievement files are private OS data.
 namespace {
 struct AwardFile {
   uint32_t goal, progress;
@@ -580,16 +423,6 @@ bool eraseGame(const char *game_id) {
   const std::string p = directory() + "/" + game_id + ".sav";
   auto &fs = volumes::target(volumes::Saves, p);
   return !fs.exists(p.c_str()) || volumes::remove(&fs == &hal::fsCard(), p);
-}
-
-bool migrateGame(const std::string &old_id, const std::string &new_id) {
-  const std::string from = directory() + "/" + old_id + ".sav";
-  const std::string to = directory() + "/" + new_id + ".sav";
-  auto &fs = volumes::target(volumes::Saves, from);
-  if (volumes::target(volumes::Saves, to).exists(to.c_str()) || !fs.exists(from.c_str())) return true;
-  if (!fs.renameFile(from.c_str(), to.c_str())) return false;
-  if (&fs == &hal::fsCard()) hal::fsStorage().renameFile((from + ".sd").c_str(), (to + ".sd").c_str());
-  return true;
 }
 
 uint32_t bytesFor(const char *game_id) {

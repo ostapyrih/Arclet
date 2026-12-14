@@ -472,7 +472,7 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   void selectPlayer(int slot) override {
     settings::selectPlayer(slot);
-    library::scan();  // refresh save sizes and legacy Java IDs for this player
+    library::scan();  // refresh save sizes for this player
   }
   std::string lastGame() override { return settings::get().last_game; }
   void factoryReset() override {

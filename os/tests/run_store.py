@@ -12,6 +12,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
 import arccatalog  # noqa: E402
 import arckeys  # noqa: E402
+import arcpack  # noqa: E402
 import arcrelease  # noqa: E402
 import ed25519  # noqa: E402
 
@@ -43,7 +44,8 @@ def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0), kind=0):
                     version[0] << 16 | version[1] << 8 | version[2], 1, modes, 0, 0, buttons, buttons, 0, 2, 9000,
                     9000, 0, 0, 0, gid.encode(), gid.encode(), gid.encode(), b"Tester", b"example.org", kind)
     hs, ss = struct.calcsize(arccatalog.HEADER_FMT), struct.calcsize(arccatalog.SEGMENT_FMT)
-    segs = b"".join(struct.pack(arccatalog.SEGMENT_FMT, a, 0, 0, 0, 4, 0, 0, 0, 0) for a in archs)
+    major, minor = arcpack.read_abi()
+    segs = b"".join(struct.pack(arccatalog.SEGMENT_FMT, a, major, minor, 0, 4, 0, 0, 0, 0) for a in archs)
     h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 0, hs, hs, len(m), hs + len(m), len(archs), 0)
     return h + m + segs + os.urandom(500)
 

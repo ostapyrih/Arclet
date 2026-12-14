@@ -20,9 +20,6 @@ struct Platform {
   int16_t (*stick)(uint32_t axis);
   void (*present_mono)(const uint8_t *frame);  // 1 KB Arduboy layout; copies or holds until next call
   void (*present_frame)(const FrameRef &f);    // canvas frame; may hold f until the next call
-  int32_t (*save_get)(const char *name, void *buf, uint32_t size);
-  int32_t (*save_set)(const char *name, const void *buf, uint32_t size);
-  int32_t (*save_erase)(const char *name);
   int (*language)();
   int (*battery)();
   void (*rumble)(uint32_t ms);

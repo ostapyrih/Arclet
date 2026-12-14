@@ -187,9 +187,10 @@ left soft key; R1 and SELECT map to the right soft key. X and Y map to `*` and `
   `RecordStore` persists named stores and records in Arclet saves, with a 4 KiB encoded
   quota per game per player. RMS shares the native save layout on the storage volume.
   Player one keeps `/saves/<id>.sav`, with separate directories `/saves2` through
-  `/saves4` for the other players. The runner flushes during play and on exit.
+  `/saves4` for the other players. The runtime commits the `rms` named save
+  atomically on each successful RMS write.
   A suite with the same `MIDlet-Vendor` and `MIDlet-Name` keeps its save across JAR
-  updates. Reinstalling a previously converted JAR adopts its existing CRC-named save.
+  updates.
   The tests verify reads after a second VM starts.
 - Still planned: Wi-Fi install, a persistent multi-game JAR library, audio and broader
   phone API coverage.

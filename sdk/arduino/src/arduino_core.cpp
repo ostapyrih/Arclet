@@ -20,10 +20,10 @@ void EEPROMClass::load() {
   if (loaded_) return;
   loaded_ = true;
   memset(data_, 0xFF, sizeof(data_));  // erased EEPROM reads 0xFF
-  arc_sys->save_load(ARC_SAVE_EEPROM, data_, sizeof(data_));
+  arc_sys->named_save_read("#E", 0, data_, sizeof(data_));
 }
 
-void EEPROMClass::store() { arc_sys->save_store(ARC_SAVE_EEPROM, data_, sizeof(data_)); }
+void EEPROMClass::store() { arc_save_write(arc_sys, "#E", data_, sizeof(data_)); }
 
 uint8_t EEPROMClass::read(int addr) {
   if (addr < 0 || addr > E2END) return 0xFF;

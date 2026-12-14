@@ -53,9 +53,9 @@ extern "C" int game_main(const SystemApi *sys) {
   sys->set_repeat(300, 80);
 
   uint32_t launches = 0;
-  arc::kvGet("launches", launches);
+  arc::saveRead("launches", launches);
   launches++;
-  arc::kvSet("launches", launches);
+  arc::saveWrite("launches", launches);
 
   int x = 20, scroll = 0;
   bool flip = false, music = false;

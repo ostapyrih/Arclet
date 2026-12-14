@@ -173,6 +173,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   }
   const ArcSegment &s = info.segment;
   if (!s.arch) return Error::WrongArch;
+  if (s.abi_major != ARCLET_ABI_MAJOR || s.abi_minor != ARCLET_ABI_MINOR) return Error::AbiMismatch;
   const uint64_t body = uint64_t(s.text_size) + s.data_size + uint64_t(s.reloc_count) * 4;
   if (uint64_t(s.offset) + body > signed_len) return Error::Truncated;
   if (s.reserved[2] & ARC_SEGMENT_FLASH) {

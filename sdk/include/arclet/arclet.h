@@ -70,10 +70,12 @@ inline const char *tr(const ArcStrings &t, uint32_t id) { return arc_sys->tr(&t,
 inline void note(uint32_t ch, uint32_t wave, uint32_t hz, uint32_t vol, uint32_t ms) { arc_sys->snd_note(ch, wave, hz, vol, ms); }
 inline void music(const ArcSong &s) { arc_sys->music_play(&s); }
 // saves
-template <class T> bool load(uint32_t slot, T &v) { return arc_sys->save_load(slot, &v, sizeof v) == int32_t(sizeof v); }
-template <class T> bool store(uint32_t slot, const T &v) { return arc_sys->save_store(slot, &v, sizeof v) == int32_t(sizeof v); }
-template <class T> bool kvGet(const char *k, T &v) { return arc_sys->kv_get(k, &v, sizeof v) == int32_t(sizeof v); }
-template <class T> bool kvSet(const char *k, const T &v) { return arc_sys->kv_set(k, &v, sizeof v) == int32_t(sizeof v); }
+template <class T> bool saveRead(const char *name, T &value) {
+  return arc_sys->named_save_read(name, 0, &value, sizeof value) == int32_t(sizeof value);
+}
+template <class T> bool saveWrite(const char *name, const T &value) {
+  return arc_save_write(arc_sys, name, &value, sizeof value) == 0;
+}
 }  // namespace arc
 #endif
 #endif /* ARCLET_ARCLET_H */

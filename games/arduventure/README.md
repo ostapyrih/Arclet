@@ -57,7 +57,7 @@ The game sources are upstream v1.0.1 with the minimum needed to run on Arclet:
 - The shared Arduboy2 compatibility overlay maps `exitToBootloader()` to Arclet's
   `exit_to_launcher()`, so the game's **UPLOAD** menu and other Arduboy games leave
   cleanly.
-- EEPROM goes through Arclet's `sdk/arduino/EEPROM.h` shim: the game's 1 KB save slot
+- EEPROM goes through Arclet's `sdk/arduino/EEPROM.h` shim: the game's 1 KiB named save
   lives in the game's Arclet storage and survives restarts. The sound on/off flag is at
   EEPROM byte 2; the game save starts at byte 16.
 

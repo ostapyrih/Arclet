@@ -1,6 +1,6 @@
 # Arclet SDK
 
-Arclet games are written in C/C++ and built into an `.arc` module: code, data, a relocation table, metadata and a signature. The system loads the module and calls `game_main(const SystemApi *sys)`. All hardware access goes through `SystemApi`, so the same game runs on every console build (mono 128×64 or colour 320×240, with or without a speaker) and in the desktop simulator.
+Arclet games are written in C/C++ and built into an `.arc` module: code, data, a relocation table, metadata, optional read-only resources and a signature. The system loads the module and calls `game_main(const SystemApi *sys)`. Games access hardware through `SystemApi` and can check which capabilities are available on each console or in the simulator.
 
 ## Quick start
 
@@ -13,6 +13,8 @@ Arclet games are written in C/C++ and built into an `.arc` module: code, data, a
 ./arclet flash                          # flash developer firmware over USB
 ./arclet test                           # SDK tests: signatures, every game in the simulator
 ```
+
+For native games, `./arclet build` also prints a [memory report](api.md#session-memory) for each chip.
 
 You need Python 3, a C++ compiler (clang or gcc) for the simulator, and PlatformIO to build for the console.
 
@@ -45,13 +47,15 @@ games/<id>/
 
 - `display`: where the game can run. A `color`-only game does not start on a mono console; the loader checks.
 - `requires` / `uses`: what the game cannot be played without, and what it uses when present. Buttons: `up down left right a b x y l1 r1 l2 r2 start select l3 r3`, or the groups `dpad` and `core` (d-pad + A + B, the Arduboy set). Also `"axes": 2|4` (analog sticks) and `features`: `audio net sd rumble`. Consoles range from the six Arduboy buttons to a full gamepad: the launcher greys out a game that needs what this device lacks and says what is missing. In the game, `arc_sys->caps()` tells what is there right now (a gamepad may connect later). Default: `core` buttons.
-- `ram`: DRAM the game needs beyond its own data (canvas, buffers). A 160×120 4 bpp canvas takes 2×9.6 KB (double buffered).
+- `ram`: minimum session heap budget in bytes at launch, including engine canvases and game allocations. `ram_wanted` is an optional target and defaults to `ram`.
+- `resources`: optional path to a file inside a native game's directory. Its bytes are included in the signed `.arc`.
+- `flash_xip`: defaults to `true` when `resources` is set. `true` lets the loader try executing code from flash; `false` uses RAM code and reads the resource from the package. See [package resources](assets.md#package-resources) for both paths.
 
 ## Module signatures
 
-Every `.arc` is signed with Ed25519. The first build creates your developer key `keys/dev.key` (never committed). Firmware built on your machine in developer mode (`ARCLET_DEV_MODE=1`) trusts that key and also accepts unsigned modules. Release firmware accepts only modules signed with the project key (`keys/project.pub`). A damaged or modified module does not load.
+The SDK signs `.arc` packages with Ed25519. The first build creates your developer key `keys/dev.key` (never committed). Firmware built on your machine in developer mode (`ARCLET_DEV_MODE=1`) trusts that key and also accepts unsigned modules. Release firmware verifies signatures against its trusted production keys, either directly or through a publisher certificate signed by a trusted root such as `keys/project.pub`. A damaged or modified signed module does not load.
 
-Publishers sign with their own key, vouched for by a root key with a certificate that travels inside every `.arc` they sign:
+For local testing, you can certify a publisher key with your developer key. This certificate works on developer firmware that trusts your key:
 
     python3 sdk/tools/arckeys.py publisher studio-x                    # keys/publishers/studio-x.key
     python3 sdk/tools/arckeys.py cert keys/dev.key keys/publishers/studio-x.pub "Studio X" studio-x.cert

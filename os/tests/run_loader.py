@@ -13,7 +13,7 @@ import arcpack  # noqa: E402
 import ed25519  # noqa: E402
 
 # loader::Error values
-OK, BAD_HEADER, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 1, 7, 8, 9, 10, 12
+OK, BAD_HEADER, BAD_ABI, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 1, 2, 7, 8, 9, 10, 12
 
 tmp = tempfile.mkdtemp()
 root, dev, other, pub, pub2 = (os.urandom(32) for _ in range(5))
@@ -30,13 +30,13 @@ with open(os.path.join(tmp, "arc_keys.h"), "w") as f:
 major, minor = arcpack.read_abi()
 
 
-def module(arch=1, ram=0):
+def module(arch=1, ram=0, abi=(major, minor)):
     manifest = arcpack.pack_manifest("test", None, ram)
     hsize = struct.calcsize(arcpack.HEADER_FMT)
     seg_off = hsize + len(manifest)
     body_off = seg_off + struct.calcsize(arcpack.SEGMENT_FMT)
     text = struct.pack("<II", 0x12345678, 0x9abcdef0)
-    seg = struct.pack(arcpack.SEGMENT_FMT, arch, major, minor, body_off, len(text), 0, 0, 0, 0)
+    seg = struct.pack(arcpack.SEGMENT_FMT, arch, *abi, body_off, len(text), 0, 0, 0, 0)
     head = struct.pack(arcpack.HEADER_FMT, arcpack.ARC_MAGIC, arcpack.ARC_FORMAT, hsize, hsize, len(manifest), seg_off, 1, 0)
     return head + manifest + seg + text
 
@@ -62,6 +62,7 @@ def case(name, blob, expect, system=""):
 
 
 case("root_signed", sign(module(), root), OK, "s")
+case("old_abi", sign(module(abi=(0, 0)), root), BAD_ABI)
 resource = b"map!" + bytes(128 * 1024 - 4) + b"end"
 ram_start = (16 + len(resource) + 15) & ~15
 body = bytearray(module())

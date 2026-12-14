@@ -57,20 +57,6 @@ int aShouldExit() { return g_exit ? 1 : 0; }
 void aLog(const char *m) { P.log(m); }
 uint32_t aRandom() { return P.random32(); }
 
-// saves: slots "#0".."#3", EEPROM "#E", key-value by name
-bool slotName(uint32_t slot, char out[3]) {
-  out[0] = '#'; out[2] = 0;
-  if (slot < ARC_SAVE_SLOTS) out[1] = char('0' + slot);
-  else if (slot == ARC_SAVE_EEPROM) out[1] = 'E';
-  else return false;
-  return true;
-}
-int32_t aSaveLoad(uint32_t s, void *b, uint32_t n) { char k[3]; return slotName(s, k) ? P.save_get(k, b, n) : ARC_SAVE_EBADNAME; }
-int32_t aSaveStore(uint32_t s, const void *b, uint32_t n) { char k[3]; return slotName(s, k) ? P.save_set(k, b, n) : ARC_SAVE_EBADNAME; }
-int32_t aSaveErase(uint32_t s) { char k[3]; return slotName(s, k) ? P.save_erase(k) : ARC_SAVE_EBADNAME; }
-int32_t aKvGet(const char *k, void *b, uint32_t n) { return (k && k[0] != '#') ? P.save_get(k, b, n) : ARC_SAVE_EBADNAME; }
-int32_t aKvSet(const char *k, const void *b, uint32_t n) { return (k && k[0] != '#') ? P.save_set(k, b, n) : ARC_SAVE_EBADNAME; }
-
 // tones: channel 0 of the mixer
 uint16_t g_tone_buf[2][3];
 int g_tone_cur = 0;
@@ -248,7 +234,6 @@ SystemApi g_api = {
     ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
     aMillis, aDelay, aInputUpdate, aHeld, aPressed, aPresentMono, aShouldExit, aLog,
     aMicros, aRandom,
-    aSaveLoad, aSaveStore, aSaveErase, aKvGet, aKvSet,
     aTone, aToneSeq, aToneStop, aTonePlaying,
     aVersion, aDisplayClass, aBattery, aRumble, aExit, aPollEvent, aLanguage,
     aSetFrameRate, aNextFrame, aFrameCount,

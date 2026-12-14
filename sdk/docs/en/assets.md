@@ -15,6 +15,33 @@ Put an `assets.json` in the game folder. On every build (`./arclet build`, `./ar
 ]
 ```
 
+## Package resources
+
+For large maps or other data best read in chunks, put a binary file inside
+the native game's folder. Add these fields to its `game.json`:
+
+```json
+{
+  "resources": "maps.bin",
+  "flash_xip": false
+}
+```
+
+The SDK puts one read-only byte range in the signed `.arc`. Your game defines
+its format, including any index, block size or compression. The `assets.json`
+converter still generates `assets.h` for assets the game uses directly.
+
+- With `flash_xip: false`, the loader runs the code from RAM and reads the
+  resource from the package as requested.
+- With `flash_xip: true` (the default when `resources` is set), the loader
+  tries to run the code and map read-only data from flash. If mapping is
+  unavailable, it can fall back to RAM code and block reads. `true` also
+  allows XIP without a resource file.
+
+Use [`resource_size`, `resource_read` and `resource_map`](api.md#package-resources)
+to consume the bytes. The [simulator guide](simulator.md#testing-memory-and-package-resources)
+explains how to test both paths.
+
 ## Palette and sprites
 
 - `palette`: the image's colours in reading order become the palette `pal[]` (RGB565). In the game: `sys->gfx_palette(0, pal_count, pal)`. Without one, the default palette is used.

@@ -309,9 +309,6 @@ void bindEngine() {
   p.stick = pStick;
   p.present_mono = pPresentMono;
   p.present_frame = pPresentFrame;
-  p.save_get = gameCall<saves::get>;
-  p.save_set = gameCall<saves::set>;
-  p.save_erase = gameCall<saves::erase>;
   p.named_save_read = gameCall<saves::readNamed>;
   p.named_save_list = gameCall<saves::listNamed>;
   p.named_save_delete = gameCall<saves::deleteNamed>;
@@ -445,7 +442,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   g_paused_ms = 0;
   g_pad_in_game = false;
   input::clearHome();
-  saves::open(m.name, saves::kDefaultQuota, m.privateTest);
+  saves::open(m.name, m.privateTest);
 #ifndef ARCLET_STUDIO_QEMU
   manifest = m.info.manifest.kind == ARC_KIND_SYSTEM ? nullptr : &m.info.manifest;
 #endif
@@ -474,7 +471,6 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
 #ifndef ARCLET_STUDIO_QEMU
     switchRadio();
 #endif
-    saves::poll();  // deferred save writes happen here, never in the game task
 
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
     bool serial_q = false;

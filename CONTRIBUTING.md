@@ -7,7 +7,7 @@ before large work and say what you want to build.
   simulator) and `pio run -e breadboard-mono`. If you touched drivers, say which board you tried.
 - **Code style:** C++17, two-space indent, comments explain why, not what. No ESP-IDF code in
   `engine/`: it must also build for the simulator.
-- **ABI:** functions are only appended to `SystemApi`; bump `ARCLET_ABI_MINOR` when you add one.
+- **ABI:** before 1.0, bump `ARCLET_ABI_MINOR` when changing the `SystemApi` layout and rebuild native packages for the new ABI.
 - **Language:** code, comments, commit messages and English docs first; Ukrainian docs in
   `sdk/docs/uk` are welcome alongside.
 - **Licences:** a contribution is licensed under the licence of the part it changes, see

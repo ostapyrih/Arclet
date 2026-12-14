@@ -29,8 +29,24 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | `--saves DIR` | where the game's saves live (default `sim_saves`) |
 | `--lang en\|uk` | system language (default en, like the console) |
 | `--buttons full\|core` | all 16 buttons (default) or only d-pad + A + B, the smallest console |
+| `--heap-kib N` | simulated internal game heap in KiB (default 160) |
+| `--psram-kib N` | simulated external game heap in KiB (default 0, no PSRAM) |
 
 Compare frame hashes with known-good ones in CI. `./arclet test` runs every game in `games/` on both display types.
+
+## Testing memory and package resources
+
+```bash
+./arclet sim games/my-game --display mono --heap-kib 96 --psram-kib 0 --frames 120
+./arclet run --profiles
+./arclet run games/my-game --profile breadboard-mono
+```
+
+The desktop simulator checks the declared `ram` minimum against the simulated
+heap budgets. It reads the `resources` file through `resource_read()`;
+`resource_map()` is unavailable there. Use `./arclet run` to test the actual
+firmware loader in Studio's QEMU emulator. Test both `flash_xip: true` and
+`flash_xip: false` to check flash mapping and the RAM/block-read path.
 
 ## SDL2
 

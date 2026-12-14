@@ -29,8 +29,25 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | `--saves DIR` | де зберігати збереження гри (типово `sim_saves`) |
 | `--lang en\|uk` | мова системи (типово en, як на консолі) |
 | `--buttons full\|core` | усі 16 кнопок (типово) або лише хрестовина + A + B, як на найменшій консолі |
+| `--heap-kib N` | розмір внутрішньої купи гри в КіБ (типово 160) |
+| `--psram-kib N` | розмір зовнішньої купи гри в КіБ (типово 0, без PSRAM) |
 
 Хеші кадрів можна порівнювати з еталонними в CI. `./arclet test` проганяє всі ігри з `games/` на обох типах дисплея.
+
+## Перевірка пам’яті й ресурсів пакета
+
+```bash
+./arclet sim games/my-game --display mono --heap-kib 96 --psram-kib 0 --frames 120
+./arclet run --profiles
+./arclet run games/my-game --profile breadboard-mono
+```
+
+Настільний симулятор перевіряє мінімум `ram` з урахуванням заданих бюджетів
+купи. Файл `resources` у ньому доступний через `resource_read()`;
+`resource_map()` недоступний. Команда `./arclet run` запускає справжній
+завантажувач прошивки в емуляторі QEMU у Studio. Перевір `flash_xip: true`
+і `flash_xip: false`, щоб протестувати відображення з флешу та виконання з RAM
+із читанням ресурсів блоками.
 
 ## SDL2
 

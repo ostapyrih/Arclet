@@ -15,11 +15,11 @@ struct PlayerHost : SimHost {
 
   static std::string read(const std::string &key) {
     char buf[64];
-    int n = sim::g_sys->kv_get(key.c_str(), buf, sizeof buf);
+    int n = sim::g_sys->named_save_read(key.c_str(), 0, buf, sizeof buf);
     return n > 0 ? std::string(buf, n) : "";
   }
   static bool write(const std::string &key, const std::string &value) {
-    return sim::g_sys->kv_set(key.c_str(), value.data(), value.size()) == int(value.size());
+    return arc_save_write(sim::g_sys, key.c_str(), value.data(), value.size()) == 0;
   }
   PlayerHost() {
     players.load(read);

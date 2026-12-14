@@ -87,7 +87,9 @@ A piezo plays channel 0 only. The output (none / piezo / DAC / I²S) comes from 
 
 ## Saves
 
-Check `sys->caps()->flags & ARC_CAP_NAMED_SAVES` before using the named-save API.
+Use named saves from the game task. Arclet OS 0.1.28 uses ABI 0.1; rebuild
+native packages for it. ARCS v2 saves remain readable. Older ARCS v1
+archives open as empty and are replaced on the first successful save.
 Saves belong to the active player and game ID. Names are 1–32 bytes; the SDK
 does not cap the number of records or impose a per-game storage quota.
 
@@ -100,14 +102,15 @@ does not cap the number of records or impose a per-game storage quota.
 | `named_save_begin(name, total)` → `named_save_append(buf, n)` → `named_save_finish(1)` | Write exactly `total` bytes in chunks. Only one write can be open at a time. |
 
 Begin, finish and `arc_save_write` return `0` on success; append returns bytes
-written. A negative result is an error. Call `named_save_finish(0)` to cancel.
-The previous save stays readable until commit. The selected volume must have
-room for the replacement archive while the old one still exists. Exiting the
-game discards an unfinished write. Private one-shot test launches cannot
-modify the player's persistent saves.
+written. A negative result is an `ARC_SAVE_E*` error. Call `named_save_finish(0)`
+to cancel. A failed append cancels the write. The previous save stays readable
+until a successful commit and survives a failed write. The selected volume
+must have room for the replacement archive while the old one still exists.
+Exiting the game discards an unfinished write. Private one-shot test launches
+cannot modify the player's persistent saves.
 
-Legacy `save_load` / `save_store` / `save_erase` (slots 0–3), `kv_get` / `kv_set`,
-EEPROM and RMS still work. Arclet Cloud transfers archives in chunks. A new
+Arduboy EEPROM and Java ME RMS store their images as named saves. Arclet
+Cloud transfers archives in chunks, including large named saves. A new
 revision is visible only after the entire archive passes checksum verification.
 
 ## Online
@@ -147,12 +150,12 @@ Complete the listing, add 2–6 distinct screenshots and submit for review. Each
 
 ## `arc::` wrappers (C++)
 
-`frameRate, nextFrame, running, held, pressed, released, repeat, width, height, clear, pixel, line, rect, fillRect, circle, fillCircle, sprite, tilemap, camera, endFrame, font, text, tr, note, music, load/store<T>, kvGet/kvSet<T>`. They only shorten `arc_sys->...` calls and add no code.
+`frameRate, nextFrame, running, held, pressed, released, repeat, width, height, clear, pixel, line, rect, fillRect, circle, fillCircle, sprite, tilemap, camera, endFrame, font, text, tr, note, music, saveRead<T>, saveWrite<T>`. These wrap `SystemApi` calls.
 
 ## Module limits
 
 - No C/C++ standard library from the system. `sdk/runtime` provides `memcpy/memset/strlen/...` and `snprintf` (no `%f`). Use the session heap for dynamic memory.
-- Code lives in IRAM (about 190 KB in total), data in DRAM.
+- RAM-loaded code uses executable memory (EXEC). Writable data and BSS use DRAM. With XIP, code and read-only data can be mapped from flash.
 - System calls only through `SystemApi`. The packer refuses a module that refers to addresses outside itself.
 
 ## Session memory
@@ -170,20 +173,27 @@ estimated contiguous allocation. Other system activity can change what fits.
 `ram` in `game.json` is the minimum session budget in bytes at launch;
 `ram_wanted` is an advisory target. Use actual stats to size optional caches.
 
-#### Package resources
+For native games, `./arclet build` prints static allocations per chip: EXEC
+and DRAM for RAM loading, plus DRAM and mapped resources for XIP-enabled
+builds. It shows the task stack, required and desired heap budgets, and
+standard double-buffered canvas estimates separately. Canvas buffers count
+towards the game heap when used. The report cannot predict actual runtime
+allocations; use `memory_stats` or the [simulator](simulator.md) to test them.
 
-Set `"resources": "maps.bin"` in a native game's `game.json` to include one
-read-only byte range in its signed `.arc`. The game defines its own index and
-block format. After checking `ARC_CAP_PACKAGE_RESOURCES`, use `resource_size()`
-and `resource_read(offset, buffer, size)` to read a block. Reads stop at the end
-of the resource and return `-1` on I/O failure.
+## Package resources
 
-`resource_map()` can return a read-only view valid until game exit. Keep a
-`resource_read` path for consoles that cannot map it. With resources, flash
-execution (XIP) is attempted by default; set `"flash_xip": false` to use RAM
-code and file reads. `"flash_xip": true` also works without resources. The
-desktop simulator uses file reads; use Studio's QEMU profiles to test mapping.
-The desktop simulator accepts `--heap-kib N` and `--psram-kib N` to test budgets.
+Package resources require Arclet OS 0.1.26 or later. See
+[Assets](assets.md#package-resources) for `game.json` settings. Check
+`sys->caps()->flags & ARC_CAP_PACKAGE_RESOURCES` and call these from the game task:
+
+| Function | Description |
+|---|---|
+| `resource_size()` | Size in bytes, or `0` for a game without resources. |
+| `resource_read(offset, buf, n)` | Read up to `n` bytes. Returns bytes read, `0` at the end, or `-1` on failure. |
+| `resource_map()` | Read-only view valid until game exit, or `NULL` if unavailable. |
+
+Always keep a `resource_read` path for consoles that cannot map the resource
+and for the desktop simulator.
 
 ## Achievements
 

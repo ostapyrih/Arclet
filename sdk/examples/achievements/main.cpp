@@ -6,13 +6,13 @@ extern "C" int game_main(const SystemApi *sys) {
   if (sys->gfx_begin(mono ? ARC_GFX_MONO : ARC_GFX_COLOR16)) return -1;
   arc::frameRate(30);
   int taps = 0;
-  arc::kvGet("taps", taps);
+  arc::saveRead("taps", taps);
   achievements::a_start.unlock();
   achievements::a_five.progress(taps);
   while (arc::running()) {
     arc::nextFrame();
     if (arc::pressed(ARC_BTN_A) && taps < 5) {
-      arc::kvSet("taps", ++taps);
+      arc::saveWrite("taps", ++taps);
       achievements::a_five.progress(taps);
     }
     char line[24];

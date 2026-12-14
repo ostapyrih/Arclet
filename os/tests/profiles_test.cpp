@@ -19,6 +19,7 @@ Board &board() { static Board b; return b; }
 namespace engine::mixer { void setVolume(uint8_t) {} }
 namespace hal {
 uint32_t millis() { return 0; }
+Arch arch() { return kArchXtensaEsp32; }
 void log(const char *, ...) {}
 Sem *mutexNew() { return nullptr; }
 bool semTake(Sem *, uint32_t) { return true; }
@@ -131,8 +132,10 @@ bool peek(const uint8_t *, size_t, ArcManifest &out) {
   std::strcpy(out.id, "native");
   return true;
 }
-bool hasManifest(const ArcHeader &, size_t) { return false; }
-bool checkManifest(ArcManifest &) { return false; }
+bool hasManifest(const ArcHeader &header, size_t size) {
+  return header.magic == ARC_MAGIC && header.manifest_offset + sizeof(ArcManifest) <= size;
+}
+bool checkManifest(ArcManifest &manifest) { return manifest.magic == ARC_MANIFEST_MAGIC; }
 }  // namespace loader
 namespace j2me_host {
 void scan(std::vector<library::Game> &out) {
@@ -150,10 +153,12 @@ using namespace arclet;
 
 static void testNamedSaves() {
   const char *path = "/saves/named.sav";
-  // A Cloud-compatible ARCS v1 save from older firmware.
-  hal::storage.files[path] = {'A','R','C','S',1,2,2,'#','E',1,0,9,3,'r','m','s',1,0,42};
+  // The retired archive is ignored and replaced on the first successful write.
+  hal::storage.files[path] = {'A','R','C','S',1,1,3,'r','m','s',1,0,42};
   saves::open("named");
   uint8_t chunk[256];
+  assert(saves::readNamed("rms", 0, chunk, 1) == ARC_SAVE_ENOTFOUND);
+  assert(saves::beginNamed("rms", 1) == 0 && saves::appendNamed("r", 1) == 1 && saves::finishNamed(1) == 0);
   constexpr unsigned pieces = 280;
   assert(saves::beginNamed("world", pieces * sizeof chunk) == 0);
   assert(saves::beginNamed("another", 0) == ARC_SAVE_EBUSY);
@@ -176,10 +181,8 @@ static void testNamedSaves() {
   saves::close();
   settings::selectPlayer(0);
   saves::open("named");
-  assert(saves::get("#E", chunk, 1) == 1 && chunk[0] == 9);
-  assert(saves::get("rms", chunk, 1) == 1 && chunk[0] == 42);
-  assert(saves::set("rms", "r", 1) == 1 && saves::flush());
-  assert(saves::listNamed(262, &entry) == 1 && saves::listNamed(263, &entry) == 0);
+  assert(saves::readNamed("rms", 0, chunk, 1) == 1 && chunk[0] == 'r');
+  assert(saves::listNamed(261, &entry) == 1 && saves::listNamed(262, &entry) == 0);
   assert(saves::readNamed("world", 255, chunk, 3) == 3 && chunk[0] == 0 && chunk[1] == 1 && chunk[2] == 1);
   assert(saves::readNamed("world", pieces * sizeof chunk, chunk, 1) == 0);
   const auto old = hal::storage.files.at(path);
@@ -202,7 +205,41 @@ static void testNamedSaves() {
   kernel::cloud::Save cloud;
   assert(hal::storage.files.at(path)[4] == 2 && cloud.load("named") && !cloud.hash.empty());
   assert(saves::eraseGame("named"));
-  puts("ok   named saves: 70 KiB stream, 263 names, profiles, legacy records, rollback and Cloud");
+  puts("ok   named saves: 70 KiB stream, 262 names, profiles, retired archive reset, rollback and Cloud");
+}
+
+static void writeSave(const char *key, const void *data, uint32_t size) {
+  assert(saves::beginNamed(key, size) == 0);
+  assert(saves::appendNamed(data, size) == size);
+  assert(saves::finishNamed(1) == 0);
+}
+
+static void testInstalledAbi() {
+  ArcHeader header{};
+  header.magic = ARC_MAGIC;
+  header.manifest_offset = sizeof header;
+  header.segment_offset = sizeof header + sizeof(ArcManifest);
+  header.segment_count = 1;
+  ArcManifest manifest{};
+  manifest.magic = ARC_MANIFEST_MAGIC;
+  manifest.kind = ARC_KIND_SYSTEM;
+  strcpy(manifest.id, "store");
+  ArcSegment segment{};
+  segment.arch = ARC_ARCH_XTENSA_ESP32;
+  const char *path = "/apps/store.arc";
+  auto &file = hal::storage.files[path];
+  file.resize(header.segment_offset + sizeof segment);
+  memcpy(file.data(), &header, sizeof header);
+  memcpy(file.data() + header.manifest_offset, &manifest, sizeof manifest);
+  memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
+  library::scan();
+  assert(!library::find("store"));
+  segment.abi_major = ARCLET_ABI_MAJOR;
+  segment.abi_minor = ARCLET_ABI_MINOR;
+  memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
+  library::scan();
+  assert(library::find("store"));
+  hal::storage.remove(path);
 }
 
 int main() {
@@ -214,42 +251,41 @@ int main() {
   assert(p.count == 2 && p.active == 0 && p.names[1] == "Alice");
   kernel::testCloud();
   testNamedSaves();
-  saves::open("private",4096,true);
-  assert(saves::set("test","ok",2)==2);
+  testInstalledAbi();
+  saves::open("private", true);
+  assert(saves::beginNamed("test", 2) == ARC_SAVE_EIO);
   assert(saves::achievement("win","Win",1,1)<0);
   saves::close();
   assert(!hal::storage.exists("/saves/private.sav"));
   assert(!p.available(0, "Alice") && !p.available(2, "") && !p.available(2, " "));
   assert(p.available(2, "Bob") && !p.available(Profiles::limit, "Bob"));
 
-  for (auto key : {"#0", "#E", "rms"}) {
-    // Pre-upgrade ARCS file with one named record.
-    auto &file = hal::storage.files["/saves/native.sav"];
-    std::string name(key);
-    file = {'A','R','C','S',1,1,uint8_t(name.size())};
-    file.insert(file.end(), name.begin(), name.end());
-    file.insert(file.end(), {1,0,42});
+  for (auto key : {"progress", "#E", "rms"}) {
+    settings::selectPlayer(0);
+    saves::open("native");
+    const uint8_t original = 42;
+    writeSave(key, &original, 1);
+    saves::close();
     settings::selectPlayer(1);
     assert(!saves::bytesFor("native"));
     saves::open("native");
     uint8_t value = 99;
-    assert(saves::get(key, &value, 1) == 0);
-    assert(saves::set(key, &value, 1) == 1);
+    assert(saves::readNamed(key, 0, &value, 1) == ARC_SAVE_ENOTFOUND);
+    writeSave(key, &value, 1);
     saves::close();
     settings::get().last_game = "second";
     settings::save();
-    assert(saves::migrateGame("native", "new"));
     settings::load();
     assert(settings::get().last_game == "native" && saves::bytesFor("native"));
     saves::open("native");
-    assert(saves::get(key, &value, 1) == 1 && value == 42);
+    assert(saves::readNamed(key, 0, &value, 1) == 1 && value == 42);
     saves::close();
     settings::selectPlayer(1);
     assert(settings::get().last_game == "second");
-    saves::open("new");
-    assert(saves::get(key, &value, 1) == 1 && value == 99);
+    saves::open("native");
+    assert(saves::readNamed(key, 0, &value, 1) == 1 && value == 99);
     saves::close();
-    assert(saves::eraseGame("new") && !saves::bytesFor("new"));
+    assert(saves::eraseGame("native") && !saves::bytesFor("native"));
     assert(hal::storage.exists("/saves/native.sav"));
   }
   // Remove and reinstall a built-in game and an imported Java suite.
@@ -258,7 +294,7 @@ int main() {
     settings::selectPlayer(i);
     for (auto id : {"native", "java"}) {
       saves::open(id);
-      assert(saves::set(id[0] == 'j' ? "rms" : "#0", &i, sizeof i) == sizeof i);
+      writeSave(id[0] == 'j' ? "rms" : "progress", &i, sizeof i);
       saves::close();
     }
   }
@@ -275,7 +311,7 @@ int main() {
       assert(game.save_bytes > 0);
       saves::open(game.id.c_str());
       int value = -1;
-      assert(saves::get(game.java ? "rms" : "#0", &value, sizeof value) == sizeof value && value == i);
+      assert(saves::readNamed(game.java ? "rms" : "progress", 0, &value, sizeof value) == sizeof value && value == i);
       saves::close();
     }
   }
@@ -333,5 +369,5 @@ int main() {
   assert(saves::awards().at(0).progress == 2);
   puts("ok   offline unlock, delayed sync, sparse slots and profile deletion");
   puts("ok   Flash/SD defaults, conflicts, moves, absent card");
-  puts("ok   offline profiles, legacy slots, EEPROM, Java RMS, Continue, reset");
+  puts("ok   offline profiles, installed ABI, EEPROM, Java RMS, Continue, reset");
 }

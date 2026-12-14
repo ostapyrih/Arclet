@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 #define ARCLET_ABI_MAJOR 0
-#define ARCLET_ABI_MINOR 0 /* pre-release */
+#define ARCLET_ABI_MINOR 1 /* pre-release */
 
 /* Virtual buttons (same bits as the system Input Manager). Which ones exist
    depends on the device and connected gamepads: see caps() */
@@ -128,10 +128,7 @@ enum { ARC_EVENT_NONE = 0, ARC_EVENT_PAUSE = 1, ARC_EVENT_RESUME = 2, ARC_EVENT_
 enum { ARC_INPUT_BUTTONS = 1, ARC_INPUT_GAMEPAD = 2 }; /* input_sources() bits */
 
 /* Saves */
-#define ARC_SAVE_SLOTS 4
-#define ARC_SAVE_EEPROM 0xEE /* the Arduboy EEPROM image, used by sdk/arduino EEPROM.h */
-#define ARC_SAVE_QUOTA 4096
-enum { ARC_SAVE_ENOGAME = -1, ARC_SAVE_EBADNAME = -2, ARC_SAVE_EQUOTA = -3 };
+enum { ARC_SAVE_ENOGAME = -1, ARC_SAVE_EBADNAME = -2 };
 enum { ARC_SAVE_EIO = -4, ARC_SAVE_ENOTFOUND = -5, ARC_SAVE_EBUSY = -6, ARC_SAVE_EINVAL = -7 };
 #define ARC_SAVE_NAME_MAX 32
 typedef struct {
@@ -196,19 +193,6 @@ typedef struct SystemApi {
 
   uint32_t (*micros)(void);
   uint32_t (*random32)(void);  /* hardware RNG */
-
-  /* --- legacy saves (spec 7.2) ---
-     Each game has ARC_SAVE_SLOTS numbered slots plus key-value entries.
-     Small writes (up to ARC_SAVE_QUOTA bytes each) reach storage
-     atomically a moment later (and when the game exits), so a power loss costs
-     at most the last seconds. Results: bytes read/stored, 0 = no such entry,
-     negative = error (ARC_SAVE_E*). */
-  int32_t (*save_load)(uint32_t slot, void *buf, uint32_t size);
-  int32_t (*save_store)(uint32_t slot, const void *buf, uint32_t size);
-  int32_t (*save_erase)(uint32_t slot);
-  /* key: 1..32 chars, must not start with '#' */
-  int32_t (*kv_get)(const char *key, void *buf, uint32_t size);
-  int32_t (*kv_set)(const char *key, const void *buf, uint32_t size);
 
   /* --- tones: one square-wave voice on mixer channel 0 (Arduboy style) --- */
   /* play hz for ms milliseconds (ms 0 = until stopped); hz 0 = silence */

@@ -14,7 +14,7 @@ extern "C" int game_main(const SystemApi *sys) {
   arc::frameRate(30);
 
   uint32_t best = 0;  // saved between runs
-  arc::kvGet("best", best);
+  arc::saveRead("best", best);
 
   int x = W / 2 - 6, y = ground - 12, vy = 0;
   uint32_t jumps = 0;
@@ -27,7 +27,7 @@ extern "C" int game_main(const SystemApi *sys) {
       vy = -7;
       jumps++;
       arc::note(0, ARC_WAVE_SQUARE, 660, 10, 60);  // sound effect on channel 0
-      if (jumps > best) { best = jumps; arc::kvSet("best", best); }
+      if (jumps > best) { best = jumps; arc::saveWrite("best", best); }
     }
     if (arc::pressed(ARC_BTN_B)) arc::music(jingle);
     // physics

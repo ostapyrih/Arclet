@@ -27,8 +27,6 @@
 #include "kernel/caps.h"
 #include "kernel/diagnostics.h"
 #include "kernel/runner.h"
-#include "kernel/saves.h"
-#include "kernel/settings.h"
 
 #ifndef ARCLET_BOARD_ID
 #define ARCLET_BOARD_ID "unknown"
@@ -303,15 +301,7 @@ static void describe(const CacheHeader &h, library::Game &out) {
   ArcManifest &mf = out.manifest;
   mf.kind = ARC_KIND_GAME;
   mf.display_modes = ARC_MODE_MONO | ARC_MODE_COLOR;
-  const std::string old = oldId(h), id = gameId(h);
-  out.id = id;
-  if (id != old) {
-    if (!saves::migrateGame(old, id)) out.id = old;
-    if (out.id == id && settings::get().last_game == old) {
-      settings::get().last_game = id;
-      settings::save();
-    }
-  }
+  out.id = gameId(h);
   snprintf(mf.id, sizeof mf.id, "%s", out.id.c_str());
   strncpy(mf.title_en, h.name[0] ? h.name : "Java game", sizeof mf.title_en - 1);
   strncpy(mf.author, h.vendor, sizeof mf.author - 1);

@@ -1,6 +1,5 @@
 // Arduboy EEPROM: 1 KB like the ATmega32U4, kept as one save record of the game
-// (SystemApi save slot ARC_SAVE_EEPROM). Loaded on first access; every change is
-// handed to the system, which writes it to flash a moment later and on exit.
+// ("#E"). Loaded on first access; changes are committed as named saves.
 #pragma once
 #include <arclet/system_api.h>
 #include <stdint.h>

@@ -12,6 +12,9 @@
 
 namespace arclet::j2me {
 
+// RMS serializes one complete image in the Java heap.
+constexpr uint32_t kRmsCapacity = 4096;
+
 struct MidpHost {
   int width = 128, height = 64;
   bool color = false;

@@ -52,20 +52,18 @@ def unpack(archive, folder):
         return data
 
     header = exact(5)
-    if header == b"ARCS\x02":
-        count_size, length_size = 4, 4
-    elif header == b"ARCS\x01":
-        count_size, length_size = 1, 2
-    else:
+    if header == b"ARCS\x01":
+        return  # Retired format: start with no records.
+    if header != b"ARCS\x02":
         raise ValueError("Invalid cloud save")
-    for _ in range(int.from_bytes(exact(count_size), "little")):
+    for _ in range(int.from_bytes(exact(4), "little")):
         length = exact(1)[0]
         if not 1 <= length <= 32:
             raise ValueError("Invalid save name")
         name = exact(length)
         if b"\0" in name:
             raise ValueError("Invalid save name")
-        size = int.from_bytes(exact(length_size), "little")
+        size = int.from_bytes(exact(4), "little")
         with (folder / (name.hex() + ".bin")).open("xb") as f:
             copy_record(archive, f.write, size)
     if archive.read(1):

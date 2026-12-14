@@ -84,9 +84,15 @@ extern "C" int game_main(const SystemApi *api) {
   midp.present = host->present;
   if (host->size >= sizeof(ArcJavaHost)) midp.png_scratch = host->png_scratch;
   midp.vibrate = [](int ms) { if (sys->rumble) sys->rumble(ms); };
-  midp.rms_capacity = ARC_SAVE_QUOTA;
-  midp.rms_load = [](void *p, uint32_t n) { return sys->kv_get("rms", p, n); };
-  midp.rms_store = [](const void *p, uint32_t n) { return sys->kv_set("rms", p, n); };
+  midp.rms_capacity = kRmsCapacity;
+  midp.rms_load = [](void *p, uint32_t n) {
+    const auto result = sys->named_save_read("rms", 0, p, n);
+    return result == ARC_SAVE_ENOTFOUND ? 0 : result;
+  };
+  midp.rms_store = [](const void *p, uint32_t n) {
+    const auto result = arc_save_write(sys, "rms", p, n);
+    return result == 0 ? int32_t(n) : result;
+  };
   Host h;
   h.millis = sys->millis;
   h.idle = sys->delay_ms;

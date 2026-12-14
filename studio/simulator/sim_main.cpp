@@ -273,26 +273,11 @@ std::string hexSaveName(const char *name) {
 }
 
 std::string savePath(const char *name) {
-  if (getenv("ARCLET_CLOUD")) return O.saves + "/" + hexSaveName(name) + ".bin";
-  const auto named = O.saves + "/" + hexSaveName(name) + ".named";
-  struct stat st;
-  if (!stat(named.c_str(), &st)) return named;
-  std::string n = name;
-  for (char &c : n) if (c == '/' || c == '\\') c = '_';
-  return O.saves + "/" + n + ".bin";
+  return O.saves + "/" + hexSaveName(name) + (getenv("ARCLET_CLOUD") ? ".bin" : ".named");
 }
 
 bool validSaveName(const char *name) {
   return name && *name && strnlen(name, ARC_SAVE_NAME_MAX + 1) <= ARC_SAVE_NAME_MAX;
-}
-
-std::string namedSavePath(const char *name, bool writing = false) {
-  if (getenv("ARCLET_CLOUD")) return savePath(name);
-  const auto encoded = O.saves + "/" + hexSaveName(name) + ".named";
-  struct stat st;
-  if (!stat(encoded.c_str(), &st) || strpbrk(name, "/\\")) return encoded;
-  const auto old = savePath(name);
-  return !writing || !stat(old.c_str(), &st) ? old : encoded;
 }
 
 FILE *saveWriter;
@@ -302,7 +287,7 @@ uint32_t saveRemaining;
 int32_t pNamedRead(const char *name, uint32_t offset, void *buf, uint32_t size) {
   if (!validSaveName(name)) return ARC_SAVE_EBADNAME;
   if ((!buf && size) || size > INT32_MAX) return ARC_SAVE_EINVAL;
-  FILE *f = fopen(namedSavePath(name).c_str(), "rb");
+  FILE *f = fopen(savePath(name).c_str(), "rb");
   if (!f) return errno == ENOENT ? ARC_SAVE_ENOTFOUND : ARC_SAVE_EIO;
   int32_t result = ARC_SAVE_EIO;
   if (!fseek(f, 0, SEEK_END)) {
@@ -322,25 +307,21 @@ int32_t pNamedList(uint32_t index, ArcSaveEntry *entry) {
   namespace fs = std::filesystem;
   std::error_code error;
   std::map<std::string, uint32_t> entries;
-  const bool cloud = getenv("ARCLET_CLOUD");
+  const char *extension = getenv("ARCLET_CLOUD") ? ".bin" : ".named";
   fs::directory_iterator cursor(O.saves, error), end;
   if (error == std::errc::no_such_file_or_directory) return 0;
   for (; !error && cursor != end; cursor.increment(error)) {
     const auto &path = cursor->path();
-    const auto ext = path.extension();
-    if ((ext != ".bin" && ext != ".named") || (cloud && ext != ".bin")) continue;
+    if (path.extension() != extension) continue;
     if (!cursor->is_regular_file(error)) continue;
-    auto name = path.stem().string();
-    if (cloud || ext == ".named") {
-      if (name.size() % 2 || name.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
-      std::string decoded;
-      for (size_t i = 0; i < name.size(); i += 2)
-        decoded += char(strtoul(name.substr(i, 2).c_str(), nullptr, 16));
-      name = std::move(decoded);
-    }
+    const auto encoded = path.stem().string();
+    if (encoded.size() % 2 || encoded.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+    std::string name;
+    for (size_t i = 0; i < encoded.size(); i += 2)
+      name += char(strtoul(encoded.substr(i, 2).c_str(), nullptr, 16));
     if (name.find('\0') != std::string::npos || !validSaveName(name.c_str())) continue;
     const auto size = cursor->file_size(error);
-    if (!error && size <= UINT32_MAX && (ext == ".named" || !entries.count(name))) entries[name] = size;
+    if (!error && size <= UINT32_MAX) entries[name] = size;
   }
   if (error) return ARC_SAVE_EIO;
   if (index >= entries.size()) return 0;
@@ -354,7 +335,7 @@ int32_t pNamedList(uint32_t index, ArcSaveEntry *entry) {
 int32_t pNamedDelete(const char *name) {
   if (!validSaveName(name)) return ARC_SAVE_EBADNAME;
   if (saveWriter) return ARC_SAVE_EBUSY;
-  if (remove(namedSavePath(name).c_str()) == 0) return 1;
+  if (remove(savePath(name).c_str()) == 0) return 1;
   return errno == ENOENT ? 0 : ARC_SAVE_EIO;
 }
 
@@ -362,7 +343,7 @@ int32_t pNamedBegin(const char *name, uint32_t size) {
   if (!validSaveName(name)) return ARC_SAVE_EBADNAME;
   if (saveWriter) return ARC_SAVE_EBUSY;
   mkdir(O.saves.c_str(), 0755);
-  saveDestination = namedSavePath(name, true);
+  saveDestination = savePath(name);
   saveStage = O.saves + "/.save-stage-XXXXXX";
   const int fd = mkstemp(saveStage.data());
   if (fd < 0) return ARC_SAVE_EIO;
@@ -401,26 +382,6 @@ int32_t pNamedAppend(const void *buf, uint32_t size) {
   return size;
 }
 
-int32_t pSaveGet(const char *name, void *buf, uint32_t size) {
-  FILE *f = fopen(savePath(name).c_str(), "rb");
-  if (!f) return -1;
-  const size_t n = fread(buf, 1, size, f);
-  fclose(f);
-  return int32_t(n);
-}
-int32_t pSaveSet(const char *name, const void *buf, uint32_t size) {
-  if (saveWriter) return ARC_SAVE_EBUSY;
-  mkdir(O.saves.c_str(), 0755);
-  FILE *f = fopen(savePath(name).c_str(), "wb");
-  if (!f) return -1;
-  fwrite(buf, 1, size, f);
-  fclose(f);
-  return int32_t(size);
-}
-int32_t pSaveErase(const char *name) {
-  if (saveWriter) return ARC_SAVE_EBUSY;
-  return remove(savePath(name).c_str()) == 0 ? 0 : -1;
-}
 int pLanguage() { return O.lang; }
 int pBattery() { return 100; }
 
@@ -663,7 +624,6 @@ int main(int argc, char **argv) {
   p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;
   p.buttons = pButtons; p.input_sources = pSources; p.stick = pStick;
   p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
-  p.save_get = pSaveGet; p.save_set = pSaveSet; p.save_erase = pSaveErase;
   p.named_save_read = pNamedRead; p.named_save_list = pNamedList; p.named_save_delete = pNamedDelete;
   p.named_save_begin = pNamedBegin; p.named_save_append = pNamedAppend; p.named_save_finish = pNamedFinish;
   p.language = pLanguage; p.battery = pBattery; p.caps = pCaps;
@@ -674,8 +634,8 @@ int main(int argc, char **argv) {
     if (!code || !goal || progress > goal) return -1;
     auto key = std::string("#ach-") + code;
     uint32_t old = 0;
-    if (pSaveGet(key.c_str(), &old, sizeof old) == sizeof old && old >= progress) return 0;
-    if (pSaveSet(key.c_str(), &progress, sizeof progress) != sizeof progress) return -1;
+    if (pNamedRead(key.c_str(), 0, &old, sizeof old) == sizeof old && old >= progress) return 0;
+    if (arc_save_write(&engine::api(), key.c_str(), &progress, sizeof progress) != 0) return -1;
     return progress == goal ? 1 : 0;
   };
   p.system_app = arclet_sim_system_app;

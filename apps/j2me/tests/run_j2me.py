@@ -106,6 +106,25 @@ if got.returncode != 0 or not frames or int(frames.group(1)) < 20 or got.stdout:
 else:
     print("ok   midp rockrain (%s frames)" % frames.group(1))
 
+serial = os.path.join(tmp, "serial")
+serial_jar = serial + ".jar"
+with open(serial + ".mf", "w") as f:
+    f.write("MIDlet-1: Serial Repaint, , serial.SerialRepaint\n")
+subprocess.run(["javac", "-Xlint:-options", "-source", "8", "-target", "8", "-bootclasspath", lib,
+                "-d", serial, os.path.join(src, "serial", "SerialRepaint.java")], check=True)
+subprocess.run(["jar", "cfm", serial_jar, serial + ".mf", "-C", serial, "."], check=True)
+try:
+    got = subprocess.run([midp, lib, serial_jar, "--ms", "750", "--keys", "250:+A,350:-A"],
+                         capture_output=True, text=True, timeout=5)
+except subprocess.TimeoutExpired:
+    got = subprocess.CompletedProcess([], 1, "", "timed out")
+frames = re.search(r"(\d+) frames", got.stderr)
+if got.returncode or not frames or int(frames.group(1)) < 2 or got.stdout.strip() != "key delivered":
+    failed = True
+    print("FAIL MIDP callSerially, paint and input\n" + got.stdout + got.stderr)
+else:
+    print("ok   MIDP callSerially, paint, input and exit")
+
 # Check that profiling works for an ordinary linked game, including its
 # terminal partial interval, and that reported heap figures are byte counts.
 profiled = subprocess.run([midp, lib, jar, "--ms", "1250", "--profile"], capture_output=True, text=True, timeout=30)

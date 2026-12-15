@@ -50,8 +50,10 @@ JARs need a manifest with a `MIDlet-1` entry. Both installers link each JAR with
 class library before uploading it.
 
 The CLDC `Calendar` subset reads UTC date and time fields and supports `Date` round trips.
-`Calendar.getInstance()` uses the same uptime-based clock as `System.currentTimeMillis()`
-on consoles; it does not provide a real-world date there.
+`Calendar.getInstance()`, `Date()` and `System.currentTimeMillis()` start from the console's
+SNTP-set system clock and advance with monotonic time during the game. A clock correction
+applies on the next launch so it cannot shift timers in a running game. If the console has
+not synchronized its clock, or an older OS does not supply it, Java retains the uptime fallback.
 
 **Display compatibility:** all MIDlets use the same `Graphics`, font, clipping and
 frame presentation rules. Implement missing APIs or device capabilities in the

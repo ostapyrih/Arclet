@@ -14,6 +14,7 @@
 #endif
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include <algorithm>
@@ -27,6 +28,7 @@
 namespace arclet::hal::net {
 
 namespace {
+constexpr int64_t kMinValidUnixTime = 1700000000;
 bool g_started = false;  // the driver is initialised and started
 esp_netif_t *g_netif = nullptr;
 #ifdef ARCLET_STUDIO_QEMU
@@ -294,8 +296,13 @@ void timeSync() {
   esp_sntp_setservername(1, "pool.ntp.org");
   esp_sntp_init();
 }
-bool timeValid() { return time(nullptr) > 1700000000; }
+bool timeValid() { return unixTime() > kMinValidUnixTime; }
 int64_t unixTime() { return int64_t(time(nullptr)); }
+int64_t unixTimeMillis() {
+  timeval now{};
+  if (gettimeofday(&now, nullptr) != 0 || now.tv_sec <= kMinValidUnixTime) return 0;
+  return int64_t(now.tv_sec) * 1000 + now.tv_usec / 1000;
+}
 
 // Fixed-origin identity requests. No redirect, retry, body logging or game access.
 static int post(const char *url, const std::string &body, std::string *response, Receive receive, void *ctx,

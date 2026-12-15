@@ -58,6 +58,10 @@ int main(int argc, char **argv) {
   if (getenv("J2ME_IMAGE_SIZE")) fprintf(stderr, "image %zu bytes\n", image.size());
   Host h;
   h.millis = millis;
+  h.unix_time_ms = [] {
+    using namespace std::chrono;
+    return int64_t(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
+  };
   h.idle = [](uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
   h.out = [](int fd, uint8_t b) { fputc(b, fd == 2 ? stderr : stdout); };
   Vm::Options o;

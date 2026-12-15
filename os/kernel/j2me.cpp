@@ -22,6 +22,7 @@
 #include "engine/api.h"
 #include "engine/gfx.h"
 #include "hal/hal.h"
+#include "hal/net.h"
 #include "hal/ota.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
@@ -188,6 +189,10 @@ int gameMain(const SystemApi *api) {
     return runner::resizeTagged(ptr, bytes, bytes >= 2048, decoding ? Kind::JavaDecode : Kind::JavaNative);
   };
   h.png_scratch = [](bool active) { decoding = active; };
+  h.unix_time_ms = [] {
+    engine::CriticalGameCall guard;
+    return hal::net::unixTimeMillis();
+  };
   h.release = runner::release;
   h.memory = [](uint32_t *available, uint32_t *largest) {
     ArcMemoryStats memory;

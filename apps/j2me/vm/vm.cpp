@@ -622,6 +622,12 @@ void Vm::exit(int code) {
 // ---------------------------------------------------------------- setup
 
 Vm::Vm(const Program &p, const Host &h, const Options &o) : p_(p), host_(h), opt_(o) {
+  // Sample wall time once at launch. A later SNTP correction must not move
+  // Java timers or elapsed-time calculations in this session.
+  if (h.unix_time_ms && h.millis) {
+    wall_start_ms_ = h.unix_time_ms();
+    tick_start_ms_ = h.millis();
+  }
   if (!(o.chunks.empty() ? heap_.init(o.heap_bytes) : heap_.init(o.chunks))) return;
   init_.assign(p.classCount(), 0);
   statics_.assign(p.statics(), 0);
@@ -653,6 +659,11 @@ Vm::~Vm() {
   if (profile_) profile_->~Profile();
   std::free(profile_);
   for (Thread &t : threads_) free(t.stack);
+}
+
+int64_t Vm::currentTimeMillis() const {
+  const uint32_t now = host_.millis ? host_.millis() : 0;
+  return wall_start_ms_ ? wall_start_ms_ + uint32_t(now - tick_start_ms_) : now;
 }
 
 // ---------------------------------------------------------------- threads and monitors

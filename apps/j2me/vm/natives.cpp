@@ -263,7 +263,7 @@ MATH1(mathLog, log)
 NATIVE(mathAtan2) { UNUSED; retD(r, atan2(argD(a), argD(a + 2))); }
 NATIVE(mathPow) { UNUSED; retD(r, pow(argD(a), argD(a + 2))); }
 
-NATIVE(sysMillis) { UNUSED; retL(r, int64_t(vm.host().millis ? vm.host().millis() : 0)); }
+NATIVE(sysMillis) { UNUSED; retL(r, vm.currentTimeMillis()); }
 NATIVE(sysIdentityHash) { UNUSED; r[0] = a[0]; }
 NATIVE(sysArraycopy) {
   (void)r;

@@ -25,6 +25,7 @@ struct Host {
   uint32_t (*profileSession)() = nullptr;
   uint32_t (*micros)() = nullptr;
   void (*profileLog)(const char *format, ...) = nullptr;
+  int64_t (*unix_time_ms)() = nullptr;
 };
 
 using Ref = int32_t;  // heap offset, 0 = null
@@ -93,6 +94,7 @@ class Vm {
   const Program &program() const { return p_; }
   Heap &heap() { return heap_; }
   const Host &host() const { return host_; }
+  int64_t currentTimeMillis() const;
   int32_t classOf(Ref r) const { return int32_t(rd32(r)); }
   int32_t length(Ref r) const { return int32_t(rd32(r + 4)); }
   uint8_t *data(Ref r) const { return heap_.at(r) + 8; }  // fields or array elements
@@ -156,6 +158,8 @@ class Vm {
 
   const Program &p_;
   Host host_;
+  int64_t wall_start_ms_ = 0;
+  uint32_t tick_start_ms_ = 0;
   Options opt_;
   Heap heap_;
   bool ok_ = false;

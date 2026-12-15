@@ -88,16 +88,22 @@ public final class Main {
           }
         }
       }
-      for (;;) {
+      int pending;
+      synchronized (serial) {
+        pending = serial.size();
+      }
+      Display.servicePending();
+      // A callback may queue itself again. Defer new work to the next pass
+      // so painting, key events and HOME still get serviced.
+      while (pending-- > 0) {
         Runnable r;
         synchronized (serial) {
-          if (serial.isEmpty()) break;
           r = (Runnable) serial.elementAt(0);
           serial.removeElementAt(0);
         }
         r.run();
+        Display.servicePending();
       }
-      Display.servicePending();
       Thread.sleep(15);
     }
     System.exit(0);

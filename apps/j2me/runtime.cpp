@@ -82,7 +82,8 @@ extern "C" int game_main(const SystemApi *api) {
   midp.buttons = host->buttons;
   midp.should_exit = [] { return sys->should_exit() != 0; };
   midp.present = host->present;
-  if (host->size >= sizeof(ArcJavaHost)) midp.png_scratch = host->png_scratch;
+  if (host->size >= offsetof(ArcJavaHost, png_scratch) + sizeof(host->png_scratch))
+    midp.png_scratch = host->png_scratch;
   midp.vibrate = [](int ms) { if (sys->rumble) sys->rumble(ms); };
   midp.rms_capacity = kRmsCapacity;
   midp.rms_load = [](void *p, uint32_t n) {
@@ -95,6 +96,8 @@ extern "C" int game_main(const SystemApi *api) {
   };
   Host h;
   h.millis = sys->millis;
+  if (host->size >= offsetof(ArcJavaHost, unix_time_ms) + sizeof(host->unix_time_ms))
+    h.unix_time_ms = host->unix_time_ms;
   h.idle = sys->delay_ms;
   h.micros = sys->micros;
   h.profileSession = host->profile_session;

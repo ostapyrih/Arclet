@@ -25,4 +25,5 @@ struct ArcJavaHost {
   /* Optional: the host chooses the pool and preserves room for native VM data. */
   uint8_t *(*heap_chunk)(uint32_t maximum, uint32_t *actual);
   void (*png_scratch)(bool active); /* optional: tag transient allocations during PNG decoding */
+  int64_t (*unix_time_ms)(); /* optional: system clock in UTC milliseconds, or 0 if unset */
 };

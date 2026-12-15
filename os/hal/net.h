@@ -31,10 +31,11 @@ struct Seen {
 };
 std::vector<Seen> scan();
 
-// Time from SNTP, needed for TLS certificate dates.
+// System clock set by SNTP.
 void timeSync();
 bool timeValid();
 int64_t unixTime();
+int64_t unixTimeMillis();  // UTC milliseconds since 1970, or 0 before sync
 
 // HTTP(S) GET, streamed: `sink` gets the body in pieces and returns false to stop.
 // HTTPS checks the server with the built-in CA bundle. Follows redirects.

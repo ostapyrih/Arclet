@@ -17,7 +17,8 @@ static const BoardDesc kBoard = {
   .i2c = {},
   .spi = {.sclk = 12, .mosi = 11, .cs = 10, .dc = 13, .rst = 14, .backlight = 21,
           .width = 320, .height = 240, .hz = 40000000,
-          .swap_xy = true, .mirror_x = true, .mirror_y = false, .invert_colors = true,
+          // With MV set, MY controls the horizontal direction in landscape.
+          .swap_xy = true, .mirror_x = true, .mirror_y = true, .invert_colors = true,
           .x_gap = 0, .y_gap = 0, .bgr = false, .sd_miso = 41, .sd_cs = 39},
   .buttons = kButtons,
   .button_count = sizeof(kButtons) / sizeof(kButtons[0]),

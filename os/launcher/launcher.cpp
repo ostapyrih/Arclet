@@ -289,16 +289,12 @@ int battery(int right, int y) {
   const int w = 11, h = 5, x = right - w - 1;
   S->gfx_rect(x, y, w, h, c);
   S->gfx_fill_rect(x + w, y + 1, 1, h - 2, c);
-  if (unknown) {
-    // Fixed charging glyph for boards without battery telemetry.
-    S->gfx_fill_rect(x + 5, y + 1, 2, 1, c);
-    S->gfx_fill_rect(x + 4, y + 2, 3, 1, c);
-    S->gfx_fill_rect(x + 4, y + 3, 2, 1, c);
-  } else if (bat > 0) {
+  if (bat > 0) {
     S->gfx_fill_rect(x + 2, y + 2, (w - 4) * bat / 100 + 1, h - 4, c);
   }
   char b[8];
-  snprintf(b, sizeof b, "%d%%", bat);
+  if (unknown) snprintf(b, sizeof b, "--");
+  else snprintf(b, sizeof b, "%d%%", bat);
   S->text_font(L.small);
   S->text_draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
   return x - 3 - S->text_width(b);
@@ -436,6 +432,36 @@ uint32_t tileColor(const std::string &id) {
   return kColors[h % sizeof kColors];
 }
 
+// The system canvas is indexed (4 bpp), so gfx_pixel takes a palette index, not RGB.
+// Map each RGB332 icon colour to the nearest of the engine's 16 base colours once.
+uint8_t iconPalette(uint8_t rgb332) {
+  static uint8_t table[256];
+  static bool ready = false;
+  if (!ready) {
+    // Keep in sync with kBase16 in engine/gfx.cpp.
+    static const uint8_t base[16][3] = {
+        {0, 0, 0},         {29, 43, 83},     {126, 37, 83},    {0, 135, 81},
+        {171, 82, 54},     {95, 87, 79},     {194, 195, 199},  {255, 241, 232},
+        {255, 0, 77},      {255, 163, 0},    {255, 236, 39},   {0, 228, 54},
+        {41, 173, 255},    {131, 118, 156},  {255, 119, 168},  {255, 204, 170},
+    };
+    for (int i = 0; i < 256; i++) {
+      const int r = ((i >> 5) & 7) * 255 / 7;
+      const int g = ((i >> 2) & 7) * 255 / 7;
+      const int b = (i & 3) * 85;
+      int best = 0, best_d = 1 << 30;
+      for (int k = 0; k < 16; k++) {
+        const int dr = r - base[k][0], dg = g - base[k][1], db = b - base[k][2];
+        const int d = dr * dr + dg * dg + db * db;
+        if (d < best_d) best_d = d, best = k;
+      }
+      table[i] = uint8_t(best);
+    }
+    ready = true;
+  }
+  return table[rgb332];
+}
+
 void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
   const int r = size / 6;
   const std::string ini = initials(g.title);
@@ -443,12 +469,7 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
   S->text_font(f);
   const int ty = y + (size - f->h) / 2 + 1;
 
-  // Decode base64 icon (16x16 RGB332) if present
-  std::vector<uint8_t> icon;
-  if (!g.icon_base64.empty()) {
-    icon = base64Decode(g.icon_base64);
-  }
-  const bool has_icon = !icon.empty() && icon.size() >= 256 && !L.mono;
+  const auto icon = L.mono ? std::vector<uint8_t>{} : base64Decode(g.icon_base64);
 
   if (L.mono) {
     if (selected) {
@@ -458,22 +479,24 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
       rframe(x, y, size, size, r, 1, 7, 0);
       text(ini, x + size / 2, ty, 7, ARC_ALIGN_CENTER);
     }
-  } else if (has_icon) {
-    // Draw icon scaled to tile size
+  } else if (icon.size() == 256) {
+    // The border clears the tile, so draw it first and keep the icon inside it.
+    rframe(x, y, size, size, r, 2, tileColor(g.id), 0);
     const uint8_t *src = icon.data();
-    for (int sy = 0; sy < size; sy++) {
-      const int src_y = sy * 16 / size;
-      for (int sx = 0; sx < size; sx++) {
-        const int src_x = sx * 16 / size;
-        const uint8_t rgb332 = src[src_y * 16 + src_x];
-        const uint32_t rgb = uint32_t((rgb332 >> 5) * 255 / 7) << 16 |
-                             uint32_t(((rgb332 >> 2) & 7) * 255 / 7) << 8 |
-                             uint32_t((rgb332 & 3) * 85);
-        S->gfx_pixel(x + sx, y + sy, rgb);
+    const int inset = 2, inner = size - 2 * inset, ir = r > inset ? r - inset : 0;
+    for (int sy = 0; sy < inner; sy++) {
+      const int src_y = sy * 16 / inner;
+      for (int sx = 0; sx < inner; sx++) {
+        const int px = x + inset + sx, py = y + inset + sy;
+        // Keep the rounded corners of the frame instead of painting a square over them.
+        const int cx = std::clamp(px, x + inset + ir, x + size - 1 - inset - ir);
+        const int cy = std::clamp(py, y + inset + ir, y + size - 1 - inset - ir);
+        const int dx = px - cx, dy = py - cy;
+        if (dx * dx + dy * dy > ir * ir) continue;
+        const int src_x = sx * 16 / inner;
+        S->gfx_pixel(px + OX, py + OY, iconPalette(src[src_y * 16 + src_x]));
       }
     }
-    // Draw rounded rect border on top
-    rframe(x, y, size, size, r, 2, tileColor(g.id), 0);
   } else {
     const uint32_t c = g.missing.empty() ? tileColor(g.id) : 5;
     rbox(x, y, size, size, r, c);

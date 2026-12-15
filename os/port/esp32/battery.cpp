@@ -85,7 +85,14 @@ void sample(void *) {
   }
 }
 #else
+constexpr uint32_t kRetryIntervalUs = 200000;  // try again quickly until the first valid read
+uint32_t lastSample = 0;
 void sample(void *) {
+  const uint32_t now = micros();
+  const uint32_t interval =
+      percent.load(std::memory_order_relaxed) < 0 ? kRetryIntervalUs : kSampleIntervalUs;
+  if (lastSample && now - lastSample < interval) return;
+  lastSample = now;
   constexpr int kBatteryPin = 1;
   constexpr int kSamples = 8;
   int total = 0, count = 0;
@@ -128,9 +135,10 @@ void batteryBegin() {
   lastSample = micros() - kSampleIntervalUs;
   timerPeriodic("battery", kSettleUs, sample, nullptr);
 #else
-  // Boot samples before the stick timer starts; subsequent reads run on that same timer task.
+  // The first read after power-on can catch the divider while it is still
+  // settling. Start the timer fast; sample() backs off to 5 s after a valid read.
   sample(nullptr);
-  timerPeriodic("battery", kSampleIntervalUs, sample, nullptr);
+  timerPeriodic("battery", kRetryIntervalUs, sample, nullptr);
 #endif
 }
 

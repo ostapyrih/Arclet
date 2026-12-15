@@ -40,6 +40,7 @@ hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
     c.name = d.display == DisplayKind::ILI9341_SPI ? "ILI9341" : d.display == DisplayKind::ST7735_SPI ? "ST7735" : "ST7789";
     c.rst = s.rst;
     c.backlight = s.backlight;
+    c.backlight_pwm_hz = s.backlight_pwm_hz;
     c.width = s.width;
     c.height = s.height;
     c.swap_xy = s.swap_xy;

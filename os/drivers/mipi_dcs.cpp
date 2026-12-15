@@ -60,6 +60,10 @@ bool MipiDcs::begin(hal::SpiPanelBus *bus) {
   }
   slot_free_ = hal::semBinary(true);
   ready_ = hal::semBinary(false);
+  if (cfg_.backlight >= 0 && cfg_.backlight_pwm_hz) {
+    backlight_pwm_ = hal::backlightPwmBegin(cfg_.backlight, cfg_.backlight_pwm_hz);
+    if (!backlight_pwm_) hal::gpioOutput(cfg_.backlight, false);
+  }
   task_ = hal::taskSpawn("display", taskEntry, this, 4096, hal::kPrioDisplay, hal::kCoreSystem);
   return task_ != nullptr;
 }
@@ -100,16 +104,15 @@ void MipiDcs::render(const Job &j) {
 void MipiDcs::taskEntry(void *self) { static_cast<MipiDcs *>(self)->loop(); }
 
 void MipiDcs::loop() {
-  bool panel_on = false;
   for (;;) {
     hal::semTake(ready_, hal::kForever);
     const bool profile = diagnostics::profiling();
     const uint32_t start = profile ? hal::micros() : 0;
     render(work_);
-    if (!panel_on) {
+    if (!panel_on_) {
       cmd(DISPON);  // the command waits for the initial pixel transfers to finish
-      if (cfg_.backlight >= 0) hal::gpioWrite(cfg_.backlight, true);
-      panel_on = true;
+      panel_on_ = true;
+      applyBacklight();
     }
     if (profile && diagnostics::profiling()) diagnostics::frameRendered(start);
     hal::semGive(slot_free_);
@@ -154,7 +157,15 @@ void MipiDcs::setTheme(uint16_t fg, uint16_t bg) {
 }
 
 void MipiDcs::setBrightness(uint8_t level) {
-  if (cfg_.backlight >= 0) hal::gpioWrite(cfg_.backlight, level > 0);  // PWM dimming: later (H1 has a MOSFET)
+  if (cfg_.backlight < 0) return;
+  waitFrame();  // serialize with the display task's first-frame backlight enable
+  brightness_ = level;
+  if (panel_on_) applyBacklight();
+}
+
+void MipiDcs::applyBacklight() {
+  if (backlight_pwm_) hal::backlightPwmWrite(brightness_);
+  else if (cfg_.backlight >= 0) hal::gpioWrite(cfg_.backlight, brightness_ > 0);
 }
 
 }  // namespace arclet::drivers

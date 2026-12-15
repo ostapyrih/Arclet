@@ -16,6 +16,7 @@
 #include "engine/api.h"
 #include "engine/mixer.h"
 #include "hal/hal.h"
+#include "hal/net.h"
 #include "hal/ota.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
@@ -697,6 +698,9 @@ class FirmwareHost : public launcher::LauncherHost {
     return s;
   }
   int battery() override { return hal::batteryPercent(); }
+  int64_t unixTime() override {
+    return hal::net::unixTimeMillis() / 1000;
+  }
 } g_host;
 #include "kernel/cloud.inc"
 

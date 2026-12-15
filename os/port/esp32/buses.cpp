@@ -2,6 +2,7 @@
 #include <driver/gpio.h>
 #include <esp_attr.h>
 #include <driver/i2c_master.h>
+#include <driver/ledc.h>
 #include <driver/spi_master.h>
 #include <esp_adc/adc_cali_scheme.h>
 #include <esp_adc/adc_oneshot.h>
@@ -32,6 +33,29 @@ void gpioOutput(int pin, bool level) {
 }
 bool gpioRead(int pin) { return gpio_get_level(gpio_num_t(pin)) != 0; }
 void gpioWrite(int pin, bool level) { gpio_set_level(gpio_num_t(pin), level); }
+
+// The audio buzzer uses timer 0/channel 0.
+bool backlightPwmBegin(int pin, uint32_t hz) {
+  ledc_timer_config_t timer = {};
+  timer.speed_mode = LEDC_LOW_SPEED_MODE;
+  timer.duty_resolution = LEDC_TIMER_8_BIT;
+  timer.timer_num = LEDC_TIMER_1;
+  timer.freq_hz = hz;
+  timer.clk_cfg = LEDC_AUTO_CLK;
+  if (ledc_timer_config(&timer) != ESP_OK) return false;
+
+  ledc_channel_config_t channel = {};
+  channel.gpio_num = pin;
+  channel.speed_mode = LEDC_LOW_SPEED_MODE;
+  channel.channel = LEDC_CHANNEL_1;
+  channel.timer_sel = LEDC_TIMER_1;
+  return ledc_channel_config(&channel) == ESP_OK;
+}
+
+void backlightPwmWrite(uint8_t level) {
+  const uint32_t duty = level == 255 ? 256 : level;
+  ledc_set_duty_and_update(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty, 0);
+}
 
 namespace {
 // 12-bit reading, full range (12 dB attenuation), as the sticks and battery divider expect.

@@ -40,6 +40,7 @@ struct SpiDisplay {
   uint8_t x_gap, y_gap;  // where the visible area starts in controller RAM (ST7735 0.96": 26, 1)
   bool bgr;              // panel wired blue-first (typical for ILI9341 and ST7735)
   int8_t sd_miso = -1, sd_cs = -1;  // optional microSD on the panel's SPI bus
+  uint32_t backlight_pwm_hz = 0;  // 0 = GPIO on/off
 };
 
 // Virtual buttons: the game bits are ARC_BTN_* (system_api.h); HOME is the system's.

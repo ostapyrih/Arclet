@@ -171,6 +171,7 @@ class LauncherHost {
   virtual void refreshStorageInfo() {}
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
+  virtual int64_t unixTime() { return 0; }  // UTC seconds; 0 before clock sync
 };
 
 // Shows the menu until the player picks a game; returns its id.

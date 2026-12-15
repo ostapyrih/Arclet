@@ -10,6 +10,8 @@ void gpioInput(int pin, bool pullup);
 void gpioOutput(int pin, bool level);
 bool gpioRead(int pin);
 void gpioWrite(int pin, bool level);
+bool backlightPwmBegin(int pin, uint32_t hz);  // starts at zero duty
+void backlightPwmWrite(uint8_t level);  // 0 = off, 255 = full duty
 int adcRead(int pin);  // raw 12-bit reading of an analog pin (0..4095), -1 = not an ADC pin
 
 class I2cBus {

@@ -140,7 +140,9 @@ class SimHost : public LauncherHost {
       if (k >= 100) u.state = UpdateInfo::RESTARTING, upd_at = frame;
     }
     if (u.state == UpdateInfo::RESTARTING && k == 40) printf("[launcher] restart into 0.2.0\n");
-    if (st.state == StoreInfo::LOADING && frame - store_at > 50) {
+    const char *store_mode = getenv("ARCLET_SIM_STORE");
+    const bool store_stalled = store_mode && !strcmp(store_mode, "stalled");
+    if (st.state == StoreInfo::LOADING && frame - store_at > 50 && !store_stalled) {
       st.state = StoreInfo::READY, st.cached = false, st.date = "2026-12-12";
       fillStore();
     }
@@ -284,5 +286,9 @@ class SimHost : public LauncherHost {
     return i;
   }
   int battery() override { return 87; }
+  int64_t unixTime() override {
+    // A repeatable clock for screenshots and headless runs.
+    return n.state == NetInfo::CONNECTED ? 1797338040 + g_sys->millis() / 1000 : 0;
+  }
 };
 }  // namespace arclet::launcher::sim

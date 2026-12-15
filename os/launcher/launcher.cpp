@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include <algorithm>
 #include <functional>
@@ -322,8 +323,32 @@ void statusBar(const std::string &title) {
   S->text_font(L.small);
   const int y = L.compact ? 1 : 3;
   const int indicators = wifiIcon(battery(L.w - L.pad, y) - 4, y);
-  const int titleWidth = std::min(L.w * 2 / 3, indicators - L.pad - 2);
-  S->text_draw(fit(title, titleWidth).c_str(), L.pad, y, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
+  char clock[6] = "--:--";
+  const time_t timestamp = H->unixTime();
+  tm utc{};
+  if (timestamp > 0 && gmtime_r(&timestamp, &utc)) {
+    if (lang() == ARC_LANG_UK) {
+      // Kyiv starts/ends daylight saving at 01:00 UTC on the last Sunday
+      // in March/October, respectively.
+      const bool afterTransition = utc.tm_mday - utc.tm_wday + 7 > 31 &&
+                                   (utc.tm_wday != 0 || utc.tm_hour >= 1);
+      const bool summer = (utc.tm_mon > 2 && utc.tm_mon < 9) ||
+                          (utc.tm_mon == 2 && afterTransition) || (utc.tm_mon == 9 && !afterTransition);
+      utc.tm_hour = (utc.tm_hour + (summer ? 3 : 2)) % 24;
+    }
+    strftime(clock, sizeof clock, "%H:%M", &utc);
+  }
+  const uint32_t ink = L.mono ? 7 : 6;
+  const int clockWidth = S->text_width(clock);
+  const int clockLeft = L.w / 2 - clockWidth / 2;
+  int titleWidth = std::min(L.w * 2 / 3, indicators - L.pad - 2);
+  if (clockLeft >= L.pad && clockLeft + clockWidth + 2 <= indicators) {
+    S->text_draw(clock, L.w / 2, y, ink, ARC_ALIGN_CENTER);
+    titleWidth = clockLeft - L.pad - 2;
+  }
+  if (titleWidth >= S->text_width("..")) {
+    S->text_draw(fit(title, titleWidth).c_str(), L.pad, y, ink, ARC_ALIGN_LEFT);
+  }
   if (L.mono) S->gfx_fill_rect(0, L.bar_h - 2, L.w, 1, 7);
   S->text_font(L.font);
 }
@@ -1242,7 +1267,11 @@ bool storeInstallScreen(const StoreGame &g) {
 // updated with it. Returns the id to start ("store") or "".
 std::string openSystemApp(const char *id, const char *title) {
   if (H->appInstalled(id)) return id;
-  bool refreshed = false;
+  constexpr uint32_t kCatalogTimeoutMs = 90000;
+  constexpr uint32_t kLoadingRedrawMs = 100;
+  uint32_t requestedAt = 0;
+  uint32_t lastDrawAt = 0;
+  bool waiting = false;
   for (int frames = 0;; frames++) {
     const StoreInfo st = H->store();
     const StoreGame *app = nullptr;
@@ -1256,6 +1285,7 @@ std::string openSystemApp(const char *id, const char *title) {
       if (dialog(title, T(S_NEED_WIFI), {T(S_WIFI), T(S_BACK)}, 0) != 0) return "";
       wifiScreen();
       if (H->net().state != NetInfo::CONNECTED) return "";
+      waiting = false;
       continue;
     }
     if (app) {
@@ -1263,19 +1293,30 @@ std::string openSystemApp(const char *id, const char *title) {
       if (dialog(title, fmt(S_GET_STORE, kb(g.size)), {T(S_INSTALL), T(S_BACK)}, 0) != 0) return "";
       return storeInstallScreen(g) ? id : "";
     }
-    if (!refreshed) {  // the catalog lists the Store app: fetch it
+    if (!waiting) {  // the catalog lists the Store app: fetch it
       H->storeRefresh();
-      refreshed = true;
+      requestedAt = S->millis();
+      waiting = true;
       frames = 0;
-    } else if (frames > 2 && st.state == StoreInfo::FAILED) {
+    } else if (frames > 2 && (st.state == StoreInfo::FAILED ||
+                             (st.state == StoreInfo::READY && !st.error.empty()))) {
       notice(T(S_STORE_FAILED), st.error);
       return "";
     } else if (frames > 2 && st.state == StoreInfo::READY) {
       notice(title, T(S_STORE_MISSING));
       return "";
+    } else if (S->millis() - requestedAt >= kCatalogTimeoutMs) {
+      S->log("[store] launcher timed out waiting for the catalog\n");
+      notice(T(S_STORE_FAILED), T(S_STORE_TIMEOUT));
+      return "";
     }
     S->next_frame();
     if (!H->launchRequest().empty() || (H->navigation() & ARC_BTN_B)) return "";
+    // Keep polling input at the UI frame rate, but leave the system core time
+    // for networking instead of converting the same panel image every frame.
+    const uint32_t now = S->millis();
+    if (frames && now - lastDrawAt < kLoadingRedrawMs) continue;
+    lastDrawAt = now;
     S->gfx_clear(L.bg);
     statusBar(T(S_STORE));
     S->text_font(L.font);
@@ -1875,6 +1916,7 @@ class AppHost : public LauncherHost {
   bool appInstalled(const std::string &id) override { return h->appInstalled(id); }
   SystemInfo info() override { return h->info(); }
   int battery() override { return h->battery(); }
+  int64_t unixTime() override { return h->unixTime(); }
 } g_app_host;
 
 namespace kit {

@@ -39,6 +39,7 @@ const char *const kEn[S_COUNT] = {
     "Gamepad lost", "The game is paused.\nTurn the gamepad on.", "The game is paused.\nTurn the gamepad on\nor press a button.",
     "Not enough RAM for this Java game.",
     "Players", "Add player", "Rename current", "Name", "Invalid or duplicate name.", "Could not save player.",
+    "The catalog took too long.\nCheck Wi-Fi and try again.",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -73,6 +74,7 @@ const char *const kUk[S_COUNT] = {
     "Геймпад відключився", "Гра на паузі.\nУвімкни геймпад.", "Гра на паузі.\nУвімкни геймпад\nабо натисни кнопку.",
     "Бракує RAM для цієї Java-гри.",
     "Гравці", "Додати гравця", "Змінити ім’я", "Ім’я", "Некоректне або зайняте ім’я.", "Не вдалося зберегти профіль.",
+    "Каталог не відповів вчасно.\nПеревір Wi-Fi й спробуй ще раз.",
 };
 }  // namespace
 

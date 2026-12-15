@@ -16,6 +16,7 @@ struct DcsConfig {
   bool swap_xy, mirror_x, mirror_y, invert_colors, bgr;
   uint8_t x_gap, y_gap;
   bool st7735;        // 16 bpp is COLMOD 0x05 there
+  uint32_t backlight_pwm_hz;
 };
 
 class MipiDcs : public hal::DisplayDevice {
@@ -50,6 +51,7 @@ class MipiDcs : public hal::DisplayDevice {
   void cmd(uint8_t c, const uint8_t *d = nullptr, size_t n = 0) { bus_->command(c, d, n); }
   void sendRect(int x, int y, int w, int h, const void *px, size_t bytes);
   void initPanel();
+  void applyBacklight();
 
   DcsConfig cfg_;
   hal::SpiPanelBus *bus_ = nullptr;
@@ -60,6 +62,8 @@ class MipiDcs : public hal::DisplayDevice {
   Job work_;
   uint32_t band_hash_[kMaxBands];
   bool hash_valid_ = false;
+  bool panel_on_ = false, backlight_pwm_ = false;
+  uint8_t brightness_ = 255;
 };
 
 }  // namespace arclet::drivers

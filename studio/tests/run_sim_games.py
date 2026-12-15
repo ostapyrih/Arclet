@@ -49,9 +49,18 @@ r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "m
 ok = r.returncode == 0 and "store installed snake" in r.stdout and "store install racer-s3" not in r.stdout
 print(f"{'ok  ' if ok else 'FAIL'} compact Store paging and installation")
 fails += not ok
-# Launcher: pick Ukrainian at first run, go to the Settings card, change the
-# language back on a fresh library.
+# Launcher: a stalled catalog must leave the loading screen.
 subprocess.run([sys.executable, os.path.join(ROOT, "studio", "sim_build.py"), "launcher"], check=True, stdout=subprocess.DEVNULL)
+script = os.path.join(tmp, "store_timeout_input.txt")
+open(script, "w").write("20 RIGHT\n22 -\n30 A\n32 -\n")
+result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", "color",
+                         "--frames", "5500", "--input", script, "--saves", tmp], cwd=ROOT,
+                        env=dict(env, ARCLET_SIM_LANG="0", ARCLET_SIM_STORE="stalled"),
+                        capture_output=True, text=True, timeout=60)
+ok = result.returncode == 0 and "[store] launcher timed out waiting for the catalog" in result.stdout
+print(f"{'ok  ' if ok else 'FAIL'} launcher times out when the Store catalog stalls")
+fails += not ok
+# Pick Ukrainian at first run, then switch the language back in Settings.
 script = os.path.join(tmp, "launcher_input.txt")
 open(script, "w").write("20 RIGHT\n22 -\n30 A\n32 -\n50 RIGHT\n52 -\n56 RIGHT\n58 -\n62 RIGHT\n64 -\n70 A\n72 -\n80 RIGHT\n82 -\n")
 for display in ("color", "mono"):

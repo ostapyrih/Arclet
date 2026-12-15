@@ -17,25 +17,27 @@ namespace arclet::launcher {
 
 namespace {
 
+// Base64 digit value, or -1 for characters outside the alphabet.
+static int base64Value(unsigned char ch) {
+  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+  if (ch == '+') return 62;
+  if (ch == '/') return 63;
+  return -1;
+}
+
 // Base64 decode (RFC 4648, no padding required). Returns empty vector on invalid input.
 static std::vector<uint8_t> base64Decode(const std::string &in) {
-  static const int8_t kTable[256] = {
-    ['A']=0,['B']=1,['C']=2,['D']=3,['E']=4,['F']=5,['G']=6,['H']=7,['I']=8,['J']=9,['K']=10,['L']=11,['M']=12,['N']=13,['O']=14,['P']=15,
-    ['Q']=16,['R']=17,['S']=18,['T']=19,['U']=20,['V']=21,['W']=22,['X']=23,['Y']=24,['Z']=25,
-    ['a']=26,['b']=27,['c']=28,['d']=29,['e']=30,['f']=31,['g']=32,['h']=33,['i']=34,['j']=35,['k']=36,['l']=37,['m']=38,['n']=39,['o']=40,['p']=41,
-    ['q']=42,['r']=43,['s']=44,['t']=45,['u']=46,['v']=47,['w']=48,['x']=49,['y']=50,['z']=51,
-    ['0']=52,['1']=53,['2']=54,['3']=55,['4']=56,['5']=57,['6']=58,['7']=59,['8']=60,['9']=61,
-    ['+']=62,['/']=63
-  };
   std::vector<uint8_t> out;
   out.reserve(in.size() * 3 / 4);
   uint32_t val = 0;
   int bits = 0;
   for (unsigned char ch : in) {
     if (ch == '=') break;
-    int v = kTable[ch];
+    int v = base64Value(ch);
     if (v < 0) return {};
-    val = (val << 6) | v;
+    val = (val << 6) | uint32_t(v);
     bits += 6;
     if (bits >= 8) {
       bits -= 8;

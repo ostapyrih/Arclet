@@ -59,6 +59,38 @@ static void hostTests() {
 
 // usage: store_test <name> <catalog.json> <sig> <expected Check> <games> <module of "bounce" or -> ...
 int main(int argc, char **argv) {
+  if (argc == 3 && !strcmp(argv[1], "--v1")) {
+    const std::string dir = argv[2];
+    auto read = [&](const char *name) {
+      auto data = readFile((dir + "/" + name + ".json").c_str());
+      return std::string(data.begin(), data.end());
+    };
+    auto sig = [&](const char *name) { return readFile((dir + "/" + name + ".json.sig").c_str()); };
+    store::Index index;
+    store::Catalog page, system;
+    store::Entry detail;
+    using store::Check;
+    constexpr uint8_t arch = ARC_ARCH_XTENSA_ESP32;
+    expect(store::parseIndex(read("index"), sig("index"), index) == Check::Ok && index.total == 1 && index.pages == 1,
+           "v1 signed index");
+    expect(store::parseIndex(read("index") + " ", sig("index"), index) == Check::BadSignature,
+           "v1 tampered index rejected");
+    expect(store::parsePage(read("page"), sig("page"), index, 1, page, arch) == Check::Ok &&
+           page.games.size() == 1 && page.games[0].id == "bounce" && page.games[0].url.empty(), "v1 summary without package fields");
+    expect(store::parsePage(read("page"), sig("page"), index, 2, page, arch) == Check::BadCatalog,
+           "v1 wrong page rejected");
+    expect(store::parsePage(read("wrong"), sig("wrong"), index, 1, page, arch) == Check::BadCatalog,
+           "v1 signed page from another revision rejected");
+    expect(store::parsePage(read("oversized"), sig("oversized"), index, 1, page, arch) == Check::BadCatalog,
+           "v1 page size bounded even when signed");
+    expect(store::parseSystem(read("system"), sig("system"), index, system, arch) == Check::Ok &&
+           system.find("store") && system.find("store")->system, "v1 separate signed system updates");
+    expect(store::parseDetail(read("detail"), sig("detail"), index, "bounce", detail, arch) == Check::Ok &&
+           detail.url.find("https://example.org/") == 0, "v1 verified install by ID");
+    expect(store::parseDetail(read("detail"), sig("detail"), index, "wrong", detail, arch) == Check::BadCatalog,
+           "v1 rejects another ID's signed install details");
+    return fails ? 1 : 0;
+  }
   hostTests();
   for (int i = 1; i + 5 < argc; i += 6) {
     const char *name = argv[i];

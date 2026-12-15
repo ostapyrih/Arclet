@@ -71,6 +71,8 @@ struct StoreInfo {
   bool cached = false;  // the list was not refreshed online since boot
   std::string date, error;
   std::vector<StoreGame> games;
+  uint32_t page = 1, pages = 1;
+  uint64_t page_generation = 0; // zero means the host did not opt into stable snapshots
   enum Job { JOB_NONE, JOB_DOWNLOADING, JOB_DONE, JOB_FAILED } job = JOB_NONE;
   std::string job_id, job_error;
   int progress = 0;  // DOWNLOADING: 0..100
@@ -150,6 +152,10 @@ class LauncherHost {
   // store (spec 7.1)
   virtual StoreInfo store() { return {}; }
   virtual void storeRefresh() {}
+  virtual StoreInfo storeBrowse(uint64_t) { return store(); }
+  virtual void storePage(uint32_t page) { if (page) storeRefresh(); }
+  virtual void storeDetail(const std::string &) {}
+  virtual int storeDetailStatus(StoreGame &) { return -2; }  // old simulator / no detail support
   virtual void storeInstall(const std::string &id) { (void)id; }
   // Is this system app (the Store, "store") installed?
   virtual bool appInstalled(const std::string &id) { (void)id; return false; }

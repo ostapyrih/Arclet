@@ -121,4 +121,33 @@ subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-
                 os.path.join(K, "store", "catalog.cpp"), os.path.join(K, "update", "manifest.cpp"),
                 os.path.join(K, "loader", "loader.cpp"), os.path.join(K, "loader", "ed25519_verify.cpp"),
                 os.path.join(K, "loader", "sha512.cpp"), "-o", exe], check=True)
-sys.exit(subprocess.run([exe] + cases).returncode)
+subprocess.run([exe] + cases, check=True)
+
+rev = "a" * 64
+v1 = {"format": 1, "revision": rev}
+original = json.load(open(os.path.join(good, "catalog.json")))
+
+def absolute(g):
+    g = dict(g)
+    g["url"] = "https://example.org/store/" + g["url"]
+    if "downloads" in g:
+        g["downloads"] = {arch: dict(dl, url="https://example.org/store/" + dl["url"])
+                          for arch, dl in g["downloads"].items()}
+    return g
+
+summary = {k:v for k,v in bounce.items() if k not in ("url", "sha512", "downloads")}
+system = absolute(next(g for g in original["games"] if g["id"] == "store"))
+fixtures = {"index": dict(v1, pages=1, total=1, date="2026-12-12"),
+            "page": dict(v1, page=1, games=[summary]),
+            "wrong": dict(v1, revision="b"*64, page=1, games=[summary]),
+            "oversized": dict(v1, page=1, games=[dict(summary, padding="x"*8192)]),
+            "system": dict(v1, games=[system]),
+            "detail": dict(v1, game=absolute(bounce))}
+for name, data in fixtures.items():
+    path = os.path.join(tmp, name + ".json")
+    raw = json.dumps(data).encode()
+    with open(path, "wb") as target:
+        target.write(raw)
+    with open(path + ".sig", "wb") as target:
+        target.write(arcrelease.sign(raw, os.path.join(tmp, "project.key")))
+sys.exit(subprocess.run([exe, "--v1", tmp]).returncode)

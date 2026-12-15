@@ -113,6 +113,10 @@ typedef struct ArcSystemApi {
   /* Start this game once the app returns from game_main (the "Play" button). */
   void (*launch_after)(const char *id);
   const struct ArcJavaHost *java_host; /* only while launching an installed MIDlet */
+  void (*store_page)(uint32_t page); /* 1-based; 0 releases page */
+  void (*store_page_info)(uint32_t *page, uint32_t *pages);
+  void (*store_detail)(const char *id); /* load full verified record by ID */
+  int (*store_detail_status)(ArcStoreGame *out); /* 0 pending, 1 ready, -1 failed, -2 unsupported */
 } ArcSystemApi;
 
 #ifdef __cplusplus

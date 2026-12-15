@@ -88,7 +88,7 @@ void updateApps(const network::Status &st) {
   if (!st.catalog || st.catalog_cached || st.catalog.get() == done_for || st.job == network::Job::Downloading) return;
   done_for = st.catalog.get();
   for (const store::Entry &e : st.catalog->games) {
-    if (!e.system || e.id == "j2me") continue;  // Java updates require consent at launch
+    if (!e.system || e.id == "j2me" || e.id == "store") continue;  // These apps show updates at launch.
     const library::Game *have = library::find(e.id.c_str());
     if (!have || have->manifest.kind != ARC_KIND_SYSTEM || have->manifest.game_version >= e.version) continue;
     if (store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()))) continue;
@@ -385,7 +385,7 @@ class FirmwareHost : public launcher::LauncherHost {
       if (command.operation != "install" && command.operation != "update") return finish("unknown action");
       if (installed && installed->java) return finish("different game");
       if (!installed && command.operation == "update") return finish("not installed");
-      network::storeRefresh();
+      network::storeRemoteDetail(command.game);
       phase = Refresh;
       return downloading();
     }
@@ -402,9 +402,9 @@ class FirmwareHost : public launcher::LauncherHost {
       return finish("");
     }
     if (phase == Refresh) {
-      if (st.store == network::Store::Loading) return downloading();
-      const auto *entry = st.catalog ? st.catalog->find(command.game) : nullptr;
-      if (!entry || entry->system || !st.store_error.empty()) return finish("catalog unavailable");
+      if (st.remote_detail_loading) return downloading();
+      const auto *entry = st.remote_detail && st.remote_detail->id == command.game ? st.remote_detail.get() : nullptr;
+      if (!entry || entry->system) return finish("catalog unavailable");
       if (store::systemMisfit(*entry, caps::current().arch, update::parseVersion(network::version())) ||
           !missingText(store::manifestOf(*entry)).empty()) return finish("incompatible");
       auto *have = library::find(command.game.c_str());
@@ -496,7 +496,36 @@ class FirmwareHost : public launcher::LauncherHost {
   }
 
   bool preparingJava = false;  // reserve the single Store job for the launch dialog
-  launcher::StoreInfo store() override {
+  launcher::StoreGame storeRow(const store::Entry &e) {
+      const bool uk = settings::get().language == ARC_LANG_UK;
+      launcher::StoreGame g;
+      g.id = e.id;
+      g.system = e.system;
+      g.title = uk ? e.name_uk : e.name_en;
+      g.description = uk ? e.desc_uk : e.desc_en;
+      g.author = e.author, g.genre = e.genre, g.license = e.license;
+      g.icon_base64 = e.icon_base64;
+      g.version = e.version_text, g.version_num = e.version, g.size = e.size;
+      if (const library::Game *have = library::find(e.id.c_str()))
+        g.state = have->manifest.game_version < e.version ? launcher::StoreGame::UPDATE : launcher::StoreGame::INSTALLED;
+      const char *misfit = store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()));
+      if (misfit && !strcmp(misfit, "system")) g.missing = uk ? "новіша система" : "a newer system";
+      else if (misfit) g.missing = uk ? "версія для цього чипа" : "a version for this chip";
+      else g.missing = missingText(store::manifestOf(e));
+      return g;
+  }
+  launcher::StoreInfo store() override { return storeInfo(false); }
+  launcher::StoreInfo storeBrowse(uint64_t known) override { return storeInfo(true, known); }
+  void storePage(uint32_t page) override { network::storePage(page); }
+  void storeDetail(const std::string &id) override { network::storeDetail(id); }
+  int storeDetailStatus(launcher::StoreGame &out) override {
+    auto st = network::status();
+    if (st.detail_loading) return 0;
+    if (!st.detail) return -1;
+    out = storeRow(*st.detail);
+    return 1;
+  }
+  launcher::StoreInfo storeInfo(bool browse, uint64_t known = 0) {
     const network::Status st = network::status();
     static uint32_t seen_installs = 0;
     if (st.installs != seen_installs) {  // a game arrived: the library shows it at once
@@ -522,27 +551,17 @@ class FirmwareHost : public launcher::LauncherHost {
     o.job_id = st.job_id;
     o.job_error = st.job_error;
     o.progress = st.job_progress;
-    if (!st.catalog) return o;
-    if (!preparingJava) updateApps(st);
-    o.date = st.catalog->date;
-    const bool uk = settings::get().language == ARC_LANG_UK;
-    for (const store::Entry &e : st.catalog->games) {
-      launcher::StoreGame g;
-      g.id = e.id;
-      g.system = e.system;
-      g.title = uk ? e.name_uk : e.name_en;
-      g.description = uk ? e.desc_uk : e.desc_en;
-      g.author = e.author, g.genre = e.genre, g.license = e.license;
-      g.icon_base64 = e.icon_base64;
-      g.version = e.version_text, g.version_num = e.version, g.size = e.size;
-      if (const library::Game *have = library::find(e.id.c_str()))
-        g.state = have->manifest.game_version < e.version ? launcher::StoreGame::UPDATE : launcher::StoreGame::INSTALLED;
-      const char *misfit = store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()));
-      if (misfit && !strcmp(misfit, "system")) g.missing = uk ? "новіша система" : "a newer system";
-      else if (misfit) g.missing = uk ? "версія для цього чипа" : "a version for this chip";
-      else g.missing = missingText(store::manifestOf(e));
-      o.games.push_back(g);
+    if (st.catalog && !preparingJava) updateApps(st);
+    if (browse) o.page_generation = (uint64_t(st.page_epoch) << 32) | st.installs;
+    const auto &selected = browse ? st.page_catalog : st.catalog;
+    if (!selected) {
+      if (browse && o.state == launcher::StoreInfo::READY) o.state = launcher::StoreInfo::EMPTY;
+      return o;
     }
+    o.date = selected->date;
+    if (browse) { o.page = st.page; o.pages = st.pages; }
+    if (!browse || known != o.page_generation)
+      for (const auto &entry : selected->games) o.games.push_back(storeRow(entry));
     return o;
   }
   bool appInstalled(const std::string &id) override {
@@ -886,8 +905,8 @@ void devCommand(int c) {
     hal::log("[net] wifi %d '%s' %s, %u networks seen; update %d %s %s; url %s\n", int(st.wifi), st.ssid.c_str(),
              st.ip.c_str(), unsigned(st.networks.size()), int(st.update), st.version.c_str(), st.error.c_str(),
              network::updateUrl().c_str());
-    hal::log("[store] state %d, %u games%s, %s; job %d %s %d%% %s; url %s\n", int(st.store),
-             unsigned(st.catalog ? st.catalog->games.size() : 0), st.catalog_cached ? " (cached)" : "",
+    hal::log("[store] state %d, page %u/%u (%u games), %s; job %d %s %d%% %s; url %s\n", int(st.store),
+             unsigned(st.page), unsigned(st.pages), unsigned(st.page_catalog ? st.page_catalog->games.size() : 0),
              st.store_error.c_str(), int(st.job), st.job_id.c_str(), st.job_progress, st.job_error.c_str(),
              network::storeUrl().c_str());
   }

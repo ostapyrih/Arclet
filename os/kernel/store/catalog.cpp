@@ -66,7 +66,7 @@ bool safeId(const std::string &id) {  // it becomes a file name
   return true;
 }
 
-bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e) {
+bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e, bool summary = false) {
   e.id = g["id"].asString();
   if (!safeId(e.id)) return false;
   e.version_text = g["version"].asString();
@@ -99,6 +99,12 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   if (!g["sessions"].isNull()) { e.needs |= ARC_FEAT_SESSIONS; e.uses |= ARC_FEAT_SESSIONS; }
   e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
   e.ram = uint32_t(g["ram"].asNumber(0));
+  if (summary) {
+    const double size = g["size"].asNumber(0);
+    if (!ok || size < 1 || size >= 16e6 || !e.version || !e.archs || !e.display_modes) return false;
+    e.size = uint32_t(size);
+    return true;
+  }
   const json::Value *download = &g;
   for (const auto &a : kArchs)
     if (a.bits == (1u << arch) && !g["downloads"][a.name].isNull()) download = &g["downloads"][a.name];
@@ -128,9 +134,7 @@ const Entry *Catalog::find(const std::string &id) const {
   return nullptr;
 }
 
-Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std::string &url, Catalog &out, uint8_t arch) {
-  out = Catalog{};
-  const char *signer = nullptr;
+static Check signedStore(const std::string &text, const std::vector<uint8_t> &sig, const char *&signer) {
   switch (loader::verifyDetached(reinterpret_cast<const uint8_t *>(text.data()), text.size(), sig.data(), sig.size(),
                                  &signer, "store")) {
     case loader::Error::None: break;
@@ -139,6 +143,14 @@ Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std:
     case loader::Error::BadSignature: return Check::BadSignature;
     default: return Check::Unsigned;
   }
+  return Check::Ok;
+}
+
+Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std::string &url, Catalog &out, uint8_t arch) {
+  out = Catalog{};
+  const char *signer = nullptr;
+  const auto status = signedStore(text, sig, signer);
+  if (status != Check::Ok) return status;
   out.signer = signer ? signer : "";
   json::Value root;
   if (!json::parse(text, root) || root["format"].asNumber(-1) != 0 || root["games"].kind != json::Value::Array)
@@ -148,6 +160,88 @@ Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std:
     Entry e;
     if (entry(g, url, arch, e) && !out.find(e.id)) out.games.push_back(e);
   }
+  return Check::Ok;
+}
+
+static Check signedV1(const std::string &text, const std::vector<uint8_t> &sig,
+                      size_t limit, json::Value &root, const char *&signer) {
+  if (text.empty() || text.size() > limit) return Check::BadCatalog;
+  const auto status = signedStore(text, sig, signer);
+  if (status != Check::Ok) return status;
+  return json::parse(text, root) && root["format"].asNumber(-1) == 1 ? Check::Ok : Check::BadCatalog;
+}
+
+static bool boundedInt(const json::Value &value, uint32_t min, uint32_t max, uint32_t &out) {
+  const double n = value.asNumber(-1);
+  if (!(n >= double(min) && n <= double(max)) || n != double(uint32_t(n))) return false;
+  out = uint32_t(n);
+  return true;
+}
+
+Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out) {
+  json::Value root;
+  const char *signer = nullptr;
+  const auto status = signedV1(text, sig, 1024, root, signer);
+  if (status != Check::Ok) return status;
+  Index index;
+  index.revision = root["revision"].asString();
+  uint8_t digest[32];
+  for (const char c : index.revision)
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return Check::BadCatalog;
+  index.date = root["date"].asString();
+  if (!hex(index.revision, digest, sizeof digest) || index.date.size() != 10 ||
+      !boundedInt(root["total"], 0, 1000000, index.total) ||
+      !boundedInt(root["pages"], 0, index.total, index.pages) ||
+      index.pages < (index.total + 7)/8) return Check::BadCatalog;
+  out = std::move(index);
+  return Check::Ok;
+}
+
+static Check parseGroup(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
+                        uint32_t page, bool system, Catalog &out, uint8_t arch) {
+  json::Value root;
+  const char *signer = nullptr;
+  const auto status = signedV1(text, sig, system ? 16384 : 8192, root, signer);
+  if (status != Check::Ok) return status;
+  if (root["revision"].asString() != index.revision ||
+      (!system && (page == 0 || page > index.pages || root["page"].asNumber(-1) != page)))
+    return Check::BadCatalog;
+  const auto &games = root["games"];
+  if (games.kind != json::Value::Array || games.items.size() > 8 || (!system && games.items.empty()))
+    return Check::BadCatalog;
+  Catalog result;
+  result.date = index.date;
+  result.signer = signer ? signer : "";
+  for (const auto &game : games.items) {
+    Entry e;
+    if (!entry(game, "", arch, e, !system) || e.system != system || result.find(e.id) ||
+        (system && e.url.compare(0, 8, "https://") != 0)) return Check::BadCatalog;
+    result.games.push_back(std::move(e));
+  }
+  out = std::move(result);
+  return Check::Ok;
+}
+
+Check parsePage(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
+                uint32_t page, Catalog &out, uint8_t arch) {
+  return parseGroup(text, sig, index, page, false, out, arch);
+}
+
+Check parseSystem(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
+                  Catalog &out, uint8_t arch) {
+  return parseGroup(text, sig, index, 0, true, out, arch);
+}
+
+Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
+                  const std::string &id, Entry &out, uint8_t arch) {
+  json::Value root;
+  const char *signer = nullptr;
+  const auto status = signedV1(text, sig, 16384, root, signer);
+  if (status != Check::Ok) return status;
+  Entry e;
+  if (root["revision"].asString() != index.revision || !entry(root["game"], "", arch, e) ||
+      e.id != id || e.system || e.url.compare(0, 8, "https://") != 0) return Check::BadCatalog;
+  out = std::move(e);
   return Check::Ok;
 }
 

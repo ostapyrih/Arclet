@@ -69,7 +69,7 @@ class SimHost : public LauncherHost {
   bool has_update = !getenv("ARCLET_SIM_UPDATE") || strcmp(getenv("ARCLET_SIM_UPDATE"), "none");
   // Pretend store: a catalog arrives 50 frames after a refresh, a game downloads in 60.
   StoreInfo st;
-  uint32_t store_at = 0, job_at = 0;
+  uint32_t store_at = 0, job_at = 0, target_page = 1;
   StoreGame storeGame(const char *id, const char *en, const char *uk, const char *ver, uint32_t vnum, uint32_t size,
                       const char *genre, const char *den, const char *duk) {
     StoreGame g;
@@ -96,6 +96,12 @@ class SimHost : public LauncherHost {
     st.games[0].icon_base64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADExMTExMTExMTExMTExMTE8PDw8PDw8PDw8PDw8PDw8Pj4+Pj4+Pj4+Pj4+Pj4+Pg5OTk5OTk5OTk5OTk5OTk5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP//AAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAASUlJSUlJSUlJSUlJSUkAAAAAAAAAAAAAAAAAAAAAAA==";
     st.games[1].icon_base64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADk5OTkAAAAAAAAAAAAAAAA5AAA5AAAAAAAAAAAAAAAAOQAAOTk5OQAAAAAAAAAAADkAAAAAADkAAAAAAAAAAAA5OTk5AAA5AAAAAAAAAAAAAAAAAAAAOQAAAAAAAAAAAAAAxMQAADkAAAAAAAAAAAAAxMTExAA5AAAAAAAAAAAAAADExAAAOQAAAAAAAAAAAAAAAAAAADkAAAAAAAAAAAA5OTk5OTk5AAAAAAAAAAAAOQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
     st.games[2].icon_base64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+PgAAAAAAAAAAAAAAAAAAPj4AAAAAAAAAAAAAAAAAAD4+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAxMTExAAAAAAAAAAAAADExMTExMTExAAAAAAAAAAAxP//xMT//8QAAAAAAAAAAMTExMTExMTEAAAAAAAAAAAAAMTExMQAAAAAAAAAAAAAAAAA+PgAAAAAAAAAAAAAAAAAAPj4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+    if (getenv("ARCLET_SIM_STORE_PAGED")) {
+      st.page = target_page;
+      st.pages = 2;
+      if (target_page == 1) st.games.erase(st.games.begin() + 1, st.games.end());
+      else st.games.erase(st.games.begin());
+    }
     StoreGame app = storeGame("store", "Store", "Магазин", "0.1.0", 0x000100, 14000, "system", "The Arclet Store.",
                               "Магазин Arclet.");
     app.system = true;
@@ -185,6 +191,15 @@ class SimHost : public LauncherHost {
   }
   UpdateInfo update() override { return u; }
   StoreInfo store() override { return st; }
+  void storePage(uint32_t page) override {
+    if (!page) {
+      if (getenv("ARCLET_SIM_STORE_PAGED")) { st.games.clear(); printf("[launcher] released Store page\n"); }
+      return;
+    }
+    target_page = page;
+    if (getenv("ARCLET_SIM_STORE_PAGED")) printf("[launcher] requested Store page %u\n", unsigned(page));
+    storeRefresh();
+  }
   void storeRefresh() override {
     st.state = StoreInfo::LOADING;
     store_at = frame;

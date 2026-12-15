@@ -487,6 +487,24 @@ uint8_t iconPalette(uint8_t rgb332) {
   return table[rgb332];
 }
 
+// Stretch the icon's brightness into a clean 1-bit silhouette. Do this at
+// source resolution so scaling never introduces noise or repeats the conversion.
+bool monoIcon(std::vector<uint8_t> &icon) {
+  int low = 255, high = 0;
+  for (uint8_t &px : icon) {
+    const int r = ((px >> 5) & 7) * 255 / 7;
+    const int g = ((px >> 2) & 7) * 255 / 7;
+    const int b = (px & 3) * 85;
+    px = uint8_t((77 * r + 150 * g + 29 * b) >> 8);
+    low = std::min(low, int(px));
+    high = std::max(high, int(px));
+  }
+  if (low == high) return false;  // initials are more useful than a blank tile
+  const int level = low + (high - low) / 4;
+  for (uint8_t &px : icon) px = px > level ? 7 : 0;
+  return true;
+}
+
 void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
   const int r = size / 6;
   const std::string ini = initials(g.title);
@@ -494,9 +512,10 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
   S->text_font(f);
   const int ty = y + (size - f->h) / 2 + 1;
 
-  const auto icon = L.mono ? std::vector<uint8_t>{} : base64Decode(g.icon_base64);
+  auto icon = base64Decode(g.icon_base64);
+  const bool drawIcon = size > 4 && icon.size() == 256 && (!L.mono || monoIcon(icon));
 
-  if (L.mono) {
+  if (L.mono && !drawIcon) {
     if (selected) {
       rbox(x, y, size, size, r, 7);
       text(ini, x + size / 2, ty, 0, ARC_ALIGN_CENTER);
@@ -504,9 +523,9 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
       rframe(x, y, size, size, r, 1, 7, 0);
       text(ini, x + size / 2, ty, 7, ARC_ALIGN_CENTER);
     }
-  } else if (icon.size() == 256) {
+  } else if (drawIcon) {
     // The border clears the tile, so draw it first and keep the icon inside it.
-    rframe(x, y, size, size, r, 2, tileColor(g.id), 0);
+    rframe(x, y, size, size, r, L.mono && !selected ? 1 : 2, L.mono ? 7 : tileColor(g.id), 0);
     const uint8_t *src = icon.data();
     const int inset = 2, inner = size - 2 * inset, ir = r > inset ? r - inset : 0;
     for (int sy = 0; sy < inner; sy++) {
@@ -519,7 +538,8 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
         const int dx = px - cx, dy = py - cy;
         if (dx * dx + dy * dy > ir * ir) continue;
         const int src_x = sx * 16 / inner;
-        S->gfx_pixel(px + OX, py + OY, iconPalette(src[src_y * 16 + src_x]));
+        const uint8_t pixel = src[src_y * 16 + src_x];
+        S->gfx_pixel(px + OX, py + OY, L.mono ? pixel : iconPalette(pixel));
       }
     }
   } else {
@@ -1266,7 +1286,8 @@ bool storeInstallScreen(const StoreGame &g) {
 // The Store is a system app (apps/store), installed from the catalog like a game and
 // updated with it. Returns the id to start ("store") or "".
 std::string openSystemApp(const char *id, const char *title) {
-  if (H->appInstalled(id)) return id;
+  const bool shop = strcmp(id, "store") == 0;
+  if (!shop && H->appInstalled(id)) return id;
   constexpr uint32_t kCatalogTimeoutMs = 90000;
   constexpr uint32_t kLoadingRedrawMs = 100;
   uint32_t requestedAt = 0;
@@ -1289,7 +1310,12 @@ std::string openSystemApp(const char *id, const char *title) {
       continue;
     }
     if (app) {
+      if (app->state == StoreGame::INSTALLED) return id;
       const StoreGame g = *app;
+      if (g.state == StoreGame::UPDATE) {
+        const bool update = dialog(title, fmt(S_GET_STORE, kb(g.size)), {T(S_UPDATE_GAME), T(S_BACK)}, 0) == 0;
+        return update && storeInstallScreen(g) ? id : "";
+      }
       if (dialog(title, fmt(S_GET_STORE, kb(g.size)), {T(S_INSTALL), T(S_BACK)}, 0) != 0) return "";
       return storeInstallScreen(g) ? id : "";
     }

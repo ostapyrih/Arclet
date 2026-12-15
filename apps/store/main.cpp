@@ -77,15 +77,59 @@ bool installScreen(const char *id, const char *title) {
   return false;
 }
 
+bool needWifi() {
+  const char *actions[] = {"Wi-Fi", T("Back", "Назад")};
+  if (U->dialog(kStore(), T("Connect to Wi-Fi", "Підключи Wi-Fi"), actions, 2, 0) != 0) return false;
+  U->wifi_settings();
+  ArcStoreStatus st{};
+  A->store_status(&st);
+  return st.online;
+}
+
+bool gameDetail(const char *id, ArcStoreGame &g) {
+  A->store_detail(id);
+  ArcStoreStatus st{};
+  while (!S->should_exit()) {
+    A->store_status(&st);
+    if (!st.online) return false;
+    const int status = A->store_detail_status(&g);
+    if (status == 1) return true;
+    if (status == -2) return findGame(id, g); // test host uses its fixture
+    if (status < 0) {
+      notice(kStore(), T("Game details unavailable", "Не вдалося завантажити деталі гри"));
+      return false;
+    }
+    S->next_frame();
+    if (U->navigation() & ARC_BTN_B) return false;
+    S->gfx_clear(U->color(ARC_UI_BG));
+    U->status_bar(kStore());
+    S->text_font(S->font_builtin(ARC_FONT_MAIN));
+    S->text_draw(T("Loading...", "Завантажую..."), S->gfx_width()/2, S->gfx_height()/2,
+                 U->color(ARC_UI_FG), ARC_ALIGN_CENTER);
+    S->gfx_end_frame();
+  }
+  return false;
+}
+
 // ---- one game: tile, details, description, then Install / Update / Play / Back.
 void gameScreen(const char *id) {
   enum { GET, PLAY, BACK };
   int sel = 0;
   ArcStoreGame g;
-  if (!findGame(id, g)) return;
+  if (!gameDetail(id, g)) return;
+  uint32_t onlineChecked = S->millis();
   while (!S->should_exit()) {
     S->next_frame();
 
+    if (S->millis() - onlineChecked >= 250) {
+      onlineChecked = S->millis();
+      ArcStoreStatus connection{};
+      A->store_status(&connection);
+      if (!connection.online) return;
+      const int detail = A->store_detail_status(&g);
+      if (detail == -2 && !findGame(id, g)) return;
+      if (detail != 1 && detail != -2) return;
+    }
     int acts[3], n = 0;
     const char *names[3];
     if (!g.missing[0] && g.state != ARC_GAME_INSTALLED) {
@@ -109,7 +153,7 @@ void gameScreen(const char *id) {
       char title[64];
       snprintf(title, sizeof title, "%s", g.title);
       if (installScreen(id, title)) sel = 0;
-      if (!findGame(id, g)) return;
+      if (!gameDetail(id, g)) return;
       continue;
     }
 
@@ -199,7 +243,8 @@ void catalog() {
   const bool compact = w < 160 || h < 120;
   const ArcFont *main = S->font_builtin(ARC_FONT_MAIN), *small = S->font_builtin(ARC_FONT_SMALL);
   ArcStoreStatus st{};
-  bool refresh = true, wasOffline = false;
+  bool refresh = true;
+  uint32_t page = 1, pages = 1;
   uint32_t last = 0;
   while (!S->should_exit()) {
     S->next_frame();
@@ -207,14 +252,17 @@ void catalog() {
     if (nav & ARC_BTN_B) return;
     if (refresh || st.state == ARC_STORE_LOADING || S->millis() - last >= 500) {
       A->store_status(&st);
-      if (wasOffline && st.online && st.state != ARC_STORE_LOADING &&
-          (st.cached || st.state == ARC_STORE_EMPTY || st.state == ARC_STORE_FAILED)) {
-        A->store_refresh();
-        refresh = true;
-        wasOffline = false;
+      if (!st.online) {
+        A->store_page(0);
+        if (!needWifi()) return;
+        A->store_page(1);
+        sel = top = 0;
         continue;
       }
-      wasOffline = !st.online;
+      uint32_t loadedPage = 0;
+      A->store_page_info(&loadedPage, &pages);
+      if (loadedPage && loadedPage != page && st.state == ARC_STORE_READY) sel = top = 0;
+      if (loadedPage) page = loadedPage;
       last = S->millis();
       refresh = false;
     }
@@ -238,19 +286,27 @@ void catalog() {
     if (sel >= count) sel = 0;
     if (nav & ARC_BTN_UP) sel = (sel + count - 1) % count;
     if (nav & ARC_BTN_DOWN) sel = (sel + 1) % count;
-    if (nav & ARC_BTN_LEFT) sel = sel < visible ? 0 : sel - visible;
-    if (nav & ARC_BTN_RIGHT) sel = sel + visible < count ? sel + visible : count - 1;
+    if (!loading && ((nav & ARC_BTN_LEFT && page > 1) || (nav & ARC_BTN_RIGHT && page < pages))) {
+      A->store_page(nav & ARC_BTN_LEFT ? page - 1 : page + 1);
+      refresh = true;
+      continue;
+    }
+    if (!loading && pages <= 1) {
+      if (nav & ARC_BTN_LEFT) sel = sel < visible ? 0 : sel - visible;
+      if (nav & ARC_BTN_RIGHT) sel = sel + visible < count ? sel + visible : count - 1;
+    }
     if (nav & ARC_BTN_A) {
       if (sel == count - 1) return;
       if (sel == games) {
-        if (st.online) A->store_refresh();
-        else U->wifi_settings();
+        sel = top = 0;
+        A->store_refresh();
       } else {
         ArcStoreGame g;
         if (A->store_game(sel, &g)) {
           char id[32];
           snprintf(id, sizeof id, "%s", g.id);
           gameScreen(id);
+          A->store_detail("");
         }
       }
       refresh = true;
@@ -261,7 +317,7 @@ void catalog() {
     if (sel >= top + visible) top = sel - visible + 1;
 
     char title[48], fit[160];
-    snprintf(title, sizeof title, "%s  %d/%d", kStore(), sel + 1, games);
+    snprintf(title, sizeof title, "%s  %u/%u", kStore(), unsigned(page), unsigned(pages ? pages : 1));
     S->gfx_clear(U->color(ARC_UI_BG));
     U->status_bar(sel < games ? title : kStore());
     if (*msg) {
@@ -304,11 +360,11 @@ extern "C" int game_main(const SystemApi *sys) {
   }
   U = A->ui;
   U->begin();
-  {
-    ArcStoreStatus st;
-    A->store_status(&st);
-    if ((st.state == ARC_STORE_EMPTY || st.state == ARC_STORE_FAILED || st.cached) && st.online) A->store_refresh();
-  }
+  ArcStoreStatus st{};
+  A->store_status(&st);
+  if (!st.online && !needWifi()) return 0;
+  A->store_page(1);
   catalog();
+  A->store_page(0);
   return 0;
 }

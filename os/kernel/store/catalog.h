@@ -52,6 +52,19 @@ const char *checkName(Check c);
 Check parse(const std::string &json, const std::vector<uint8_t> &sig, const std::string &catalog_url, Catalog &out,
             uint8_t arch = 0);
 
+// Signed manifest and bounded projections for Store v1.
+struct Index {
+  std::string revision, date;
+  uint32_t pages = 0, total = 0;
+};
+Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out);
+Check parsePage(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
+                uint32_t page, Catalog &out, uint8_t arch);
+Check parseSystem(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
+                  Catalog &out, uint8_t arch);
+Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
+                  const std::string &id, Entry &out, uint8_t arch);
+
 // Why this console cannot install the game, before looking at buttons and display
 // (those go through caps::check with manifestOf). nullptr = fine.
 const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version);

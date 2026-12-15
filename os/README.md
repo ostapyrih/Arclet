@@ -84,13 +84,20 @@ cd dist && python3 -m http.server 8000      # then on the console's serial: @htt
 
 ## Store and the online API (spec 7.1, 7.4)
 
-The store is the [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) repository: its CI
-builds the games it lists, signs them, writes `catalog.json` + `catalog.json.sig`
-(`sdk/tools/arccatalog.py`) and publishes them to GitHub Pages. The console downloads the
-catalog after it joins Wi-Fi, checks the signature (a root key, or the store's key that a root
-vouched for under the name "store"), and keeps it in `/store/` for offline. A game is
-streamed to a temporary file, checked against the catalog's size and SHA-512, then by its own signature,
-and published under games/ or apps/. Updates keep the existing location and saves.
+The store is the [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) repository.
+Its CI signs the packages and publishes the version 1 catalog to GitHub Pages:
+`v1/index.json` pins a revision, under which `pages/<number>.json` contains up to eight
+listing summaries, `games/<id>.json` contains one full game record, and `system.json`
+contains just system apps. Each document has a matching detached `.sig` from the
+project key or its certified Store publisher. The firmware limits the index to 1 KiB,
+pages to 8 KiB, and individual game/system files to 16 KiB before parsing.
+
+Store needs Wi-Fi. Browsing holds only the current page and loads game details on demand;
+closing Store or dropping Wi-Fi releases the page. No catalog data is saved to flash.
+Installed games and saves still work offline. Installations, including those queued
+from the web, resolve a current signed record by game ID; package bytes are streamed to a
+temporary file, checked against size and SHA-512, then verified with the package
+signature before moving to games/ or apps/. Updates keep the existing location and saves.
 
 Games that list `net` in `game.json` (requires or uses) and the hosts they talk to
 (`"net": {"hosts": [...]}`) get the online API: network state, time, HTTPS GET to those hosts
@@ -101,8 +108,8 @@ without a yes the game sees `ARC_NET_DENIED`. Such a game keeps the radio while 
 
 The Store app is not in the firmware: it is a module in [`apps/store`](../apps/store) with
 `"kind": "system"` in `game.json`, published in the catalog like a game. The launcher's Store
-card offers to install it when it is missing; the kernel updates it when the catalog has a
-newer version, and it does not show in the games list.
+card offers to install it when missing or update it from signed system metadata when obsolete.
+Store does not appear in the games list.
 
 A system app gets `system_app()` (`engine/include/arclet/system_app.h`): the launcher's widgets
 (lists, dialogs, tiles, progress bar, the Wi-Fi screen) and the store calls (catalog, refresh,

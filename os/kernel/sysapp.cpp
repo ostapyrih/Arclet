@@ -16,12 +16,16 @@ std::string g_launch;
 
 // The snapshot the pointers in ArcStoreStatus / ArcStoreGame point into.
 launcher::StoreInfo g_snap;
+launcher::StoreGame g_detail;
 std::vector<const launcher::StoreGame *> g_games;  // games only: apps are not listed
 bool g_online = false;
 
 void storeStatus(ArcStoreStatus *out) {
   engine::CriticalGameCall guard;
-  g_snap = g_host->store();
+  auto next = g_host->storeBrowse(g_snap.page_generation);
+  if (next.page_generation && next.page_generation == g_snap.page_generation)
+    next.games = std::move(g_snap.games);
+  g_snap = std::move(next);
   g_online = g_host->net().state == launcher::NetInfo::CONNECTED;
   g_games.clear();
   for (auto &g : g_snap.games)
@@ -39,9 +43,7 @@ void storeStatus(ArcStoreStatus *out) {
   out->job_error = g_snap.job_error.c_str();
 }
 
-int storeGame(uint32_t i, ArcStoreGame *out) {
-  if (i >= g_games.size()) return 0;
-  const launcher::StoreGame &g = *g_games[i];
+static int storeRow(const launcher::StoreGame &g, ArcStoreGame *out) {
   *out = ArcStoreGame{};
   out->id = g.id.c_str();
   out->title = g.title.c_str();
@@ -58,9 +60,31 @@ int storeGame(uint32_t i, ArcStoreGame *out) {
   return 1;
 }
 
-void storeRefresh() {
+int storeGame(uint32_t i, ArcStoreGame *out) {
+  return i < g_games.size() ? storeRow(*g_games[i], out) : 0;
+}
+void storePage(uint32_t page) {
   engine::CriticalGameCall guard;
-  g_host->storeRefresh();
+  g_host->storePage(page);
+  if (!page) { g_snap = {}; g_games.clear(); g_detail = {}; }
+}
+void storePageInfo(uint32_t *page, uint32_t *pages) {
+  *page = g_snap.page;
+  *pages = g_snap.pages;
+}
+void storeDetail(const char *id) {
+  engine::CriticalGameCall guard;
+  g_host->storeDetail(id ? id : "");
+}
+int storeDetailStatus(ArcStoreGame *out) {
+  engine::CriticalGameCall guard;
+  int status = g_host->storeDetailStatus(g_detail);
+  return status == 1 ? storeRow(g_detail, out) : status;
+}
+
+void storeRefresh() {
+  storePage(0);
+  storePage(1);
 }
 void storeInstall(const char *id) {
   engine::CriticalGameCall guard;
@@ -77,7 +101,10 @@ ArcSystemApi g_java;
 
 void begin(launcher::LauncherHost &host) { g_host = &host; }
 
-void setActive(bool on) { g_active = on; }
+void setActive(bool on) {
+  if (!on && g_active && g_host) storePage(0);
+  g_active = on;
+}
 void setJavaHost(const ArcJavaHost *host) {
   g_java.size = sizeof(g_java);
   g_java.java_host = host;
@@ -94,6 +121,10 @@ const void *api() {
   g_api.store_refresh = storeRefresh;
   g_api.store_install = storeInstall;
   g_api.launch_after = launchAfter;
+  g_api.store_page = storePage;
+  g_api.store_page_info = storePageInfo;
+  g_api.store_detail = storeDetail;
+  g_api.store_detail_status = storeDetailStatus;
   return &g_api;
 }
 

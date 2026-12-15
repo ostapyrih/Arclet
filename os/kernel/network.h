@@ -38,6 +38,10 @@ struct Status {
 
   Store store = Store::Empty;
   std::shared_ptr<const store::Catalog> catalog;  // the last good one (maybe from the cache)
+  std::shared_ptr<const store::Catalog> page_catalog;
+  std::shared_ptr<const store::Entry> detail, remote_detail;
+  uint32_t page = 0, pages = 0, page_epoch = 1;
+  bool detail_loading = false, remote_detail_loading = false;
   bool catalog_cached = false;                    // not refreshed online since boot
   std::string store_error;
   Job job = Job::None;
@@ -68,6 +72,9 @@ enum class Boot : uint8_t { Normal, Updated, RolledBack };
 Boot afterBoot(bool healthy);
 
 void storeRefresh();                    // download the catalog again
+void storePage(uint32_t page);  // 0 closes the browser and releases its page
+void storeDetail(const std::string &id);
+void storeRemoteDetail(const std::string &id);
 void storeInstall(const std::string &id);  // download, check and install (or update) a game
 std::string storeUrl();
 void setStoreUrl(const std::string &url);  // dev console; "" = the default

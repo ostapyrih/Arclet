@@ -49,6 +49,23 @@ r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "m
 ok = r.returncode == 0 and "store installed snake" in r.stdout and "store install racer-s3" not in r.stdout
 print(f"{'ok  ' if ok else 'FAIL'} compact Store paging and installation")
 fails += not ok
+# Controller requests an actual second payload; closing releases the browser page.
+open(script, "w").write("70 RIGHT\n72 -\n150 A\n152 -\n180 A\n182 -\n")
+r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "mono", "--frames", "280",
+                    "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
+                   env=dict(env, ARCLET_SIM_STORE_PAGED="1"))
+ok = (r.returncode == 0 and "[launcher] requested Store page 2" in r.stdout and
+      "store installed snake" in r.stdout and "[launcher] released Store page" in r.stdout)
+print(f"{'ok  ' if ok else 'FAIL'} Store pages by controller and releases on close")
+fails += not ok
+# Offline launch gates on Wi-Fi rather than loading cached games.
+open(script, "w").write("20 B\n22 -\n")
+r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "mono", "--frames", "100",
+                    "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
+                   env=dict(env, ARCLET_SIM_STORE_PAGED="1", ARCLET_SIM_WIFI="off", ARCLET_SIM_STORE="cached"))
+ok = r.returncode == 0 and "requested Store page" not in r.stdout
+print(f"{'ok  ' if ok else 'FAIL'} offline Store does not load a cached page")
+fails += not ok
 # Launcher: a stalled catalog must leave the loading screen.
 subprocess.run([sys.executable, os.path.join(ROOT, "studio", "sim_build.py"), "launcher"], check=True, stdout=subprocess.DEVNULL)
 script = os.path.join(tmp, "store_timeout_input.txt")

@@ -17,6 +17,7 @@ namespace arclet::launcher {
 
 struct GameEntry {
   std::string id, title, author;  // title already in the UI language
+  std::string icon_base64;        // optional: base64-encoded 16x16 RGB332 icon for the game tile
   uint32_t version = 0;           // major << 16 | minor << 8 | patch
   uint32_t size = 0, save_bytes = 0;
   bool builtin = false;
@@ -58,6 +59,7 @@ struct UpdateInfo {
 struct StoreGame {
   std::string id, title, author, genre, description, license;  // in the UI language
   std::string version;
+  std::string icon_base64;  // optional: base64-encoded 16x16 RGB332 icon
   uint32_t version_num = 0, size = 0;
   enum State { GET, INSTALLED, UPDATE } state = GET;
   std::string missing;  // empty = playable here; else what this console lacks

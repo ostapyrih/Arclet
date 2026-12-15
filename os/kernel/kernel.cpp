@@ -532,6 +532,7 @@ class FirmwareHost : public launcher::LauncherHost {
       g.title = uk ? e.name_uk : e.name_en;
       g.description = uk ? e.desc_uk : e.desc_en;
       g.author = e.author, g.genre = e.genre, g.license = e.license;
+      g.icon_base64 = e.icon_base64;
       g.version = e.version_text, g.version_num = e.version, g.size = e.size;
       if (const library::Game *have = library::find(e.id.c_str()))
         g.state = have->manifest.game_version < e.version ? launcher::StoreGame::UPDATE : launcher::StoreGame::INSTALLED;

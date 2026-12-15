@@ -26,6 +26,7 @@ namespace arclet::store {
 
 struct Entry {
   std::string id, version_text, name_en, name_uk, desc_en, desc_uk, author, genre, license, source_url;
+  std::string icon_base64;  // optional: base64-encoded 16x16 RGB332 icon for the game tile
   uint32_t version = 0;     // major << 16 | minor << 8 | patch
   uint16_t abi_major = 0, abi_minor = 0;
   uint32_t min_system = 0;  // like version

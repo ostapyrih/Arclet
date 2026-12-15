@@ -17,6 +17,34 @@ namespace arclet::launcher {
 
 namespace {
 
+// Base64 decode (RFC 4648, no padding required). Returns empty vector on invalid input.
+static std::vector<uint8_t> base64Decode(const std::string &in) {
+  static const int8_t kTable[256] = {
+    ['A']=0,['B']=1,['C']=2,['D']=3,['E']=4,['F']=5,['G']=6,['H']=7,['I']=8,['J']=9,['K']=10,['L']=11,['M']=12,['N']=13,['O']=14,['P']=15,
+    ['Q']=16,['R']=17,['S']=18,['T']=19,['U']=20,['V']=21,['W']=22,['X']=23,['Y']=24,['Z']=25,
+    ['a']=26,['b']=27,['c']=28,['d']=29,['e']=30,['f']=31,['g']=32,['h']=33,['i']=34,['j']=35,['k']=36,['l']=37,['m']=38,['n']=39,['o']=40,['p']=41,
+    ['q']=42,['r']=43,['s']=44,['t']=45,['u']=46,['v']=47,['w']=48,['x']=49,['y']=50,['z']=51,
+    ['0']=52,['1']=53,['2']=54,['3']=55,['4']=56,['5']=57,['6']=58,['7']=59,['8']=60,['9']=61,
+    ['+']=62,['/']=63
+  };
+  std::vector<uint8_t> out;
+  out.reserve(in.size() * 3 / 4);
+  uint32_t val = 0;
+  int bits = 0;
+  for (unsigned char ch : in) {
+    if (ch == '=') break;
+    int v = kTable[ch];
+    if (v < 0) return {};
+    val = (val << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(uint8_t(val >> bits));
+    }
+  }
+  return out;
+}
+
 const SystemApi *S = nullptr;
 LauncherHost *H = nullptr;
 
@@ -412,6 +440,14 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
   const ArcFont *f = size >= 36 ? L.large : L.font;
   S->text_font(f);
   const int ty = y + (size - f->h) / 2 + 1;
+
+  // Decode base64 icon (16x16 RGB332) if present
+  std::vector<uint8_t> icon;
+  if (!g.icon_base64.empty()) {
+    icon = base64Decode(g.icon_base64);
+  }
+  const bool has_icon = !icon.empty() && icon.size() >= 256 && !L.mono;
+
   if (L.mono) {
     if (selected) {
       rbox(x, y, size, size, r, 7);
@@ -420,6 +456,22 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
       rframe(x, y, size, size, r, 1, 7, 0);
       text(ini, x + size / 2, ty, 7, ARC_ALIGN_CENTER);
     }
+  } else if (has_icon) {
+    // Draw icon scaled to tile size
+    const uint8_t *src = icon.data();
+    for (int sy = 0; sy < size; sy++) {
+      const int src_y = sy * 16 / size;
+      for (int sx = 0; sx < size; sx++) {
+        const int src_x = sx * 16 / size;
+        const uint8_t rgb332 = src[src_y * 16 + src_x];
+        const uint32_t rgb = uint32_t((rgb332 >> 5) * 255 / 7) << 16 |
+                             uint32_t(((rgb332 >> 2) & 7) * 255 / 7) << 8 |
+                             uint32_t((rgb332 & 3) * 85);
+        S->gfx_pixel(x + sx, y + sy, rgb);
+      }
+    }
+    // Draw rounded rect border on top
+    rframe(x, y, size, size, r, 2, tileColor(g.id), 0);
   } else {
     const uint32_t c = g.missing.empty() ? tileColor(g.id) : 5;
     rbox(x, y, size, size, r, c);
@@ -1846,6 +1898,17 @@ void tile(const char *id, const char *title, int x, int y, int size, int selecte
   if (unavailable) e.missing = "-";
   gameTile(e, x, y, size, selected != 0);
 }
+
+void tile_ex(const char *id, const char *title, const char *icon_base64, int x, int y, int size, int selected, int unavailable) {
+  engine::CriticalGameCall guard;
+  GameEntry e;
+  e.id = id ? id : "";
+  e.title = title ? title : "";
+  e.icon_base64 = icon_base64 ? icon_base64 : "";
+  if (unavailable) e.missing = "-";
+  gameTile(e, x, y, size, selected != 0);
+}
+
 void progress(int x, int y, int w, int pct) {
   if (pct < 0) pct = 0;
   if (pct > 100) pct = 100;
@@ -1896,7 +1959,7 @@ void wifi() {
 }
 
 const ArcUi kUi = {
-    sizeof(ArcUi), 0, begin, mono, color, metric, navigation, status, box, frame, fitText, tile, progress,
+    sizeof(ArcUi), 0, begin, mono, color, metric, navigation, status, box, frame, fitText, tile, tile_ex, progress,
     appList, appDialog, wifi,
 };
 }  // namespace kit

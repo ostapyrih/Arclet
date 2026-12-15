@@ -49,6 +49,7 @@ int storeGame(uint32_t i, ArcStoreGame *out) {
   out->genre = g.genre.c_str();
   out->description = g.description.c_str();
   out->license = g.license.c_str();
+  out->icon_base64 = g.icon_base64.c_str();
   out->version = g.version.c_str();
   out->missing = g.missing.c_str();
   out->version_num = g.version_num;

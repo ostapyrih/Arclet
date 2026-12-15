@@ -1,0 +1,165 @@
+(footprint "SPK_GSPK1304S"
+	(version 20240108)
+	(generator "pcbnew")
+	(generator_version "8.0")
+	(layer "F.Cu")
+	(descr "INGHAi GSPK1304S-8R0.5W SMD speaker 13x13x4.0 mm, sound port on top. Pad positions read from the manufacturer's appearance drawing (bottom view, tolerance +-0.5 mm): leads 10.4 mm apart, LEAD(+) bottom-left in this top view, two unconnected dummy leads at the top corners.")
+	(tags "speaker smd 13mm")
+	(property "Reference" "REF**"
+		(at 0 -8.2 0)
+		(layer "F.SilkS")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1a01")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "GSPK1304S-8R0.5W"
+		(at 0 8.6 0)
+		(layer "F.Fab")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1a02")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Footprint" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1a03")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1a04")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1a05")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr smd)
+	(fp_rect
+		(start -6.5 -6.5)
+		(end 6.5 6.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill none)
+		(layer "F.Fab")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1b01")
+	)
+	(fp_circle
+		(center 0 0.4)
+		(end 3.2 0.4)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill none)
+		(layer "F.Fab")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1b02")
+	)
+	(fp_line
+		(start -6.6 -6.6)
+		(end 6.6 -6.6)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1c01")
+	)
+	(fp_line
+		(start -6.6 -6.6)
+		(end -6.6 2.0)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1c02")
+	)
+	(fp_line
+		(start 6.6 -6.6)
+		(end 6.6 2.0)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1c03")
+	)
+	(fp_text user "+"
+		(at -5.2 2.8 0)
+		(layer "F.SilkS")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1c04")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(fp_rect
+		(start -7 -7)
+		(end 7 7.4)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(fill none)
+		(layer "F.CrtYd")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1d01")
+	)
+	(pad "1" smd rect
+		(at -5.2 5.15)
+		(size 1.6 3.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1e01")
+	)
+	(pad "2" smd rect
+		(at 5.2 5.15)
+		(size 1.6 3.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1e02")
+	)
+	(pad "" smd rect
+		(at -5.2 -4)
+		(size 1.6 2.4)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1e03")
+	)
+	(pad "" smd rect
+		(at 5.2 -4)
+		(size 1.6 2.4)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "6e1f3c8a-0a52-4d0e-9d61-3f9a6c0b1e04")
+	)
+)

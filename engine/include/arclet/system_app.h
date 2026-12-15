@@ -65,6 +65,9 @@ typedef struct ArcUi {
   const char *(*fit)(const char *utf8, int max_w, char *out, uint32_t out_size);
   /* A game's tile (initials on its colour), as in the library. */
   void (*game_tile)(const char *id, const char *title, int x, int y, int size, int selected, int unavailable);
+  /* Extended tile with optional base64-encoded 16x16 RGB332 icon. If icon_base64 is NULL,
+     falls back to initials. Available when sizeof(ArcUi) >= offsetof(ArcUi, game_tile_ex) + sizeof(void*). */
+  void (*game_tile_ex)(const char *id, const char *title, const char *icon_base64, int x, int y, int size, int selected, int unavailable);
   void (*progress)(int x, int y, int w, int percent);  /* a progress bar with the number below */
 
   /* ---- whole screens: they run their own frame loop and return */
@@ -93,6 +96,7 @@ typedef struct ArcStoreStatus {
 
 typedef struct ArcStoreGame {
   const char *id, *title, *author, *genre, *description, *license, *version; /* in the UI language */
+  const char *icon_base64;  /* optional: base64-encoded 16x16 RGB332 icon */
   const char *missing;  /* "" = playable here; else what this console lacks */
   uint32_t version_num, size;
   uint8_t state;        /* ARC_GAME_* */

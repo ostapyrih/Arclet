@@ -79,6 +79,7 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   e.genre = g["genre"].asString();
   e.license = g["license"].asString();
   e.source_url = g["source_url"].asString();
+  e.icon_base64 = g["icon_base64"].asString();
   const std::string abi = g["abi"].asString();
   const size_t dot = abi.find('.');
   if (dot == std::string::npos) return false;

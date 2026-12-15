@@ -1,0 +1,133 @@
+(kicad_symbol_lib
+	(version 20251024)
+	(generator "kicad-mcp")
+	(generator_version "10.0")
+  (symbol "PS5_Hall_Stick"
+    (exclude_from_sim no)
+    (in_bom yes)
+    (on_board yes)
+    (property "Reference" "J"
+      (at 2.54 0 0)
+      (effects
+        (font (size 1.27 1.27))
+      )
+    )
+    (property "Value" "PS5_Hall_Stick"
+      (at 0 -2.54 0)
+      (effects
+        (font (size 1.27 1.27))
+      )
+    )
+    (property "Footprint" "arclet:PS5_Hall_Stick"
+      (at 0 -5.08 0)
+      (effects
+        (font (size 1.27 1.27))
+      )
+      (hide yes)
+    )
+    (property "Datasheet" "~"
+      (at 0 -7.62 0)
+      (effects
+        (font (size 1.27 1.27))
+      )
+      (hide yes)
+    )
+    (property "Description" "PS5-style Hall thumbstick (AliExpress), 3 pins/axis + button; polarized"
+      (at 0 -10.16 0)
+      (effects
+        (font (size 1.27 1.27))
+      )
+      (hide yes)
+    )
+    (symbol "PS5_Hall_Stick_0_1"
+      (rectangle
+        (start -3.81 10.16)
+        (end 3.81 -10.16)
+        (stroke (width 0.254) (type default))
+        (fill (type background))
+      )
+    )
+    (symbol "PS5_Hall_Stick_1_1"
+      (pin passive line
+        (at -6.35 8.89 0)
+        (length 2.54)
+        (name "GND_X"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "1"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+      (pin passive line
+        (at -6.35 6.35 0)
+        (length 2.54)
+        (name "X_OUT"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "2"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+      (pin passive line
+        (at -6.35 3.81 0)
+        (length 2.54)
+        (name "VCC_X"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "3"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+      (pin passive line
+        (at -6.35 1.27 0)
+        (length 2.54)
+        (name "GND_Y"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "1'"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+      (pin passive line
+        (at -6.35 -1.27 0)
+        (length 2.54)
+        (name "Y_OUT"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "2'"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+      (pin passive line
+        (at -6.35 -3.81 0)
+        (length 2.54)
+        (name "VCC_Y"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "3'"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+      (pin passive line
+        (at -6.35 -6.35 0)
+        (length 2.54)
+        (name "SEL"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "a"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+      (pin passive line
+        (at -6.35 -8.89 0)
+        (length 2.54)
+        (name "SEL_GND"
+          (effects (font (size 1.27 1.27)))
+        )
+        (number "c"
+          (effects (font (size 1.27 1.27)))
+        )
+      )
+    )
+  )
+)

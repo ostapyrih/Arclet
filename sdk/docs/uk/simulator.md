@@ -40,6 +40,7 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 ./arclet sim games/my-game --display mono --heap-kib 96 --psram-kib 0 --frames 120
 ./arclet run --profiles
 ./arclet run games/my-game --profile breadboard-mono
+./arclet run games/my-game --profile kodeck-v05
 ```
 
 Настільний симулятор перевіряє мінімум `ram` з урахуванням заданих бюджетів
@@ -48,6 +49,12 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 завантажувач прошивки в емуляторі QEMU у Studio. Перевір `flash_xip: true`
 і `flash_xip: false`, щоб протестувати відображення з флешу та виконання з RAM
 із читанням ресурсів блоками.
+
+Профіль `kodeck-v05` відтворює екран 320×240, 8 МіБ PSRAM, стік і звук через
+SDL2. `--sd-card IMAGE` підключає FAT-образ із записом, а `--battery 25` задає
+рівень заряду. Перед форматуванням порожнього образу Arclet просить
+підтвердження. Клавіші й обмеження описані в
+[документації Studio](../../../studio/README.md#arclet-studio).
 
 ## SDL2
 

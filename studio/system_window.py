@@ -29,7 +29,7 @@ def build_panel():
 
 def show_system(host, console, proc, profile):
     binary = build_panel()
-    w, h = {"esp32": (160, 120), "h1": (320, 240)}.get(profile, (128, 64))
+    w, h = {"esp32": (160, 120), "h1": (320, 240), "kodeck-v05": (320, 240)}.get(profile, (128, 64))
     host.settimeout(5)
     with tempfile.TemporaryDirectory(prefix="arclet-panel-") as folder, host.makefile("rwb") as qmp:
         fifo = Path(folder) / "pixels"

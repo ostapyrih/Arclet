@@ -103,16 +103,19 @@ bool uploading();
 void complete(const identity::Reply &result, bool samePlayer);
 }
 class FirmwareHost : public launcher::LauncherHost {
-  std::mutex usage_mutex_;
+  std::mutex usage_mutex_, card_mutex_;
   hal::Fs::Usage storage_usage_, card_usage_;
   bool usage_running_ = false, usage_requested_ = false, usage_ready_ = false;
+  bool card_offer_shown_ = false;
 
   static void measureStorage(void *arg) {
     auto &host = *static_cast<FirmwareHost *>(arg);
     for (;;) {
       // LittleFS walks the allocated blocks, and FAT may have to scan the card.
       // Keep both I/O and filesystem locks off the launcher task.
-      const auto flash = hal::fsStorage().usage(), card = hal::fsCard().usage();
+      const auto flash = hal::fsStorage().usage();
+      std::lock_guard<std::mutex> cardLock(host.card_mutex_);
+      const auto card = hal::fsCard().usage();
       std::lock_guard<std::mutex> lock(host.usage_mutex_);
       host.storage_usage_ = flash;
       host.card_usage_ = card;
@@ -318,7 +321,15 @@ class FirmwareHost : public launcher::LauncherHost {
     if (phase==Test) {
       identity::Reply result;
       if (!network::takeSync(result)) return downloading(st.package_progress);
-      if (result.status!=200 || started!=generation || slot!=profiles()->active) return finish("test download failed");
+      if (started != generation || slot != profiles()->active)
+        return finish("active profile changed during test download");
+      if (result.status != 200) {
+        hal::log("[test] %s download failed: status %d\n", command.game.c_str(), result.status);
+        finish(result.status == 0 ? "test download interrupted"
+                                  : "test download failed (status " + std::to_string(result.status) + ")");
+        launcher::testDownloadFailed(command.game, result.status);
+        return {};
+      }
       testGame=command.game; testHash=command.code;
       testJob=command.job;
       g_launch=":test";
@@ -628,6 +639,31 @@ class FirmwareHost : public launcher::LauncherHost {
     const bool ok = move ? volumes::move(item.card, item.path, item.size)
                          : volumes::remove(item.card, item.path);
     library::scan();
+    return ok;
+  }
+
+  bool offerCardFormat() override {
+    if (card_offer_shown_ || hal::cardState() != hal::CardState::NeedsFormat) return false;
+    card_offer_shown_ = true;
+    return true;
+  }
+  bool canFormatCard() override { return hal::cardState() != hal::CardState::Unavailable; }
+  bool formatCard() override {
+    const auto st = network::status();
+    if (st.job == network::Job::Downloading || st.update == network::Update::Downloading ||
+        st.update == network::Update::Restarting) return false;
+    // A download may hold an open staging file. Let the network task close it first.
+    network::pause();
+    bool ok;
+    {
+      std::lock_guard<std::mutex> cardLock(card_mutex_);
+      ok = hal::formatCard();
+      std::lock_guard<std::mutex> usageLock(usage_mutex_);
+      card_usage_ = {};
+    }
+    library::scan();
+    network::resume();
+    refreshStorageInfo();
     return ok;
   }
 

@@ -2,6 +2,9 @@
 #include <esp_vfs_fat.h>
 #include <esp_ota_ops.h>
 #include <driver/sdspi_host.h>
+#include <diskio_impl.h>
+#include <diskio_sdmmc.h>
+#include <sdmmc_cmd.h>
 #include "hal/ota.h"
 #include <dirent.h>
 #include <esp_littlefs.h>
@@ -17,9 +20,36 @@
 #include "hal/storage.h"
 #include "port/esp32/sd_card.h"
 
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+#include <driver/sdmmc_host.h>
+#include "port/esp32/studio_peripherals.h"
+#endif
+
 namespace arclet::hal {
 
 namespace {
+esp_err_t checkBlank(const esp_partition_t *part, bool &blank) {
+#if defined(ARCLET_STUDIO_QEMU) && defined(CONFIG_IDF_TARGET_ESP32S3)
+  // On a fresh virtual flash, the SPI read loop can exceed Studio's boot timeout.
+  const void *mapped = nullptr;
+  esp_partition_mmap_handle_t handle;
+  if (esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &mapped, &handle) == ESP_OK) {
+    const auto *bytes = static_cast<const uint8_t *>(mapped);
+    blank = std::all_of(bytes, bytes + part->size, [](uint8_t v) { return v == 0xff; });
+    esp_partition_munmap(handle);
+    return ESP_OK;
+  }
+#endif
+  uint8_t bytes[256];
+  blank = true;
+  for (size_t i = 0; blank && i < part->size; i += sizeof bytes) {
+    const auto error = esp_partition_read(part, i, bytes, sizeof bytes);
+    if (error != ESP_OK) return error;
+    blank = std::all_of(std::begin(bytes), std::end(bytes), [](uint8_t v) { return v == 0xff; });
+  }
+  return ESP_OK;
+}
+
 class Volume : public Fs {
  public:
   explicit Volume(const char *base) : base_(base) {}
@@ -29,16 +59,9 @@ class Volume : public Fs {
     c.base_path = base_;
     c.partition = part;
     // Never auto-format an old split layout or a damaged user volume.
-    c.format_if_mount_failed = scratch;
-    if (!scratch) {
-      uint8_t bytes[256];
-      bool blank = true;
-      for (size_t i = 0; blank && i < part->size; i += sizeof bytes) {
-        if (esp_partition_read(part, i, bytes, sizeof bytes) != ESP_OK) return false;
-        for (auto v : bytes) if (v != 0xff) { blank = false; break; }
-      }
-      c.format_if_mount_failed = blank;
-    }
+    bool format = scratch;
+    if (!scratch && checkBlank(part, format) != ESP_OK) return false;
+    c.format_if_mount_failed = format;
     if (esp_vfs_littlefs_register(&c) != ESP_OK) return false;
     part_ = part;
     size_t total = 0;
@@ -72,6 +95,7 @@ class Volume : public Fs {
       }
     }
   }
+  void cardOffline() { mounted_ = false; }
   bool mounted() override { return mounted_; }
   bool exists(const char *path) override {
     struct stat st;
@@ -196,8 +220,53 @@ class Volume : public Fs {
 };
 
 Volume g_storage("/fs"), g_card("/sd/arclet"), g_tmp("/tmp");
+sdmmc_card_t g_sd;
+BYTE g_drive;
+char g_fatDrive[] = "0:";
+FATFS *g_fat = nullptr;
+CardState g_cardState = CardState::Unavailable;
+
+void mountFat() {
+  const auto result = f_mount(g_fat, g_fatDrive, 1);
+  g_cardState = CardState::Unavailable;
+  if (result == FR_NO_FILESYSTEM) {
+    g_cardState = CardState::NeedsFormat;
+    hal::log("[sd] no supported FAT filesystem\n");
+  } else if (result == FR_OK) {
+    g_cardState = CardState::Mounted;
+    g_card.cardReady();
+    for (auto dir : {"/games", "/apps", "/saves", "/store"}) g_card.mkdir(dir);
+  } else {
+    hal::log("[sd] FAT mount failed (%d)\n", int(result));
+  }
+}
+
+bool registerCard(const sdmmc_host_t &host) {
+  if (ff_diskio_get_drive(&g_drive) != ESP_OK || sdmmc_card_init(&host, &g_sd) != ESP_OK)
+    return false;
+  g_fatDrive[0] = '0' + g_drive;
+  const esp_vfs_fat_conf_t config = {"/sd", g_fatDrive, 4};
+  if (esp_vfs_fat_register(&config, &g_fat) != ESP_OK) {
+    sdmmc_card_deinit(&g_sd);
+    return false;
+  }
+  ff_diskio_register_sdmmc(g_drive, &g_sd);
+  mountFat();
+  return true;
+}
 
 void mountCard() {
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+  const uint32_t config = studio::peripheralConfig();
+  if (!(config & studio::kCard)) return;
+  sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+  host.slot = SDMMC_HOST_SLOT_0;
+  sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+  slot.width = 1;
+  if (sdmmc_host_init() != ESP_OK) return;
+  if (sdmmc_host_init_slot(host.slot, &slot) != ESP_OK || !registerCard(host))
+    sdmmc_host_deinit();
+#else
 #if defined(ARCLET_SD_CS)
   constexpr int pins[] = {ARCLET_SD_SCK, ARCLET_SD_MOSI, ARCLET_SD_MISO, ARCLET_SD_CS};
 #elif defined(ARCLET_BOARD_BREADBOARD_MONO) && !defined(ARCLET_STUDIO_QEMU)
@@ -214,23 +283,22 @@ void mountCard() {
   bus.miso_io_num = pins[2];
   bus.quadwp_io_num = bus.quadhd_io_num = -1;
   if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return;
-  if (!mountSpiCard(SPI3_HOST, pins[3])) spi_bus_free(SPI3_HOST);
+  if (!attachSpiCard(SPI3_HOST, pins[3])) spi_bus_free(SPI3_HOST);
+#endif
 }
 
 }  // namespace
 
-bool mountSpiCard(spi_host_device_t bus, int cs) {
+bool attachSpiCard(spi_host_device_t bus, int cs) {
   sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-  host.slot = bus;
   sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
   dev.host_id = bus;
   dev.gpio_cs = gpio_num_t(cs);
-  esp_vfs_fat_mount_config_t cfg = {};
-  cfg.max_files = 4;
-  sdmmc_card_t *card = nullptr;
-  if (esp_vfs_fat_sdspi_mount("/sd", &host, &dev, &cfg, &card) != ESP_OK) return false;
-  g_card.cardReady();
-  return true;
+  if (sdspi_host_init() != ESP_OK || sdspi_host_init_device(&dev, &host.slot) != ESP_OK)
+    return false;
+  if (registerCard(host)) return true;
+  sdspi_host_remove_device(host.slot);
+  return false;
 }
 
 namespace {
@@ -244,6 +312,26 @@ nvs_handle_t prefs() {
 
 Fs &fsStorage() { return g_storage; }
 Fs &fsCard() { return g_card; }
+CardState cardState() { return g_cardState; }
+
+bool formatCard() {
+  if (g_cardState == CardState::Unavailable || sdmmc_get_status(&g_sd) != ESP_OK)
+    return false;
+  constexpr size_t workSize = 4096;
+  void *work = ff_memalloc(workSize);
+  if (!work) return false;
+
+  g_card.cardOffline();
+  f_mount(nullptr, g_fatDrive, 0);
+  const LBA_t partitions[] = {100, 0, 0, 0};
+  const MKFS_PARM options = {FM_ANY, 2, 0, 0, 0};
+  auto result = f_fdisk(g_drive, partitions, work);
+  if (result == FR_OK) result = f_mkfs(g_fatDrive, &options, work, workSize);
+  ff_memfree(work);
+  hal::log("[sd] format result: %d\n", int(result));
+  mountFat();
+  return result == FR_OK && g_card.mounted();
+}
 
 Fs *tmpAcquire() {
   if (!ota::spareAcquire()) return nullptr;
@@ -264,10 +352,7 @@ bool fsBegin() {
     return false;
   }
   mountCard();
-  for (auto *fs : {&g_storage, &g_card}) {
-    if (!fs->mounted()) continue;
-    for (auto dir : {"/games", "/apps", "/saves", "/store"}) fs->mkdir(dir);
-  }
+  for (auto dir : {"/games", "/apps", "/saves", "/store"}) g_storage.mkdir(dir);
   return true;
 }
 

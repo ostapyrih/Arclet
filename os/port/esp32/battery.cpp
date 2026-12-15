@@ -1,6 +1,9 @@
 #include "hal/hal.h"
 
-#if defined(ARCLET_BOARD_HELTEC_V3) || defined(ARCLET_BOARD_KODECK_V05)
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+#include "port/esp32/studio_peripherals.h"
+#endif
+#if !defined(ARCLET_STUDIO_QEMU) && (defined(ARCLET_BOARD_HELTEC_V3) || defined(ARCLET_BOARD_KODECK_V05))
 #include <atomic>
 #endif
 #if defined(ARCLET_BOARD_HELTEC_V3)
@@ -16,7 +19,7 @@ namespace arclet::hal {
 int adcReadMillivolts(int pin);  // shares the ADC1 driver with the sticks
 #endif
 
-#if defined(ARCLET_BOARD_HELTEC_V3) || defined(ARCLET_BOARD_KODECK_V05)
+#if !defined(ARCLET_STUDIO_QEMU) && (defined(ARCLET_BOARD_HELTEC_V3) || defined(ARCLET_BOARD_KODECK_V05))
 namespace {
 
 constexpr uint32_t kSampleIntervalUs = 5000000;
@@ -132,6 +135,12 @@ void batteryBegin() {
 }
 
 int batteryPercent() { return percent.load(std::memory_order_relaxed); }
+#elif defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+void batteryBegin() {}
+int batteryPercent() {
+  const int charge = studio::peripheralConfig() & 0xff;
+  return charge <= 100 ? charge : -1;
+}
 #else
 void batteryBegin() {}
 int batteryPercent() { return -1; }

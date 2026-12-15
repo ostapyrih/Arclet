@@ -25,7 +25,7 @@ hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
   delete oled;
   return nullptr;
 #elif defined(ARCLET_STUDIO_QEMU)
-#if defined(ARCLET_BOARD_H1_S3_R1)
+#if defined(ARCLET_BOARD_H1_S3_R1) || defined(ARCLET_BOARD_KODECK_V05)
   static drivers::QemuDisplay display(d.spi.width, d.spi.height);
 #elif defined(ARCLET_STUDIO_BREADBOARD_COLOR)
   static drivers::QemuDisplay display(hal::kMonoW, hal::kMonoH);

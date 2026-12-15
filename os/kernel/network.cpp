@@ -583,11 +583,15 @@ void downloadJava(const std::string &url, const std::string &body, identity::Rep
       void *stream;
       uint32_t size, received = 0;
       int percent = 0;
+      bool interrupted = false;
     } transfer{read, stream, size};
     edit([](Status &s) { s.package_progress = 0; });
     const auto receive = [](void *ctx, uint8_t *data, size_t len) {
       auto &t = *static_cast<Transfer *>(ctx);
-      if (!t.read(t.stream, data, len)) return false;
+      if (!t.read(t.stream, data, len)) {
+        t.interrupted = true;
+        return false;
+      }
       t.received += len;
       const int percent = int(uint64_t(t.received) * 100 / t.size);
       if (percent != t.percent) {
@@ -600,7 +604,8 @@ void downloadJava(const std::string &url, const std::string &body, identity::Rep
       if (size>2097152) return 422;
       auto &flash=hal::fsStorage();
       if (flash.usedBytes()+size+8192>flash.totalBytes()) return 507;
-      return flash.writeStreamAtomic("/.test.arc",size,receive,&transfer)?200:507;
+      if (flash.writeStreamAtomic("/.test.arc", size, receive, &transfer)) return 200;
+      return transfer.interrupted ? 0 : 507;
     }
     auto &fs = volumes::target(volumes::Games, "/games/" + reply.game + ".j2p");
     if (!fs.mounted()) return 507;

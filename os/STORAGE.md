@@ -32,8 +32,12 @@ cache share this space exclusively. Never put persistent files there.
 
 ## SD over SPI
 
-Insert a FAT32 card before power-on. Power off before removing it. The OS
-does not format a card. Use a 3.3 V compatible interface and common ground.
+Insert the card before power-on and power off before removing it. Arclet
+mounts readable FAT cards as they are. If it detects a card without a
+readable FAT filesystem, it offers to format it at startup. You can also
+choose **Settings → Storage → Format SD**. Confirming creates a new FAT
+volume on the card, erases access to all of its files, and leaves internal
+Flash alone. Use a 3.3 V compatible interface and common ground.
 
 | Board | SCK | MOSI | MISO | CS |
 | --- | --- | --- | --- | --- |

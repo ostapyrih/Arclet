@@ -10,6 +10,7 @@ allocation samples to the terminal.
 ./arclet run sdk/examples/engine-demo                 # open the emulated display
 ./arclet run --profiles                               # list emulator boards
 ./arclet run sdk/examples/engine-demo --profile h1    # future H1 rev 1
+./arclet run --profile kodeck-v05                      # boot the Kodeck v0.5 launcher
 ./arclet run sdk/examples/engine-demo --headless      # same ESP32 without a window
 ./arclet run --devices                                # list serial ports
 ./arclet run sdk/examples/engine-demo --port /dev/ttyUSB0
@@ -35,6 +36,7 @@ with display support for windowed mode. Select a board with `--profile`:
 | `breadboard-mono` (default) | ESP32-WROOM-32 / 4 MiB / none | SH1106 128×64, D-pad + A/B, no speaker |
 | `breadboard-color` | Same as mono | Color 128×64, same buttons and no speaker |
 | `h1` | ESP32-S3 / 16 MiB / 8 MiB octal | Color 320×240, 16 buttons, HOME and two sticks |
+| `kodeck-v05` | ESP32-S3 / 16 MiB / 8 MiB octal | Color 320×240, A/B/X/Y/L/R and one stick |
 | `esp32` | ESP32 / 4 MiB / none | Original Studio 160×120 color profile |
 
 The two breadboards use the physical board's ESP-IDF settings and flash partition
@@ -53,10 +55,25 @@ test watchdog behavior on hardware.
 
 Each board keeps its installed games and saves in `build/studio/<profile>.bin`.
 Existing `esp32.bin` installs are available with `--profile esp32`.
-H1 needs an Espressif QEMU build supporting `esp32s3` and octal `ssi_psram`.
-It runs the mixer silently (no I²S amplifier). Its stick keys emulate centre or
+H1 and Kodeck need an Espressif QEMU build supporting `esp32s3` and octal `ssi_psram`.
+H1 runs the mixer silently. Its stick keys emulate centre or
 full deflection: F/H and T/G for left X/Y, J/; and I/K for right X/Y.
 X/Y, 1–4, 5/6 and 7/8 operate X/Y, shoulder buttons, Start/Select and stick clicks.
+On Kodeck, the arrows (or F/H/T/G) move the stick and send directional buttons
+to games. X/Y map directly and 1/2 represent L/R. Q returns to HOME.
+
+```sh
+./arclet run --profile kodeck-v05 --sd-card build/studio/kodeck-sd.img --battery 25
+```
+
+The battery defaults to 80%; `--battery` accepts 0–100. SDL2 plays the guest
+mixer in windowed sessions; use `--mute` to disable it. `--headless` is silent.
+Without `--sd-card`, the slot is empty. A new image is created as a blank
+64 MiB card; Arclet OS prompts before formatting it. Existing raw FAT
+images mount as they are. **Settings → Storage → Format SD** can erase and
+reformat the attached image. Changes persist in the image. Studio uses QEMU's
+SD/MMC controller and a virtual audio output. The physical shared SPI, I²S
+and battery ADC are board-level details that require Kodeck hardware.
 
 **Device.** Flash a developer build from this checkout once (e.g.
 `pio run -e heltec-v3 -t upload --upload-port /dev/cu.usbserial-3` for a Heltec V3).

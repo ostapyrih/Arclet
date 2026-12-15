@@ -4,7 +4,7 @@
 
 namespace arclet::hal {
 
-// Mount on an initialized SPI bus using a separate chip select.
-bool mountSpiCard(spi_host_device_t bus, int cs);
+// Attach on an initialized SPI bus, even if the card has no FAT volume yet.
+bool attachSpiCard(spi_host_device_t bus, int cs);
 
 }  // namespace arclet::hal

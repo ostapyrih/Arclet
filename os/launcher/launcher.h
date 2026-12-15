@@ -163,6 +163,9 @@ class LauncherHost {
   virtual std::vector<volumes::Item> files(volumes::Type) { return {}; }
   virtual bool changeFile(volumes::Type, const volumes::Item &, bool /*move*/) { return false; }
 
+  virtual bool offerCardFormat() { return false; }
+  virtual bool canFormatCard() { return false; }
+  virtual bool formatCard() { return false; }
   virtual void refreshStorageInfo() {}
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
@@ -176,6 +179,7 @@ void showBoot(const SystemApi *sys);
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text);
 // Before a game first goes online (spec 7.4): "X wants to reach: hosts". True = allowed.
 bool confirmTest(const std::string &,const std::string &);
+void testDownloadFailed(const std::string &game, int status);
 int chooseCloud(const SystemApi *, LauncherHost &, const std::string &, const std::string &);
 bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts);
 

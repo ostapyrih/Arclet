@@ -18,7 +18,7 @@ using Clock = std::chrono::steady_clock;
 
 static void sendByte(unsigned char byte) { (void)write(STDOUT_FILENO, &byte, 1); }
 
-static int keyboard(SDL_Keycode key, bool h1) {
+static int keyboard(SDL_Keycode key, const char *enabled) {
   switch (key) {
     case SDLK_UP: return 'U';
     case SDLK_DOWN: return 'D';
@@ -33,13 +33,53 @@ static int keyboard(SDL_Keycode key, bool h1) {
   if (strchr("UDLRAB", key)) return key;
   const char *extended = "XY12345678FHTGJ;IK";
   const char *match = strchr(extended, key);
-  return h1 && match ? 0x86 + int(match - extended) : -1;
+  return match && strchr(enabled, key) ? 0x86 + int(match - extended) : -1;
+}
+
+static int audio() {
+  if (SDL_Init(SDL_INIT_AUDIO) < 0) {
+    fprintf(stderr, "[audio] %s\n", SDL_GetError());
+    return 1;
+  }
+  SDL_AudioSpec format{};
+  format.freq = 22050;
+  format.format = AUDIO_S16LSB;
+  format.channels = 1;
+  format.samples = 512;
+  auto device = SDL_OpenAudioDevice(nullptr, 0, &format, nullptr, 0);
+  if (!device) {
+    fprintf(stderr, "[audio] %s\n", SDL_GetError());
+    SDL_Quit();
+    return 1;
+  }
+  uint8_t pcm[512];
+  bool playing = false;
+  int result = 0;
+  while (fread(pcm, sizeof pcm, 1, stdin) == 1) {
+    // Bound latency when QEMU or host playback catches up after scheduling stalls.
+    if (SDL_GetQueuedAudioSize(device) > 4096) SDL_ClearQueuedAudio(device);
+    if (SDL_QueueAudio(device, pcm, sizeof pcm) < 0) {
+      fprintf(stderr, "[audio] %s\n", SDL_GetError());
+      result = 1;
+      break;
+    }
+    if (!playing && SDL_GetQueuedAudioSize(device) >= 2048) {
+      SDL_PauseAudioDevice(device, 0);
+      playing = true;
+    }
+  }
+  SDL_CloseAudioDevice(device);
+  SDL_Quit();
+  return result;
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--audio")) return audio();
   if (argc != 5) return 1;
   const int w = atoi(argv[2]), h = atoi(argv[3]), scale = w >= 320 ? 2 : 4;
-  const bool h1 = !strcmp(argv[1], "h1");
+  const char *enabled = "";
+  if (!strcmp(argv[1], "h1")) enabled = "XY12345678FHTGJ;IK";
+  if (!strcmp(argv[1], "kodeck-v05")) enabled = "XY12FHTG";
   const int width = w * scale, screenHeight = h * scale, bar = 40;
   const std::string title = std::string("Arclet OS — ") + argv[1];
   if (SDL_Init(SDL_INIT_VIDEO) < 0) { fprintf(stderr, "%s\n", SDL_GetError()); return 1; }
@@ -114,7 +154,7 @@ int main(int argc, char **argv) {
     while (SDL_PollEvent(&event)) {
       int key = -1;
       if (event.type == SDL_QUIT) running = false;
-      if (event.type == SDL_KEYDOWN) key = keyboard(event.key.keysym.sym, h1);
+      if (event.type == SDL_KEYDOWN) key = keyboard(event.key.keysym.sym, enabled);
       if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT &&
           event.button.y >= screenHeight && event.button.x >= 0 && event.button.x < width)
         key = keys[event.button.x * 7 / width];

@@ -42,6 +42,9 @@ class Fs {
 };
 Fs &fsStorage();
 Fs &fsCard();
+enum class CardState { Unavailable, NeedsFormat, Mounted };
+CardState cardState();
+bool formatCard();
 bool fsBegin();
 // Temporary LittleFS holds an exclusive lease on the inactive OTA slot.
 Fs *tmpAcquire();

@@ -30,7 +30,7 @@ def test(profile, package, cycles, pressure):
     snapshots = {"before load": [], "HOME": [], "after unload": []}
     binary = os.getenv("ARCLET_QEMU", "qemu-system-xtensa")
     board = run.PROFILES[profile]
-    slot = 0x300000 if profile == "h1" else 0x180000
+    slot = 0x300000 if board.machine == "esp32s3" else 0x180000
     filesystem = volume(slot) + volume((board.flash_mb << 20) - 2 * slot - 0x10000)
     with run.emulator(binary, True, profile, board, isolated=True,
                       filesystem=(0x10000 + slot, filesystem), icount=True) as (conn, proc):

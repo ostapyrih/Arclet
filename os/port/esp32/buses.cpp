@@ -63,7 +63,7 @@ int adcRead(int pin) {
   return readAdc(pin, unit, channel);
 }
 
-#if defined(ARCLET_BOARD_KODECK_V05)
+#if defined(ARCLET_BOARD_KODECK_V05) && !defined(ARCLET_STUDIO_QEMU)
 int adcReadMillivolts(int pin) {
   static adc_cali_handle_t calibration[SOC_ADC_CHANNEL_NUM(0)] = {};
   adc_unit_t unit;
@@ -187,8 +187,8 @@ SpiPanelBus *spiPanelOpen(const SpiPanelPins &p, DoneFn on_done, void *arg) {
     gpioOutput(p.sd_cs, true);
   }
   if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return nullptr;
-  const bool cardMounted = p.sd_cs >= 0 && mountSpiCard(SPI2_HOST, p.sd_cs);
-  if (p.sd_cs >= 0 && !cardMounted) gpioOutput(p.sd_cs, true);
+  const bool cardAttached = p.sd_cs >= 0 && attachSpiCard(SPI2_HOST, p.sd_cs);
+  if (p.sd_cs >= 0 && !cardAttached) gpioOutput(p.sd_cs, true);
   auto *b = new LcdIoBus();
   b->done = on_done;
   b->arg = arg;
@@ -203,7 +203,7 @@ SpiPanelBus *spiPanelOpen(const SpiPanelPins &p, DoneFn on_done, void *arg) {
   cfg.on_color_trans_done = onTransDone;
   cfg.user_ctx = b;
   if (esp_lcd_new_panel_io_spi(SPI2_HOST, &cfg, &b->io) != ESP_OK) {
-    if (!cardMounted) spi_bus_free(SPI2_HOST);
+    if (!cardAttached) spi_bus_free(SPI2_HOST);
     delete b;
     return nullptr;
   }

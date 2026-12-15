@@ -1237,6 +1237,21 @@ void storageFiles(volumes::Type type, const std::string &title) {
   }
 }
 
+void formatCard(bool atBoot) {
+  const bool ua = lang() == ARC_LANG_UK;
+  const std::string title = ua ? "Форматувати SD" : "Format SD";
+  const char *question = atBoot
+      ? (ua ? "FAT не читається.\nСтерти всі файли SD?"
+            : "No readable FAT.\nErase all SD files?")
+      : (ua ? "Стерти всі файли на SD?" : "Erase all SD files?");
+  if (dialog(title, question, {T(S_NO), T(S_YES)}, 0) != 1) return;
+  showText(S, *H, title.c_str(), ua ? "Форматуємо..." : "Formatting...");
+  if (H->formatCard())
+    notice(title, ua ? "SD готова до роботи." : "SD card is ready.");
+  else
+    notice(title, ua ? "Перевір SD і повтори спробу." : "Check the SD card and try again.");
+}
+
 void storageScreen() {
   const bool ua = lang() == ARC_LANG_UK;
   const std::string title = ua ? "Сховище" : "Storage";
@@ -1244,6 +1259,9 @@ void storageScreen() {
   int sel = 2;
   for (;;) {
     H->refreshStorageInfo();
+    const bool canFormat = H->canFormatCard();
+    constexpr int defaultsRow = 5, formatRow = 6;
+    const int backRow = canFormat ? formatRow + 1 : formatRow;
     const int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
       const auto info = H->info();
       const char *unknown = info.storage_pending ? "..." : "-";
@@ -1252,10 +1270,15 @@ void storageScreen() {
       rows.push_back({"SD", info.card_total ? kbOf(info.card_used, info.card_total) : unknown, false, false, true});
       for (const char *name : names) rows.push_back({name, ">"});
       rows.push_back({ua ? "Куди зберігати" : "Defaults", ">"});
+      if (canFormat) rows.push_back({ua ? "Форматувати SD" : "Format SD", ""});
       rows.push_back({T(S_BACK), ""});
     }, sel, nullptr, nullptr, true, 250);
-    if (pick < 0 || pick == 6) return;
-    if (pick != 5) {
+    if (pick < 0 || pick == backRow) return;
+    if (pick == formatRow) {
+      formatCard(false);
+      continue;
+    }
+    if (pick != defaultsRow) {
       storageFiles(volumes::Type(pick - 2), names[pick - 2]);
       continue;
     }
@@ -1894,6 +1917,7 @@ std::string run(const SystemApi *sys, LauncherHost &host) {
     notice("Arclet", msg);
     H->clearMessage();
   }
+  if (H->offerCardFormat()) formatCard(true);
   return home();
 }
 
@@ -1932,6 +1956,23 @@ bool confirmTest(const std::string &game,const std::string &pin) {
   if (dialog(game,(ua?"Доступ до пам’яті!":"Can read memory!") + ("\n"+pin.substr(0,12)),
              {T(S_BACK),ua?"Тест":"Test"},0)!=1) return false;
   return dialog(game,ua?"Довіряєте коду?":"Trust this code?",{T(S_NO),T(S_YES)},0)==1;
+}
+
+void testDownloadFailed(const std::string &game, int status) {
+  const bool ua = lang() == ARC_LANG_UK;
+  std::string message = ua ? "Збій завантаження тесту" : "Test download failed";
+  switch (status) {
+    case 0:
+      message += ua ? "\nПередачу перервано" : "\nTransfer interrupted";
+      break;
+    case 507:
+      message += ua ? "\nПеревір пам’ять Flash" : "\nCheck Flash storage";
+      break;
+    default:
+      message += "\n" + std::to_string(status);
+      break;
+  }
+  notice(game, message);
 }
 
 int chooseCloud(const SystemApi *sys, LauncherHost &host, const std::string &id, const std::string &remote) {

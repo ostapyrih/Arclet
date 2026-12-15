@@ -11,6 +11,7 @@ class QemuInput final : public hal::InputDevice {
     const BoardDesc &d = boardDesc();
     for (int i = 0; i < d.button_count; ++i) buttons_ |= d.buttons[i].button;
     for (auto button : d.expander.map) buttons_ |= button;
+    if (d.sticks.left_as_dpad) buttons_ |= BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
   }
   const char *name() const override { return "Studio keyboard"; }
   uint32_t buttonsAvailable() const override { return buttons_; }
@@ -19,6 +20,13 @@ class QemuInput final : public hal::InputDevice {
     uint32_t held = 0, now = hal::millis();
     for (int i = 0; i < 16; ++i)
       if (active(release_[i].load(), now)) held |= 1u << i;
+    if (boardDesc().sticks.left_as_dpad) {
+      const int16_t x = axis(0), y = axis(1);
+      if (x < 0) held |= BTN_LEFT;
+      if (x > 0) held |= BTN_RIGHT;
+      if (y < 0) held |= BTN_UP;
+      if (y > 0) held |= BTN_DOWN;
+    }
     return held;
   }
   int16_t axis(int i) override {
@@ -29,6 +37,11 @@ class QemuInput final : public hal::InputDevice {
     constexpr char core[] = "UDLRAB";
     for (int i = 0; i < 6; ++i)
       if (byte == core[i]) byte = 0x80 + i;
+    if (boardDesc().sticks.left_as_dpad && byte >= 0x80 && byte <= 0x83) {
+      // Directions and stick keys both move the same virtual stick.
+      constexpr int axes[] = {0x92, 0x93, 0x90, 0x91};
+      byte = axes[byte - 0x80];
+    }
     if (byte >= 0x80 && byte < 0x90 && (buttons_ & (1u << (byte - 0x80))))
       release_[byte - 0x80].store(hal::millis() + 150);
     if (byte >= 0x90 && byte < 0x90 + 2 * axesAvailable())

@@ -37,6 +37,7 @@ PROFILES = {
     "breadboard-mono": Profile("studio-breadboard-mono", "esp32", 4, "WROOM-32, 520 KiB SRAM, no PSRAM, SH1106 128x64"),
     "breadboard-color": Profile("studio-breadboard-color", "esp32", 4, "WROOM-32, 520 KiB SRAM, no PSRAM, color 128x64"),
     "h1": Profile("studio-h1", "esp32s3", 16, "H1 rev 1, 8 MiB octal PSRAM, color 320x240"),
+    "kodeck-v05": Profile("studio-kodeck-v05", "esp32s3", 16, "Kodeck v0.5, 8 MiB octal PSRAM, color 320x240"),
     "esp32": Profile("studio-esp32", "esp32", 4, "Original Studio color 160x120"),
 }
 DEFAULT_PROFILE = "breadboard-mono"
@@ -93,7 +94,8 @@ class QemuConsole:
 
 
 @contextmanager
-def emulator(binary, headless, name, profile, monitor=None, isolated=False, *, filesystem=None, icount=False):
+def emulator(binary, headless, name, profile, monitor=None, isolated=False, *, filesystem=None, icount=False,
+             sd_card=None, battery=None, audio=None):
     if filesystem is not None and not isolated:
         raise ValueError("A seeded filesystem requires isolated emulator flash.")
     folder = ROOT / "build/studio"
@@ -150,14 +152,34 @@ def emulator(binary, headless, name, profile, monitor=None, isolated=False, *, f
                      "-global", "driver=nvram.esp32s3.efuse,property=drive,value=efuse"]
         if headless:
             args += ["-display", "none"]
-        fds = ()
+        fds = []
         if monitor:
             args += ["-chardev", f"socket,id=studio,fd={monitor.fileno()}", "-mon", "chardev=studio,mode=control"]
-            fds = (monitor.fileno(),)
+            fds.append(monitor.fileno())
+        if profile.env == "studio-kodeck-v05":
+            # Matches studio_peripherals.h. Load just beyond the visible framebuffer.
+            config = 0x41430000 | (0xff if battery is None else battery)
+            if sd_card is not None:
+                try:
+                    with sd_card.open("xb") as image:
+                        image.truncate(64 << 20)
+                except FileExistsError:
+                    if not sd_card.is_file():
+                        raise ValueError(f"SD image must be a regular file: {sd_card}") from None
+                config |= 1 << 8
+                filename = str(sd_card.resolve()).replace(",", ",,")
+                args += ["-drive", f"file={filename},if=sd,format=raw"]
+            if audio is not None:
+                config |= 1 << 10
+                args += ["-chardev", f"socket,id=pcm,fd={audio.fileno()}", "-serial", "chardev:pcm"]
+                fds.append(audio.fileno())
+            args += ["-device", f"loader,addr=0x20030000,data={config:#x},data-len=4"]
         proc = stack.enter_context(subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                   bufsize=0, pass_fds=fds))
+                                                    bufsize=0, pass_fds=tuple(fds)))
         if monitor:
             monitor.close()
+        if audio is not None:
+            audio.close()
         conn = QemuConsole(proc)
         try:
             yield conn, proc
@@ -222,11 +244,17 @@ def deploy(conn, proc, package, installed=None, expected_board=None, pressure=Fa
     return prefix
 
 
-def play(conn, proc, prefix, resolve, h1=False):
+def play(conn, proc, prefix, resolve, profile=None):
     print("Terminal controls: U/D/L/R, A/B, Q = HOME. Ctrl-C ends the session.", flush=True)
-    if h1:
+    extended = b"XY12345678FHTGJ;IK"
+    enabled = b""
+    if profile == "h1":
+        enabled = extended
         print("H1: X/Y, 1/2=L1/R1, 3/4=L2/R2, 5/6=Start/Select, 7/8=L3/R3;"
               " F/H/T/G=left stick, J/;/I/K=right stick.", flush=True)
+    elif profile == "kodeck-v05":
+        enabled = b"XY12FHTG"
+        print("Kodeck: X/Y, 1/2=L/R; F/H/T/G also moves the stick.", flush=True)
     with ExitStack() as stack:
         keyboard = sys.stdin.isatty()
         if keyboard:
@@ -239,8 +267,8 @@ def play(conn, proc, prefix, resolve, h1=False):
                     key = os.read(sys.stdin.fileno(), 1).upper()
                     if key in (b"U", b"D", b"L", b"R", b"A", b"B", b"Q"):
                         conn.write(prefix + (b"q" if key == b"Q" else key))
-                    elif h1 and key and key in b"XY12345678FHTGJ;IK":
-                        conn.write(bytes([0x86 + b"XY12345678FHTGJ;IK".index(key)]))
+                    elif key and key in enabled:
+                        conn.write(bytes([0x86 + extended.index(key)]))
                 line = conn.readline().decode(errors="replace").strip()
                 if not line:
                     continue
@@ -293,6 +321,9 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, help=f"Emulator board (default: {DEFAULT_PROFILE})")
     parser.add_argument("--headless", action="store_true", help="QEMU without a display window")
     parser.add_argument("--test-build", action="store_true", help="Test a downloaded game in fresh offline Studio flash")
+    parser.add_argument("--sd-card", metavar="IMAGE", type=Path, help="Kodeck: mount a FAT image or create a 64 MiB card")
+    parser.add_argument("--battery", metavar="PERCENT", type=int, help="Kodeck: set battery level (default: 80)")
+    parser.add_argument("--mute", action="store_true", help="Kodeck: disable audio playback")
     parser.add_argument("--elf", type=Path, help="Resolve native allocation PCs with matching firmware ELF")
     args = parser.parse_args()
     if args.profiles:
@@ -325,6 +356,13 @@ def main():
         parser.error("--test-build requires an .arc file and runs in the Studio emulator.")
     name = args.profile or DEFAULT_PROFILE
     profile = PROFILES[name]
+    kodeck = name == "kodeck-v05"
+    if not kodeck and (args.sd_card is not None or args.battery is not None or args.mute):
+        parser.error("--sd-card, --battery and --mute require --profile kodeck-v05.")
+    if args.battery is not None and not 0 <= args.battery <= 100:
+        parser.error("--battery must be between 0 and 100.")
+    if args.test_build and args.sd_card is not None:
+        parser.error("--test-build uses isolated storage and cannot attach an SD image.")
     if path and path.is_dir():
         from service_sync import automatic
         automatic(path, watch=True, base=args.network)
@@ -344,23 +382,35 @@ def main():
             boot(conn)
         else:
             monitor = None
+            audio = None
+            battery = args.battery if args.battery is not None else (80 if kodeck else None)
+            if kodeck and not (args.headless or args.mute or args.test_build):
+                from system_window import build_panel
+                playback, audio = socket.socketpair()
+                with playback:
+                    stack.enter_context(audio)
+                    stack.enter_context(subprocess.Popen([build_panel(), "--audio"], stdin=playback))
+                    # Close the guest end before waiting for the player on any startup failure.
+                    stack.callback(audio.close)
             if system and not args.headless:
                 from system_window import show_system
                 host, monitor = socket.socketpair()
                 stack.enter_context(host)
                 stack.enter_context(monitor)
-            conn, proc = stack.enter_context(emulator(binary, args.headless or system, name, profile, monitor, args.test_build))
+            conn, proc = stack.enter_context(emulator(
+                binary, args.headless or system, name, profile, monitor, args.test_build,
+                sd_card=args.sd_card, battery=battery, audio=audio))
             if system:
                 ready = studio_reply(conn, proc, 90)
                 if ready != b"ready " + profile.env.encode():
                     raise ValueError(f"Unexpected Studio greeting: {ready!r}")
                 if monitor is not None:
                     return show_system(host, conn, proc, name)
-                return play(conn, proc, b"", None, h1=name == "h1")
+                return play(conn, proc, b"", None, name)
         elf = args.elf or (profile.build_dir / "firmware.elf" if proc else None)
         resolve = symbolizer(elf, parser) if elf else None
         prefix = deploy(conn, proc, package, args.installed, profile.env if proc else None)
-        return play(conn, proc, prefix, resolve, h1=bool(proc and name == "h1"))
+        return play(conn, proc, prefix, resolve, name if proc else None)
 
 
 if __name__ == "__main__":

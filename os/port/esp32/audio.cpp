@@ -18,6 +18,12 @@
 #include "hal/bus.h"
 #include "hal/hal.h"
 
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+#define ARCLET_STUDIO_AUDIO
+#include <driver/uart.h>
+#include "port/esp32/studio_peripherals.h"
+#endif
+
 namespace arclet::hal {
 
 namespace mixer = engine::mixer;
@@ -32,6 +38,15 @@ i2s_chan_handle_t g_i2s = nullptr;
 dac_continuous_handle_t g_dac = nullptr;
 #endif
 const char *g_name = "none";
+
+#ifdef ARCLET_STUDIO_AUDIO
+bool g_studioAudio = false;
+bool beginStudioAudio() {
+  static_assert(mixer::kRate == 22050);  // Matches the SDL receiver.
+  return uart_set_baudrate(UART_NUM_1, 921600) == ESP_OK &&
+         uart_driver_install(UART_NUM_1, 256, 1024, 0, nullptr, 0) == ESP_OK;
+}
+#endif
 
 // Piezo: LEDC square wave, 50 % duty; 0 Hz = silent.
 constexpr ledc_mode_t kLedcMode = LEDC_LOW_SPEED_MODE;
@@ -76,12 +91,24 @@ void pcmTask(void *) {
   static int16_t pcm[kN];
   static int16_t stereo[kN * 2];
   static uint8_t dac8[kN];
+#ifdef ARCLET_STUDIO_AUDIO
+  TickType_t next = xTaskGetTickCount();
+  unsigned remainder = 0;
+#endif
   for (;;) {
     mixer::render(pcm, kN);
     size_t written = 0;
-#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_H1_S3_R1)
-    // The S3 machine has no I2S peripheral. Consume the mixer's PCM at
-    // its normal rate so games still run their sample and music timelines.
+#ifdef ARCLET_STUDIO_AUDIO
+    if (g_studioAudio) {
+      uart_write_bytes(UART_NUM_1, pcm, sizeof pcm);
+      remainder += kN * configTICK_RATE_HZ;
+      xTaskDelayUntil(&next, remainder / mixer::kRate);
+      remainder %= mixer::kRate;
+      continue;
+    }
+#endif
+#ifdef ARCLET_STUDIO_QEMU
+    // Consume PCM at the normal rate without an emulated I2S amplifier.
     hal::delayMs(kN * 1000 / mixer::kRate);
 #endif
     if (g_i2s) {
@@ -159,8 +186,14 @@ bool audioBegin(const AudioOutput &o) {
       break;
     case AudioKind::DAC_INTERNAL: ok = beginDac(o); if (ok) g_name = "DAC"; break;
     case AudioKind::I2S:
-#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_H1_S3_R1)
+#ifdef ARCLET_STUDIO_QEMU
       g_name = "Studio mixer (silent)";
+#ifdef ARCLET_STUDIO_AUDIO
+      if (studio::peripheralConfig() & studio::kAudio) {
+        g_studioAudio = beginStudioAudio();
+        if (g_studioAudio) g_name = "Studio mixer (PCM)";
+      }
+#endif
 #else
       ok = beginI2s(o);
       if (ok) g_name = "I2S";

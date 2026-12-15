@@ -17,7 +17,8 @@
 #include <stdarg.h>
 #include <string.h>
 
-#if defined(ARCLET_BOARD_KODECK_V05)
+#if defined(ARCLET_BOARD_KODECK_V05) && !defined(ARCLET_STUDIO_QEMU)
+#define ARCLET_CONSOLE_USB_JTAG
 #include <driver/usb_serial_jtag.h>
 #endif
 
@@ -35,7 +36,7 @@ static bool console_on = false;
 bool consoleEnabled() { return console_on; }
 
 static int serialRead(uint8_t *data, size_t len, TickType_t timeout) {
-#if defined(ARCLET_BOARD_KODECK_V05)
+#ifdef ARCLET_CONSOLE_USB_JTAG
   return usb_serial_jtag_read_bytes(data, len, timeout);
 #else
   return uart_read_bytes(UART_NUM_0, data, len, timeout);
@@ -50,7 +51,7 @@ void consoleBoot() {
   console_on = uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
   if (console_on) log("[dev] ready\n");
 #else
-#if defined(ARCLET_BOARD_KODECK_V05)
+#ifdef ARCLET_CONSOLE_USB_JTAG
   usb_serial_jtag_driver_config_t config = {1024, 4096};
   if (usb_serial_jtag_driver_install(&config) != ESP_OK) {
     esp_log_level_set("*", ESP_LOG_NONE);
@@ -62,7 +63,7 @@ void consoleBoot() {
   const uint32_t start = millis();
   while (millis() - start < 700) {
     uint8_t c;
-#if defined(ARCLET_BOARD_KODECK_V05)
+#ifdef ARCLET_CONSOLE_USB_JTAG
     const bool received = serialRead(&c, 1, 0) == 1;
 #else
     const bool received = esp_rom_output_rx_one_char(&c) == 0;
@@ -74,7 +75,7 @@ void consoleBoot() {
     if (c == '\r') continue;
     matched = c == flag[matched] ? matched + 1 : size_t(c == '-');
     if (matched == sizeof(flag) - 1) {
-#if defined(ARCLET_BOARD_KODECK_V05)
+#ifdef ARCLET_CONSOLE_USB_JTAG
       console_on = true;
 #else
       // Configure the UART clock before installing the driver so the S3's
@@ -97,7 +98,7 @@ void consoleBoot() {
       break;
     }
   }
-#if defined(ARCLET_BOARD_KODECK_V05)
+#ifdef ARCLET_CONSOLE_USB_JTAG
   if (!console_on) usb_serial_jtag_driver_uninstall();
 #endif
 #endif
@@ -118,7 +119,7 @@ void logV(const char *fmt, va_list args) {
   const int n = vsnprintf(buf, sizeof buf, fmt, args);
   if (n <= 0) return;
   const size_t len = size_t(n) < sizeof buf ? size_t(n) : sizeof buf - 1;
-#if defined(ARCLET_BOARD_KODECK_V05)
+#ifdef ARCLET_CONSOLE_USB_JTAG
   usb_serial_jtag_write_bytes(buf, len, pdMS_TO_TICKS(20));
 #else
   uart_write_bytes(UART_NUM_0, buf, len);

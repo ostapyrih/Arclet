@@ -40,6 +40,7 @@ Compare frame hashes with known-good ones in CI. `./arclet test` runs every game
 ./arclet sim games/my-game --display mono --heap-kib 96 --psram-kib 0 --frames 120
 ./arclet run --profiles
 ./arclet run games/my-game --profile breadboard-mono
+./arclet run games/my-game --profile kodeck-v05
 ```
 
 The desktop simulator checks the declared `ram` minimum against the simulated
@@ -47,6 +48,12 @@ heap budgets. It reads the `resources` file through `resource_read()`;
 `resource_map()` is unavailable there. Use `./arclet run` to test the actual
 firmware loader in Studio's QEMU emulator. Test both `flash_xip: true` and
 `flash_xip: false` to check flash mapping and the RAM/block-read path.
+
+`kodeck-v05` provides a 320×240 display, 8 MiB PSRAM, stick controls and SDL2
+audio. Use `--sd-card IMAGE` for a writable FAT image and `--battery 25` to
+test a lower charge. Arclet asks before formatting a blank image. See
+[Studio](../../../studio/README.md#arclet-studio) for the key mapping and
+hardware limitations.
 
 ## SDL2
 

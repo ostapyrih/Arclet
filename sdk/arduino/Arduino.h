@@ -23,13 +23,21 @@ typedef uint16_t word;
 #define INPUT 0
 #define OUTPUT 1
 #define INPUT_PULLUP 2
+// Analog pin aliases. There is no ADC on Arclet (analogRead() returns 0), but
+// sketches and Arduboy libraries still name the pins, so the aliases must exist.
 #define A0 0
+#define A1 1
+#define A2 2
+#define A3 3
+#define A4 4
+#define A5 5
+#define A6 6
+#define A7 7
 // Arduino Leonardo TX/RX LEDs (nextFrameDEV() blinks them): nothing to light on Arclet.
 #define TXLED0
 #define TXLED1
 #define RXLED0
 #define RXLED1
-#define A4 4
 
 #define PI 3.1415926535897932384626433832795
 #define HALF_PI 1.5707963267948966192313216916398

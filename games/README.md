@@ -10,3 +10,4 @@ are in [`sdk/examples`](../sdk/examples).
 | --- | --- | --- |
 | `ardubreakout` | Arduboy, unchanged source from `third_party/arduboy2/examples` | LGPL-2.1 |
 | `arduventure` | Arduboy port, Store-only (not in firmware) | MIT (`LICENSE`) |
+| `tinydungeon` | Arduboy port of Lorandil's TinyDungeon, Store-only | MIT (`LICENSE`) |

@@ -20,7 +20,7 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | Option | Description |
 |---|---|
 | `--display mono\|color` | console type (default color, 320×240) |
-| `--frames N` | after N frames ask the game to exit (like HOME); if it ignores that for 60 frames, the "system" stops it |
+| `--frames N` | after N presented frames, ask the game to exit (like HOME); if it ignores that for 60 frames, the "system" stops it |
 | `--input FILE` | button script: lines `<frame> <buttons>`, e.g. `30 A+RIGHT`, `45 -` |
 | `--record FILE` | record what you press in the window into the same format |
 | `--snap 1,60,120` | save these frames as PNG and print their hash |
@@ -31,6 +31,13 @@ build/sim/my-game --frames 300 --input run.txt --snap 60,300 --out shots --wav r
 | `--buttons full\|core` | all 16 buttons (default) or only d-pad + A + B, the smallest console |
 | `--heap-kib N` | simulated internal game heap in KiB (default 160) |
 | `--psram-kib N` | simulated external game heap in KiB (default 0, no PSRAM) |
+| `--hang-timeout SECONDS` | headless: stop the game if it presents no frame for this long (default 10; `0` disables). Window runs default to off |
+
+A headless run advances only when the game presents frames: `--frames`, input scripts and snapshots
+are tied to presented frames. A game that blocks waiting for input without drawing (an Arduboy
+sketch that leaves the last frame on the OLED, for example) would never reach `--frames`, so the
+watchdog stops it after the hang timeout with exit code 1. Have such games call `display()` while
+waiting and return from `loop()` when `should_exit()` is set.
 
 Compare frame hashes with known-good ones in CI. `./arclet test` runs every game in `games/` on both display types.
 

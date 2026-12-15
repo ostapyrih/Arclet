@@ -46,6 +46,7 @@ hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
     c.swap_xy = s.swap_xy;
     c.mirror_x = s.mirror_x;
     c.mirror_y = s.mirror_y;
+    c.flip_frame_y = s.flip_frame_y;
     c.invert_colors = s.invert_colors;
     c.bgr = s.bgr;
     c.x_gap = s.x_gap;

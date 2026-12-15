@@ -77,13 +77,15 @@ void MipiDcs::render(const Job &j) {
     hal::semTake(dma_free_, hal::kForever);  // a free line buffer
     uint16_t *dst = line_[buf];
     for (int r = 0; r < rows; r++) {
+      const int y = y0 + r;
+      const int source_y = cfg_.flip_frame_y ? h - 1 - y : y;
       uint16_t *row = dst + r * w;
       if (j.mono) {
         const int s = engine::fitScale(128, 64, w, h);
-        engine::monoRowRgb565(j.mono_frame, y0 + r, w, h, s, fg_, bg_, border_, row);
+        engine::monoRowRgb565(j.mono_frame, source_y, w, h, s, fg_, bg_, border_, row);
       } else {
         const int s = engine::fitScale(j.frame.w, j.frame.h, w, h);
-        engine::frameRowRgb565(j.frame, y0 + r, w, h, s, border_, row);
+        engine::frameRowRgb565(j.frame, source_y, w, h, s, border_, row);
       }
       for (int x = 0; x < w; x++) row[x] = uint16_t((row[x] >> 8) | (row[x] << 8));  // panel wants big-endian
     }

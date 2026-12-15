@@ -17,6 +17,7 @@ struct DcsConfig {
   uint8_t x_gap, y_gap;
   bool st7735;        // 16 bpp is COLMOD 0x05 there
   uint32_t backlight_pwm_hz;
+  bool flip_frame_y = false;
 };
 
 class MipiDcs : public hal::DisplayDevice {

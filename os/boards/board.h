@@ -41,6 +41,7 @@ struct SpiDisplay {
   bool bgr;              // panel wired blue-first (typical for ILI9341 and ST7735)
   int8_t sd_miso = -1, sd_cs = -1;  // optional microSD on the panel's SPI bus
   uint32_t backlight_pwm_hz = 0;  // 0 = GPIO on/off
+  bool flip_frame_y = false;     // reverse frame rows without changing panel registers
 };
 
 // Virtual buttons: the game bits are ARC_BTN_* (system_api.h); HOME is the system's.

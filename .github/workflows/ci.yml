@@ -58,3 +58,11 @@ jobs:
             .pio/build/${{ matrix.env }}/bootloader.bin
             .pio/build/${{ matrix.env }}/partitions.bin
           if-no-files-found: error
+      - name: Upload Kodeck USB test image
+        if: matrix.env == 'kodeck-v05'
+        uses: actions/upload-artifact@v4
+        with:
+          name: factory-kodeck-v05-test
+          path: .pio/build/kodeck-v05/firmware.factory.bin
+          if-no-files-found: error
+          retention-days: 7

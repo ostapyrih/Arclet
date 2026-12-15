@@ -6,7 +6,7 @@ for GitHub Pages.
                 game_dir[=path.arc] ...
 
   game_dir    a game with its game.json (name, description, genre, license, source_url,
-               min_system, optional cover); the .arc defaults to build/games/<id>.arc
+               min_system, optional cover and icon); the .arc defaults to build/games/<id>.arc
   --key       signs catalog.json: a root key (project, or keys/dev.key for testing), or the
               store's own key together with --cert, a certificate by a root for the name "store"
               (arckeys.py cert <root.key> <store.pub> store store.cert). The CI then holds only
@@ -18,6 +18,7 @@ is read from each .arc, so the catalog cannot disagree with the module. Games ar
 to site/games/<id>-<version>.arc; old versions are not kept.
 """
 import argparse
+import base64
 import datetime
 import hashlib
 import json
@@ -85,6 +86,28 @@ def read_arc(path):
     }
 
 
+def encode_icon(source):
+    """Read an image and return the 256-byte 16x16 RGB332 icon stored in the catalog."""
+    try:
+        from PIL import Image
+    except ImportError:
+        sys.exit("arccatalog: reading icons requires Pillow (pip install pillow)")
+    try:
+        with Image.open(source) as image:
+            image.load()
+            if image.width < 1 or image.height < 1:
+                sys.exit(f"arccatalog: {source}: empty icon image")
+            rgba = image.convert("RGBA")
+            background = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
+            pixels = Image.alpha_composite(background, rgba).convert("RGB").resize(
+                (16, 16), getattr(Image, "Resampling", Image).LANCZOS)
+            raw = pixels.tobytes()
+    except OSError as exc:
+        sys.exit(f"arccatalog: {source}: cannot read icon ({exc})")
+    return bytes((r & 0xE0) | ((g & 0xE0) >> 3) | (b >> 6)
+                 for r, g, b in zip(raw[0::3], raw[1::3], raw[2::3]))
+
+
 def entry(game_dir, arc_path, base_url, out):
     meta = json.loads((Path(game_dir)/"game.json").read_text(encoding="utf-8"))
     arc_path = arc_path or os.path.join(ROOT, "build", "games", meta["id"] + ".arc")
@@ -127,6 +150,16 @@ def entry(game_dir, arc_path, base_url, out):
         dest.parent.mkdir(exist_ok=True)
         shutil.copyfile(source, dest)
         e["cover"] = prefix + path
+    if "icon" in meta:
+        icon = meta["icon"]
+        root = Path(game_dir).resolve()
+        if not isinstance(icon, str) or not icon or Path(icon).is_absolute():
+            sys.exit(f"arccatalog: {game_dir}: icon must be a relative image path")
+        source = (root / icon).resolve()
+        suffix = source.suffix.lower()
+        if root not in source.parents or not source.is_file() or suffix not in {".png", ".jpg", ".jpeg"}:
+            sys.exit(f"arccatalog: {game_dir}: icon must be an existing PNG or JPEG inside the game folder")
+        e["icon_base64"] = base64.b64encode(encode_icon(source)).decode("ascii")
     if meta.get("per_arch_download"):
         e["downloads"] = {}
         for arch_name in arc["arch"]:

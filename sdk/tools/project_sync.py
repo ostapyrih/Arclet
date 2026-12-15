@@ -102,6 +102,8 @@ def media(assets):
     values = {}
     if assets.get('cover'):
         values['cover'] = assets['cover']
+    if assets.get('icon'):
+        values['icon'] = assets['icon']
     screens = [assets[k] for k in sorted(assets) if k.startswith('screen')]
     if screens:
         values['screenshots'] = screens
@@ -117,6 +119,8 @@ def reconcile(project, meta, snapshot, previous, prefer):
     unsupported = str(meta.get('cover','')).lower().endswith(('.svg','.webp'))
     if meta.get('cover') and not unsupported:
         local['media']['cover'] = images.read(meta['cover'])
+    if meta.get('icon'):
+        local['media']['icon'] = images.read(meta['icon'])
     if meta.get('screenshots'):
         screens = meta['screenshots']
         if not isinstance(screens,list) or len(screens)>6:
@@ -143,12 +147,12 @@ def reconcile(project, meta, snapshot, previous, prefer):
         if len(result.get('name',{}).get(lang,'').encode())>limit:
             raise ValueError(f'name.{lang} exceeds the SDK limit of {limit} bytes')
     if merged['media']!=local['media']:
-        for k in ('cover','screenshots'):
+        for k in ('cover','icon','screenshots'):
             if k=='cover' and unsupported:
                 continue
             value = merged['media'].get(k)
             if value:
-                result[k] = images.download(value) if k=='cover' else [images.download(v) for v in value]
+                result[k] = images.download(value) if k in ('cover','icon') else [images.download(v) for v in value]
             else:
                 result.pop(k,None)
     payload = {}
@@ -158,6 +162,8 @@ def reconcile(project, meta, snapshot, previous, prefer):
         refs = {f'screen{i}':key for i,key in enumerate(merged['media'].get('screenshots',[]),1)}
         if 'cover' in merged['media']:
             refs['cover'] = merged['media']['cover']
+        if 'icon' in merged['media']:
+            refs['icon'] = merged['media']['icon']
         staged = set(assets.values())
         for slot,key in refs.items():
             if key not in staged:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Store catalog test on the host: catalogs made by arccatalog.py (and broken or forged
 ones) must be accepted or refused by the console's C++ code."""
+import base64
 import json
 import os
 import struct
@@ -53,10 +54,14 @@ def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0), kind=0):
 def game(gid, **kw):
     d = os.path.join(tmp, "src", gid)
     os.makedirs(d, exist_ok=True)
-    json.dump({"id": gid, "name": {"en": gid.title(), "uk": "Гра " + gid}, "description": {"en": "A test"},
-               "genre": "test", "license": "MIT", "min_system": kw.pop("min_system", "0.1.0"),
-               "per_arch_download": gid == "store"},
-              open(os.path.join(d, "game.json"), "w"))
+    meta = {"id": gid, "name": {"en": gid.title(), "uk": "Гра " + gid}, "description": {"en": "A test"},
+            "genre": "test", "license": "MIT", "min_system": kw.pop("min_system", "0.1.0"),
+            "per_arch_download": gid == "store"}
+    if kw.pop("icon", False):
+        open(os.path.join(d, "icon.png"), "wb").write(base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC"))
+        meta["icon"] = "icon.png"
+    json.dump(meta, open(os.path.join(d, "game.json"), "w"))
     open(os.path.join(d, gid + ".arc"), "wb").write(fake_arc(gid, **kw))
     if gid == "store":
         for arch in (1, 2):
@@ -65,7 +70,7 @@ def game(gid, **kw):
     return d, os.path.join(d, gid + ".arc")
 
 
-GAMES = [game("bounce"), game("s3only", archs=(2,)), game("future", min_system="9.0.0"), game("store", kind=1)]
+GAMES = [game("bounce", icon=True), game("s3only", archs=(2,)), game("future", min_system="9.0.0"), game("store", kind=1)]
 cases = []
 
 
@@ -87,6 +92,8 @@ def case(name, cat, expect, games=0, mode="-"):
 
 
 good = catalog("good")
+bounce = next(g for g in json.load(open(os.path.join(good, "catalog.json")))["games"] if g["id"] == "bounce")
+assert base64.b64decode(bounce["icon_base64"]) == bytes([0xE0]) * 256, "icon should be 16x16 RGB332"
 case("signed_by_project", good, OK, 4, os.path.join(good, "games", "bounce-0.1.0.arc"))
 case("store_key_with_cert", catalog("store", key="store", cert_path=cert("project", "store")), OK, 4)
 case("cert_for_other_name", catalog("acme", key="store", cert_path=cert("project", "acme")), UNTRUSTED)

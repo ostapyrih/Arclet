@@ -369,11 +369,12 @@ and every four seconds while Studio is open. For an external editor use
 `./arclet build` syncs once when signed in. Set ARCLET_NETWORK for a separate
 Studio instance and use the same origin with `login --network`.
 Studio syncs the matching owner's draft. Store listing fields are `name` and
-`description` (en/uk), `cover` (relative PNG/JPEG path) and `screenshots`
-(an ordered array of up to six relative PNG/JPEG paths, each up to 1 MiB and
-2048 × 2048). Downloads go into store-media/. Removing a draft image keeps
-the file on disk. Existing SVG/WebP covers stay local. Keep titles within
-31 UTF-8 bytes for English and 47 for Ukrainian.
+`description` (en/uk), `cover` (relative PNG/JPEG path), optional `icon`
+(relative square PNG/JPEG path, rendered as a 16×16 pixel icon in Store tiles)
+and `screenshots` (an ordered array of up to six relative PNG/JPEG paths, each
+up to 1 MiB and 2048 × 2048). Downloads go into store-media/. Removing a draft
+image keeps the file on disk. Existing SVG/WebP covers stay local. Keep titles
+within 31 UTF-8 bytes for English and 47 for Ukrainian.
 
 The Builds page reads `requires`, `uses`, `display`, RAM, network hosts and
 package metadata. Matchmaking edits `sessions.max_players` (1–32),

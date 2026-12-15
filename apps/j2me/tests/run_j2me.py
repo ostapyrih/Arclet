@@ -68,7 +68,7 @@ vm_cpp = [os.path.join(VM, folder, f) for folder, files in (
 subprocess.run(vm_flags + [os.path.join(HERE, "j2me_run.cpp")] + vm_cpp + ["-o", runner], check=True)
 for f in progs:
     name = "vmtest." + os.path.basename(f)[:-5]
-    want = subprocess.run(["java", "-cp", jdk, name], capture_output=True, text=True, timeout=120)
+    want = subprocess.run(["java", "-Duser.timezone=UTC", "-cp", jdk, name], capture_output=True, text=True, timeout=120)
     # Gc: a small heap that must be collected, whole and in three pieces (split RAM)
     for heap in ([["64"], ["64", "3"]] if name == "vmtest.Gc" else [[]]):
         try:

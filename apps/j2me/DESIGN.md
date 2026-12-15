@@ -49,6 +49,10 @@ a PNG screenshot.
 JARs need a manifest with a `MIDlet-1` entry. Both installers link each JAR with the Arclet
 class library before uploading it.
 
+The CLDC `Calendar` subset reads UTC date and time fields and supports `Date` round trips.
+`Calendar.getInstance()` uses the same uptime-based clock as `System.currentTimeMillis()`
+on consoles; it does not provide a real-world date there.
+
 **Display compatibility:** all MIDlets use the same `Graphics`, font, clipping and
 frame presentation rules. Implement missing APIs or device capabilities in the
 runtime; do not select drawing behavior by suite name, vendor, main class,

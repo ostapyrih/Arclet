@@ -17,6 +17,7 @@ static arclet::Match onlineMatch;
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <algorithm>
 #include <climits>
@@ -51,6 +52,7 @@ struct Options {
   bool window = false;
   bool realtime = false;  // pace headless multiplayer peers on the same clock
   int frames = 600;
+  int hang_timeout_s = -1;  // -1 = auto: 10 s headless, off in window mode
   std::set<int> snaps;
   std::string out = ".";
   std::string input, record, wav, saves = "sim_saves";
@@ -68,6 +70,8 @@ std::vector<uint16_t> g_screen;
 int g_frame = 0;  // frames presented so far
 uint64_t g_now_us = 0;
 std::chrono::steady_clock::time_point g_start;
+std::atomic<uint64_t> g_last_frame_us{0};
+std::atomic<bool> g_watchdog_stopped{false};
 std::vector<int16_t> g_audio;
 uint64_t g_audio_done = 0;  // samples rendered (headless)
 std::map<int, uint16_t> g_script;  // frame -> held buttons from then on
@@ -238,6 +242,8 @@ void pPresentFrame(const engine::FrameRef &f) {
 }
 
 void showFrame() {
+  g_last_frame_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now() - g_start).count()), std::memory_order_relaxed);
   g_frame++;
   if (O.snaps.count(g_frame)) {
     uint32_t h = 2166136261u;
@@ -431,7 +437,36 @@ int32_t pContentErase(const char *n) {
   return remove(contentPath(n).c_str()) == 0 ? 1 : 0;
 }
 
+// A headless run only makes progress when the game presents frames (that is how
+// --frames, input scripts and snapshots advance). An Arduboy sketch that waits
+// for input without calling display() keeps the last frame on the OLED, which is
+// fine on hardware but would hang CI forever. Stop such a game after a real-time
+// timeout instead of leaving the process spinning.
+void startWatchdog(uint32_t timeout_ms) {
+  if (!timeout_ms) return;
+  g_last_frame_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now() - g_start).count()), std::memory_order_relaxed);
+  std::thread([timeout_ms] {
+    const uint64_t timeout_us = uint64_t(timeout_ms) * 1000;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      if (g_watchdog_stopped.load(std::memory_order_relaxed)) return;
+      const uint64_t last = g_last_frame_us.load(std::memory_order_relaxed);
+      const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now() - g_start).count());
+      if (now >= last && now - last >= timeout_us) {
+        printf("[sim] no frame for %.1f s: the game is not presenting frames; stopped by the watchdog\n"
+               "[sim] keep calling display()/endFrame() while waiting, or return when should_exit() is set\n",
+               double(now - last) / 1e6);
+        fflush(stdout);
+        _exit(1);
+      }
+    }
+  }).detach();
+}
+
 void finish(int code) {
+  g_watchdog_stopped.store(true, std::memory_order_relaxed);
   pNamedFinish(0);
   engine::endGame();
   game_memory.end();
@@ -511,7 +546,7 @@ void pumpWindow() {}
 void usage() {
   puts("usage: <game> [--display mono|color] [--window] [--realtime] [--frames N] [--snap 1,30,60] [--out DIR]\n"
        "              [--input FILE] [--record FILE] [--wav FILE] [--saves DIR] [--lang uk|en] [--scale N]\n"
-       "              [--buttons full|core] [--heap-kib N] [--psram-kib N]\n"
+       "              [--buttons full|core] [--heap-kib N] [--psram-kib N] [--hang-timeout SECONDS]\n"
        "input/record file: lines '<frame> <buttons>', e.g. '30 A+RIGHT', '45 -' (held from that frame on)");
   exit(2);
 }
@@ -576,6 +611,7 @@ int main(int argc, char **argv) {
     else if (a == "--lang") O.lang = next() == "uk" ? ARC_LANG_UK : ARC_LANG_EN;
     else if (a == "--scale") O.scale = atoi(next().c_str());
     else if (a == "--buttons") O.full_buttons = next() != "core";
+    else if (a == "--hang-timeout") O.hang_timeout_s = atoi(next().c_str());
     else usage();
   }
 #ifndef ARCLET_SIM_SDL
@@ -596,6 +632,9 @@ int main(int argc, char **argv) {
   }
   if (!O.record.empty()) g_rec = fopen(O.record.c_str(), "w");
   g_start = std::chrono::steady_clock::now();
+  const uint32_t watchdog_ms = O.hang_timeout_s >= 0
+      ? uint32_t(O.hang_timeout_s) * 1000u
+      : (O.window ? 0u : 10000u);
 #ifdef ARCLET_SIM_SDL
   if (O.window) sdlBegin();
 #endif
@@ -671,6 +710,7 @@ int main(int argc, char **argv) {
     finish(-1);
   }
 #endif
+  startWatchdog(watchdog_ms);
   const int code = game_main(arc_sys);
 #ifdef ARCLET_SIM_MATCH
   onlineMatch.finish();

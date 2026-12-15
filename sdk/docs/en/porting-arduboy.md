@@ -36,4 +36,6 @@ Arclet has a compatibility layer for the Arduboy2 library (plus ArduboyTones, EE
 - **`min`/`max`** return values, as in Arduino, so do not take references to the result.
 - **`malloc`/`new`** are not available: use static arrays.
 - **`sprintf`** is there (without `%f`).
+- **`Serial`** is not provided: the Arduino subset has no serial port. Remove debug prints or add a small no-op shim that forwards complete lines to `SystemApi::log()`.
+- **Waiting for input**: a headless run advances only when the sketch presents frames. Sketches that spin waiting (the OLED keeps the last frame) should call `display()` while waiting and return from `loop()` when `should_exit()` is set; otherwise the simulator watchdog stops them after 10 seconds.
 - Games for the Arduboy `FX` chip (external flash) are not supported yet.

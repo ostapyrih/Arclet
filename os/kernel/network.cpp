@@ -73,7 +73,10 @@ IdState syncState = IdState::Idle;
 int syncSlot;
 identity::Request syncRequest(identity::Op::Sync);
 identity::Reply syncResult;
-bool g_radio = false, g_time_requested = false, g_auto_checked = false, g_cache_loaded = false;
+bool g_radio = false, g_time_requested = false, g_cache_loaded = false;
+// On first getting network time, fetch the catalog before checking for updates.
+enum class InitialSync { Catalog, Update, Done };
+InitialSync g_initial_sync = InitialSync::Catalog;
 update::Release g_release;
 bool g_release_ok = false;
 
@@ -315,14 +318,16 @@ void doStore() {
   });
   if (hal::net::state() != hal::net::State::Connected) return storeFail("no Wi-Fi");
   if (!waitForTime()) return storeFail("no network time (SNTP)");
+  // A Store request that waited for SNTP also counts as the initial refresh.
+  if (g_initial_sync == InitialSync::Catalog) g_initial_sync = InitialSync::Update;
   const std::string url = storeUrl();
   Buffer json, sig;
   json.max = kCatalogMax;
   sig.max = kSigMax;
-  int st = hal::net::httpGet(url.c_str(), toBuffer, &json);
-  if (st != 200) return storeFail("catalog download: " + std::to_string(st));
-  st = hal::net::httpGet((url + ".sig").c_str(), toBuffer, &sig);
-  if (st != 200) return storeFail("signature download: " + std::to_string(st));
+  const std::string sig_url = url + ".sig";
+  const auto st = hal::net::httpGetPair({url.c_str(), toBuffer, &json}, {sig_url.c_str(), toBuffer, &sig});
+  if (st.first != 200) return storeFail("catalog download: " + std::to_string(st.first));
+  if (st.second != 200) return storeFail("signature download: " + std::to_string(st.second));
   if (!useCatalog(json.data, sig.data, url, false)) return storeFail("the catalog is not signed by a trusted key");
   hal::Fs &fs = hal::fsStorage();
   fs.mkdir("/store");
@@ -531,9 +536,8 @@ void step() {
       g_time_requested = true;
       g_time_requested_at = now;
     }
-    if (!g_auto_checked && time_valid) {
-      g_auto_checked = true;
-      want_check = true;
+    if (time_valid && g_initial_sync == InitialSync::Catalog) {
+      g_initial_sync = InitialSync::Update;
       want_store = true;
     }
   } else if (ns == hal::net::State::Failed ||
@@ -546,7 +550,10 @@ void step() {
     edit([&](Status &s) { s.wifi = Wifi::Failed; });
   }
 
-  if (want_check) doCheck();
+  if (want_check) {
+    if (g_initial_sync == InitialSync::Update) g_initial_sync = InitialSync::Done;
+    doCheck();
+  }
   {
     Locked l;
     if (g_paused) {
@@ -559,9 +566,18 @@ void step() {
   if (want_store) doStore();
   if (!want_game.empty()) doInstallGame(want_game);
   if (want_install) doInstall();
-  if (!want_install && !want_check && !want_store && want_game.empty() &&
-      ns == hal::net::State::Connected && hal::net::timeValid())
-    service.poll(hal::millis());
+  if (want_install || want_check || want_store || !want_game.empty() ||
+      ns != hal::net::State::Connected || !hal::net::timeValid()) return;
+  bool auto_check;
+  {
+    // A Store request may have arrived while this iteration handled Wi-Fi.
+    Locked l;
+    if (g_paused || g_want_store || g_want_check || !g_want_game.empty() || g_want_install) return;
+    auto_check = g_initial_sync == InitialSync::Update;
+    if (auto_check) g_initial_sync = InitialSync::Done;
+  }
+  if (auto_check) doCheck();
+  else service.poll(hal::millis());
 }
 
 void task(void *) {

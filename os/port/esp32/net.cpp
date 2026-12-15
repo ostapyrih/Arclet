@@ -362,7 +362,8 @@ int postStream(const char *url, const std::string &body, Receive receive, void *
   return post(url, body, nullptr, receive, ctx);
 }
 
-int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool probe) {
+namespace {
+esp_http_client_handle_t getClient(const char *url, bool probe) {
   esp_http_client_config_t cfg = {};
   cfg.url = url;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
@@ -374,8 +375,12 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool
   if (!c) {
     const auto ram = hal::memInfo();
     hal::log("[net] HTTP init failed: free=%u largest=%u\n", unsigned(ram.data_free), unsigned(ram.data_largest));
-    return -1;
   }
+  return c;
+}
+
+int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_length, bool probe,
+        bool *reusable = nullptr) {
   int status = -2;
   bool retried = false;
   for (int hop = 0; hop < 6;) {
@@ -437,10 +442,37 @@ int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool
         break;
       }
     }
+    if (reusable)
+      *reusable = status == 200 && hop == 0 && esp_http_client_is_persistent_connection(c);
     break;
   }
-  esp_http_client_close(c);
+  return status;
+}
+}  // namespace
+
+int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length, bool probe) {
+  auto c = getClient(url, probe);
+  if (!c) return -1;
+  const int status = get(c, sink, ctx, content_length, probe);
   esp_http_client_cleanup(c);
+  return status;
+}
+
+GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second) {
+  auto c = getClient(first.url, false);
+  if (!c) return {-1, 0};
+  bool reusable = false;
+  GetPairStatus status{get(c, first.sink, first.ctx, nullptr, false, &reusable), 0};
+  if (reusable) {
+    // The first body is complete and the connection is still on the original origin.
+    esp_http_client_clear_response_buffer(c);
+    status.second = esp_http_client_set_url(c, second.url) == ESP_OK
+                        ? get(c, second.sink, second.ctx, nullptr, false)
+                        : -1;
+  }
+  esp_http_client_cleanup(c);
+  if (status.first == 200 && !reusable)
+    status.second = httpGet(second.url, second.sink, second.ctx);
   return status;
 }
 

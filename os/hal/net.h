@@ -44,6 +44,18 @@ int postJson(const char *url, const std::string &body, std::string &response, si
 using Sink = bool (*)(void *ctx, const uint8_t *data, size_t len);
 int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length = nullptr, bool probe = false);
 
+struct GetRequest {
+  const char *url;
+  Sink sink;
+  void *ctx;
+};
+struct GetPairStatus {
+  int first;
+  int second;  // 0 if the first request failed and the second was skipped
+};
+// Fetch two resources on the same origin in order, reusing the connection where possible.
+GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second);
+
 // Authenticated POST with a pull reader for packages too large for RAM.
 using Reader = bool (*)(void *, uint8_t *, size_t);
 using Receive = int (*)(void *, uint32_t, Reader, void *);

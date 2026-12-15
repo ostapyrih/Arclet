@@ -1890,16 +1890,7 @@ const char *fitText(const char *utf8, int max_w, char *out, uint32_t n) {
   snprintf(out, n, "%s", fit(utf8 ? utf8 : "", max_w).c_str());
   return out;
 }
-void tile(const char *id, const char *title, int x, int y, int size, int selected, int unavailable) {
-  engine::CriticalGameCall guard;
-  GameEntry e;
-  e.id = id ? id : "";
-  e.title = title ? title : "";
-  if (unavailable) e.missing = "-";
-  gameTile(e, x, y, size, selected != 0);
-}
-
-void tile_ex(const char *id, const char *title, const char *icon_base64, int x, int y, int size, int selected, int unavailable) {
+void tile(const char *id, const char *title, const char *icon_base64, int x, int y, int size, int selected, int unavailable) {
   engine::CriticalGameCall guard;
   GameEntry e;
   e.id = id ? id : "";
@@ -1959,7 +1950,7 @@ void wifi() {
 }
 
 const ArcUi kUi = {
-    sizeof(ArcUi), 0, begin, mono, color, metric, navigation, status, box, frame, fitText, tile, tile_ex, progress,
+    sizeof(ArcUi), 0, begin, mono, color, metric, navigation, status, box, frame, fitText, tile, progress,
     appList, appDialog, wifi,
 };
 }  // namespace kit

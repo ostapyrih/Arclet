@@ -121,7 +121,7 @@ void gameScreen(const char *id) {
     S->gfx_clear(U->color(ARC_UI_BG));
     U->status_bar(kStore());
     const int ts = compact ? 28 : 44, tx = compact ? 3 : 6, ty = U->metric(ARC_UI_BAR_H) + (compact ? 2 : 5);
-    U->game_tile_ex(g.id, g.title, g.icon_base64, tx, ty, ts, 0, *g.missing != 0);
+    U->game_tile(g.id, g.title, g.icon_base64, tx, ty, ts, 0, *g.missing != 0);
     const int rx = tx + ts + (compact ? 5 : 8), rw = W - rx - 3;
     S->text_font(main);
     S->text_draw(U->fit(g.title, rw, fitted, sizeof fitted), rx, ty, fg, ARC_ALIGN_LEFT);
@@ -171,7 +171,7 @@ void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
   const auto sub = on ? fg : U->color(g.missing[0] ? ARC_UI_WARN : ARC_UI_DIM);
   const int tile = h - 6, x = tile + 9;
   U->box(1, y, w - 2, h, 4, U->color(on ? ARC_UI_SEL_BG : ARC_UI_PANEL));
-  U->game_tile_ex(g.id, g.title, g.icon_base64, 4, y + 3, tile, 0, *g.missing != 0);
+  U->game_tile(g.id, g.title, g.icon_base64, 4, y + 3, tile, 0, *g.missing != 0);
 
   const ArcFont *main = S->font_builtin(ARC_FONT_MAIN), *small = S->font_builtin(ARC_FONT_SMALL);
   const int top = y + (h - main->h - small->h - 2) / 2;

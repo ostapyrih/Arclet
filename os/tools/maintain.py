@@ -1,6 +1,8 @@
 """Arclet OS workspace
 
   ./arclet test                          host and simulator regression tests
+  ./arclet bootstrap-toolchain           prepare the pinned SDK and Studio cache
+  ./arclet verify-toolchain              verify SDK/Studio sources
   ./arclet flash [PIO options]           flash OS via USB (ARCLET_ENV=breadboard-mono)
   ./arclet release [changes-en [changes-uk]]  local signed release build
   ./arclet j2me <game.jar> [options]     convert or install Java ME games
@@ -23,6 +25,8 @@ import sys
 ROOT = str(Path(__file__).resolve().parents[2])
 TOOLS = os.path.join(ROOT, "sdk", "tools")
 STUDIO = os.path.join(ROOT, "studio")
+sys.path.insert(0, str(Path(__file__).parent))
+from pinned_tools import verify  # noqa: E402
 sys.path.insert(0, TOOLS)
 from local_project import game_id, bundled  # noqa: E402
 
@@ -48,12 +52,14 @@ def cmd_build(args):
         developer("build", *args)
     if len(args) != 1:
         sys.exit("usage: ./arclet build <bundled-dir>")
+    verify()
     py("build_game.py", args[0], "--memory-report")
 
 
 def cmd_sim(args):
     if not args or (args[0] != "launcher" and not bundled(args[0])):
         developer("sim", *args)
+    verify()
     py(os.path.join(STUDIO, "sim_build.py"), args[0])
     name = "launcher" if args[0] == "launcher" else game_id(args[0])
     exe = os.path.join(ROOT, "build", "sim", name)
@@ -63,6 +69,7 @@ def cmd_sim(args):
 def cmd_studio(command, args):
     # Use the actual parser: --profile, --port and other values may come
     # before the positional project. Do not mistake them for paths.
+    verify()
     sys.path.insert(0, STUDIO)
     if command == "run":
         import run as adapter
@@ -85,6 +92,7 @@ def cmd_j2me(args):
 
 
 def cmd_test(args):
+    verify()
     py(os.path.join("..", "..", "os", "tests", "run_tools.py"))
     py(os.path.join("..", "..", "os", "tests", "run_ed25519.py"))
     py(os.path.join("..", "..", "os", "tests", "run_loader.py"))
@@ -132,6 +140,9 @@ def main():
         print(__doc__)
         return
     command, *args = sys.argv[1:]
+    if command in ("bootstrap-toolchain", "verify-toolchain"):
+        opts = ["--bootstrap"] if command == "bootstrap-toolchain" else []
+        return py(os.path.join(ROOT, "os", "tools", "pinned_tools.py"), *opts, *args)
     if command == "dev":
         developer(*args)
     if command in ("new", "sdk", "login", "logout", "upload", "services", "usb"):

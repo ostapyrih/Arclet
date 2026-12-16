@@ -43,9 +43,8 @@ apps installed from the catalog, such as the Store),
 
 ## Developing a game
 
-The standalone tools are **private staging repositories**. Follow the
-[CLI setup](https://github.com/ostapyrih/Arclet-CLI#readme) for an authorized
-checkout or offline installation. With the CLI, SDK and Xtensa toolchain set up,
+Follow the [CLI setup](https://github.com/ostapyrih/Arclet-CLI#readme)
+for a source checkout or offline installation. With the CLI, SDK and Xtensa toolchain set up,
 use any editor (including VS Code), without this repository or a GUI:
 
 ```sh
@@ -58,10 +57,12 @@ arclet sim . --frames 90        # optional Studio Core
 ## Maintaining Arclet OS
 
 This checkout's `./arclet` is the OS driver, **not** the installed `arclet`.
-Firmware builds, bundled packages and host tests still use local
-[`sdk/`](sdk/) and [`studio/`](studio/) snapshots. No private tools are needed.
+Firmware builds, bundled packages and host tests use [pinned SDK and Studio sources](vendor/README.md)
+alongside the firmware-specific adapters. No credentials or private tools are needed;
+a new checkout prepares the cache once, then builds can run offline.
 
 ```sh
+./arclet bootstrap-toolchain
 ./arclet test
 ./arclet build apps/store       # build/games/store.arc
 ./arclet run --profiles

@@ -7,6 +7,9 @@ import sys
 Import("env")  # noqa: F821  (provided by PlatformIO)
 
 root = env.subst("$PROJECT_DIR")  # noqa: F821
+# Always verify before touching generated outputs or reading signing keys.
+subprocess.run([sys.executable, "-IB", os.path.join(root, "os", "tools", "pinned_tools.py")],
+               check=True, stdout=subprocess.DEVNULL)
 games_dir = os.path.join(root, "games")
 out_dir = os.path.join(root, "build", "generated")
 os.makedirs(out_dir, exist_ok=True)

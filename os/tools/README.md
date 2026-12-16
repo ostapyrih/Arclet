@@ -2,14 +2,15 @@
 
 Use the installed **`arclet`** for game development, including VS Code. Use
 **`./arclet`** in this repository for OS maintenance. The OS does not fetch or
-auto-install a different compiler, CLI, SDK, key or emulator from a game.
+auto-install a different compiler, CLI, SDK, key or emulator from a game. On a
+fresh OS checkout, run `./arclet bootstrap-toolchain` before building or testing.
 An OS checkout still needs the build dependencies described in the root README.
 
 ## Existing game projects
 
 1. Install [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI) and
    [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) in a Python virtual
-   environment. These are private staging repositories, not public PyPI packages.
+   environment. These are Git repositories, not PyPI packages.
    For simulation, profiling, USB or QEMU, add
    [Arclet-Studio Core](https://github.com/ostapyrih/Arclet-Studio) to the same
    environment. Core is not a GUI. Its standalone entry is `arclet-studio`.
@@ -56,8 +57,8 @@ caller's directory. Fixture roots are `apps/`, `games/`, `sdk/examples/`,
 * PlatformIO and release CI use `sdk/tools/pio_build_games.py`,
   `build_game.py`, signing utilities and `arcrelease.py` directly. Store CI
   also uses `./arclet build` on bundled projects with explicit signing inputs.
-  The local headers, runtime, linker scripts, assets and compiler remain in
-  lockstep with the engine until those consumers can use pinned SDK artifacts.
+  Those paths resolve to [pinned shared source](../../vendor/README.md) where
+  possible. The OS-specific compiler recipe and signing remain in this checkout.
 * Host CI compiles the checked-in WASM examples and exercises the local
   simulator, OS loader, signatures, update path and device profiles. Game
   scaffolding belongs to the standalone tools, not firmware CI.

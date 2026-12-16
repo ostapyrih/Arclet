@@ -7,9 +7,9 @@ stays open while games can be released under any licence their authors choose.
 | --- | --- | --- |
 | `os/` | [GPL-3.0-or-later](LICENSE) | the console firmware: forks and modified firmware stay open |
 | `engine/` (except `engine/include/`) | [GPL-3.0-or-later](LICENSE) | the engine is part of the firmware and of the simulator |
-| `studio/` | [GPL-3.0-or-later](LICENSE) | the desktop tools |
+| `studio/`, `vendor/arclet-studio/` | [GPL-3.0-or-later](LICENSE) | OS simulator and pinned Studio support |
 | `engine/include/` | [MIT](engine/include/LICENSE) | the API contract (`system_api.h`, `arc_format.h`) that games compile against |
-| `sdk/` | [MIT](sdk/LICENSE) | headers, tools, runtime, template and the Arduboy layer that end up in or build games |
+| `sdk/`, `vendor/arclet-sdk/` | [MIT](sdk/LICENSE) | headers, tools, runtime and the Arduboy layer that end up in or build games |
 | `sdk/examples/` | [MIT](sdk/examples/LICENSE-MIT) | example games, free to copy |
 | `apps/` | [GPL-3.0-or-later](LICENSE) | system apps (the Store): part of the system, installed from the catalog |
 | `games/ardubreakout` | LGPL-2.1 | upstream licence |

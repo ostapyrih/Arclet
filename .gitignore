@@ -17,3 +17,13 @@ sdkconfig.defaults
 managed_components/
 dependencies.lock
 backups/
+
+# Python build helpers and simulator adapters.
+__pycache__/
+*.py[cod]
+
+# Prepared source projections (use ./arclet bootstrap-toolchain).
+/vendor/arclet-sdk/
+/vendor/arclet-studio/
+/vendor/.sdk-*/
+/vendor/.studio-*/

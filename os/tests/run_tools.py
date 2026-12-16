@@ -51,7 +51,33 @@ def main():
         assert call("flash", "--upload-port", "fake").splitlines() == [
             str(ROOT), "run", "-e", "kodeck-v05", "-t", "upload", "--upload-port", "fake"]
 
-        # Exercise fixture routing in a synthetic checkout, including symlinks.
+        # No private repository, credentials or network needed; then corrupt one
+        # input in a synthetic checkout and prove that the verifier rejects it.
+        assert "verified" in call("verify-toolchain")
+        import shutil
+        sys.path.insert(0, str(ROOT / "os/tools"))
+        import pinned_tools
+        staged = tmp / "pinned"
+        data = json.loads(pinned_tools.LOCK.read_bytes())
+        shutil.copytree(ROOT / "vendor", staged / "vendor")
+        for source, target in data["aliases"].items():
+            alias = staged / source
+            alias.parent.mkdir(parents=True, exist_ok=True)
+            alias.symlink_to(os.path.relpath(staged / target, alias.parent))
+        pinned_tools.ROOT = staged
+        pinned_tools.LOCK = staged / "vendor/arclet-toolchain.lock.json"
+        pinned_tools.verify()
+        sample = next(iter(data["sources"]["sdk"]["files"]))
+        source = staged / "vendor/arclet-sdk" / sample
+        source.write_bytes(source.read_bytes() + bytes([0]))
+        try:
+            pinned_tools.verify()
+        except ValueError as exc:
+            assert "Pinned source drift" in str(exc)
+        else:
+            raise AssertionError("Corrupt SDK source was accepted")
+
+
         sys.path.insert(0, str(ROOT / "sdk/tools"))
         import local_project
         assert local_project.bundled(ROOT / "apps/store")

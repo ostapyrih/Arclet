@@ -82,12 +82,12 @@ class Volume : public Fs {
     struct stat st;
     mounted_ = !stat(base_, &st) && S_ISDIR(st.st_mode);
     // Finish or undo interrupted FAT replacements before scanning the library.
-    for (auto dir : {"/games", "/apps", "/saves", "/saves2", "/saves3", "/saves4"}) {
+    for (auto dir : {"/games", "/apps", "/store", "/saves", "/saves2", "/saves3", "/saves4"}) {
       for (const auto &e : list(dir)) {
         auto pos = e.name.rfind(".bak");
         if (pos == std::string::npos || pos < 5 || pos + 4 != e.name.size()) continue;
         auto ext = e.name.substr(pos - 4, 4);
-        if (ext != ".sav" && ext != ".arc" && ext != ".j2p") continue;
+        if (ext != ".sav" && ext != ".arc" && ext != ".j2p" && ext != ".ico") continue;
         auto path = std::string(dir) + "/" + e.name.substr(0, pos);
         auto backup = path + ".bak";
         if (exists(path.c_str())) remove(backup.c_str());

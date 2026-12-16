@@ -6,6 +6,16 @@
 #include "hal/storage.h"
 #include "profiles.h"
 
+#if defined(ESP_PLATFORM) && !defined(ARCLET_STUDIO_QEMU) && !defined(ARCLET_SIM)
+#if !defined(ARCLET_TEST_EFUSE)
+#include "sdkconfig.h"
+#endif
+#if CONFIG_IDF_TARGET_ESP32 || CONFIG_IDF_TARGET_ESP32S3
+#include "esp_mac.h"
+#define ARCLET_FACTORY_SERIAL_INPUT 1
+#endif
+#endif
+
 namespace arclet::network {
 namespace {
 std::string installation() {
@@ -47,6 +57,25 @@ void field(std::string &body, const char *name, const std::string &value) {
   body += "\":";
   quoted(body, value);
 }
+#ifdef ARCLET_FACTORY_SERIAL_INPUT
+// Only the identity worker accesses this per-profile state. It lives in RAM
+// and is scoped to the exact token the server used to ask the owner for input.
+std::string wantsFactorySerial[Profiles::limit];
+
+std::string factoryMAC() {
+  uint8_t mac[6] = {};
+  if (esp_efuse_mac_get_default(mac) != ESP_OK || (mac[0] & 1)) return {};
+  if ((mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) == 0) return {};
+  constexpr char hex[] = "0123456789abcdef";
+  std::string result;
+  result.reserve(12);
+  for (auto byte : mac) {
+    result += hex[byte >> 4];
+    result += hex[byte & 15];
+  }
+  return result;
+}
+#endif
 }  // namespace
 
 identity::Reply runIdentity(int slot, const identity::Request &q) {
@@ -57,6 +86,13 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   const auto device = installation();
   if (device.size() != 64) return out;
   const auto key = Profiles::key("aid_token", slot);
+  const auto clock = Profiles::key("aid_clock", slot);
+  const auto credential = q.op >= Op::Me ? hal::kv::getStr(key.c_str(), "") : std::string{};
+#ifdef ARCLET_FACTORY_SERIAL_INPUT
+  const bool homeSync = q.op == Op::Sync && q.action == "home";
+  const bool sendFactorySerial = homeSync && !credential.empty() && credential == wantsFactorySerial[slot];
+  if (homeSync) wantsFactorySerial[slot].clear();
+#endif
   std::string body = "{\"slot\":" + std::to_string(slot);
   field(body, "device", device);
   field(body, "nick", q.nick);
@@ -85,6 +121,14 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op == Op::Sync) {
     if (q.action == "home") {
       body += ",\"pull\":true";
+      if (q.play) {
+        body += ",\"play\":{\"minutes\":" + std::to_string(q.play->minutes) +
+                ",\"version\":" + std::to_string(q.play->version);
+        field(body,"game",q.play->game);
+        field(body,"scope",q.play->scope);
+        field(body,"session",q.play->session);
+        body += "}";
+      }
       const auto &a = q.award;
       if (a.valid()) {
         body += ",\"award\":{\"goal\":" + std::to_string(a.goal) + ",\"progress\":" + std::to_string(a.progress);
@@ -105,12 +149,15 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
       }
       body += '}';
     }
+#ifdef ARCLET_FACTORY_SERIAL_INPUT
+    if (sendFactorySerial) field(body, "factoryMac", factoryMAC());
+#endif
     field(body, "firmware", q.firmware);
     field(body, "outcome", q.outcome);
     field(body, "detail", q.detail);
   }
   if (q.op >= Op::Me)
-    field(body, "token", hal::kv::getStr(key.c_str(), ""));
+    field(body, "token", credential);
   body += "}";
   constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1&tests=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name"};
   std::string response;
@@ -123,13 +170,30 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   }
   constexpr size_t cloudPartReply = 2*identity::kCloudChunkBytes + 512;  // hex payload plus JSON envelope
   out.status = hal::net::postJson(url.c_str(), body, response, q.action == "cloudPart" ? cloudPartReply : 0);
-  if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout || q.op == Op::Sync))
+  if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout || q.op == Op::Sync) &&
+      credential == hal::kv::getStr(key.c_str(), "")) {
+    hal::kv::setStr(clock.c_str(), "");
     hal::kv::setStr(key.c_str(), "");
+  }
   if (out.status != 200) return out;
   json::Value result;
   if (!json::parse(response, result)) return {};
+  if ((q.op == Op::Sync && q.action == "home") ||
+      (q.op == Op::Social && (q.action == "play" || q.action == "status"))) {
+    const auto scope = result["playScope"].asString();
+    if (!credential.empty() && credential == hal::kv::getStr(key.c_str(), "") &&
+        (scope == "off" || (scope.size() == 32 && scope.find_first_not_of("0123456789abcdef") == std::string::npos))) {
+      if (scope != hal::kv::getStr(clock.c_str(), "")) hal::kv::setStr(clock.c_str(), scope.c_str());
+      out.playScope = scope;
+      if (q.play) out.playAck = result["playAck"].asString();
+    }
+  }
   out.nick = result["nick"].asString();
   out.owner = result["owner"].b;
+#ifdef ARCLET_FACTORY_SERIAL_INPUT
+  if (homeSync && out.owner && result["needsFactorySerial"].b)
+    wantsFactorySerial[slot] = credential;
+#endif
   out.canCreate = result["canCreate"].b;
   out.capacity = int(result["capacity"].asNumber());
   out.unread = int(result["unread"].asNumber());
@@ -192,6 +256,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   auto token = result["token"].asString();
   if (q.op != Op::Logout && (token.size() != 64 || out.nick.empty())) return {};
   if (!token.empty()) hal::kv::setStr(Profiles::key("aid_link", slot).c_str(), "1");
+  if (token != hal::kv::getStr(key.c_str(), "")) hal::kv::setStr(clock.c_str(), "");
   hal::kv::setStr(key.c_str(), token.c_str());
   // Still return the one-time recovery key if NVS is full.
   if (hal::kv::getStr(key.c_str(), "") != token) out.status = 507;

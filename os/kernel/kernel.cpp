@@ -32,6 +32,7 @@
 #include "kernel/update/boot.h"
 #include "kernel/update/manifest.h"
 #include "kernel/runner.h"
+#include "kernel/playtime.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
 #include "kernel/sysapp.h"
@@ -163,6 +164,7 @@ class FirmwareHost : public launcher::LauncherHost {
       if (g.manifest.kind != ARC_KIND_SYSTEM && i-- == 0) return gameEntry(g);
     return {};
   }
+  std::vector<uint8_t> gameIcon(const std::string &id) override { return library::icon(id); }
   launcher::GameEntry gameById(const std::string &id) override {
     const auto *g = library::find(id.c_str());
     return g && g->manifest.kind != ARC_KIND_SYSTEM ? gameEntry(*g) : launcher::GameEntry{};
@@ -216,8 +218,7 @@ class FirmwareHost : public launcher::LauncherHost {
   unsigned generation = 0;
   std::string testGame,testHash,directInstall;
   bool directUpdate=false;
-  uint64_t activity=0, testJob=0;
-  uint32_t playStart=0;
+  uint64_t testJob=0;
   struct Report { int slot; identity::Request request; };
   std::vector<Report> reports;
   void report(identity::Request q) {
@@ -234,6 +235,7 @@ class FirmwareHost : public launcher::LauncherHost {
     static Achievement sent;
     static unsigned started;
     static bool syncing;
+    static std::string sentPlay;
     auto inventory = [] {
       identity::Request q(identity::Op::Sync);
       q.firmware = network::version();
@@ -290,7 +292,9 @@ class FirmwareHost : public launcher::LauncherHost {
         q.cursor = strtoull(hal::kv::getStr(Profiles::key("ach_rev", slot).c_str(), "").c_str(), nullptr, 10);
         auto pending = saves::awards(true);
         sent = q.award = pending.empty() ? Achievement{} : pending.front();
+        playtime::prepare(slot,q);
       }
+      sentPlay = q.play ? q.play->session : std::string{};
       auto receipt = hal::kv::getStr("store_receipt", "");
       auto sep = receipt.find(':');
       if (sep != std::string::npos) {
@@ -351,6 +355,7 @@ class FirmwareHost : public launcher::LauncherHost {
       phase = Idle;
       next = hal::millis() + (cloud::uploading() ? 0 : 15000);
       if (started != generation) return {};
+      if (syncing && slot == profiles()->active) playtime::complete(slot,command,sentPlay);
       if (command.status == 200) {
         messages[slot] = command.unread;
         if (syncing && slot == settings::get().players.active && idLinked()) {
@@ -442,14 +447,24 @@ class FirmwareHost : public launcher::LauncherHost {
     return !hal::kv::getStr(key.c_str(), "").empty();
   }
   bool keepUnread = false;
+  identity::Op pendingIdentityOp = identity::Op::Me;
+  int pendingIdentitySlot = -1;
   bool idSubmit(const identity::Request &q) override {
-    if (!network::submitIdentity(settings::get().players.active, q)) return false;
+    const int slot = settings::get().players.active;
+    if (!network::submitIdentity(slot,q)) return false;
+    pendingIdentityOp = q.op;
+    pendingIdentitySlot = slot;
     keepUnread = q.op == identity::Op::Lobby || q.op == identity::Op::ConsoleName;
     return true;
   }
   bool idTake(identity::Reply &r) override {
     if (!network::takeIdentity(r)) return false;
-    if (!keepUnread) messages[settings::get().players.active] = r.unread;
+    const int slot = pendingIdentitySlot;
+    pendingIdentitySlot = -1;
+    if (slot < 0 || slot >= Profiles::limit) return true;
+    if (!keepUnread) messages[slot] = r.unread;
+    if (r.playScope == "off" || (r.status == 200 && pendingIdentityOp == identity::Op::Logout))
+      playtime::forget(slot);
     return true;
   }
   Profiles *profiles() override { return &settings::get().players; }
@@ -464,11 +479,12 @@ class FirmwareHost : public launcher::LauncherHost {
     ++generation;
     reports.clear();
     if (!saves::eraseProfile()) return false;
-    for (auto base : {"aid_token", "last", "ach_rev"}) {
+    for (auto base : {"aid_token", "aid_clock", "last", "ach_rev"}) {
       auto key = Profiles::key(base, slot);
       hal::kv::setStr(key.c_str(), "");
       if (!hal::kv::getStr(key.c_str(), "").empty()) return false;
     }
+    playtime::forget(slot);
     hal::kv::setStr(Profiles::key("aid_link", slot).c_str(), "0");
     messages[slot] = 0;
     if (!saveName(slot, "\x02")) return false;
@@ -660,6 +676,8 @@ class FirmwareHost : public launcher::LauncherHost {
     }
     const bool ok = move ? volumes::move(item.card, item.path, item.size)
                          : volumes::remove(item.card, item.path);
+    if (ok && move && type == volumes::Games && item.path == "/games/" + item.id + ".arc")
+      library::moveIcon(item.id, item.card);
     library::scan();
     return ok;
   }
@@ -938,7 +956,6 @@ void devCommand(int c) {
 }
 
 int launch(const std::string &id) {
-  g_host.activity=0;
   if (id==":test" && !g_host.testHash.empty()) {
     network::pause();
     loader::Module test;
@@ -980,8 +997,6 @@ int launch(const std::string &id) {
     identity::Reply reply;
     if (g_host.idSubmit(q)) {
       while (!g_host.idTake(reply)) hal::delayMs(10);
-      g_host.activity=reply.next;
-      g_host.playStart=hal::millis();
     }
   };
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
@@ -999,7 +1014,9 @@ int launch(const std::string &id) {
     printMemory("before java");
     settings::get().last_game = id;
     settings::save();
+    playtime::begin(settings::get().players.active, id, g->manifest.game_version);
     const int code = j2me_host::run(*g);
+    playtime::finish();
     hal::log("[java] game exited with code %d\n", code);
     if (code == ARC_JAVA_NO_MEMORY)
       g_message = launcher::uiText(lang, launcher::S_JAVA_NO_MEMORY);
@@ -1075,7 +1092,9 @@ int launch(const std::string &id) {
   printMemory("game loaded");
   sysapp::setActive(app);
   runner::LaunchStatus launch;
+  if (!app) playtime::begin(settings::get().players.active, id, m.info.manifest.game_version);
   const int code = runner::run(m, runner::kNativeGameStackBytes, -1, &launch);
+  if (!app) playtime::finish();
   if (launch.error == runner::LaunchStatus::TaskMemory)
     g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для задачі або стека гри" : "Not enough RAM for the game task or stack";
   if (launch.error == runner::LaunchStatus::HeapBudget)
@@ -1218,12 +1237,6 @@ void loop() {
   hal::log("[launcher] start %s\n", id.c_str());
   hal::profileLoopHeap("since_boot_to_launch", true);
   const int code = launch(id);
-  if (g_host.activity && code>=0) {
-    identity::Request event(identity::Op::Social);
-    event.action="playEnd";event.job=g_host.activity;
-    event.cursor=(hal::millis()-g_host.playStart)/1000;
-    g_host.report(event);
-  }
   if (code>=0 && g_host.idLinked() && id!=":test") {
     cloud::player=settings::get().players.active;
     cloud::pending.push_back(id);

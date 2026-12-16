@@ -1,6 +1,7 @@
 #include "kernel/volumes.h"
 #include "kernel/j2me.h"
 #include "kernel/network.h"
+#include "kernel/library.h"
 #include "kernel/arclet_network.h"
 
 #include <stdio.h>
@@ -319,6 +320,10 @@ void doStore(uint32_t page, uint32_t token) {
     : storeGet(storePrefix(path, index) + "system.json", 16384, [&](const auto &data, const auto &sig) {
         return store::parseSystem(data, sig, index, *c, uint8_t(hal::arch()));
       });
+  // Backfill older and USB installs as their verified page is viewed. No
+  // extra HTTP, no saved catalog, and no filesystem work under the status lock.
+  if (ok && page)
+    for (const auto &entry : c->games) library::cacheIcon(entry.id, entry.icon_base64);
   edit([&](Status &s) {
     if (page && token != g_page_token) return;
     if (!ok) {
@@ -419,6 +424,7 @@ void doInstallGame(const std::string &id) {
   if (e->system && (!info.signer || info.manifest.kind != ARC_KIND_SYSTEM || !loader::systemTrusted(info)))
     return jobFail("not a trusted system app");
   if (!g.close() || !fs.renameFile(kGameStage, path.c_str())) return jobFail("could not publish the game");
+  if (!e->system) library::cacheIcon(id, e->icon_base64);
   hal::log("[store] installed %s %s, signed by %s\n", id.c_str(), e->version_text.c_str(),
            info.signer ? info.signer : "unsigned");
   edit([](Status &s) {

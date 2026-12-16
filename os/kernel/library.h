@@ -24,6 +24,12 @@ struct Game {
   bool incompatible = false;  // installed for a different emulator image version
 };
 
+// Only signed Store metadata supplies pixels. These optional sidecars never
+// participate in package verification and are not needed to launch a game.
+void cacheIcon(const std::string &id, const std::string &base64);
+std::vector<uint8_t> icon(const std::string &id);
+void moveIcon(const std::string &id, bool fromCard);
+
 void scan();  // after hal::fsBegin(); again after installs / deletes
 const std::vector<Game> &games();
 const Game *find(const char *id);

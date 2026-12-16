@@ -5,6 +5,7 @@
 #include "hal/net.h"
 #include "kernel/network.h"
 #include "kernel/runner.h"
+#include "kernel/playtime.h"
 #include "kernel/diagnostics.h"
 
 #include "boards/board.h"
@@ -28,6 +29,7 @@ namespace {
 
 // Game time stops while the system holds the game (the gamepad dropped, spec 6.3).
 uint32_t g_paused_ms = 0;
+std::atomic<bool> g_playHeld{false};
 bool g_pad_in_game = false;  // a gamepad was connected during this game
 engine::GameMemory game_memory;
 const loader::Module *game_module = nullptr;  // published before game task creation
@@ -69,6 +71,7 @@ void holdWhilePadLost() {
   gameCall<hal::log>("[pad] lost during the game: paused\n");
   const uint32_t t0 = hal::millis();
   gameCall<engine::mixer::setPaused>(true, t0);
+  g_playHeld.store(true, std::memory_order_relaxed);
   engine::showSystemScreen(launcher::uiText(lang, launcher::S_PAD_LOST),
                            launcher::uiText(lang, buttons ? launcher::S_PAD_LOST_HINT_BUTTONS
                                                           : launcher::S_PAD_LOST_HINT));
@@ -84,6 +87,7 @@ void holdWhilePadLost() {
   if (input::sourceConnected(input::Source::Gamepad)) g_pad_in_game = true;
   gameCall<engine::mixer::setPaused>(false, hal::millis());
   g_paused_ms += hal::millis() - t0;
+  g_playHeld.store(false, std::memory_order_relaxed);
   gameCall<hal::log>("[pad] game resumed after %u ms\n", unsigned(hal::millis() - t0));
 }
 
@@ -390,6 +394,8 @@ struct RunCtx {
   int result;
   hal::Sem *done;
   LaunchStatus::Error error = LaunchStatus::Ok;
+  uint32_t entry_ms = 0;
+  std::atomic<bool> entered{false};
 };
 
 bool stopGameTask(hal::Task *task) {
@@ -422,7 +428,11 @@ void gameTask(void *arg) {
              unsigned(manifest.ram_min), unsigned(manifest.ram_wanted));
     if (grant < manifest.ram_min) ctx->error = LaunchStatus::HeapBudget;
   }
-  if (ctx->error == LaunchStatus::Ok) ctx->result = ctx->m->entry(&engine::api());
+  if (ctx->error == LaunchStatus::Ok) {
+    ctx->entry_ms = hal::millis();
+    ctx->entered.store(true,std::memory_order_release);
+    ctx->result = ctx->m->entry(&engine::api());
+  }
   hal::semGive(ctx->done);
   hal::taskSuspendSelf();  // the runner deletes this task; never return from an RTOS task
 }
@@ -440,6 +450,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   bindEngine();
   engine::beginGame();
   g_paused_ms = 0;
+  g_playHeld.store(false,std::memory_order_relaxed);
   g_pad_in_game = false;
   input::clearHome();
   saves::open(m.name, m.privateTest);
@@ -458,10 +469,15 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   hal::profileLoopHeap("create_game_task");
 
   uint32_t exit_since = 0;
-  bool finished = false;
+  bool finished = false, observedEntry = false;
   if (!task) ctx.error = LaunchStatus::TaskMemory;
   while (task) {
     finished = finished || hal::semTake(ctx.done, 20);
+    if (observedEntry || ctx.entered.load(std::memory_order_acquire)) {
+      if (!observedEntry) playtime::tick(ctx.entry_ms,false);
+      observedEntry = true;
+      playtime::tick(hal::millis(),g_playHeld.load(std::memory_order_relaxed));
+    }
     if (finished) {
       // The game can still be between signaling completion and suspending itself.
       if (stopGameTask(task)) break;

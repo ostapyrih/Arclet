@@ -80,3 +80,78 @@ emulator, copy its old build/studio/*.bin outside the build folder first.
 Run the converter on that copy. Start Studio with a fresh image, close it,
 then replace the bytes from the printed offset to the end of the new image
 with fs.bin. A fresh emulator starts with fresh NVS settings.
+
+## Private play-time checkpoint journal
+
+Native and Java ME games time complete gameplay minutes on the system core,
+even when disconnected. System apps and system controller holds are excluded.
+Timing is a count of the minutes a game is running, not a measure of attention
+or a game-specific pause menu. A signed-in profile needs a prior server privacy
+scope; anonymous and locally opted-out profiles are not recorded. Loss of
+Wi-Fi is not the same as opting out in presence settings. A device that is
+disconnected cannot immediately detect a server-side preference change;
+it checks the current scope before upload and purges obsolete local records.
+
+Only internal LittleFS `/fs/playtime/` is used. It is not game-accessible save
+data, SD, cloud backup, or the inactive-app-slot `/tmp`. Existing unified
+LittleFS mounts keep this behavior after OTA and hard Reset: partition maps and
+saves do not change. The latest whole minute confirmed by LittleFS can be
+recovered after a Reset. The partial minute and a write interrupted before commit
+may be lost. There is no filesystem repair or migration triggered by timing.
+
+Each local profile can have 16 unsent sessions (64 console-wide); files are
+created lazily. Each session has a 76-byte CRC header binding the server profile
+scope, random session ID, and game/version, then appends one logical byte and
+calls fsync for each complete minute. After 64 appended bytes, the next minute
+and checkpoint base go into the other small file. On reboot either valid lane
+may survive; the greater confirmed count wins. It is safe to lose power between
+lane writes because the current lane is not being replaced. File data remains
+at most 140 B per lane (280 B per session, including both headers), not a
+2,880-byte growing log for 48 h. Actual space includes LittleFS metadata and
+4 KiB block granularity. One minute report supports 0–65,535 total minutes.
+
+The launcher piggybacks one report on an existing online home sync and retires
+the older lane first, latest last, only after the exact sent session ID is
+acknowledged. Lost or ambiguous replies do not delete data. Retiring a local
+profile, signing out or receiving the server's opt-out/scope rotation also
+purges that profile's old data, independently of acknowledgement. No
+timestamps are invented for offline play: Network assigns the first confirmed
+UTC report day.
+
+Admission checks for at least 32 KiB of free internal filesystem space before
+a new session; this is a safety floor, not reserved capacity. If the journal
+is unavailable/full, there is one bounded volatile fallback, which cannot
+survive Reset. If that is already occupied, further untimed sessions are logged
+and skipped rather than overwriting unsent sessions. If a durable checkpoint
+fails mid-game, the preserved prefix survives and gameplay continues.
+The timer and fallback are 92 and 80 B, plus status fields. No file stays open
+during gameplay; an ESP LittleFS file's transient cache is 512 B plus VFS state.
+
+**LittleFS is not erase-free or real-time.** The fsync may rewrite/program some
+metadata and sometimes compact and erase a 4 KiB block. Preallocating a large
+file does not remove LittleFS metadata commits or reserve latency. The
+64-minute lanes keep the journal inline to avoid copying large file tails.
+No extra networking task, connection, or second-resolution writes are added.
+
+### Checking reset and performance
+
+`python os/tests/run_network.py` tests timing and sync state with a mocked
+journal. `python os/tests/run_playtime_littlefs.py <LittleFS src/littlefs>`
+repeats append, lane-rollover and ACK-unlink power cuts on the pinned ESP
+LittleFS implementation with simulated 128 B program units and 4 KiB blocks.
+It exercises the 48 h count with 15 other pending sessions, a near-full
+volume, and remount of the same volume with preserved game saves. The measured
+NOR operations are not physical timings and the host fixture does not model
+all ESP VFS attributes.
+
+On Breadboard Mono and an S3 color board, log frame intervals and bracket
+checkpoint I/O with a microsecond timestamp or GPIO in a development-only
+benchmark. Compare the same native and Java ME workload with timing disabled
+and enabled (new fs and aged, near-full fs, both with prior pending sessions).
+In an accelerated debug run, exercise 64-minute rollovers and metadata
+compaction, then repeat representative cases at real cadence. Capture the
+longest frame interval as well as p95/p99, checkpoint jitter, core-stack/heap
+high-water and any audio glitch. With no network, use the hardware Reset pin
+during both an append and a rollover, verify intact saves, then reconnect and
+verify one deduplicated report after a forced lost reply. Do not rely on an
+accelerated host benchmark or ordinary FPS average to rule out rare stalls.

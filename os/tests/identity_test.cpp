@@ -5,6 +5,18 @@
 #include "hal/net.h"
 #include "hal/storage.h"
 
+#ifdef ARCLET_TEST_EFUSE
+#include "esp_mac.h"
+static uint8_t efuse[6] = {0x24,0x6f,0x28,0xa1,0xb2,0xc3};
+static unsigned efuseReads = 0;
+static int efuseResult = ESP_OK;
+int esp_efuse_mac_get_default(uint8_t *mac) {
+  ++efuseReads;
+  for (int i = 0; i < 6; ++i) mac[i] = efuse[i];
+  return efuseResult;
+}
+#endif
+
 static std::map<std::string,std::string> nvs;
 static arclet::json::Value sent;
 static std::string endpoint;
@@ -76,6 +88,68 @@ int main() {
   assert(sent["pull"].b && sent["award"]["progress"].num == 2);
   assert(progress.next == 4 && progress.award.valid() && progress.award.progress == 4);
   assert(nvs.at("console_name") == "Arclet 1");
+  // Ordinary home sync negotiates the field, so older APIs and newer
+  // guests both receive the same payload they did before.
+  assert(sent["factoryMac"].asString().empty());
+  answer = R"({"owner":true,"needsFactorySerial":true})";
+  network::runIdentity(0, sync);
+  assert(sent["factoryMac"].asString().empty());
+  answer = R"({"owner":false,"needsFactorySerial":true})";
+  network::runIdentity(1, sync);
+  assert(sent["factoryMac"].asString().empty());
+  network::runIdentity(1, sync);
+  assert(sent["factoryMac"].asString().empty());
+  answer = R"({"owner":true})";
+  network::runIdentity(0, sync);
+#if defined(ARCLET_TEST_EFUSE) && !defined(ARCLET_STUDIO_QEMU)
+  assert(sent["factoryMac"].asString() == "246f28a1b2c3" && efuseReads == 1);
+#else
+  assert(sent["factoryMac"].asString().empty());
+#endif
+  network::runIdentity(0, sync);
+  assert(sent["factoryMac"].asString().empty());
+  answer = R"({"owner":true,"needsFactorySerial":true})";
+  network::runIdentity(0, sync);
+  nvs["aid_token"] = std::string(64, 'd');
+  network::runIdentity(0, sync);
+  assert(sent["factoryMac"].asString().empty());
+  nvs["aid_token"] = a;
+#ifdef ARCLET_TEST_EFUSE
+  // Neither erased eFuse, invalid bit, nor driver error may leave the device.
+  efuse[0] = 0x25;
+  network::runIdentity(0, sync);
+  network::runIdentity(0, sync);
+  assert(sent["factoryMac"].asString().empty());
+  for (auto &byte : efuse) byte = 0;
+  network::runIdentity(0, sync);
+  assert(sent["factoryMac"].asString().empty());
+  efuse[0] = 0x24;
+  efuseResult = -1;
+  network::runIdentity(0, sync);
+  assert(sent["factoryMac"].asString().empty());
+#ifdef ARCLET_STUDIO_QEMU
+  assert(efuseReads == 0);
+#endif
+#endif
+  const std::string scope(32,'d'), session(32,'e');
+  answer = "{\"playScope\":\"" + scope + "\"}";
+  assert(network::runIdentity(0,sync).playScope == scope && nvs.at("aid_clock") == scope);
+  sync.play = std::make_shared<identity::PlayReport>(
+      identity::PlayReport{"snake",scope,session,256,0});
+  answer = "{\"playScope\":\"" + scope + "\",\"playAck\":\"" + session + "\"}";
+  const auto timed = network::runIdentity(0,sync);
+  assert(timed.playAck==session && sent["play"]["session"].str==session &&
+         sent["play"]["scope"].str==scope && sent["play"]["game"].str=="snake" &&
+         sent["play"]["version"].num==256 && sent["play"]["minutes"].num==0);
+  sync.action.clear();
+  assert(network::runIdentity(0,sync).playAck.empty() && sent["play"]["session"].str.empty());
+  sync.action="home";
+  sync.play.reset();
+  identity::Request presence(Op::Social);
+  presence.action="status";
+  presence.text="invisible";
+  answer=R"({"playScope":"off"})";
+  assert(network::runIdentity(0,presence).playScope=="off" && nvs.at("aid_clock")=="off");
   identity::Request rename(Op::ConsoleName);
   rename.action = "rename";
   rename.text = "Моя консоль";
@@ -147,6 +221,6 @@ int main() {
   connected = true;
   status = 200;
   answer = "{}";
-  assert(call(0,Op::Logout).status == 200 && nvs.at("aid_token").empty());
+  assert(call(0,Op::Logout).status==200 && nvs.at("aid_token").empty() && nvs.at("aid_clock").empty());
   puts("ok   Arclet ID request encoding, device identity, per-profile storage, offline and revocation");
 }

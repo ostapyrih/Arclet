@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "engine/gfx.h"
+#include "game_icon.h"
 #include "engine/api.h"
 #include "launcher/ui_text.h"
 #include "third_party/qrcodegen/qrcodegen.h"
@@ -17,36 +18,6 @@
 namespace arclet::launcher {
 
 namespace {
-
-// Base64 digit value, or -1 for characters outside the alphabet.
-static int base64Value(unsigned char ch) {
-  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
-  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
-  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
-  if (ch == '+') return 62;
-  if (ch == '/') return 63;
-  return -1;
-}
-
-// Base64 decode (RFC 4648, no padding required). Returns empty vector on invalid input.
-static std::vector<uint8_t> base64Decode(const std::string &in) {
-  std::vector<uint8_t> out;
-  out.reserve(in.size() * 3 / 4);
-  uint32_t val = 0;
-  int bits = 0;
-  for (unsigned char ch : in) {
-    if (ch == '=') break;
-    int v = base64Value(ch);
-    if (v < 0) return {};
-    val = (val << 6) | uint32_t(v);
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      out.push_back(uint8_t(val >> bits));
-    }
-  }
-  return out;
-}
 
 const SystemApi *S = nullptr;
 LauncherHost *H = nullptr;
@@ -525,15 +496,30 @@ bool monoIcon(std::vector<uint8_t> &icon) {
   return true;
 }
 
-void gameTile(const GameEntry &g, int x, int y, int size, bool selected) {
+// Scoped to the visible grid (+ one scrolling row), never to the entire library.
+// Cache misses too: missing media must not cause a filesystem lookup every frame.
+struct LibraryTile {
+  std::string id;
+  std::vector<uint8_t> pixels;
+  const std::vector<uint8_t> &get(const GameEntry &g) {
+    if (id != g.id) {
+      id = g.id;
+      pixels = H->gameIcon(id);
+      if (pixels.empty()) pixels = game_icon::decode(g.icon_base64);
+      if (pixels.size() != 256 || (L.mono && !monoIcon(pixels))) pixels.clear();
+    }
+    return pixels;
+  }
+};
+
+void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const std::vector<uint8_t> &icon) {
   const int r = size / 6;
   const std::string ini = initials(g.title);
   const ArcFont *f = size >= 36 ? L.large : L.font;
   S->text_font(f);
   const int ty = y + (size - f->h) / 2 + 1;
 
-  auto icon = base64Decode(g.icon_base64);
-  const bool drawIcon = size > 4 && icon.size() == 256 && (!L.mono || monoIcon(icon));
+  const bool drawIcon = size > 4 && icon.size() == 256;
 
   if (L.mono && !drawIcon) {
     if (selected) {
@@ -834,7 +820,7 @@ std::string countText(int n) {
 }
 
 // A game's page: big tile, title, details, actions. Returns the id to launch or "".
-std::string gameScreen(const std::string &id) {
+std::string gameScreen(const std::string &id, LibraryTile &tile) {
   int sel = 0;
   enum { PLAY, SAVES, DELETE, BACK };
   Enter enter;
@@ -869,7 +855,7 @@ std::string gameScreen(const std::string &id) {
     statusBar(T(S_GAMES));
     enter.step();
     const int ts = L.compact ? 30 : 52, tx = L.compact ? 2 : 8, ty = L.bar_h + (L.compact ? 1 : 6);
-    gameTile(g, tx, ty, ts, !L.mono);
+    gameTile(g, tx, ty, ts, !L.mono, tile.get(g));
     const int rx = tx + ts + (L.compact ? 5 : 8), rw = L.w - rx - 3;
     S->text_font(L.font);
     text(fit(g.title, rw), rx, ty, 7);
@@ -906,6 +892,8 @@ std::string gameScreen(const std::string &id) {
 
 // The game grid. Returns the id to launch or "".
 std::string library() {
+  const int cols = L.compact ? 4 : 3, vis_rows = L.compact ? 1 : 2;
+  std::vector<LibraryTile> tiles(cols * (vis_rows + 1));
   int sel = 0;
   float cur_x = -1, cur_y = -1, scroll = 0;
   Enter enter;
@@ -913,9 +901,9 @@ std::string library() {
     S->next_frame();
     if (!H->launchRequest().empty()) return "";
     const int n = H->gameCount();
-    const int cols = L.compact ? 4 : 3, ts = L.compact ? 26 : 40, gap = L.compact ? 5 : 8;
+    const int ts = L.compact ? 26 : 40, gap = L.compact ? 5 : 8;
     const int pitch = ts + gap, x0 = (L.w - (cols * ts + (cols - 1) * gap)) / 2;
-    const int y0 = L.bar_h + (L.compact ? 1 : 4), vis_rows = L.compact ? 1 : 2;
+    const int y0 = L.bar_h + (L.compact ? 1 : 4);
     if (sel >= n) sel = n - 1;
     if (sel < 0) sel = 0;
 
@@ -929,7 +917,7 @@ std::string library() {
     }
     if (nav & ARC_BTN_B) return "";
     if ((nav & ARC_BTN_A) && n) {
-      const std::string id = gameScreen(H->game(sel).id);
+      const std::string id = gameScreen(H->game(sel).id, tiles[sel % tiles.size()]);
       if (!id.empty() || !H->launchRequest().empty()) return id;
       enter = Enter();
       continue;
@@ -964,7 +952,8 @@ std::string library() {
       if (y + ts < L.bar_h || y > area_bottom) continue;
       const bool on = i == sel;
       if (L.mono && on) rbox(x - 1, y - 1, ts + 2, ts + 2, ts / 6, 0);  // gap inside the ring
-      gameTile(H->game(i), x, y - (on && !L.mono ? 2 : 0), ts, on);
+      const auto game = H->game(i);
+      gameTile(game, x, y - (on && !L.mono ? 2 : 0), ts, on, tiles[i % tiles.size()].get(game));
     }
     S->gfx_clip(0, 0, 0, 0);
     // the selected game's name
@@ -2052,7 +2041,9 @@ void tile(const char *id, const char *title, const char *icon_base64, int x, int
   e.title = title ? title : "";
   e.icon_base64 = icon_base64 ? icon_base64 : "";
   if (unavailable) e.missing = "-";
-  gameTile(e, x, y, size, selected != 0);
+  auto icon = game_icon::decode(e.icon_base64);
+  if (L.mono && !icon.empty() && !monoIcon(icon)) icon.clear();
+  gameTile(e, x, y, size, selected != 0, icon);
 }
 
 void progress(int x, int y, int w, int pct) {

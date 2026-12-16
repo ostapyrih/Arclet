@@ -100,6 +100,7 @@ class LauncherHost {
 
   virtual int gameCount() = 0;
   virtual GameEntry game(int i) = 0;
+  virtual std::vector<uint8_t> gameIcon(const std::string &) { return {}; }
   virtual GameEntry gameById(const std::string &id) {
     const int count = gameCount();
     for (int i = 0; i < count; ++i) {

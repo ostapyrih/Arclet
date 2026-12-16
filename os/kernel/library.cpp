@@ -1,5 +1,6 @@
 #include "kernel/volumes.h"
 #include "kernel/library.h"
+#include "game_icon.h"
 
 #include <string.h>
 
@@ -32,7 +33,73 @@ bool compatible(hal::Fs &fs, const char *path, const ArcHeader &header, uint32_t
   }
   return false;
 }
+// Bind accidental corruption (including a sidecar copied to the wrong game)
+// to the ID. A checksum is not a signature; these bytes are only artwork.
+struct Icon {
+  uint8_t pixels[256];
+  uint32_t checksum;
+  uint32_t hash(const std::string &id) const {
+    uint32_t h = 2166136261u;
+    for (uint8_t b : id) h = (h ^ b) * 16777619u;
+    for (uint8_t b : pixels) h = (h ^ b) * 16777619u;
+    return h;
+  }
+};
+
+std::string iconPath(const std::string &id) { return "/store/" + id + ".ico"; }
+
+bool readIcon(hal::Fs &fs, const std::string &id, Icon &icon) {
+  const auto path = iconPath(id);
+  uint8_t tail;
+  return fs.readAt(path.c_str(), 0, &icon, sizeof icon) == sizeof icon &&
+         icon.hash(id) == icon.checksum && fs.readAt(path.c_str(), sizeof icon, &tail, 1) <= 0;
+}
+
+void writeIcon(hal::Fs &fs, const std::string &id, const Icon &icon) {
+  const auto path = iconPath(id);
+  const auto usage = fs.usage();
+  if (usage.used + sizeof icon + 8192 <= usage.total &&
+      !fs.writeAtomic(path.c_str(), &icon, sizeof icon)) fs.remove((path + ".tmp").c_str());
+}
 }  // namespace
+
+void cacheIcon(const std::string &id, const std::string &base64) {
+  // Runs on the network worker; never access the launcher's mutable games list.
+  if (id.empty() || id.size() >= sizeof(ArcManifest{}.id) ||
+      id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) return;
+  const auto path = "/games/" + id + ".arc";
+  for (bool card : {false, true}) {
+    auto &fs = volumes::disk(card);
+    if (!fs.exists(path.c_str())) continue;
+    if (base64.empty()) {
+      if (fs.exists(iconPath(id).c_str())) fs.remove(iconPath(id).c_str());
+      return;
+    }
+    const auto pixels = game_icon::decode(base64);
+    if (pixels.empty()) return;
+    Icon icon;
+    if (readIcon(fs, id, icon) && !memcmp(icon.pixels, pixels.data(), sizeof icon.pixels)) return;
+    memcpy(icon.pixels, pixels.data(), sizeof icon.pixels);
+    icon.checksum = icon.hash(id);
+    writeIcon(fs, id, icon);
+    return;
+  }
+}
+
+std::vector<uint8_t> icon(const std::string &id) {
+  const auto *g = find(id.c_str());
+  Icon icon;
+  if (!g || g->builtin || g->java || g->manifest.kind != ARC_KIND_GAME ||
+      !readIcon(volumes::disk(g->card), g->id, icon)) return {};
+  return {icon.pixels, icon.pixels + sizeof icon.pixels};
+}
+
+void moveIcon(const std::string &id, bool fromCard) {
+  auto &src = volumes::disk(fromCard);
+  Icon icon;
+  if (readIcon(src, id, icon)) writeIcon(volumes::disk(!fromCard), id, icon);
+  src.remove(iconPath(id).c_str());
+}
 
 void scan() {
   g_games.clear();
@@ -105,6 +172,8 @@ bool remove(const char *id) {
   } else {
     ok = volumes::disk(g->card).remove(g->path.c_str());
     if (!ok) return false;
+    if (!g->java && g->manifest.kind == ARC_KIND_GAME)
+      volumes::disk(g->card).remove(iconPath(g->id).c_str());
   }
   if (settings::get().last_game == id) {
     settings::get().last_game.clear();

@@ -39,6 +39,7 @@ void clearAll() { values.clear(); }
 struct Storage final : Fs {
   std::map<std::string, std::vector<uint8_t>> files;
   std::map<std::string, std::string> stages;
+  unsigned writes = 0;
   bool noSpace = false;
   bool failPublish = false;
   bool ready = true;
@@ -53,6 +54,7 @@ struct Storage final : Fs {
     return true;
   }
   bool writeAtomic(const char *p, const void *data, size_t n) override {
+    ++writes;
     auto bytes = static_cast<const uint8_t *>(data);
     files[p].assign(bytes, bytes + n);
     return true;
@@ -239,6 +241,45 @@ static void testInstalledAbi() {
   memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
   library::scan();
   assert(library::find("store"));
+
+  // Legacy/USB package with no art. Backfill is limited to installed games.
+  auto &fs = hal::storage;
+  const std::string art = "/" + std::string(341, 'A') + "==";
+  const char *game = "/games/demo.arc", *sidecar = "/store/demo.ico";
+  library::cacheIcon("demo", art);
+  assert(!fs.exists(sidecar));
+  manifest.kind = ARC_KIND_GAME;
+  strcpy(manifest.id, "demo");
+  memcpy(file.data() + header.manifest_offset, &manifest, sizeof manifest);
+  fs.files[game] = file;
+  library::scan();
+  assert(library::find("demo") && library::icon("demo").empty());
+  library::cacheIcon("demo", art);
+  const auto writes = fs.writes;
+  assert(fs.files.at(sidecar).size() == 260);
+  library::cacheIcon("demo", art);
+  assert(fs.writes == writes);
+  library::scan();  // reopen offline
+  const auto pixels = library::icon("demo");
+  assert(pixels.size() == 256 && pixels.front() == 252 && pixels.back() == 0);
+  library::cacheIcon("demo", "broken");
+  assert(library::icon("demo") == pixels);
+  fs.files[sidecar][1] ^= 1;
+  assert(library::icon("demo").empty());
+  library::cacheIcon("demo", art);
+  fs.files[sidecar].resize(200);
+  assert(library::icon("demo").empty());
+  library::cacheIcon("demo", art);
+  library::cacheIcon("demo", "");
+  assert(!fs.exists(sidecar));
+  library::cacheIcon("demo", art);
+  assert(volumes::move(false, game, file.size()));
+  library::moveIcon("demo", false);
+  library::scan();
+  assert(!fs.exists(sidecar) && library::icon("demo") == pixels);
+  library::cacheIcon("demo", "A/" + std::string(340, 'A'));
+  assert(library::icon("demo") != pixels && library::icon("demo").size() == 256);
+  assert(library::remove("demo") && !hal::card.exists(sidecar));
   hal::storage.remove(path);
 }
 

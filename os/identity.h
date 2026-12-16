@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -9,12 +10,18 @@ namespace arclet::identity {
 inline constexpr uint32_t kCloudChunkBytes = 4096;
 // Private to the launcher. Session and installation keys never cross this boundary.
 enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social, Links, Detach, Lobby, ConsoleName };
+struct PlayReport {
+  std::string game, scope, session;
+  uint32_t version = 0;
+  uint16_t minutes = 0;
+};
 struct Request {
   uint8_t sessionLimit = 0, sessionFlags = 0;
   Op op;
   std::string code, operation;
   uint32_t version = 0;
   Achievement award;
+  std::shared_ptr<const PlayReport> play;
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
   std::string games, firmware, outcome, detail, game;
@@ -43,5 +50,6 @@ struct Reply {
   int status = 0;
   bool owner = false;
   std::string nick, recovery, code, ticket, matchHost;
+  std::string playScope, playAck;
 };
 }  // namespace arclet::identity

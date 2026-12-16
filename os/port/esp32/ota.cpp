@@ -9,7 +9,7 @@
 #include "hal/ota.h"
 
 // A new image stays "pending verify" until the kernel's self-check confirms it
-// (kernel/update/service.cpp); a reset before that rolls back.
+// (kernel/update/boot.cpp); a reset before that rolls back.
 
 namespace arclet::hal::ota {
 
@@ -71,14 +71,25 @@ const char *runningSlot() {
   return p ? p->label : "?";
 }
 
-bool pending() {
+State state() {
+  const auto *running = esp_ota_get_running_partition();
+  if (!running) return State::Unknown;
+  if (running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) return State::Stable;
   esp_ota_img_states_t st;
-  return esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+  const esp_err_t err = esp_ota_get_state_partition(running, &st);
+  // A USB factory install may boot an OTA slot without any otadata yet.
+  if (err == ESP_ERR_NOT_FOUND) return State::Stable;
+  if (err != ESP_OK) {
+    hal::log("[ota] read state: %s\n", esp_err_to_name(err));
+    return State::Unknown;
+  }
+  if (st == ESP_OTA_IMG_PENDING_VERIFY) return State::Pending;
+  return st == ESP_OTA_IMG_VALID || st == ESP_OTA_IMG_UNDEFINED ? State::Stable : State::Unknown;
 }
 
-void confirm() { esp_ota_mark_app_valid_cancel_rollback(); }
+int confirm() { return esp_ota_mark_app_valid_cancel_rollback(); }
 
-void rollback() { esp_ota_mark_app_invalid_rollback_and_reboot(); }
+int rollback() { return esp_ota_mark_app_invalid_rollback_and_reboot(); }
 
 bool rolledBack() { return esp_ota_get_last_invalid_partition() != nullptr; }
 
@@ -93,7 +104,7 @@ void unmapRuntime() {
     runtime_mapped[i] = false;
   }
 }
-const esp_partition_t *spare() { return pending() ? nullptr : esp_ota_get_next_update_partition(nullptr); }
+const esp_partition_t *spare() { return state() == State::Stable ? esp_ota_get_next_update_partition(nullptr) : nullptr; }
 }  // namespace
 
 bool spareAcquire() {

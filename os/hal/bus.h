@@ -36,9 +36,11 @@ struct SpiPanelPins {
 class SpiPanelBus {
  public:
   virtual ~SpiPanelBus() = default;
-  virtual void command(uint8_t cmd, const uint8_t *data, size_t len) = 0;  // blocking
+  virtual bool command(uint8_t cmd, const uint8_t *data, size_t len) = 0;  // blocking
   // Queues pixels by DMA; `px` must stay valid until on_done (given at open) fires.
-  virtual void pixels(uint8_t cmd, const void *px, size_t bytes) = 0;
+  // Accepted transfers complete exactly once in FIFO order. On false the
+  // caller still owns the buffer and no callback will follow.
+  virtual bool pixels(uint8_t cmd, const void *px, size_t bytes) = 0;
 };
 using DoneFn = void (*)(void *arg);  // called from an ISR
 SpiPanelBus *spiPanelOpen(const SpiPanelPins &pins, DoneFn on_done, void *arg);

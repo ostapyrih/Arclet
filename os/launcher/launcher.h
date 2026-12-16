@@ -190,6 +190,7 @@ void showText(const SystemApi *sys, LauncherHost &host, const char *title, const
 bool confirmTest(const std::string &,const std::string &);
 void testDownloadFailed(const std::string &game, int status);
 int chooseCloud(const SystemApi *, LauncherHost &, const std::string &, const std::string &);
+// Called between UI sessions, before loading a game. Owns and tears down a temporary canvas.
 bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts);
 
 const char *uiText(int lang, int id);

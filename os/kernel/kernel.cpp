@@ -29,6 +29,7 @@
 #include "kernel/loader/sha512.h"
 #include "kernel/network.h"
 #include "kernel/online.h"
+#include "kernel/update/boot.h"
 #include "kernel/update/manifest.h"
 #include "kernel/runner.h"
 #include "kernel/saves.h"
@@ -1093,7 +1094,8 @@ int launch(const std::string &id) {
   return code;
 }
 
-// The self-check of a fresh update: the display works, files are there, a game loads.
+// showBoot has submitted a frame. DisplayDevice has no transfer result:
+// this checks driver initialization, not a successful physical panel refresh.
 bool healthy() {
   bool ok = board().display != nullptr && hal::fsStorage().mounted();
   for (auto &g : library::games()) {
@@ -1104,7 +1106,7 @@ bool healthy() {
     loader::Module m;
     const loader::Error e = img ? loader::load(img, size, m, caps::displayModes()) : loader::Error::Truncated;
     if (e == loader::Error::None) loader::unload(m);
-    hal::log("[update] self-check: display %s, files %s, '%s' loads: %s\n", board().display ? "ok" : "MISSING",
+    hal::log("[update] self-check: display driver %s, files %s, '%s' loads: %s\n", board().display ? "ok" : "MISSING",
              hal::fsStorage().mounted() ? "ok" : "MISSING", g.id.c_str(), loader::errorName(e));
     ok = ok && e == loader::Error::None;
     break;
@@ -1153,24 +1155,30 @@ void setup() {
   hal::profileLoopHeap("library_engine");
   hal::log("[library] %u games\n", unsigned(library::games().size()));
 
-  // A fresh system update proves itself before it is kept (spec 8.1).
-  const network::Boot boot = network::afterBoot(hal::ota::pending() ? healthy() : true);
-  const int lang = settings::get().language;
-  if (boot == network::Boot::Updated) {
-    char b[120];
-    snprintf(b, sizeof b, launcher::uiText(lang, launcher::S_UPDATED), network::version());
-    g_message = b;
-  } else if (boot == network::Boot::RolledBack) {
-    g_message = launcher::uiText(lang, launcher::S_ROLLED_BACK);
-  }
+  // Probe the loader before the radio claims memory. Do not confirm until
+  // the network task is created; connection to Wi-Fi is not required.
+  const auto otaState = hal::ota::state();
+  const bool checksPassed = otaState != hal::ota::State::Pending || healthy();
   hal::log("Arclet %s, %s\n", network::version(), hal::ota::runningSlot());
   hal::profileLoopHeap("boot_status");
   gamepad::begin();  // before Wi-Fi: the radio's buffers then sit together, not between Wi-Fi's
   hal::profileLoopHeap("bluetooth_gamepad");
-  network::begin();
+  const bool networkReady = network::begin();
+  if (!networkReady) hal::log("[network] task did not start\n");
   hal::profileLoopHeap("network_task");
   sysapp::begin(g_host);
   hal::profileLoopHeap("system_apps");
+  const auto boot = update::afterBoot(otaState, checksPassed && networkReady, network::version());
+  const int lang = settings::get().language;
+  if (boot == update::Boot::Updated) {
+    char b[120];
+    snprintf(b, sizeof b, launcher::uiText(lang, launcher::S_UPDATED), network::version());
+    g_message = b;
+  } else if (boot == update::Boot::RolledBack) {
+    g_message = launcher::uiText(lang, launcher::S_ROLLED_BACK);
+  } else if (boot == update::Boot::Failed) {
+    g_message = launcher::uiText(lang, launcher::S_UPDATE_FAILED);
+  }
   printMemory("boot");
 #if ARCLET_DEV_MODE
   const ArcCaps &profile = caps::current();

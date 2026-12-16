@@ -281,9 +281,28 @@ struct Enter {
   }
 };
 
+struct StatusBarState {
+  int battery;
+  NetInfo::State wifi;
+  bool blink;
+  int64_t utc_minute;
+  int language;
+
+  bool operator==(const StatusBarState &other) const {
+    return battery == other.battery && wifi == other.wifi && blink == other.blink &&
+           utc_minute == other.utc_minute && language == other.language;
+  }
+};
+
+StatusBarState statusBarState(uint32_t now) {
+  const auto wifi = H->netState();
+  const int64_t timestamp = H->unixTime();
+  return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0,
+          timestamp > 0 ? timestamp / 60 : -1, lang()};
+}
+
 // Returns the left edge of the battery indicator.
-int battery(int right, int y) {
-  const int reading = H->battery();
+int battery(int right, int y, int reading) {
   const bool unknown = reading < 0;
   const int bat = std::clamp(reading, 0, 100);
   const uint32_t c = L.mono ? 7 : (!unknown && bat <= 15 ? 8 : 6);
@@ -302,32 +321,31 @@ int battery(int right, int y) {
 }
 
 // Wi-Fi: three rising bars while connected (one blinking while it connects), nothing when off.
-int wifiIcon(int right, int y) {
-  const auto state = H->netState();
+int wifiIcon(int right, int y, NetInfo::State state, bool blink) {
   if (state != NetInfo::CONNECTED && state != NetInfo::CONNECTING) return right;
   const uint32_t on = L.mono ? 7 : 6, off = L.mono ? 0 : 5;
   const int x = right - 7;
   for (int i = 0; i < 3; i++) {
     const int h = 1 + i * 2;  // 1, 3, 5 px: as tall as the battery
     bool lit = state == NetInfo::CONNECTED;
-    if (!lit && i == 0) lit = (S->millis() / 500) % 2;
+    if (!lit && i == 0) lit = blink;
     if (lit) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, on);
     else if (!L.mono) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, off);
   }
   return x;
 }
 
-void statusBar(const std::string &title) {
+void statusBar(const std::string &title, const StatusBarState &state) {
   // Not offset: the bar stays put while the screen below slides in.
   if (!L.mono) S->gfx_fill_rect(0, 0, L.w, L.bar_h, 0);
   S->text_font(L.small);
   const int y = L.compact ? 1 : 3;
-  const int indicators = wifiIcon(battery(L.w - L.pad, y) - 4, y);
+  const int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery) - 4, y, state.wifi, state.blink);
   char clock[6] = "--:--";
-  const time_t timestamp = H->unixTime();
+  const time_t timestamp = time_t(state.utc_minute * 60);
   tm utc{};
-  if (timestamp > 0 && gmtime_r(&timestamp, &utc)) {
-    if (lang() == ARC_LANG_UK) {
+  if (state.utc_minute >= 0 && gmtime_r(&timestamp, &utc)) {
+    if (state.language == ARC_LANG_UK) {
       // Kyiv starts/ends daylight saving at 01:00 UTC on the last Sunday
       // in March/October, respectively.
       const bool afterTransition = utc.tm_mday - utc.tm_wday + 7 > 31 &&
@@ -352,6 +370,8 @@ void statusBar(const std::string &title) {
   if (L.mono) S->gfx_fill_rect(0, L.bar_h - 2, L.w, 1, 7);
   S->text_font(L.font);
 }
+
+void statusBar(const std::string &title) { statusBar(title, statusBarState(S->millis())); }
 
 // ---- icons, drawn with primitives so they scale to any screen
 
@@ -574,21 +594,24 @@ void pill(const std::string &label, int cx, int y, bool on, bool enabled = true)
 }
 
 // A centred dialog with a message and 1-2 buttons. Returns the button index, -1 = back.
-int dialog(const std::string &title, const std::string &message, const std::vector<std::string> &buttons, int sel) {
+int dialog(const std::string &title, const std::string &message, const std::vector<std::string> &buttons,
+           int sel, bool show_before_input = false) {
   Enter enter;
-  for (;;) {
-    S->next_frame();
-    if (!H->launchRequest().empty()) return -1;
-    const uint32_t nav = H->navigation();
-    const int n = int(buttons.size());
-    if (nav & (ARC_BTN_LEFT | ARC_BTN_UP)) sel = (sel + n - 1) % n;
-    if (nav & (ARC_BTN_RIGHT | ARC_BTN_DOWN)) sel = (sel + 1) % n;
-    if (nav & ARC_BTN_A) return sel;
-    if (nav & ARC_BTN_B) return -1;
+  const int n = int(buttons.size());
+  for (bool shown = !show_before_input;; shown = true) {
+    if (shown) {
+      S->next_frame();
+      if (!H->launchRequest().empty()) return -1;
+      const uint32_t nav = H->navigation();
+      if (nav & (ARC_BTN_LEFT | ARC_BTN_UP)) sel = (sel + n - 1) % n;
+      if (nav & (ARC_BTN_RIGHT | ARC_BTN_DOWN)) sel = (sel + 1) % n;
+      if (nav & ARC_BTN_A) return sel;
+      if (nav & ARC_BTN_B) return -1;
+    }
 
     S->gfx_clear(L.bg);
     statusBar(title);
-    enter.step();
+    if (!show_before_input) enter.step();
     const int m = L.compact ? 4 : 10;
     const int bx = m, by = L.bar_h + (L.compact ? 1 : 6), bw = L.w - 2 * m, bh = L.h - by - (L.compact ? 1 : 8);
     if (L.mono) rframe(bx, by, bw, bh, 4, 1, 7, 0);
@@ -614,6 +637,11 @@ struct Card {
   std::string title, sub, glyph;  // glyph: big text instead of an icon (language cards)
   int icon = I_NONE;
   uint32_t color = 12;
+
+  bool operator==(const Card &other) const {
+    return title == other.title && sub == other.sub && glyph == other.glyph &&
+           icon == other.icon && color == other.color;
+  }
 };
 
 void drawCompanionDownload(const CompanionDownload &download, uint32_t now) {
@@ -654,13 +682,20 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
   std::vector<Card> cards;
   uint32_t refreshed = 0;
   bool was_downloading = false;
+  int last_sel = -1, last_bob = 0;
+  float last_pos = pos;
+  StatusBarState last_status{};
+  CompanionDownload last_download{};
   for (;;) {
     S->next_frame();
     // Library and catalog metadata change independently of the animation.
     const uint32_t now = S->millis();
     const auto download = check_companion ? H->companion() : CompanionDownload{};
+    bool cards_changed = false;
     if (cards.empty() || (!download.active && (was_downloading || now - refreshed >= 500))) {
-      cards = build();
+      auto next = build();
+      cards_changed = cards != next;
+      if (cards_changed) cards = std::move(next);
       refreshed = now;
     }
     const int n = int(cards.size());
@@ -676,10 +711,38 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
     if ((nav & ARC_BTN_B) && back_allowed) return -1;
     pos = approach(pos, float(sel), 0.18f);
 
-    S->gfx_clear(L.bg);
-    statusBar(head);
     const int cw = L.compact ? 84 : 108, ch = L.compact ? 44 : 84, cy0 = L.compact ? 10 : 15;
     const int step = cw + (L.compact ? 8 : 10), isz = L.compact ? 20 : 38;
+    const auto status = statusBarState(now);
+    const int bob = L.mono ? 0 : int(sinf(float(now % 1750) * (6.2831853f / 1750)) * 1.6f);
+    const bool download_changed = download.active != last_download.active ||
+        (download.active && (download.progress < 0 || download.progress != last_download.progress ||
+                             download.title != last_download.title));
+    // Always poll input and advance transitions at the normal cadence. Skip drawing
+    // when the pixel positions, status bar, bob and download overlay are unchanged.
+    if (!cards_changed && sel == last_sel && bob == last_bob &&
+        status == last_status && !download_changed) {
+      bool moved = false;
+      for (int i = 0; pos != last_pos && i < n; i++) {
+        const float before = i - last_pos, after = i - pos;
+        const int x = L.w / 2 - cw / 2 + int(before * step);
+        const int x2 = L.w / 2 - cw / 2 + int(after * step);
+        if ((x > L.w && x2 > L.w) || (x + cw < 0 && x2 + cw < 0)) continue;
+        if (x != x2 || (fabsf(before) < 0.5f) != (fabsf(after) < 0.5f)) {
+          moved = true;
+          break;
+        }
+      }
+      if (!moved) continue;
+    }
+
+    last_sel = sel;
+    last_pos = pos;
+    last_bob = bob;
+    last_status = status;
+    last_download = download;
+    S->gfx_clear(L.bg);
+    statusBar(head, status);
     for (int i = 0; i < n; i++) {
       const float d = i - pos;
       const int x = L.w / 2 - cw / 2 + int(d * step);
@@ -700,7 +763,6 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
         fill(x + 8, cy0 - grow + 1, cw - 16, 1, 7);
         fg = 7;
       }
-      const int bob = (!L.mono && on) ? int(sinf(float(now % 1750) * (6.2831853f / 1750)) * 1.6f) : 0;
       S->text_font(L.font);
       const int label_w = cw - 8;
       std::string first, last = c.title;
@@ -715,7 +777,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
           }
         }
       }
-      const int icy = cy0 + (L.compact ? 16 : 32) + bob - (first.empty() ? 0 : L.font->h / 2);
+      const int icy = cy0 + (L.compact ? 16 : 32) + (on ? bob : 0) - (first.empty() ? 0 : L.font->h / 2);
       if (!c.glyph.empty()) {
         S->text_font(L.large);
         text(c.glyph, x + cw / 2, icy - L.large->h / 2, fg, ARC_ALIGN_CENTER);
@@ -2132,15 +2194,22 @@ int chooseCloud(const SystemApi *sys, LauncherHost &host, const std::string &id,
 }
 
 bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts) {
+  // HOME has already released its canvas; the permission prompt owns a fresh
+  // temporary UI session and gives the memory back before the game is loaded.
+  engine::beginGame();
   S = sys;
   H = &host;
-  if (!L.font) setupLook();
+  OX = OY = 0;
+  setupLook();
   std::string h = hosts;
   for (auto &c : h)
     if (c == ',') c = '\n';
   char b[200];
   snprintf(b, sizeof b, T(S_NET_ASK), title.c_str());
-  return dialog(title, std::string(b) + "\n" + h, {T(S_ALLOW), T(S_NOT_NOW)}, 0) == 0;
+  const bool allowed = engine::gfxActive() &&
+      dialog(title, std::string(b) + "\n" + h, {T(S_ALLOW), T(S_NOT_NOW)}, 0, true) == 0;
+  engine::endGame();
+  return allowed;
 }
 
 const char *uiText(int lang, int id) { return tr(lang, Str(id)); }

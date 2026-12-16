@@ -164,8 +164,12 @@ class LcdIoBus : public SpiPanelBus {
   esp_lcd_panel_io_handle_t io = nullptr;
   DoneFn done = nullptr;
   void *arg = nullptr;
-  void command(uint8_t cmd, const uint8_t *data, size_t len) override { esp_lcd_panel_io_tx_param(io, cmd, data, len); }
-  void pixels(uint8_t cmd, const void *px, size_t bytes) override { esp_lcd_panel_io_tx_color(io, cmd, px, bytes); }
+  bool command(uint8_t cmd, const uint8_t *data, size_t len) override {
+    return esp_lcd_panel_io_tx_param(io, cmd, data, len) == ESP_OK;
+  }
+  bool pixels(uint8_t cmd, const void *px, size_t bytes) override {
+    return esp_lcd_panel_io_tx_color(io, cmd, px, bytes) == ESP_OK;
+  }
 };
 
 bool IRAM_ATTR onTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *ctx) {

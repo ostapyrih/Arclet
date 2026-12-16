@@ -52,7 +52,7 @@ struct Status {
   int package_progress = -1;  // Companion package stream; separate from catalog downloads
 };
 
-void begin();  // starts the task; joins the saved network
+bool begin();  // starts the task; joins the saved network
 Status status();
 Wifi wifiState();
 
@@ -64,12 +64,6 @@ void resume();        // back in the launcher
 
 void checkUpdate();
 void installUpdate();  // after a check found one; reboots when done
-
-// Boot, after the kernel's self-check (display, buttons, files, a game loads):
-// a fresh update that passed is kept, one that failed goes back to the previous
-// version (this reboots). Tells the kernel what to say to the player.
-enum class Boot : uint8_t { Normal, Updated, RolledBack };
-Boot afterBoot(bool healthy);
 
 void storeRefresh();                    // download the catalog again
 void storePage(uint32_t page);  // 0 closes the browser and releases its page

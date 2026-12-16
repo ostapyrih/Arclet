@@ -15,13 +15,14 @@ void abort();
 bool activate();                             // boot the new image next time
 const char *runningSlot();
 
-bool pending();     // this run is a fresh update that has not confirmed itself yet
-void confirm();     // self-check passed: keep this version
-void rollback();    // self-check failed: back to the previous version (reboots)
+enum class State { Stable, Pending, Unknown };
+State state();      // read once per boot decision; a failed read is not a rollback
+int confirm();      // zero on success; otherwise the port's error code
+int rollback();     // reboots on success; any return leaves the running image unverified
 bool rolledBack();  // an update was rolled back since this slot was installed
 
 // The inactive slot caches mapped native modules and Java ME images.
-// Not while pending(): a rollback needs that slot. An update overwrites it.
+// Only in State::Stable: a rollback needs that slot. An update overwrites it.
 bool spareRead(uint32_t offset, void *buf, size_t len);
 const uint8_t *spareMap(uint32_t offset, size_t len);  // read-only, from flash; nullptr = failed
 void spareUnmap();

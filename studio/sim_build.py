@@ -67,6 +67,8 @@ def main():
     sources += sorted(glob.glob(os.path.join(ROOT, "studio", "simulator", "*.cpp")))
 
     flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function"]
+    if game_id == "launcher":
+        flags.append("-DARCLET_SIM_LAUNCHER")
     if resource := bg.resource_path(game_dir, meta):
         bundled = os.path.join(obj_dir, "resources.bin")
         shutil.copyfile(resource, bundled)

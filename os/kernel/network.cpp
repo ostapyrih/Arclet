@@ -84,8 +84,8 @@ update::Release g_release;
 bool g_release_ok = false;
 
 struct Locked {
-  Locked() { hal::semTake(g_lock, hal::kForever); }
-  ~Locked() { hal::semGive(g_lock); }
+  Locked() { if (g_lock) hal::semTake(g_lock, hal::kForever); }
+  ~Locked() { if (g_lock) hal::semGive(g_lock); }
 };
 
 template <class F>
@@ -794,7 +794,7 @@ bool setUpdateUrl(const std::string &url) {
   return true;
 }
 
-void begin() {
+bool begin() {
   // Reclaim the two format-0 files left by firmware that kept the catalog offline.
   hal::fsStorage().remove("/store/catalog.json");
   hal::fsStorage().remove("/store/catalog.sig");
@@ -804,7 +804,7 @@ void begin() {
   g_step_lock = hal::mutexNew();
   g_st.saved = !hal::kv::getStr("wifi_ssid", "").empty();
   g_st.ssid = hal::kv::getStr("wifi_ssid", "");
-  hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
+  return g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
 }
 
 Status status() {
@@ -841,6 +841,7 @@ void pause() {
   }
   // An in-flight HTTPS request can hold TLS buffers well after a one-second
   // delay. Wait for its cleanup before sizing the game's heap.
+  if (!g_step_lock) return;
   hal::semTake(g_step_lock, hal::kForever);
   radioOff(true);
   hal::semGive(g_step_lock);
@@ -859,27 +860,6 @@ void installUpdate() {
   g_want_install = true;
   g_st.update = Update::Downloading;
   g_st.progress = 0;
-}
-
-Boot afterBoot(bool healthy) {
-  if (hal::ota::pending()) {
-    if (!healthy) {
-      hal::log("[update] self-check failed: going back to the previous system\n");
-      hal::ota::rollback();  // reboots
-    }
-    hal::ota::confirm();
-    hal::log("[update] self-check passed: %s is kept (%s)\n", ARCLET_VERSION, hal::ota::runningSlot());
-    hal::kv::setStr("upd_from", "");
-    return Boot::Updated;
-  }
-  // An update that never confirmed itself: the bootloader brought this version back.
-  if (!hal::kv::getStr("upd_from", "").empty()) {
-    hal::kv::setStr("upd_from", "");
-    hal::kv::setStr("upd_bad", hal::kv::getStr("upd_to", "").c_str());
-    hal::log("[update] the new system did not start: %s is back\n", ARCLET_VERSION);
-    return Boot::RolledBack;
-  }
-  return Boot::Normal;
 }
 
 }  // namespace arclet::network

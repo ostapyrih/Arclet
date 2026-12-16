@@ -19,13 +19,11 @@ uint32_t hashBand(const uint16_t *p, int n) {  // FNV-1a over the band's pixels
 
 void MipiDcs::onDmaDone(void *self) { hal::semGiveFromIsr(static_cast<MipiDcs *>(self)->dma_free_); }
 
-void MipiDcs::sendRect(int x, int y, int w, int h, const void *px, size_t bytes) {
+bool MipiDcs::sendRect(int x, int y, int w, int h, const void *px, size_t bytes) {
   const int x0 = x + cfg_.x_gap, x1 = x0 + w - 1, y0 = y + cfg_.y_gap, y1 = y0 + h - 1;
   const uint8_t ca[] = {uint8_t(x0 >> 8), uint8_t(x0), uint8_t(x1 >> 8), uint8_t(x1)};
   const uint8_t ra[] = {uint8_t(y0 >> 8), uint8_t(y0), uint8_t(y1 >> 8), uint8_t(y1)};
-  cmd(CASET, ca, 4);
-  cmd(RASET, ra, 4);
-  bus_->pixels(RAMWR, px, bytes);
+  return cmd(CASET, ca, 4) && cmd(RASET, ra, 4) && bus_->pixels(RAMWR, px, bytes);
 }
 
 void MipiDcs::initPanel() {
@@ -71,11 +69,11 @@ bool MipiDcs::begin(hal::SpiPanelBus *bus) {
 void MipiDcs::render(const Job &j) {
   const int w = cfg_.width, h = cfg_.height;
   const bool capture = diagnostics::beginCapture(w, h, "rgb565-be");
-  int buf = 0;
+  bool complete = true;
   for (int band = 0; band * kBandRows < h; band++) {
     const int y0 = band * kBandRows, rows = (h - y0) < kBandRows ? h - y0 : kBandRows;
     hal::semTake(dma_free_, hal::kForever);  // a free line buffer
-    uint16_t *dst = line_[buf];
+    uint16_t *dst = line_[next_line_];
     for (int r = 0; r < rows; r++) {
       const int y = y0 + r;
       const int source_y = cfg_.flip_frame_y ? h - 1 - y : y;
@@ -95,11 +93,18 @@ void MipiDcs::render(const Job &j) {
       hal::semGive(dma_free_);  // unchanged: nothing to send
       continue;
     }
+    if (!sendRect(0, y0, w, rows, dst, size_t(rows) * w * 2)) {
+      // No ISR will release an unqueued buffer. Keep its slot and the old
+      // hash so the next present retries the band, even for a static frame.
+      hal::semGive(dma_free_);
+      complete = false;
+      continue;
+    }
     if (band < kMaxBands) band_hash_[band] = hh;
-    sendRect(0, y0, w, rows, dst, size_t(rows) * w * 2);
-    buf ^= 1;
+    next_line_ ^= 1;
   }
-  hash_valid_ = true;
+  // An incomplete first pass (also after setTheme) has uninitialized hashes.
+  if (complete) hash_valid_ = true;
   if (capture) diagnostics::endCapture();
 }
 

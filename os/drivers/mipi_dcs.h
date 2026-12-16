@@ -49,8 +49,8 @@ class MipiDcs : public hal::DisplayDevice {
   void loop();
   void render(const Job &j);
   void submit(const Job &j);
-  void cmd(uint8_t c, const uint8_t *d = nullptr, size_t n = 0) { bus_->command(c, d, n); }
-  void sendRect(int x, int y, int w, int h, const void *px, size_t bytes);
+  bool cmd(uint8_t c, const uint8_t *d = nullptr, size_t n = 0) { return bus_->command(c, d, n); }
+  bool sendRect(int x, int y, int w, int h, const void *px, size_t bytes);
   void initPanel();
   void applyBacklight();
 
@@ -64,6 +64,9 @@ class MipiDcs : public hal::DisplayDevice {
   uint32_t band_hash_[kMaxBands];
   bool hash_valid_ = false;
   bool panel_on_ = false, backlight_pwm_ = false;
+  // FIFO completion makes the next unused slot the oldest when both are
+  // busy. Keep the cursor across frames: an odd final band may still be live.
+  uint8_t next_line_ = 0;
   uint8_t brightness_ = 255;
 };
 

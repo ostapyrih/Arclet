@@ -67,7 +67,7 @@ struct Options {
 engine::GameMemory game_memory;
 int g_w = 320, g_h = 240;
 std::vector<uint16_t> g_screen;
-int g_frame = 0;  // frames presented so far
+int g_frame = 0;  // completed loop ticks for the launcher, presented frames for games
 uint64_t g_now_us = 0;
 std::chrono::steady_clock::time_point g_start;
 std::atomic<uint64_t> g_last_frame_us{0};
@@ -174,7 +174,15 @@ uint32_t pRandom() {  // deterministic in headless runs
 }
 void pLog(const char *m) { printf("[game] %s\n", m); fflush(stdout); }
 
+void advanceFrame();
+
 uint16_t pButtons() {
+#ifdef ARCLET_SIM_LAUNCHER
+  // Count the preceding UI tick even if HOME kept its previous picture.
+  // Process input only after accounting for that tick's final picture.
+  const uint32_t tick = engine::api().frame_count();
+  if (tick > 0 && uint32_t(g_frame) < tick - 1) advanceFrame();
+#endif
   if (O.window) {
     pumpWindow();
     if (g_rec && g_live_buttons != g_rec_last) {
@@ -241,7 +249,7 @@ void pPresentFrame(const engine::FrameRef &f) {
   showFrame();
 }
 
-void showFrame() {
+void advanceFrame() {
   g_last_frame_us.store(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::steady_clock::now() - g_start).count()), std::memory_order_relaxed);
   g_frame++;
@@ -254,9 +262,6 @@ void showFrame() {
     printf("[sim] frame %d hash %08x -> %s\n", g_frame, h, path);
     fflush(stdout);
   }
-#ifdef ARCLET_SIM_SDL
-  if (O.window) sdlShow();
-#endif
   if (!O.window && O.frames > 0 && g_frame >= O.frames) {
     if (g_exit_frame < 0) { engine::requestExit(); g_exit_frame = g_frame; }
     else if (g_frame - g_exit_frame > 60) {
@@ -265,6 +270,15 @@ void showFrame() {
       finish(0);
     }
   }
+}
+
+void showFrame() {
+#ifndef ARCLET_SIM_LAUNCHER
+  advanceFrame();
+#endif
+#ifdef ARCLET_SIM_SDL
+  if (O.window) sdlShow();
+#endif
 }
 
 // ---- saves: one file per record under <saves>/
@@ -437,7 +451,7 @@ int32_t pContentErase(const char *n) {
   return remove(contentPath(n).c_str()) == 0 ? 1 : 0;
 }
 
-// A headless run only makes progress when the game presents frames (that is how
+// A headless run makes progress when a game presents frames or the launcher ticks (that is how
 // --frames, input scripts and snapshots advance). An Arduboy sketch that waits
 // for input without calling display() keeps the last frame on the OLED, which is
 // fine on hardware but would hang CI forever. Stop such a game after a real-time

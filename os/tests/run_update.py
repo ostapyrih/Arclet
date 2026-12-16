@@ -90,6 +90,12 @@ case("not_json", resign(release("notjson"), lambda b: b[:-5]), BAD_MANIFEST)
 case("bad_hash", resign(release("badhash"), lambda b: b.replace(b'"sha512": "', b'"sha512": "zz')), BAD_MANIFEST)
 case("unknown_format", resign(release("fmt"), lambda b: b.replace(b'"format": 0', b'"format": 1')), BAD_MANIFEST)
 
+boot = os.path.join(tmp, "ota_boot_test")
+subprocess.run(["c++", "-std=c++17", "-O1", "-I", os.path.join(ROOT, "os"),
+                os.path.join(ROOT, "os", "tests", "ota_boot_test.cpp"),
+                os.path.join(ROOT, "os", "kernel", "update", "boot.cpp"), "-o", boot], check=True)
+subprocess.run([boot], check=True)
+
 exe = os.path.join(tmp, "update_test")
 K = os.path.join(ROOT, "os", "kernel")
 subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),

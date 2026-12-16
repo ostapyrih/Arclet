@@ -159,9 +159,17 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", credential);
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1&tests=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
+  // Do not claim tests at all without a pinned public key. Ordinary Java,
+  // Store, account and cloud traffic does not require the test authority.
+#ifdef ARCLET_TEST_SIGNER_HEX
+  if (q.op == Op::Sync && q.action == "home") url += "&tests=1&testlease=1";
+  if (q.op == Op::Package && q.operation == "test") url += "?testlease=1";
+#else
+  if (q.op == Op::Package && q.operation == "test") return out;
+#endif
   if (q.op == Op::Package) {
     out.game = q.game;
     out.operation=q.operation;
@@ -169,7 +177,13 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     return out;
   }
   constexpr size_t cloudPartReply = 2*identity::kCloudChunkBytes + 512;  // hex payload plus JSON envelope
-  out.status = hal::net::postJson(url.c_str(), body, response, q.action == "cloudPart" ? cloudPartReply : 0);
+  size_t replyLimit = q.action == "cloudPart" ? cloudPartReply : 0;
+#ifdef ARCLET_TEST_SIGNER_HEX
+  const bool pullsTests = q.op == Op::Sync && q.action == "home";
+  if (pullsTests) replyLimit = 1536; // normal 768-byte cap + signed permit, time and envelope
+  const uint64_t requestedUs = pullsTests ? hal::micros64() : 0;
+#endif
+  out.status = hal::net::postJson(url.c_str(), body, response, replyLimit);
   if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout || q.op == Op::Sync) &&
       credential == hal::kv::getStr(key.c_str(), "")) {
     hal::kv::setStr(clock.c_str(), "");
@@ -246,6 +260,17 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     out.code = command["hash"].asString();
     out.operation = command["operation"].asString();
     out.requester = command["nick"].asString();
+#ifdef ARCLET_TEST_SIGNER_HEX
+    if (pullsTests && out.operation == "test" && out.owner && out.job &&
+        !credential.empty() && credential == hal::kv::getStr(key.c_str(), "")) {
+      const auto &permit = command["testPermit"];
+      const double now = command["serverTime"].asNumber();
+      if (permit.kind == json::Value::String && permit.str.size() == 360 &&
+          now > 0 && now <= 9007199254740991.0 && double(uint64_t(now)) == now)
+        out.test = std::make_shared<identity::TestCommand>(
+            identity::TestCommand{permit.str, uint64_t(now), requestedUs});
+    }
+#endif
     return out;
   }
   out.code = result["code"].asString();

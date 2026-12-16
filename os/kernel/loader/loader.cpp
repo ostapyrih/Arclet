@@ -32,6 +32,7 @@ const char *errorName(Error e) {
     case Error::BadCert: return "publisher certificate is not valid";
     case Error::WrongDisplay: return "the game does not support this display";
     case Error::WrongArch: return "no code for this chip in the module";
+    case Error::TestExpired: return "test expired or time unavailable";
   }
   return "?";
 }
@@ -345,11 +346,69 @@ int32_t readResource(const Module &m, uint32_t offset, void *buf, uint32_t size)
   return size;
 }
 
-// Single-use private test. The pin comes from the authenticated owner queue,
-// never from the file or its trailer. No installed-file entry point uses this path.
-Error loadTest(FILE *file, const char *game, const char *pin, Module &m, uint32_t modes) {
+// AT28 is deliberately not ArcSignature/ArcCert. This authority can only
+// attest a single package hash for private execution, never a Store install.
+Error TestGrant::authorize(std::string_view game, std::string_view pin, std::string_view permit,
+                           uint64_t serverTime, uint64_t requestedUs, uint64_t nowUs, int64_t utc) {
+  *this = TestGrant{};
+#ifndef ARCLET_TEST_SIGNER_HEX
+  (void)game; (void)pin; (void)permit; (void)serverTime; (void)requestedUs; (void)nowUs; (void)utc;
+  return Error::UntrustedKey;
+#else
+  auto decode = [](std::string_view hex, uint8_t *dst, size_t n) {
+    auto digit = [](char c) {
+      return (c >= '0' && c <= '9') ? c-'0' : (c >= 'a' && c <= 'f') ? c-'a'+10 : -1;
+    };
+    if (hex.size() != 2 * n) return false;
+    for (size_t i = 0; i < n; ++i) {
+      const int hi = digit(hex[2*i]), lo = digit(hex[2*i+1]);
+      if (hi < 0 || lo < 0) return false;
+      dst[i] = uint8_t(hi*16 + lo);
+    }
+    return true;
+  };
+  uint8_t pub[32], wire[180];
+  if (!decode(ARCLET_TEST_SIGNER_HEX, pub, sizeof pub)) return Error::UntrustedKey;
+  if (!decode(permit, wire, sizeof wire) || memcmp(wire, "AT28", 4) ||
+      !decode(pin, digest_, sizeof digest_) || memcmp(wire + 20, digest_, sizeof digest_) ||
+      game.empty() || game.size() >= sizeof game_ ||
+      game.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string_view::npos ||
+      memcmp(wire + 84, game.data(), game.size())) return Error::BadSignature;
+  for (size_t i = game.size(); i < 32; ++i)
+    if (wire[84 + i]) return Error::BadSignature;
+  if (!ed25519::verify(pub, wire, 116, wire + 116, sha512parts)) return Error::BadSignature;
+  auto le64 = [](const uint8_t *p) {
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; --i) v = (v << 8) | p[i];
+    return v;
+  };
+  issued_ = le64(wire + 4);
+  expires_ = le64(wire + 12);
+  if (!issued_ || issued_ >= expires_ || expires_ - issued_ > 28u*86400 ||
+      serverTime < issued_ || serverTime >= expires_) return Error::TestExpired;
+  // TLS supplies fresh UTC, floored to seconds. Count from *before* the
+  // request, rounding its timestamp up. Network delay, confirmation dialogs,
+  // clock rollback and a long game must never extend the signed window.
+  const uint64_t duration = (expires_ - serverTime - 1) * 1000000ULL;
+  // Reserve the runner's 500 ms HOME grace and 100 ms of scheduling
+  // headroom inside the window, not after it.
+  constexpr uint64_t shutdownUs = 600000;
+  if (duration <= shutdownUs || duration > UINT64_MAX - requestedUs) return Error::TestExpired;
+  requestedUs_ = requestedUs;
+  deadlineUs_ = requestedUs + duration - shutdownUs;
+  if (!valid(nowUs, utc)) {
+    deadlineUs_ = 0;
+    return Error::TestExpired;
+  }
+  memcpy(game_, game.data(), game.size());
+  return Error::None;
+#endif
+}
+
+Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, uint64_t nowUs, int64_t utc) {
   m=Module{};
-  if (!file || strlen(pin)!=128 || fseek(file,0,SEEK_END)) return Error::BadSignature;
+  if (!grant.valid(nowUs, utc)) return Error::TestExpired;
+  if (!file || fseek(file,0,SEEK_END)) return Error::BadSignature;
   long size=ftell(file);
   if (size<=0 || size>2097152 || fseek(file,0,SEEK_SET)) return Error::Truncated;
   Sha512 hash;
@@ -363,8 +422,7 @@ Error loadTest(FILE *file, const char *game, const char *pin, Module &m, uint32_
   }
   hash.final(digest);
   const char *hex="0123456789abcdef";
-  for (unsigned i=0;i<64;i++)
-    if (pin[2*i]!=hex[digest[i]>>4] || pin[2*i+1]!=hex[digest[i]&15]) return Error::BadSignature;
+  if (memcmp(grant.digest_, digest, sizeof digest)) return Error::BadSignature;
   auto read=[&](size_t at,void *dst,size_t n) {
     return fseek(file,long(at),SEEK_SET)==0 && fread(dst,1,n,file)==n;
   };
@@ -372,10 +430,16 @@ Error loadTest(FILE *file, const char *game, const char *pin, Module &m, uint32_
   auto e=verifyImage(read,reject,size,modes,true,m.info,true);
   if (e!=Error::None) return e;
   auto &a=m.info.manifest;
-  if (a.kind!=ARC_KIND_GAME || strcmp(a.id,game)) return Error::BadHeader;
+  if (a.kind!=ARC_KIND_GAME || strcmp(a.id,grant.game_)) return Error::BadHeader;
   a.uses=a.needs=0;
   m.privateTest=true;
-  snprintf(a.id,sizeof a.id,"test_%.20s",pin);
+  m.testDeadlineUs=grant.deadlineUs_;
+  memcpy(a.id, "test_", 5);
+  for (unsigned i = 0; i < 10; ++i) {
+    a.id[5 + 2*i] = hex[digest[i] >> 4];
+    a.id[6 + 2*i] = hex[digest[i] & 15];
+  }
+  a.id[25] = 0;
   return loadVerifiedFile(file,m);
 }
 

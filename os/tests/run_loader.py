@@ -101,6 +101,27 @@ case("publisher_with_cert", sign(module() + cert(root, pk["pub"]), pub), OK, "n"
 case("store_key_with_cert", sign(module() + cert(root, pk["pub"], b"store"), pub), OK, "s")
 case("system_key_with_cert", sign(module() + cert(root, pk["pub"], b"system"), pub), OK, "s")
 case("unsigned", module(), UNSIGNED)
+# Public-key pin and signed variants for the isolated private-test path.
+# This deterministic seed is ONLY for test fixtures, never firmware configuration.
+test_seed = bytes([0x26]) * 32
+test_pub = ed25519.public_key(test_seed)
+case("test_signer_not_a_root", sign(module(), test_seed), UNTRUSTED)
+issued = 1797415200
+expires = issued + 28 * 86400
+
+def test_permit(end=expires, game=b"test", seed=test_seed, data=module(), magic=b"AT28"):
+    wire = struct.pack("<4sQQ64s32s", magic, issued, end, hashlib.sha512(data).digest(), game)
+    return (wire + ed25519.sign(seed, wire)).hex()
+
+with open(os.path.join(tmp, "test_permits.h"), "w") as f:
+    for label, permit in (
+        ("validPermit", test_permit()), ("overlong", test_permit(expires+1)),
+        ("emptyRange", test_permit(issued)), ("reverseRange", test_permit(issued-1)),
+        ("storeSigner", test_permit(seed=root)), ("otherGame", test_permit(game=b"other")),
+        ("wrongPadding", test_permit(game=b"test\0x")), ("wrongData", test_permit(data=b"other")),
+        ("wrongMagic", test_permit(magic=b"ARSG")),
+    ):
+        f.write(f'static constexpr const char *{label} = "{permit}";\n')
 flipped = bytearray(sign(module(), root))
 flipped[40] ^= 1
 case("bit_flipped", bytes(flipped), BAD_SIG)
@@ -118,8 +139,9 @@ L = os.path.join(ROOT, "os", "kernel", "loader")
 include = Path(ROOT) / "build/toolchain/sdk/engine/include"
 
 
-def build_loader(output, api_include):
-    subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
+def build_loader(output, api_include, signer=True):
+    flags = [f'-DARCLET_TEST_SIGNER_HEX="{test_pub.hex()}"'] if signer else []
+    subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", *flags, "-I", tmp, "-I", os.path.join(ROOT, "os"),
                     "-I", str(api_include), "-I", ROOT, "-include", "engine/native_abi_0_1.h",
                     os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
                     os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", output], check=True)
@@ -147,5 +169,6 @@ new = new.replace("} SystemApi;", "  void (*test_only_future_append)(void);\n} S
 assert new != old and f"#define ARCLET_ABI_MINOR {minor + 1}" in new
 header.write_text(new)
 future_exe = os.path.join(tmp, "future_loader_test")
-build_loader(future_exe, future_include)
+build_loader(future_exe, future_include, signer=False)
+subprocess.run([future_exe, os.path.join(tmp, "unsigned.arc"), str(UNSIGNED)], check=True)
 check_fixture(future_exe)

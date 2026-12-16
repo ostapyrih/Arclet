@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string_view>
 
 #include <arclet/arc_format.h>
 #include <arclet/system_api.h>
@@ -26,6 +27,7 @@ enum class Error {
   WrongDisplay,   // the game does not support this display type
   WrongArch,      // no code for this chip in the module
   NoDataBlock,    // enough DRAM in total, but no single block large enough
+  TestExpired,    // missing time, not yet valid or expired private-test permit
 };
 const char *errorName(Error e);
 
@@ -64,6 +66,8 @@ Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t 
 
 struct Module {
   bool privateTest = false;
+  uint64_t testDeadlineUs = 0;
+  bool testExpired(uint64_t nowUs) const { return privateTest && nowUs >= testDeadlineUs; }
   char name[28] = {};
   uint32_t *text = nullptr;  // owned executable RAM
   uint8_t *data = nullptr;   // DRAM: data followed by bss
@@ -83,7 +87,23 @@ struct Module {
 Error load(const uint8_t *image, size_t size, Module &out, uint32_t display_modes);
 Error loadFile(FILE *file, size_t size, Module &out, uint32_t display_modes);
 Error loadVerifiedFile(FILE *file, Module &out);
-Error loadTest(FILE *,const char *game,const char *pin,Module &,uint32_t modes);
+// An online-only, one-run grant. The signed package identity is retained
+// inside the grant, not taken from the downloaded file or caller at load.
+class TestGrant {
+ public:
+  Error authorize(std::string_view game, std::string_view pin, std::string_view permit,
+                  uint64_t serverTime, uint64_t requestedUs, uint64_t nowUs, int64_t utc);
+  bool valid(uint64_t nowUs, int64_t utc) const {
+    return nowUs >= requestedUs_ && nowUs < deadlineUs_ && utc > 0 &&
+           uint64_t(utc) >= issued_ && uint64_t(utc) < expires_;
+  }
+ private:
+  friend Error loadTest(FILE *, const TestGrant &, Module &, uint32_t, uint64_t, int64_t);
+  uint8_t digest_[64] = {};
+  char game_[sizeof(ArcManifest::id)] = {};
+  uint64_t requestedUs_ = 0, deadlineUs_ = 0, issued_ = 0, expires_ = 0;
+};
+Error loadTest(FILE *, const TestGrant &, Module &, uint32_t modes, uint64_t nowUs, int64_t utc);
 int32_t readResource(const Module &m, uint32_t offset, void *buf, uint32_t size);
 void unload(Module &m);
 

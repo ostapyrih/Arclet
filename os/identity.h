@@ -36,6 +36,12 @@ struct SocialItem {
   int unread = 0;
   std::string nick, state, status, avatar, game, text, at;
 };
+// Populated only by an authenticated test command. Keep the 360-byte wire
+// permit and its monotonic clock anchor off ordinary identity replies.
+struct TestCommand {
+  std::string permit;
+  uint64_t serverTime, requestedUs;
+};
 struct Reply {
   bool canCreate = false;
   int capacity = 0;
@@ -51,5 +57,6 @@ struct Reply {
   bool owner = false;
   std::string nick, recovery, code, ticket, matchHost;
   std::string playScope, playAck;
+  std::shared_ptr<const TestCommand> test;
 };
 }  // namespace arclet::identity

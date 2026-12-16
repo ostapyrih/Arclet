@@ -53,6 +53,35 @@ Games say what they need; the launcher marks those this console cannot play.
 The system is controlled like a gamepad: d-pad, A, B and HOME. A board without navigation buttons
 asks for a Bluetooth gamepad unless the developer console is active.
 
+### Private test builds
+
+Private native tests require a linked owner, a fresh online Home sync and confirmation
+on the device. They run once from temporary storage, never from the installed library.
+The separate test permit is valid for **at most 28 days from upload**, not from the
+invitation, download or first launch. Reusing an invitation or sending a build to
+another group does not renew the signature.
+
+Network returns `command.testPermit` and `command.serverTime` (UTC Unix seconds) over
+authenticated HTTPS when the console advertises `tests=1&testlease=1`. The test package
+request also advertises `testlease=1`. The permit is 180 bytes encoded as lowercase hex:
+`AT28`, issued and exclusive expiry (two little-endian uint64 Unix timestamps),
+SHA-512 of the complete package, zero-padded 32-byte project ID, then an Ed25519
+signature over the first 116 bytes. The loader also checks the actual manifest ID.
+
+A missing or invalid permit, unsynchronized clock or stale command prevents launch.
+A monotonic timer anchored **before** the sync request bounds the session even if
+the clock rolls back or Wi-Fi is off. The runner requests HOME slightly early to
+allow normal teardown before expiry. This is not a hardware sandbox: it does not
+restrict developer-mode sideloads, custom firmware or unrelated public Store games.
+
+For rollout, provision a dedicated Network signer and pin only its 64 lowercase hex
+public key in `os/test-signing.pub` before building firmware. **Never** add it to
+`keys/*.pub` (global trust), or put a private seed on the device. Coordinate the
+Network and firmware releases: old clients must not receive private claims or
+downloads; unconfigured firmware skips test claims. Ordinary installs still work.
+Run `python3 os/tests/run_loader.py` and `python3 os/tests/run_network.py` for the
+signed boundary, package binding, disabled-key and protocol regression tests.
+
 ## Wi-Fi and system updates (spec 7.3, 8.1)
 
 Settings → Wi-Fi searches for networks; the player picks one and types the password on the

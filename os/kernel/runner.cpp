@@ -428,7 +428,9 @@ void gameTask(void *arg) {
              unsigned(manifest.ram_min), unsigned(manifest.ram_wanted));
     if (grant < manifest.ram_min) ctx->error = LaunchStatus::HeapBudget;
   }
-  if (ctx->error == LaunchStatus::Ok) {
+  // Verify again after loading/allocating; an expired test never enters game_main.
+  if (ctx->error == LaunchStatus::Ok &&
+      !(ctx->m->privateTest && ctx->m->testExpired(hal::micros64()))) {
     ctx->entry_ms = hal::millis();
     ctx->entered.store(true,std::memory_order_release);
     ctx->result = ctx->m->entry(&engine::api());
@@ -496,7 +498,10 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
       if (c == 'q') serial_q = true;
       input::consoleKey(c);
     }
-    if (!engine::exitRequested() && (input::homeRequested() || serial_q)) {
+    // Bound a test that is already running, even if the radio is off. Use
+    // normal HOME teardown, giving saves the same short grace period.
+    const bool testExpired = m.privateTest && m.testExpired(hal::micros64());
+    if (!engine::exitRequested() && (input::homeRequested() || serial_q || testExpired)) {
 #ifdef ARCLET_STUDIO_QEMU
       homeStart = hal::micros();
       hal::runtimeMemory("HOME");

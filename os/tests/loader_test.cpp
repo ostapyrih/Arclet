@@ -7,6 +7,8 @@
 #include <string.h>
 
 #include <vector>
+#include <string>
+#include "test_permits.h"
 
 #include "hal/hal.h"
 #include "kernel/loader/loader.h"
@@ -84,13 +86,60 @@ int main(int argc, char **argv) {
       char pin[129];
       for (int j=0;j<64;j++) snprintf(pin+2*j,3,"%02x",bytes[j]);
       loader::Module trial;
-      assert(loader::loadTest(f,"test",pin,trial,ARC_MODE_MONO)==loader::Error::None);
+      using loader::Error;
+      loader::TestGrant grant;
+      constexpr uint64_t issued = 1797415200, end = issued + 28*86400, request = 9000000;
+      constexpr uint64_t now = request + 500000, stop = request + (28*86400ULL - 1)*1000000 - 600000;
+      auto authorize = [&](std::string_view permit, uint64_t server = 1797415200,
+                           int64_t utc = 1797415200) {
+        return grant.authorize("test", pin, permit, server, request, now, utc);
+      };
+      auto load = [&](uint64_t t, int64_t utc) {
+        return loader::loadTest(f,grant,trial,ARC_MODE_MONO,t,utc);
+      };
+      assert(load(now,issued)==Error::TestExpired);
+#ifndef ARCLET_TEST_SIGNER_HEX
+      assert(authorize(validPermit)==Error::UntrustedKey);
+      puts("ok   unconfigured firmware refuses private tests");
+#else
+      assert(authorize(validPermit)==Error::None);
+      assert(load(now,issued)==Error::None);
       assert(trial.privateTest && !trial.info.signer && !trial.info.manifest.uses);
+      assert(std::string(trial.name)=="test_"+std::string(pin,20));
+      assert(!trial.testExpired(stop-1) && trial.testExpired(stop));
       loader::unload(trial);
-      assert(loader::loadTest(f,"other",pin,trial,ARC_MODE_MONO)==loader::Error::BadHeader);
+      assert(!trial.testExpired(stop));
+      assert(load(now,end)==Error::TestExpired);
+      assert(load(now,0)==Error::TestExpired);
+      assert(load(request-1,issued)==Error::TestExpired);
+      assert(load(stop,issued)==Error::TestExpired);  // rolled-back clock, dialog left open
+      assert(load(stop-1,end-2)==Error::None);
+      loader::unload(trial);
+      assert(authorize(validPermit,0)==Error::TestExpired);
+      assert(authorize(validPermit,issued-1)==Error::TestExpired);
+      assert(authorize(validPermit,end)==Error::TestExpired);
+      assert(authorize(validPermit,end-1)==Error::TestExpired); // final uncertain second
+      assert(authorize(validPermit,issued,0)==Error::TestExpired);
+      assert(authorize(validPermit,issued,end)==Error::TestExpired);
+      for (auto permit : {overlong, emptyRange, reverseRange})
+        assert(authorize(permit)==Error::TestExpired);
+      for (auto permit : {wrongData, wrongMagic, wrongPadding, storeSigner, otherGame, "", "00"})
+        assert(authorize(permit)==Error::BadSignature);
+      auto changed = std::string(validPermit);
+      changed.back() ^= 1;
+      assert(authorize(changed)==Error::BadSignature);
+      assert(load(now,issued)==Error::TestExpired); // no reuse after failed authorization
+      assert(grant.authorize("other",pin,otherGame,issued,request,now,issued)==Error::None);
+      assert(load(now,issued)==Error::BadHeader); // permit slug disagrees with manifest
+      assert(authorize(validPermit)==Error::None);
+      FILE *tampered=tmpfile();
+      assert(tampered && fwrite(b.data(),1,b.size()-1,tampered)==b.size()-1);
+      assert(loader::loadTest(tampered,grant,trial,ARC_MODE_MONO,now,issued)==Error::BadSignature);
+      fclose(tampered);
       pin[0]^=1;
-      assert(loader::loadTest(f,"test",pin,trial,ARC_MODE_MONO)==loader::Error::BadSignature);
-      puts("ok   private test requires the exact package and game");
+      assert(authorize(validPermit)==Error::BadSignature);
+      puts("ok   AT28 signature, 28-day ceiling, package binding, expiry and clock rollback");
+#endif
     }
     fclose(f);
     loader::Module m;

@@ -39,6 +39,19 @@ if not release:
     arckeys.dev_key()
 arckeys.header(os.path.join(out_dir, "arc_keys.h"), dev=not release)
 
+# Dedicated Network private-test authority. Never put this in keys/*.pub:
+# those keys also authorize permanent Store apps and firmware updates.
+test_signer = os.path.join(root, "os", "test-signing.pub")
+if os.path.isfile(test_signer):
+    with open(test_signer, encoding="ascii") as f:
+        pub = f.read().strip()
+    if (len(pub) != 64 or any(c not in "0123456789abcdef" for c in pub)
+            or len(set(bytes.fromhex(pub))) == 1 or pub == "01" + "00" * 31):
+        sys.exit("os/test-signing.pub: expected a dedicated lowercase Ed25519 public key")
+    if release and pub == "9109db55f79797a396462fb895c2adcea7e8683c2f3056c07a5475155537b73e":
+        sys.exit("release build: refusing private-test fixture public key")
+    env.Append(CPPDEFINES=[("ARCLET_TEST_SIGNER_HEX", env.StringifyMacro(pub))])  # noqa: F821
+
 # Build id shown in About: the git commit (+ "-dirty" with local changes).
 try:
     rev = subprocess.run(["git", "-C", root, "describe", "--always", "--dirty"], capture_output=True, text=True).stdout.strip()

@@ -25,6 +25,7 @@ static std::string answer;
 static bool connected = true;
 namespace arclet::hal {
 uint32_t random32() { return 123456; }
+uint64_t micros64() { return 1000001; }
 namespace kv {
 std::string getStr(const char *k, const char *fallback) { return nvs.count(k) ? nvs.at(k) : fallback; }
 void setStr(const char *k, const char *v) { nvs[k] = v; }
@@ -37,6 +38,7 @@ int postJson(const char *url, const std::string &body, std::string &response, si
   endpoint = url;
   assert(json::parse(body, sent));
   if (sent["action"].str == "cloudPart") assert(responseLimit >= answer.size());
+  else if (endpoint.find("&testlease=1") != std::string::npos) assert(responseLimit >= 1200);
   else assert(responseLimit == 0);
   response = answer;
   return status;
@@ -46,6 +48,7 @@ int postJson(const char *url, const std::string &body, std::string &response, si
 
 namespace arclet::network {
 void downloadJava(const std::string &url, const std::string &body, identity::Reply &out) {
+  endpoint = url;
   assert(url.find("/api/v1/id/package") != std::string::npos);
   assert(json::parse(body, sent));
   out.status = 200;
@@ -201,6 +204,24 @@ int main() {
   download.job = 9;
   assert(network::runIdentity(0,download).status == 200);
   assert(sent["token"].str == a && sent["job"].num == 9 && sent["device"].str == device);
+  assert(endpoint.find("testlease") == std::string::npos);
+  answer = R"({"owner":true,"command":{"id":12,"operation":"test","game":"snake","serverTime":1797415200,"testPermit":")"
+      + std::string(360,'b') + "\"}}";
+  auto offer = network::runIdentity(0, sync);
+  download.operation = "test";
+  download.game = "snake";
+#ifdef ARCLET_TEST_SIGNER_HEX
+  assert(endpoint.find("sync?java=1&tests=1&testlease=1") != std::string::npos);
+  assert(offer.test && offer.test->permit.size()==360 && offer.test->serverTime==1797415200 &&
+         offer.test->requestedUs==1000001);
+  assert(network::runIdentity(0, download).status == 200);
+  assert(endpoint.find("package?testlease=1") != std::string::npos);
+  answer.replace(answer.find("1797415200"),10,"0");
+  assert(!network::runIdentity(0, sync).test);
+#else
+  assert(endpoint.find("&tests=") == std::string::npos && !offer.test);
+  assert(network::runIdentity(0, download).status == 0);
+#endif
   identity::Request chat(Op::Social);
   chat.nick = "Player2";
   chat.action = "history";

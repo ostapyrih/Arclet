@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["c++", "-std=c++17", "-Wall", "-Ios", "-Ios/tests/factory_serial",
                         "-Ibuild/toolchain/sdk/engine/include", "-Ibuild/toolchain/sdk/sdk/include",
                         "-DARCLET_TEST_EFUSE", "-DESP_PLATFORM", f"-DCONFIG_IDF_TARGET_{target}=1",
+                        '-DARCLET_TEST_SIGNER_HEX="test-transport-flag"',
                         *extra, "os/tests/identity_test.cpp", "os/kernel/identity.cpp", "os/kernel/json.cpp",
                         "-o", exe], cwd=root, check=True)
         subprocess.run([exe], check=True)

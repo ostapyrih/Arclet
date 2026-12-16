@@ -216,7 +216,8 @@ class FirmwareHost : public launcher::LauncherHost {
   // Only called by the home carousel. Poll in the background, then reserve
   // the launcher and the single Store job while changing the library.
   unsigned generation = 0;
-  std::string testGame,testHash,directInstall;
+  std::string directInstall;
+  std::unique_ptr<loader::TestGrant> testGrant;
   bool directUpdate=false;
   uint64_t testJob=0;
   struct Report { int slot; identity::Request request; };
@@ -249,6 +250,10 @@ class FirmwareHost : public launcher::LauncherHost {
       return q;
     };
     auto finish = [&](std::string error) -> launcher::CompanionDownload {
+      if (phase == Test) {
+        testGrant.reset();
+        hal::fsStorage().remove("/.test.arc");
+      }
       // A lost response must not reapply a command after a local change.
       auto receipt = std::to_string(command.job) + ":" + error;
       hal::kv::setStr("store_receipt", receipt.c_str());
@@ -336,7 +341,10 @@ class FirmwareHost : public launcher::LauncherHost {
         launcher::testDownloadFailed(command.game, result.status);
         return {};
       }
-      testGame=command.game; testHash=command.code;
+      if (!testGrant || !testGrant->valid(hal::micros64(), hal::net::unixTimeMillis()/1000)) {
+        launcher::testDownloadFailed(command.game, 410);
+        return finish("test expired");
+      }
       testJob=command.job;
       g_launch=":test";
       phase=Idle;
@@ -369,11 +377,26 @@ class FirmwareHost : public launcher::LauncherHost {
       if (installed && (installed->builtin || installed->manifest.kind == ARC_KIND_SYSTEM))
         return finish("protected");
       if (command.operation=="test") {
-        if (!syncing || !command.owner || command.code.size()!=128 || slot!=profiles()->active ||
-            !launcher::confirmTest(command.game,command.code)) return finish("declined");
+        if (!syncing || !command.owner || slot!=profiles()->active) return finish("declined");
+        auto grant = std::make_unique<loader::TestGrant>();
+        const auto &auth = command.test;
+        const auto err = auth ? grant->authorize(command.game, command.code, auth->permit,
+            auth->serverTime, auth->requestedUs, hal::micros64(), hal::net::unixTimeMillis()/1000)
+            : loader::Error::BadSignature;
+        command.test.reset();
+        if (err != loader::Error::None) {
+          launcher::testDownloadFailed(command.game, err == loader::Error::TestExpired ? 410 : 403);
+          return finish("test permit rejected");
+        }
+        if (!launcher::confirmTest(command.game,command.code)) return finish("declined");
+        if (!grant->valid(hal::micros64(), hal::net::unixTimeMillis()/1000)) {
+          launcher::testDownloadFailed(command.game, 410);
+          return finish("test expired");
+        }
         identity::Request q(identity::Op::Package);
         q.operation="test"; q.game=command.game; q.code=command.code; q.job=command.job;
         if (!network::submitSync(slot,std::move(q))) return finish("busy");
+        testGrant = std::move(grant);
         phase=Test;
         return downloading();
       }
@@ -956,16 +979,19 @@ void devCommand(int c) {
 }
 
 int launch(const std::string &id) {
-  if (id==":test" && !g_host.testHash.empty()) {
+  if (id==":test" && g_host.testGrant) {
     network::pause();
     loader::Module test;
     auto &flash=hal::fsStorage();
     FILE *file=flash.openRead("/.test.arc");
-    auto err=loader::loadTest(file,g_host.testGame.c_str(),g_host.testHash.c_str(),test,caps::displayModes());
-    g_host.testHash.clear();
+    auto err=loader::loadTest(file,*g_host.testGrant,test,caps::displayModes(),
+                             hal::micros64(),hal::net::unixTimeMillis()/1000);
+    g_host.testGrant.reset();
     int result=-1;
     if (err==loader::Error::None) {
       result=runner::run(test);
+      if (test.testExpired(hal::micros64()))
+        g_message=settings::get().language == ARC_LANG_UK ? "Строк тесту минув" : "Test expired";
       loader::unload(test);
     } else g_message=loader::errorName(err);
     if (file) fclose(file);

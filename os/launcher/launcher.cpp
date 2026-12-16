@@ -2165,6 +2165,12 @@ void testDownloadFailed(const std::string &game, int status) {
     case 0:
       message += ua ? "\nПередачу перервано" : "\nTransfer interrupted";
       break;
+    case 403:
+      message = ua ? "Тест недоступний" : "Test not authorized";
+      break;
+    case 410:
+      message = ua ? "Строк тесту минув" : "Test expired";
+      break;
     case 507:
       message += ua ? "\nПеревір пам’ять Flash" : "\nCheck Flash storage";
       break;

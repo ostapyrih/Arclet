@@ -1,3 +1,4 @@
+#include "kernel/native_abi.h"
 // Host test for the store catalog: signature (root key or certified store key),
 // format, per-game checks, compatibility, and that the hash matches the module.
 #include <stdio.h>
@@ -127,6 +128,18 @@ int main(int argc, char **argv) {
                !store::systemMisfit(*s3, ARC_ARCH_XTENSA_ESP32S3, sys),
            "fit: no code for this chip");
     expect(fut && !strcmp(store::systemMisfit(*fut, ARC_ARCH_XTENSA_ESP32, sys), "system"), "fit: needs a newer system");
+    static_assert(arclet::native_abi::accepts(0, 1, 0, 2));
+    static_assert(!arclet::native_abi::accepts(0, 2, 0, 1));
+    static_assert(!arclet::native_abi::accepts(0, 0, 0, 2));
+    static_assert(!arclet::native_abi::accepts(1, 0, 0, 2));
+    auto otherAbi = *b;
+    otherAbi.abi_major = ARCLET_ABI_MAJOR;
+    otherAbi.abi_minor = ARCLET_ABI_MINOR + 1;
+    const char *misfit = store::systemMisfit(otherAbi, ARC_ARCH_XTENSA_ESP32, sys);
+    expect(misfit && !strcmp(misfit, "abi"), "fit: newer native ABI is not a newer system requirement");
+    otherAbi.abi_minor = 0;
+    misfit = store::systemMisfit(otherAbi, ARC_ARCH_XTENSA_ESP32, sys);
+    expect(misfit && !strcmp(misfit, "abi"), "fit: unknown pre-freeze native ABI remains unsupported");
     const ArcManifest m = store::manifestOf(*b);
     expect(m.buttons_required == ARC_BTN_CORE && !strcmp(m.id, "bounce"), "fit: manifest for the caps check");
   }

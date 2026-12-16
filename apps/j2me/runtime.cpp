@@ -63,7 +63,9 @@ extern "C" int __gxx_personality_v0(...) { abort(); }
 extern "C" int game_main(const SystemApi *api) {
   sys = api;
   const auto *app = static_cast<const ArcSystemApi *>(sys->system_app());
-  if (!app || app->size < sizeof(ArcSystemApi) || !app->java_host ||
+  constexpr size_t required_app = offsetof(ArcSystemApi, java_host) +
+                                  sizeof(ArcSystemApi::java_host);
+  if (!app || app->size < required_app || !app->java_host ||
       app->java_host->size < offsetof(ArcJavaHost, fail_memory)) return -1;
   host = app->java_host;
   Program program;

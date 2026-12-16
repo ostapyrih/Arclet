@@ -1,4 +1,5 @@
 #include "engine/api.h"
+#include "engine/native_abi_0_1.h"
 
 #include <atomic>
 #include <string.h>
@@ -156,10 +157,12 @@ void aEndFrame() {
 }
 
 const char *aTr(const ArcStrings *t, uint32_t id) {
-  if (!t || id >= t->count) return "";
-  const int lang = aLanguage();
-  const char *s = (lang >= 0 && lang < ARC_LANG_COUNT) ? t->strings[lang * t->count + id] : nullptr;
-  if (!s) s = t->strings[ARC_LANG_EN * t->count + id];
+  if (!t || !t->strings || id >= t->count) return "";
+  // ABI 0.1 assets contain exactly two rows, EN then UK, with no row count.
+  // New system languages must fall back to EN rather than reading a new row.
+  const unsigned row = aLanguage() == ARC_LANG_UK ? 1u : 0u;
+  const char *s = t->strings[row * t->count + id];
+  if (!s) s = t->strings[id];
   return s ? s : "";
 }
 
@@ -233,28 +236,101 @@ int32_t namedSave(Args... args) {
   return call ? call(args...) : ARC_SAVE_EIO;
 }
 
-SystemApi g_api = {
-    ARCLET_ABI_MAJOR, ARCLET_ABI_MINOR,
-    aMillis, aDelay, aInputUpdate, aHeld, aPressed, aPresentMono, aShouldExit, aLog,
-    aMicros, aRandom,
-    aTone, aToneSeq, aToneStop, aTonePlaying,
-    aVersion, aDisplayClass, aBattery, aRumble, aExit, aPollEvent, aLanguage,
-    aSetFrameRate, aNextFrame, aFrameCount,
-    aReleased, aButtonFrames, aSetRepeat, aRepeat, aSources, aStick,
-    aGfxBegin, gfxWidth, gfxHeight, gfxPalette, gfxMonoMap, gfxRemap, gfxCamera, gfxClip, gfxClear,
-    gfxPixel, gfxGetPixel, gfxLine, gfxRect, gfxFillRect, gfxCircle, gfxFillCircle, gfxSprite,
-    gfxTilemap, aEndFrame,
-    fontBuiltin, textFont, textDraw, textWidth, textBox, aTr,
-    aSndNote, aSndSample, aSndStop, aMusicPlay, aMusicStop, aMusicPlaying,
-    aCaps,
-    aNetStatus, aTimeUnix, aHttpGet, aContentSave, aContentLoad, aContentSize, aContentErase,
-    aSystemApp, aAchievement, aLocal,
-    aMemoryAlloc, aMemoryResize, aMemoryFree, aMemoryStats,
-    aResourceSize, aResourceRead, aResourceMap,
-    namedSave<&Platform::named_save_read>, namedSave<&Platform::named_save_list>,
-    namedSave<&Platform::named_save_delete>, namedSave<&Platform::named_save_begin>,
-    namedSave<&Platform::named_save_append>, namedSave<&Platform::named_save_finish>,
-};
+// Named initialization makes a stale positional initializer impossible when a
+// new compatible slot is appended. This table is immutable across sessions.
+constexpr SystemApi makeGameApi() {
+  SystemApi api{};
+  api.abi_major = ARCLET_ABI_MAJOR;
+  api.abi_minor = ARCLET_ABI_MINOR;
+  api.millis = aMillis;
+  api.delay_ms = aDelay;
+  api.input_update = aInputUpdate;
+  api.buttons_held = aHeld;
+  api.buttons_pressed = aPressed;
+  api.present_mono = aPresentMono;
+  api.should_exit = aShouldExit;
+  api.log = aLog;
+  api.micros = aMicros;
+  api.random32 = aRandom;
+  api.tone = aTone;
+  api.tone_sequence = aToneSeq;
+  api.tone_stop = aToneStop;
+  api.tone_playing = aTonePlaying;
+  api.system_version = aVersion;
+  api.display_class = aDisplayClass;
+  api.battery_percent = aBattery;
+  api.rumble = aRumble;
+  api.exit_to_launcher = aExit;
+  api.poll_event = aPollEvent;
+  api.language = aLanguage;
+  api.set_frame_rate = aSetFrameRate;
+  api.next_frame = aNextFrame;
+  api.frame_count = aFrameCount;
+  api.buttons_released = aReleased;
+  api.button_frames = aButtonFrames;
+  api.set_repeat = aSetRepeat;
+  api.buttons_repeat = aRepeat;
+  api.input_sources = aSources;
+  api.stick = aStick;
+  api.gfx_begin = aGfxBegin;
+  api.gfx_width = gfxWidth;
+  api.gfx_height = gfxHeight;
+  api.gfx_palette = gfxPalette;
+  api.gfx_mono_map = gfxMonoMap;
+  api.gfx_remap = gfxRemap;
+  api.gfx_camera = gfxCamera;
+  api.gfx_clip = gfxClip;
+  api.gfx_clear = gfxClear;
+  api.gfx_pixel = gfxPixel;
+  api.gfx_get_pixel = gfxGetPixel;
+  api.gfx_line = gfxLine;
+  api.gfx_rect = gfxRect;
+  api.gfx_fill_rect = gfxFillRect;
+  api.gfx_circle = gfxCircle;
+  api.gfx_fill_circle = gfxFillCircle;
+  api.gfx_sprite = gfxSprite;
+  api.gfx_tilemap = gfxTilemap;
+  api.gfx_end_frame = aEndFrame;
+  api.font_builtin = fontBuiltin;
+  api.text_font = textFont;
+  api.text_draw = textDraw;
+  api.text_width = textWidth;
+  api.text_box = textBox;
+  api.tr = aTr;
+  api.snd_note = aSndNote;
+  api.snd_sample = aSndSample;
+  api.snd_stop = aSndStop;
+  api.music_play = aMusicPlay;
+  api.music_stop = aMusicStop;
+  api.music_playing = aMusicPlaying;
+  api.caps = aCaps;
+  api.net_status = aNetStatus;
+  api.time_unix = aTimeUnix;
+  api.http_get = aHttpGet;
+  api.content_save = aContentSave;
+  api.content_load = aContentLoad;
+  api.content_size = aContentSize;
+  api.content_erase = aContentErase;
+  api.system_app = aSystemApp;
+  api.achievement = aAchievement;
+  api.local = aLocal;
+  api.memory_alloc = aMemoryAlloc;
+  api.memory_resize = aMemoryResize;
+  api.memory_free = aMemoryFree;
+  api.memory_stats = aMemoryStats;
+  api.resource_size = aResourceSize;
+  api.resource_read = aResourceRead;
+  api.resource_map = aResourceMap;
+  api.named_save_read = namedSave<&Platform::named_save_read>;
+  api.named_save_list = namedSave<&Platform::named_save_list>;
+  api.named_save_delete = namedSave<&Platform::named_save_delete>;
+  api.named_save_begin = namedSave<&Platform::named_save_begin>;
+  api.named_save_append = namedSave<&Platform::named_save_append>;
+  api.named_save_finish = namedSave<&Platform::named_save_finish>;
+  return api;
+}
+
+constexpr SystemApi g_api = makeGameApi();
 }  // namespace
 
 void bind(const Platform &p) { P = p; }

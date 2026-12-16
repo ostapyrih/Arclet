@@ -13,7 +13,10 @@
 
 namespace arclet::hal {
 MemInfo testMemory{200000, 200000, 100000, 0};
-Arch arch() { return kArchXtensaEsp32; }
+Arch arch() {
+  const char *target = getenv("ARCLET_LOADER_TEST_ARCH");
+  return target && !strcmp(target, "esp32s3") ? kArchXtensaEsp32s3 : kArchXtensaEsp32;
+}
 void *allocExec(size_t n) { return malloc(n); }
 void writeExec(void *d, const void *s, size_t n) { memcpy(d, s, n); }
 uint32_t readExecWord(const void *at) { return *static_cast<const uint32_t *>(at); }

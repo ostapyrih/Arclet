@@ -297,7 +297,7 @@ void bindEngine() {
   static bool bound = false;
   if (bound) return;
   engine::Platform p = {};
-  p.version = "Arclet OS 0.3-dev";
+  p.version = network::version();
   p.display_class = caps::current().display_class;
   p.millis = pMillis;
   p.micros = pMicros;

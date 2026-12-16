@@ -1,6 +1,7 @@
 // Arclet Store (spec 7.1): a system app, installed from the catalog like a game. It
 // draws with the launcher's widgets and installs games through the privileged
 // ArcSystemApi; the console fetches and checks everything itself.
+#include <stddef.h>
 #include <arclet/arclet.h>
 #include <arclet/system_app.h>
 #include <stdio.h>
@@ -354,7 +355,10 @@ void catalog() {
 extern "C" int game_main(const SystemApi *sys) {
   S = sys;
   A = static_cast<const ArcSystemApi *>(sys->system_app());
-  if (!A || A->size < sizeof(ArcSystemApi)) {
+  constexpr size_t required_api = offsetof(ArcSystemApi, store_detail_status) +
+                                  sizeof(ArcSystemApi::store_detail_status);
+  constexpr size_t required_ui = offsetof(ArcUi, wifi_settings) + sizeof(ArcUi::wifi_settings);
+  if (!A || A->size < required_api || !A->ui || A->ui->size < required_ui) {
     sys->log("store: not running as a system app");
     return -1;
   }

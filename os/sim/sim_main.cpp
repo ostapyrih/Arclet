@@ -672,7 +672,7 @@ int main(int argc, char **argv) {
     };
   }
 #endif
-  p.version = "Arclet simulator 0.2-dev";
+  p.version = ARCLET_VERSION;
   p.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
   p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;
   p.buttons = pButtons; p.input_sources = pSources; p.stick = pStick;

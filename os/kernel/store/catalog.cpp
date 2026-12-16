@@ -6,6 +6,7 @@
 #include <arclet/system_api.h>
 
 #include "kernel/json.h"
+#include "kernel/native_abi.h"
 #include "kernel/loader/loader.h"
 #include "kernel/update/manifest.h"
 
@@ -247,7 +248,7 @@ Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, cons
 
 const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version) {
   if (!(e.archs & (1u << arch))) return "arch";
-  if (e.abi_major != ARCLET_ABI_MAJOR || e.abi_minor != ARCLET_ABI_MINOR) return "abi";
+  if (!native_abi::accepts(e.abi_major, e.abi_minor)) return "abi";
   if (e.min_system > system_version) return "system";
   return nullptr;
 }

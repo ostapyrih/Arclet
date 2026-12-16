@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Loader test on the host: .arc files signed in Python (root key, publisher + certificate,
 forged and broken variants) must be accepted or refused by the firmware's C++ loader."""
+import hashlib
 import os
+from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -17,15 +20,19 @@ OK, BAD_HEADER, BAD_ABI, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0,
 
 tmp = tempfile.mkdtemp()
 root, dev, other, pub, pub2 = (os.urandom(32) for _ in range(5))
+fixture = Path(ROOT) / "os/tests/fixtures/native-abi-0.1"
+fixture_arc = fixture / "abi-frozen.arc"
+assert hashlib.sha256(fixture_arc.read_bytes()).hexdigest() == ("c1ada3ccd50b0c5702eca8f59b28c61a6db84e05b4fc694673a82eb88d56d668")
+fixture_pub = bytes.fromhex((fixture / "signer.pub").read_text())
 pk = {k: ed25519.public_key(s) for k, s in (("root", root), ("dev", dev), ("other", other), ("pub", pub), ("pub2", pub2))}
 
 # Trusted keys for this test build: "project" (release) and "dev" (developer builds only).
 with open(os.path.join(tmp, "arc_keys.h"), "w") as f:
     f.write("#pragma once\n#include <stdint.h>\nstruct TrustedKey { const char *name; bool dev_only; uint8_t pub[32]; };\n"
             "static const TrustedKey kTrustedKeys[] = {\n")
-    for name, key, dev_only in (("project", pk["root"], "false"), ("dev", pk["dev"], "true")):
+    for name, key, dev_only in (("project", pk["root"], "false"), ("dev", pk["dev"], "true"), ("abi fixture", fixture_pub, "false")):
         f.write(f'  {{"{name}", {dev_only}, {{{", ".join(hex(b) for b in key)}}}}},\n')
-    f.write("};\nstatic const int kTrustedKeyCount = 2;\n")
+    f.write("};\nstatic const int kTrustedKeyCount = 3;\n")
 
 major, minor = arcpack.read_abi()
 
@@ -62,7 +69,9 @@ def case(name, blob, expect, system=""):
 
 
 case("root_signed", sign(module(), root), OK, "s")
-case("old_abi", sign(module(abi=(0, 0)), root), BAD_ABI)
+case("pre_frozen_abi", sign(module(abi=(major, 0)), root), BAD_ABI)
+case("newer_abi", sign(module(abi=(major, minor + 1)), root), BAD_ABI)
+case("different_abi_family", sign(module(abi=(major + 1, minor)), root), BAD_ABI)
 resource = b"map!" + bytes(128 * 1024 - 4) + b"end"
 ram_start = (16 + len(resource) + 15) & ~15
 body = bytearray(module())
@@ -106,8 +115,37 @@ case("other_chip_only", sign(module(arch=3), root), WRONG_ARCH)
 
 exe = os.path.join(tmp, "loader_test")
 L = os.path.join(ROOT, "os", "kernel", "loader")
-subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
-                "-I", os.path.join(ROOT, "build/toolchain/sdk/engine/include"), "-I", ROOT,
-                os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
-                os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", exe], check=True)
-sys.exit(subprocess.run([exe] + cases).returncode)
+include = Path(ROOT) / "build/toolchain/sdk/engine/include"
+
+
+def build_loader(output, api_include):
+    subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
+                    "-I", str(api_include), "-I", ROOT, "-include", "engine/native_abi_0_1.h",
+                    os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
+                    os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", output], check=True)
+
+
+def check_fixture(loader):
+    for arch in ("esp32", "esp32s3"):
+        print(f"Frozen signed ABI 0.1 package on {arch}", flush=True)
+        subprocess.run([loader, str(fixture_arc), "0"],
+                       env=dict(os.environ, ARCLET_LOADER_TEST_ARCH=arch), check=True)
+
+
+build_loader(exe, include)
+subprocess.run([exe] + cases, check=True)
+check_fixture(exe)
+
+# In this test only, model a future SDK minor whose sole change is an appended
+# slot. Run the actual production loader over exactly the same signed file.
+future_include = Path(tmp) / "future-sdk"
+shutil.copytree(include, future_include)
+header = future_include / "arclet/system_api.h"
+old = header.read_text()
+new = old.replace(f"#define ARCLET_ABI_MINOR {minor}", f"#define ARCLET_ABI_MINOR {minor + 1}")
+new = new.replace("} SystemApi;", "  void (*test_only_future_append)(void);\n} SystemApi;")
+assert new != old and f"#define ARCLET_ABI_MINOR {minor + 1}" in new
+header.write_text(new)
+future_exe = os.path.join(tmp, "future_loader_test")
+build_loader(future_exe, future_include)
+check_fixture(future_exe)

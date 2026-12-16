@@ -1,11 +1,13 @@
 #include "engine/api.h"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 uint32_t now = 0;
 uint16_t held = 0;
 uint32_t reads = 0;
+int language = ARC_LANG_EN;
 
 const SystemApi &start(uint32_t time, uint32_t fps) {
   now = time;
@@ -13,6 +15,7 @@ const SystemApi &start(uint32_t time, uint32_t fps) {
   reads = 0;
   arclet::engine::Platform platform{};
   platform.millis = [] { return now; };
+  platform.language = [] { return language; };
   platform.delay_ms = [](uint32_t delay) { now += delay; };
   platform.buttons = [] { ++reads; return held; };
   arclet::engine::bind(platform);
@@ -39,6 +42,17 @@ void steady(uint32_t time, uint32_t fps) {
 }  // namespace
 
 int main() {
+  const SystemApi &translated = start(0, 30);
+  const char *const texts[] = {"English", "fallback", "Українська", nullptr};
+  const ArcStrings legacy{2, texts};
+  language = ARC_LANG_UK;
+  assert(!std::strcmp(translated.tr(&legacy, 0), "Українська"));
+  assert(!std::strcmp(translated.tr(&legacy, 1), "fallback"));
+  language = 42;  // A new system locale, not a row in this frozen legacy asset.
+  assert(!std::strcmp(translated.tr(&legacy, 0), "English"));
+  assert(!std::strcmp(translated.tr(&legacy, 2), ""));
+  language = ARC_LANG_EN;
+
   steady(0, 30);
   steady(0, 60);
   steady(UINT32_MAX - 20, 30);

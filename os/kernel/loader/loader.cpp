@@ -1,3 +1,4 @@
+#include "kernel/native_abi.h"
 #include "kernel/loader/loader.h"
 
 #include <stdio.h>
@@ -173,7 +174,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   }
   const ArcSegment &s = info.segment;
   if (!s.arch) return Error::WrongArch;
-  if (s.abi_major != ARCLET_ABI_MAJOR || s.abi_minor != ARCLET_ABI_MINOR) return Error::AbiMismatch;
+  if (!native_abi::accepts(s.abi_major, s.abi_minor)) return Error::AbiMismatch;
   const uint64_t body = uint64_t(s.text_size) + s.data_size + uint64_t(s.reloc_count) * 4;
   if (uint64_t(s.offset) + body > signed_len) return Error::Truncated;
   if (s.reserved[2] & ARC_SEGMENT_FLASH) {
@@ -231,8 +232,8 @@ Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info)
 template <class Read>
 static Error loadSegment(Read read, Module &m) {
   const ArcSegment &s = m.info.segment;
-  // Pre-release: only modules built against exactly this ABI (rules start at 1.0).
-  if (s.abi_major != ARCLET_ABI_MAJOR || s.abi_minor != ARCLET_ABI_MINOR) return Error::AbiMismatch;
+  // Use the same frozen-prefix policy as image inspection and the Store.
+  if (!native_abi::accepts(s.abi_major, s.abi_minor)) return Error::AbiMismatch;
   if ((s.text_size & 3) || s.entry >= s.text_size) return Error::BadHeader;
 
   const size_t data_at = size_t(s.offset) + s.text_size;

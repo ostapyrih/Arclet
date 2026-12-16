@@ -67,7 +67,9 @@ def main():
     sources += [str(STUDIO / "studio/simulator/image_out.cpp")]
     sources += sorted(glob.glob(os.path.join(ROOT, "os", "sim", "*.cpp")))
 
-    flags = ["-O1", "-g", "-DARCLET_SIM=1", "-Wall", "-Wno-unused-function"]
+    version = open(os.path.join(ROOT, "os", "version.txt"), encoding="utf-8").read().strip()
+    flags = ["-O1", "-g", "-DARCLET_SIM=1", "-DARCLET_VERSION=" + json.dumps(version),
+             "-Wall", "-Wno-unused-function"]
     if game_id == "launcher":
         flags.append("-DARCLET_SIM_LAUNCHER")
     if resource := bg.resource_path(game_dir, meta):

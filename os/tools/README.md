@@ -25,8 +25,8 @@ without network access, transfer both exact ZIPs and run:
 
 ```sh
 ./arclet bootstrap-toolchain \
-  --sdk-file /path/to/arclet-sdk-0.1.0.zip \
-  --studio-file /path/to/arclet-studio-os-0.1.1.zip
+  --sdk-file /path/to/arclet-sdk-0.1.2.zip \
+  --studio-file /path/to/arclet-studio-os-0.1.2.zip
 ```
 
 Normal builds verify cached inputs and fail if files are missing or changed;

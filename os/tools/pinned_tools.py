@@ -1,5 +1,6 @@
 """Install/verify the exact SDK and Studio OS release inputs, never Git trees."""
 import argparse
+from contextlib import contextmanager
 from functools import lru_cache
 import hashlib
 import importlib.util
@@ -143,6 +144,28 @@ def prepare(local):
     return verify()
 
 
+# Modules a released tool imports by name, some of them only while it runs.
+TRANSITIVE = {"sdk/tools/arcasset.py": ("arcfont", "arcimage")}
+
+
+@contextmanager
+def pinned_imports(raw):
+    """Resolve a released tool's own imports from the same pin, not from Python's
+    bytecode cache, current directory, or another installed SDK."""
+    missing = object()
+    old = {name: sys.modules.get(name, missing) for name in TRANSITIVE.get(raw, ())}
+    try:
+        for name in old:
+            sys.modules[name] = released_module("sdk", f"sdk/tools/{name}.py")
+        yield
+    finally:
+        for name, module in old.items():
+            if module is missing:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
 @lru_cache(maxsize=None)
 def released_module(name, raw):
     """Import only an explicitly locked release file, without extending import paths."""
@@ -154,21 +177,19 @@ def released_module(name, raw):
     info = importlib.util.spec_from_file_location(f"_arclet_release_{name}_{file.stem}", file)
     module = importlib.util.module_from_spec(info)
     saved = sys.path[:]
-    old = sys.modules.get("arcfont")
-    asset = raw == "sdk/tools/arcasset.py"
     try:
-        # Force the transitive tool to come from the same pin, not Python's
-        # bytecode cache, current directory, or another installed SDK.
-        if asset:
-            sys.modules["arcfont"] = released_module("sdk", "sdk/tools/arcfont.py")
-        exec(compile(data, str(file), "exec"), module.__dict__)
+        with pinned_imports(raw):
+            exec(compile(data, str(file), "exec"), module.__dict__)
     finally:
         sys.path[:] = saved
-        if asset:
-            if old is None:
-                sys.modules.pop("arcfont", None)
-            else:
-                sys.modules["arcfont"] = old
+    if raw in TRANSITIVE:  # image assets import arcimage during build()
+        build = module.build
+
+        def pinned_build(*args, **kwargs):
+            with pinned_imports(raw):
+                return build(*args, **kwargs)
+
+        module.build = pinned_build
     return module
 
 

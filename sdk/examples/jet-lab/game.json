@@ -1,0 +1,16 @@
+{
+  "id": "jet-lab",
+  "name": {"en": "Crystal Lab", "uk": "Лабораторія кристалів"},
+  "description": {
+    "en": "Jet 3D showcase: imported crystal, skin-weighted pennant, sorted glass and directional shadows. A toggles filter, B toggles shadows.",
+    "uk": "Демо Jet 3D: імпорт моделі, анімація скелета, прозорість і тіні. A перемикає фільтр, B тіні."
+  },
+  "version": "0.2.0",
+  "type": "native",
+  "author": "Arclet",
+  "license": "MIT",
+  "display": ["color"],
+  "requires": {"buttons": ["a", "b"]},
+  "jet": true,
+  "ram": 126976
+}

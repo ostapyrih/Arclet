@@ -215,7 +215,8 @@ typedef struct SystemApi {
 
   /* --- time and frame loop --- */
   void (*set_frame_rate)(uint32_t fps);  /* default 30 */
-  /* Waits for the next frame. Returns ms since the previous frame. Updates input. */
+  /* Waits and updates input. Returns actual ms since the previous frame,
+     or one nominal period on the first frame. */
   uint32_t (*next_frame)(void);
   uint32_t (*frame_count)(void);
 

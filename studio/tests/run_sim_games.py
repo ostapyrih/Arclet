@@ -30,6 +30,77 @@ for gdir in dirs:
             ok = False
         print(f"{'ok  ' if ok else 'FAIL'} {gid} ({display})")
         fails += not ok
+# Exercise the helpers with a stub API, then play two rounds in the real
+# engine. The second completion requires the A-button restart.
+d2_test = os.path.join(tmp, "d2_test")
+subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-I", "sdk/include", "-I", "engine/include",
+                "sdk/tests/d2_test.cpp", "-o", d2_test], cwd=ROOT, check=True)
+subprocess.run([d2_test], check=True)
+print("ok   2D animation, timed movement, swept tile collision, camera and draw order")
+hollow_test = os.path.join(tmp, "firefly_hollow_test")
+subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-I", "sdk/include", "-I", "engine/include",
+                "sdk/tests/firefly_hollow_test.cpp", "-o", hollow_test], cwd=ROOT, check=True)
+subprocess.run([hollow_test], check=True)
+print("ok   Firefly Hollow: delayed-frame dash collects only along the actual path")
+trail = os.path.join(tmp, "trail.txt")
+with open(trail, "w") as script:
+    for start in [0, 192]:
+        for frame, button in [(0, "RIGHT"), (4, "DOWN"), (20, "RIGHT"), (52, "DOWN"), (72, "RIGHT"),
+                              (92, "UP"), (128, "RIGHT"), (164, "UP"), (168, "-"), (180, "A"), (181, "-")]:
+            script.write(f"{start + frame} {button}\n")
+for display in ("color", "mono"):
+    hollow = [os.path.join(ROOT, "build", "sim", "firefly-hollow"), "--display", display, "--buttons", "core",
+              "--heap-kib", "96", "--psram-kib", "0", "--saves", tmp]
+    r = subprocess.run(hollow + ["--frames", "384", "--input", trail], capture_output=True, text=True, timeout=60)
+    ok = r.returncode == 0 and r.stdout.count("Firefly Hollow: all lights collected") == 2
+    print(f"{'ok  ' if ok else 'FAIL'} Firefly Hollow: collect, restart and replay ({display})")
+    fails += not ok
+    # B crosses more than a tile per update at 30 FPS. Walking and dashing
+    # from spawn should settle at the same wall, with a different view from spawn.
+    frames = []
+    for speed, button in (("walk", "RIGHT"), ("dash", "B+RIGHT")):
+        route = os.path.join(tmp, "wall.txt")
+        with open(route, "w") as script:
+            script.write(f"5 {button}\n")
+        shots = os.path.join(tmp, f"hollow-{display}-{speed}")
+        r = subprocess.run(hollow + ["--frames", "48", "--input", route, "--snap", "1,24,48", "--out", shots],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            break
+        try:
+            pixels = []
+            for frame in (1, 24, 48):
+                with open(os.path.join(shots, f"frame_{frame:05}.png"), "rb") as png:
+                    pixels.append(png.read())
+            frames.append(pixels)
+        except OSError:
+            break
+    ok = len(frames) == 2 and frames[0][0] != frames[0][2] and frames[0][2] == frames[1][2]
+    # The wall and camera must also have stopped moving in both runs.
+    ok = ok and all(pixels[1] == pixels[2] for pixels in frames)
+    print(f"{'ok  ' if ok else 'FAIL'} Firefly Hollow: walking and dashing stop at the same wall ({display})")
+    fails += not ok
+# Check the platformer through the actual game entry point: jump into the
+# ceiling, stop at the wall, jump onto the ledge, walk off and land, then win.
+# B restarts and the same route must work a second time.
+beacon_route = os.path.join(tmp, "beacon.txt")
+with open(beacon_route, "w") as script:
+    for start in (0, 160):
+        for frame, button in ((2, "A"), (3, "-"), (26, "RIGHT"), (50, "RIGHT+A"), (51, "RIGHT"),
+                              (150, "B"), (151, "-")):
+            script.write(f"{start + frame} {button}\n")
+beacon_events = ["ceiling", "landed", "wall", "landed", "walked off ledge", "landed", "reached beacon"]
+for display in ("color", "mono"):
+    r = subprocess.run([os.path.join(ROOT, "build", "sim", "beacon-step"), "--display", display,
+                        "--buttons", "core", "--frames", "320", "--heap-kib", "96", "--psram-kib", "0",
+                        "--input", beacon_route, "--saves", tmp], capture_output=True, text=True, timeout=60)
+    prefix = "[game] Beacon Step: "
+    events = [line[len(prefix):] for line in r.stdout.splitlines() if line.startswith(prefix)]
+    ok = r.returncode == 0 and events == beacon_events * 2
+    print(f"{'ok  ' if ok else 'FAIL'} Beacon Step: ceiling, wall, ledge, landing and restart ({display})")
+    if not ok:
+        print(r.stdout, r.stderr)
+    fails += not ok
 # The Store app: open the first game and install it into an empty library.
 env = dict(os.environ, ARCLET_SIM_GAMES="")
 script = os.path.join(tmp, "store_input.txt")

@@ -1,0 +1,15 @@
+{
+  "id": "beacon-step",
+  "name": {"en": "Beacon Step", "uk": "Крок до маяка"},
+  "type": "native",
+  "version": "0.1.0",
+  "author": "Arclet",
+  "display": ["color", "mono"],
+  "license": "MIT",
+  "requires": {"buttons": ["left", "right", "a", "b"]},
+  "genre": "demo",
+  "description": {
+    "en": "Climb past the wall, cross the ledge and reach the beacon. A jumps, B resets.",
+    "uk": "Перестрибни стіну, пройди уступ і дістанься маяка. A — стрибок, B — перезапуск."
+  }
+}

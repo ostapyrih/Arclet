@@ -43,6 +43,7 @@ def main():
         arcasset.build(game_dir, os.path.join(asset_dir, "assets.h"))
         incs.append("-I" + asset_dir)
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
+    bg.add_jet(meta, incs, sources)
     if game_id == "launcher":
         sources += [os.path.join(src_dir, "sim", "sim_launcher.cpp")]
         incs.append("-I" + os.path.join(ROOT, "os"))

@@ -144,6 +144,7 @@ def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_ed25519.py"))
     py(os.path.join("..", "..", "os", "tests", "run_loader.py"))
     py(os.path.join("..", "..", "os", "tests", "run_game_memory.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_frame_timing.py"))
     py(os.path.join("..", "..", "os", "tests", "run_hid.py"))
     py(os.path.join("..", "..", "os", "tests", "run_profiles.py"))
     py(os.path.join("..", "..", "os", "tests", "run_network.py"))

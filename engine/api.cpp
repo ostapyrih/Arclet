@@ -42,7 +42,7 @@ void inputUpdate() {
 }
 
 // ---- frame timing
-uint32_t g_frame_ms = 33, g_last_frame = 0, g_frames = 0;
+uint32_t g_frame_ms = 33, g_frame_target = 0, g_last_frame = 0, g_frames = 0;
 uint32_t g_frame_rate = 0, g_frame_remainder = 0, g_frame_fraction = 0;
 
 // ---- SystemApi functions
@@ -102,16 +102,19 @@ uint32_t aNextFrame() {
       ++period;
     }
   }
+  const uint32_t target = g_frame_target + period;
   for (;;) {
     const uint32_t now = P.millis();
-    const int32_t left = int32_t(g_last_frame + period - now);
+    const int32_t left = int32_t(target - now);
     if (left <= 0 || g_exit) break;
     P.delay_ms(left > 1 ? uint32_t(left - 1) : 1);
   }
   const uint32_t now = P.millis();
   const uint32_t dt = g_frames ? now - g_last_frame : period;
-  // Late frames do not try to catch up (no bursts after a hiccup).
-  g_last_frame = (now - g_last_frame > period * 2) ? now : g_last_frame + period;
+  g_last_frame = now;
+  // Keep the cadence through small overruns, but rebase it after a hiccup.
+  // The actual start sample above, not this pacing target, measures elapsed time.
+  g_frame_target = (now - g_frame_target > period * 2) ? now : target;
   g_frames++;
   inputUpdate();
   return dt;
@@ -264,7 +267,7 @@ void beginGame() {
   in = Input{};
   aSetFrameRate(0);
   g_frames = 0;
-  g_last_frame = P.millis();
+  g_frame_target = g_last_frame = P.millis();
   mixer::reset();
 }
 

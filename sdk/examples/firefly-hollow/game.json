@@ -1,0 +1,16 @@
+{
+  "id": "firefly-hollow",
+  "name": {"en": "Firefly Hollow", "uk": "Долина світлячків"},
+  "type": "native",
+  "version": "0.1.0",
+  "author": "Arclet",
+  "display": ["color", "mono"],
+  "license": "MIT",
+  "requires": {"buttons": ["dpad", "a"]},
+  "uses": {"buttons": ["b"]},
+  "genre": "demo",
+  "description": {
+    "en": "Find three fireflies. D-pad to move, hold B to dash, A to restart.",
+    "uk": "Знайди трьох світлячків. Хрестовина для руху, утримуй B для ривка, A для перезапуску."
+  }
+}

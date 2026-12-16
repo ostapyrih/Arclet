@@ -139,7 +139,10 @@ bool hasManifest(const ArcHeader &header, size_t size) {
 }
 bool checkManifest(ArcManifest &manifest) { return manifest.magic == ARC_MANIFEST_MAGIC; }
 }  // namespace loader
+#ifndef ARCLET_TEST_JAVA_INSTALL
 namespace j2me_host {
+std::vector<uint8_t> icon(const library::Game &) { return {}; }
+void removeIcon(hal::Fs &, const std::string &) {}
 void scan(std::vector<library::Game> &out) {
   if (!hal::storage.exists("/games/java.j2p")) return;
   auto &g = out.emplace_back();
@@ -148,6 +151,7 @@ void scan(std::vector<library::Game> &out) {
   g.path = "/games/java.j2p";
 }
 }  // namespace j2me_host
+#endif
 }  // namespace arclet
 
 #include "cloud_test.inc"

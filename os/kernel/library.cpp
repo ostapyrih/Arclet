@@ -89,8 +89,9 @@ void cacheIcon(const std::string &id, const std::string &base64) {
 std::vector<uint8_t> icon(const std::string &id) {
   const auto *g = find(id.c_str());
   Icon icon;
-  if (!g || g->builtin || g->java || g->manifest.kind != ARC_KIND_GAME ||
-      !readIcon(volumes::disk(g->card), g->id, icon)) return {};
+  if (!g || g->builtin || g->manifest.kind != ARC_KIND_GAME) return {};
+  if (g->java) return j2me_host::icon(*g);
+  if (!readIcon(volumes::disk(g->card), g->id, icon)) return {};
   return {icon.pixels, icon.pixels + sizeof icon.pixels};
 }
 
@@ -172,7 +173,8 @@ bool remove(const char *id) {
   } else {
     ok = volumes::disk(g->card).remove(g->path.c_str());
     if (!ok) return false;
-    if (!g->java && g->manifest.kind == ARC_KIND_GAME)
+    if (g->java) j2me_host::removeIcon(volumes::disk(g->card), g->path);
+    else if (g->manifest.kind == ARC_KIND_GAME)
       volumes::disk(g->card).remove(iconPath(g->id).c_str());
   }
   if (settings::get().last_game == id) {

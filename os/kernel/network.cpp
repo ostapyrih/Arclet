@@ -645,9 +645,12 @@ void task(void *) {
 }
 }  // namespace
 
-void downloadJava(const std::string &url, const std::string &body, identity::Reply &out) {
+void downloadJava(const std::string &url, const std::string &body, identity::Reply &out,
+                  const std::vector<uint8_t> &icon) {
+  struct Download { identity::Reply &reply; const std::vector<uint8_t> &icon; } download{out, icon};
   out.status = hal::net::postStream(url.c_str(), body, [](void *ctx, uint32_t size, hal::net::Reader read, void *stream) {
-    auto &reply = *static_cast<identity::Reply *>(ctx);
+    auto &job = *static_cast<Download *>(ctx);
+    auto &reply = job.reply;
     if (!size) return 422;
     struct Transfer {
       hal::net::Reader read;
@@ -689,13 +692,13 @@ void downloadJava(const std::string &url, const std::string &body, identity::Rep
     const auto title = [](const char *name) {
       edit([&](Status &s) { s.package_title = name; });
     };
-    switch (j2me_host::installPackage(size, receive, &transfer, reply.game.c_str(), title)) {
+    switch (j2me_host::installPackage(size, receive, &transfer, reply.game.c_str(), title, job.icon)) {
       case Install::Ok: return 200;
       case Install::Interrupted: return 0;
       case Install::Invalid: return 422;
       default: return 507;
     }
-  }, &out);
+  }, &download);
 }
 
 bool submitSync(int slot, identity::Request request) {

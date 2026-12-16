@@ -91,6 +91,32 @@ std::string gameId(const CacheHeader &h) {
 
 std::string packagePath(const CacheHeader &h) { return "/games/" + gameId(h) + ".j2p"; }
 
+// Art is not package data. Bind it to the verified raw header (including suite
+// ID, package version and image CRC), not the human-facing name. Power loss
+// after a package update but before writing its icon leaves a safe cache miss.
+struct JavaIcon {
+  uint8_t pixels[256];
+  uint32_t checksum;
+  uint32_t hash(const PackageHeader &pkg) const {
+    return crc32(pixels, sizeof pixels, crc32(reinterpret_cast<const uint8_t *>(&pkg), sizeof pkg));
+  }
+};
+static_assert(sizeof(JavaIcon) == 260);
+
+std::string iconPath(const std::string &package) { return package + ".ico"; }
+
+bool readIcon(hal::Fs &fs, const std::string &path, const PackageHeader &pkg, JavaIcon &icon) {
+  uint8_t tail;
+  return fs.readAt(path.c_str(), 0, &icon, sizeof icon) == sizeof icon &&
+         icon.hash(pkg) == icon.checksum && fs.readAt(path.c_str(), sizeof icon, &tail, 1) <= 0;
+}
+
+void writeIcon(hal::Fs &fs, const std::string &path, const JavaIcon &icon) {
+  const auto usage = fs.usage();
+  if (usage.used + sizeof icon + 8192 <= usage.total &&
+      !fs.writeAtomic(path.c_str(), &icon, sizeof icon)) fs.remove((path + ".tmp").c_str());
+}
+
 bool validImage(const uint8_t *data, const PackageHeader &pkg) {
   ImageHeader image;
   memcpy(&image, data, sizeof image);
@@ -341,6 +367,33 @@ void scan(std::vector<library::Game> &out) {
   out.push_back(std::move(game));
 }
 
+std::vector<uint8_t> icon(const library::Game &g) {
+  if (!g.java || g.path.empty()) return {};  // legacy cache-only game
+  auto &fs = volumes::disk(g.card);
+  PackageHeader pkg;
+  JavaIcon art;
+  if (!readPackage(fs, g.path.c_str(), pkg) || !readIcon(fs, iconPath(g.path), pkg, art)) return {};
+  return {art.pixels, art.pixels + sizeof art.pixels};
+}
+
+void removeIcon(hal::Fs &fs, const std::string &package) {
+  const auto path = iconPath(package);
+  fs.remove(path.c_str());
+  fs.remove((path + ".tmp").c_str());
+  fs.remove((path + ".bak").c_str());
+}
+
+void moveIcon(const std::string &package, bool fromCard) {
+  auto &src = volumes::disk(fromCard);
+  auto &dst = volumes::disk(!fromCard);
+  PackageHeader pkg;
+  JavaIcon art;
+  removeIcon(dst, package);
+  if (readPackage(dst, package.c_str(), pkg) && readIcon(src, iconPath(package), pkg, art))
+    writeIcon(dst, iconPath(package), art);
+  removeIcon(src, package);
+}
+
 void adoptLegacy() {
   // A reset during receipt or validation may leave either staging file.
   for (bool card : {false, true}) {
@@ -410,7 +463,7 @@ void adoptLegacy() {
 }
 
 Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const char *expected,
-                       void (*onTitle)(const char *)) {
+                       void (*onTitle)(const char *), const std::vector<uint8_t> &artwork) {
   if (g_installing.exchange(true)) return Install::WriteFailed;
   struct Release { ~Release() { g_installing = false; } } release;
   if (size <= sizeof(PackageHeader)) return Install::Invalid;
@@ -419,7 +472,8 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const cha
   if (!validPackage(pkg) || pkg.size != size || pkg.image_version != kImageVersion) return Install::Invalid;
   if (expected && gameId(pkg.game) != expected) return Install::Invalid;
   if (onTitle) onTitle(pkg.game.name);
-  auto &fs = volumes::target(volumes::Games, packagePath(pkg.game));
+  const auto path = packagePath(pkg.game);
+  auto &fs = volumes::target(volumes::Games, path);
   if (!fs.mounted()) return Install::WriteFailed;
   fs.remove(kStage);  // an interrupted validation may have left an unpublished file
   const auto total = fs.totalBytes();
@@ -444,7 +498,25 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const cha
   Install result = transfer.interrupted ? Install::Interrupted : Install::WriteFailed;
   if (received) {
     if (!expandPackage(fs, kStage, pkg, false)) result = Install::Invalid;
-    else if (fs.renameFile(kStage, packagePath(pkg.game).c_str())) result = Install::Ok;
+    else {
+      JavaIcon art;
+      bool hasIcon = artwork.size() == sizeof art.pixels;
+      if (hasIcon) memcpy(art.pixels, artwork.data(), sizeof art.pixels);
+      else {
+        // No override on update: keep only art proven to belong to the
+        // previous installation of this suite (including plain USB updates).
+        PackageHeader previous;
+        hasIcon = readPackage(fs, path.c_str(), previous) &&
+                  readIcon(fs, iconPath(path), previous, art);
+      }
+      if (fs.renameFile(kStage, path.c_str())) {
+        result = Install::Ok;
+        if (hasIcon) {
+          art.checksum = art.hash(pkg);
+          writeIcon(fs, iconPath(path), art);  // best-effort; low space never blocks games
+        } else removeIcon(fs, path);
+      }
+    }
   }
   fs.remove(kStage);
   if (result == Install::Ok) {

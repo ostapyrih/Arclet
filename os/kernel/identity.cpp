@@ -1,4 +1,5 @@
 #include "identity.h"
+#include "game_icon.h"
 #include "kernel/arclet_network.h"
 #include "kernel/json.h"
 #include "kernel/network.h"
@@ -170,14 +171,18 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
 #else
   if (q.op == Op::Package && q.operation == "test") return out;
 #endif
+  if (q.op == Op::Sync) url += "&javaicon=1";
   if (q.op == Op::Package) {
     out.game = q.game;
     out.operation=q.operation;
-    downloadJava(url, body, out);
+    downloadJava(url, body, out, q.javaIcon);
     return out;
   }
   constexpr size_t cloudPartReply = 2*identity::kCloudChunkBytes + 512;  // hex payload plus JSON envelope
-  size_t replyLimit = q.action == "cloudPart" ? cloudPartReply : 0;
+  // Normal 768-byte cap plus one bounded icon and its JSON envelope.
+  constexpr size_t javaSyncReply = 1280;
+  size_t replyLimit = q.op == Op::Sync ? javaSyncReply : 0;
+  if (q.action == "cloudPart") replyLimit = cloudPartReply;
 #ifdef ARCLET_TEST_SIGNER_HEX
   const bool pullsTests = q.op == Op::Sync && q.action == "home";
   if (pullsTests) replyLimit = 1536; // normal 768-byte cap + signed permit, time and envelope
@@ -271,6 +276,13 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
             identity::TestCommand{permit.str, uint64_t(now), requestedUs});
     }
 #endif
+    // Import artwork comes only from the same first-party, authenticated job.
+    // No PNG decoder or unbounded art crosses the firmware boundary.
+    const auto &icon = command["icon"];
+    if (q.op == Op::Sync && out.owner && out.job && out.operation == "import" &&
+        out.game.rfind("java-", 0) == 0 && icon.kind == json::Value::String &&
+        !credential.empty() && credential == hal::kv::getStr(key.c_str(), ""))
+      out.javaIcon = game_icon::decode(icon.str);
     return out;
   }
   out.code = result["code"].asString();

@@ -74,7 +74,8 @@ std::string storeUrl();
 void setStoreUrl(const std::string &url);  // dev console; "" = the default
 
 bool serviceAvailable();
-void downloadJava(const std::string &url, const std::string &body, identity::Reply &out);
+void downloadJava(const std::string &url, const std::string &body, identity::Reply &out,
+                  const std::vector<uint8_t> &icon);
 bool submitSync(int slot, identity::Request request);
 bool takeSync(identity::Reply &reply);
 bool submitIdentity(int slot, const identity::Request &request);

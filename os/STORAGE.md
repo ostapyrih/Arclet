@@ -21,7 +21,12 @@ the contents before removing either one. Flash takes precedence at discovery.
 Under internal /fs and card /sd/arclet, games/ holds .arc and .j2p files,
 apps/ holds system .arc files, and saves/, saves2/, saves3/, saves4/ hold
 profile saves. Store metadata and downloaded auxiliary game content remain
-internal. NVS holds settings. A small .sav.sd marker on Flash prevents a
+internal. An imported Java game's optional packed icon lives beside its package
+as a 260-byte `.j2p.ico` sidecar, bound to the exact package rather than the
+display name. An interrupted or damaged sidecar cannot block a launch. The
+import's web cover never comes to the console. Raw USB packages remain `.j2p`
+files and do not require artwork; an update without new art retains the valid
+icon for the same suite. NVS holds settings. A small .sav.sd marker on Flash prevents a
 missing SD from silently starting a separate save. If SD is the default for
 saves, insert the card before starting a new game or change that default.
 Use the same card for an existing SD save.

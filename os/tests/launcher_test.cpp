@@ -106,12 +106,12 @@ std::pair<uint32_t, uint32_t> libraryFrames(uint32_t display, bool artwork) {
     int gameCount() override { return 1; }
     launcher::GameEntry game(int) override {
       launcher::GameEntry g;
-      g.id = "demo";
-      g.title = "Demo";
+      g.id = "java-0100000000000000";
+      g.title = "Imported game";
       return g;
     }
     std::vector<uint8_t> gameIcon(const std::string &id) override {
-      assert(id == "demo");
+      assert(id == "java-0100000000000000");
       ++reads;
       if (!art) return {};
       std::vector<uint8_t> image(256);

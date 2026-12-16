@@ -38,7 +38,7 @@ int postJson(const char *url, const std::string &body, std::string &response, si
   endpoint = url;
   assert(json::parse(body, sent));
   if (sent["action"].str == "cloudPart") assert(responseLimit >= answer.size());
-  else if (endpoint.find("&testlease=1") != std::string::npos) assert(responseLimit >= 1200);
+  else if (endpoint.find("&javaicon=1") != std::string::npos) assert(responseLimit >= 1200);
   else assert(responseLimit == 0);
   response = answer;
   return status;
@@ -47,7 +47,10 @@ int postJson(const char *url, const std::string &body, std::string &response, si
 }
 
 namespace arclet::network {
-void downloadJava(const std::string &url, const std::string &body, identity::Reply &out) {
+static std::vector<uint8_t> downloadIcon;
+void downloadJava(const std::string &url, const std::string &body, identity::Reply &out,
+                  const std::vector<uint8_t> &icon) {
+  downloadIcon = icon;
   endpoint = url;
   assert(url.find("/api/v1/id/package") != std::string::npos);
   assert(json::parse(body, sent));
@@ -205,6 +208,28 @@ int main() {
   assert(network::runIdentity(0,download).status == 200);
   assert(sent["token"].str == a && sent["job"].num == 9 && sent["device"].str == device);
   assert(endpoint.find("testlease") == std::string::npos);
+  const std::string art = "fw" + std::string(340, 'A') + "=="; // one RGB332 pixel, then black
+  auto javaResponse = [&](const std::string &game, int job, const std::string &op, const std::string &icon, bool owner = true) {
+    return std::string(owner ? "{\"owner\":true," : "{\"owner\":false,") + "\"command\":{\"game\":\"" + game + "\",\"id\":" + std::to_string(job) +
+           ",\"operation\":\"" + op + "\",\"cover\":\"ignored\",\"icon\":\"" + icon + "\"}}";
+  };
+  answer = javaResponse(download.game, download.job, "import", art);
+  auto import = network::runIdentity(0, sync);
+  assert(endpoint.find("&javaicon=1") != std::string::npos);
+  assert(import.job == download.job && import.game == download.game && import.javaIcon.size() == 256 &&
+         import.javaIcon.front() == 127 && import.javaIcon.back() == 0);
+  download.javaIcon = import.javaIcon;
+  assert(network::runIdentity(0, download).status == 200);
+  assert(network::downloadIcon == import.javaIcon && sent["icon"].asString().empty() &&
+         sent["cover"].asString().empty()); // local metadata doesn't travel in the request
+  for (const auto &bad : {javaResponse("native", 9, "import", art), javaResponse(download.game, 0, "import", art),
+                          javaResponse(download.game, 9, "test", art), javaResponse(download.game, 9, "import", "AA=="),
+                          javaResponse(download.game, 9, "import", art, false),
+                          javaResponse(download.game, 9, "import", art + "A"), javaResponse(download.game, 9, "import", "")}) {
+    answer = bad;
+    assert(network::runIdentity(0, sync).javaIcon.empty());
+  }
+  download.javaIcon.clear();
   answer = R"({"owner":true,"command":{"id":12,"operation":"test","game":"snake","serverTime":1797415200,"testPermit":")"
       + std::string(360,'b') + "\"}}";
   auto offer = network::runIdentity(0, sync);

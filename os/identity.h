@@ -22,6 +22,7 @@ struct Request {
   uint32_t version = 0;
   Achievement award;
   std::shared_ptr<const PlayReport> play;
+  std::vector<uint8_t> javaIcon;  // local only: from the matched import command
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
   std::string games, firmware, outcome, detail, game;
@@ -58,5 +59,6 @@ struct Reply {
   std::string nick, recovery, code, ticket, matchHost;
   std::string playScope, playAck;
   std::shared_ptr<const TestCommand> test;
+  std::vector<uint8_t> javaIcon;
 };
 }  // namespace arclet::identity

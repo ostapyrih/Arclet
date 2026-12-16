@@ -405,6 +405,7 @@ class FirmwareHost : public launcher::LauncherHost {
         identity::Request q(identity::Op::Package);
         q.job = command.job;
         q.game = command.game;
+        q.javaIcon = std::move(command.javaIcon);
         if (!network::submitSync(slot, std::move(q))) return finish("busy");
         phase = Java;
         return downloading();
@@ -699,8 +700,10 @@ class FirmwareHost : public launcher::LauncherHost {
     }
     const bool ok = move ? volumes::move(item.card, item.path, item.size)
                          : volumes::remove(item.card, item.path);
-    if (ok && move && type == volumes::Games && item.path == "/games/" + item.id + ".arc")
-      library::moveIcon(item.id, item.card);
+    if (ok && move && type == volumes::Games) {
+      if (item.path == "/games/" + item.id + ".arc") library::moveIcon(item.id, item.card);
+      if (item.path == "/games/" + item.id + ".j2p") j2me_host::moveIcon(item.path, item.card);
+    }
     library::scan();
     return ok;
   }

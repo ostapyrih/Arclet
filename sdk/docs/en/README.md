@@ -4,19 +4,19 @@ Arclet games are written in C/C++ and built into an `.arc` module: code, data, a
 
 ## Quick start
 
-```bash
-./arclet new games/my-game "My Game"    # new game from the template
-./arclet run games/my-game              # ESP32 emulator and live profiler
-./arclet run games/my-game --port /dev/ttyUSB0  # developer board via USB
-./arclet sim games/my-game --frames 90 --snap 90 --out shots   # no window: snapshot of frame 90
-./arclet build games/my-game            # signed module build/games/my-game.arc
-./arclet flash                          # flash developer firmware over USB
-./arclet test                           # SDK tests: signatures, every game in the simulator
+Install [Arclet CLI](https://github.com/ostapyrih/Arclet-CLI#readme) and the
+pinned SDK first. For simulation, also install Studio Core and a C++ compiler.
+
+```sh
+arclet new my-game "My Game"
+cd my-game
+arclet build                  # build/my-game.arc
+arclet sim . --frames 90
 ```
 
-For native games, `./arclet build` also prints a [memory report](api.md#session-memory) for each chip.
-
-You need Python 3, a C++ compiler (clang or gcc) for the simulator, and PlatformIO to build for the console.
+Native builds include a [memory report](api.md#session-memory) for each chip.
+In this checkout, `./arclet dev` can prefix CLI commands. Unpinned OS fixtures
+use the local builder and signing key. See the [OS migration guide](../../../os/tools/README.md).
 
 ## Documents
 
@@ -41,7 +41,7 @@ games/<id>/
 `game.json`:
 
 ```json
-{"id": "my-game", "name": {"en": "My Game", "uk": "Моя гра"}, "type": "native",
+{"id": "my-game", "sdk": "0.1.0", "name": {"en": "My Game", "uk": "Моя гра"}, "type": "native",
  "version": "1.0.0", "author": "Me", "display": ["color", "mono"], "license": "MIT", "ram": 20000,
  "requires": {"buttons": ["dpad", "a"]}, "uses": {"buttons": ["b", "x"], "features": ["audio"]}}
 ```
@@ -54,12 +54,15 @@ games/<id>/
 
 ## Module signatures
 
+The following key paths apply to **OS builds**. Standalone projects use
+`$ARCLET_HOME/keys/dev.key` (default `~/.arclet/keys/dev.key`), not this checkout's key.
+
 The SDK signs `.arc` packages with Ed25519. The first build creates your developer key `keys/dev.key` (never committed). Firmware built on your machine in developer mode (`ARCLET_DEV_MODE=1`) trusts that key and also accepts unsigned modules. Release firmware verifies signatures against its trusted production keys, either directly or through a publisher certificate signed by a trusted root such as `keys/project.pub`. A damaged or modified signed module does not load.
 
 For local testing, you can certify a publisher key with your developer key. This certificate works on developer firmware that trusts your key:
 
     python3 sdk/tools/arckeys.py publisher studio-x                    # keys/publishers/studio-x.key
     python3 sdk/tools/arckeys.py cert keys/dev.key keys/publishers/studio-x.pub "Studio X" studio-x.cert
-    ARCLET_SIGN_KEY=keys/publishers/studio-x.key ARCLET_SIGN_CERT=studio-x.cert ./arclet build games/my-game
+    ARCLET_SIGN_KEY=keys/publishers/studio-x.key ARCLET_SIGN_CERT=studio-x.cert ./arclet build games/ardubreakout
 
 Every `.arc` holds code for each supported chip (ESP32, ESP32-S3; RISC-V later); `./arclet build` compiles them all and the console loads its own.

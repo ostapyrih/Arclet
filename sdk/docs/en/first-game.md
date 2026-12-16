@@ -2,9 +2,11 @@
 
 ## 1. Make it from the template
 
+Follow [SDK setup](README.md) first. The simulator requires Studio Core.
+
 ```bash
-./arclet new games/jumper "Jumper"
-./arclet run games/jumper
+arclet new games/jumper "Jumper"
+arclet sim games/jumper --frames 90
 ```
 
 The template already draws a sprite, reads buttons, plays a sound and music, and saves a high score. The rest of this page walks through `games/jumper/main.cpp`.
@@ -97,6 +99,6 @@ Named saves have no fixed per-game quota or record count. For large saves, strea
 ## 8. On the console
 
 ```bash
-./arclet build games/jumper                               # signed .arc + memory report
-./arclet run games/jumper --port /dev/ttyUSB0              # try the game on a developer board
+arclet build games/jumper                                 # signed .arc + memory report
+arclet run games/jumper --port /dev/ttyUSB0              # try the game on a developer board
 ```

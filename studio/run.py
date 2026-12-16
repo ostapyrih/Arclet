@@ -19,7 +19,7 @@ import tty
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "sdk/tools"
 sys.path.insert(0, str(TOOLS))
-from arclet import game_id
+from local_project import game_id
 
 
 class Profile(NamedTuple):
@@ -310,10 +310,9 @@ def test_package(package):
     raise ValueError("Invalid game signature envelope.")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(prog="./arclet run", description=__doc__)
     parser.add_argument("game", nargs="?", type=Path, help="Game source directory or built .arc")
-    parser.add_argument("--network", help="Developer service settings origin")
     parser.add_argument("--installed", metavar="ID", help="Launch an existing library ID, including an installed MIDlet")
     parser.add_argument("--port", help="Run on this USB serial device instead of QEMU")
     parser.add_argument("--devices", action="store_true", help="List serial devices and exit")
@@ -325,7 +324,11 @@ def main():
     parser.add_argument("--battery", metavar="PERCENT", type=int, help="Kodeck: set battery level (default: 80)")
     parser.add_argument("--mute", action="store_true", help="Kodeck: disable audio playback")
     parser.add_argument("--elf", type=Path, help="Resolve native allocation PCs with matching firmware ELF")
-    args = parser.parse_args()
+    return parser, parser.parse_args(argv)
+
+
+def main():
+    parser, args = parse_args()
     if args.profiles:
         for name, profile in PROFILES.items():
             print(f"{name:17} {profile.machine}, {profile.flash_mb} MiB flash: {profile.description}")
@@ -364,8 +367,6 @@ def main():
     if args.test_build and args.sd_card is not None:
         parser.error("--test-build uses isolated storage and cannot attach an SD image.")
     if path and path.is_dir():
-        from service_sync import automatic
-        automatic(path, watch=True, base=args.network)
         subprocess.run([sys.executable, TOOLS / "build_game.py", path.resolve()], check=True)
         path = ROOT / "build/games" / (game_id(path) + ".arc")
     package = path.read_bytes() if path else b""

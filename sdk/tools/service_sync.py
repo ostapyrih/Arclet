@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import sys
 import tempfile
-import threading
 import time
 from urllib import error, request
 
@@ -142,28 +141,6 @@ class Project:
                     last = str(exc)
                 if isinstance(exc, error.HTTPError) and exc.code in (401, 403, 404):
                     return
-
-
-def automatic(directory, watch=False, base=None):
-    if not (Path(directory) / 'game.json').is_file():
-        return
-    base = origin(base or os.getenv('ARCLET_NETWORK', DEFAULT_NETWORK))
-    try:
-        token = CredentialStore(base).read()
-    except (ValueError, OSError):
-        return
-    if not token:
-        return
-    project = None
-    try:
-        project = Project(directory, base, token)
-        project.sync()
-    except (OSError, KeyError, ValueError) as exc:
-        print('Arclet services:', exc, file=sys.stderr)
-        if project is None or (isinstance(exc, error.HTTPError) and exc.code in (401, 403, 404)):
-            return
-    if watch:
-        threading.Thread(target=project.watch, daemon=True).start()
 
 
 def main():

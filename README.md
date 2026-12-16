@@ -16,14 +16,15 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 > simulator, platform layers (HAL, capabilities, multi-chip `.arc`), launcher, Wi-Fi with signed
 > A/B system updates, the store with an online API for games, and Bluetooth LE gamepads (Phase 6: an Xbox Wireless Controller works, a game pauses when the gamepad drops; ESP-NOW play is still to come). Nothing is stable yet: until 1.0 the game API and `.arc` format may change and games are rebuilt with the system.
 
-## The five parts
+## Components
 
 | Part | Folder | What it is |
 | --- | --- | --- |
 | **Arclet OS** | [`os/`](os/) | the console firmware: drivers, game loader, saves, launcher, updates |
 | **Arclet Engine** | [`engine/`](engine/) | the game engine and the API contract games are built against; runs inside the OS and the simulator |
-| **Arclet SDK** | [`sdk/`](sdk/) | what game makers get: headers, build and asset tools, template, Arduboy compatibility, docs |
-| **Arclet Studio** | [`studio/`](studio/) | run and profile games in an ESP32 emulator or on a USB console |
+| **Arclet SDK** | [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) | versioned game headers, runtime, asset tools and compiler driver |
+| **Arclet CLI** | [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI) | SDK installation, project creation, builds and Network commands |
+| **Arclet Studio** | [Arclet-Studio](https://github.com/ostapyrih/Arclet-Studio) | optional Studio Core for simulation, profiling, QEMU and USB |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | the game catalogue: a separate repository that builds, signs and publishes games to GitHub Pages; consoles install them over Wi-Fi |
 
 ```
@@ -40,21 +41,37 @@ apps installed from the catalog, such as the Store),
 [`third_party/`](third_party/) (Arduboy2 library, unchanged upstream), `hardware/` (board design work),
 `keys/` (your local signing key, never committed).
 
-They live in one repository while the API is still changing (the Store already has its own);
-once it reaches 1.0, Studio, SDK and Engine can move to repositories of their own.
+## Developing a game
 
-## Quick start
+The standalone tools are **private staging repositories**. Follow the
+[CLI setup](https://github.com/ostapyrih/Arclet-CLI#readme) for an authorized
+checkout or offline installation. With the CLI, SDK and Xtensa toolchain set up,
+use any editor (including VS Code), without this repository or a GUI:
 
-```bash
-./arclet new games/my-game "My Game"   # a new game from the template
-./arclet run games/my-game             # emulated ESP32, live firmware profiler
-./arclet run --profiles                # default: breadboard-mono; select with --profile
-./arclet run games/my-game --profile h1 # emulated H1 rev 1
-./arclet run games/my-game --port /dev/ttyUSB0  # USB developer console, same profiler
-./arclet build games/my-game           # signed module: build/games/my-game.arc
-./arclet flash                         # flash the OS over USB; install games separately
-./arclet test                          # signatures + every game in the simulator
+```sh
+arclet new my-game "My Game"
+cd my-game
+arclet build                    # build/my-game.arc, SDK pinned in game.json
+arclet sim . --frames 90        # optional Studio Core
 ```
+
+## Maintaining Arclet OS
+
+This checkout's `./arclet` is the OS driver, **not** the installed `arclet`.
+Firmware builds, bundled packages and host tests still use local
+[`sdk/`](sdk/) and [`studio/`](studio/) snapshots. No private tools are needed.
+
+```sh
+./arclet test
+./arclet build apps/store       # build/games/store.arc
+./arclet run --profiles
+./arclet run sdk/examples/engine-demo --profile h1
+./arclet flash                  # writes the OS to the USB console
+```
+
+For game work, `./arclet dev <args>` invokes the installed CLI in the active
+Python virtual environment. See the [migration guide](os/tools/README.md)
+for automatic routing, signing and explicit Network sync.
 
 You need Python 3 and a C++ compiler; the console build needs [PlatformIO](https://platformio.org/)
 on Python 3.10+ (ESP-IDF 6.1 through pioarduino's platform; the first build downloads the toolchain

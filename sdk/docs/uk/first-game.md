@@ -2,9 +2,11 @@
 
 ## 1. Створи гру з шаблону
 
+Спершу [встанови SDK і CLI](README.md). Для симулятора потрібне Studio Core.
+
 ```bash
-./arclet new games/jumper "Стрибун"
-./arclet run games/jumper
+arclet new games/jumper "Стрибун"
+arclet sim games/jumper --frames 90
 ```
 
 Шаблон уже вміє все потрібне: малює спрайт, читає кнопки, грає звук і музику, зберігає рекорд. Далі розберемо `games/jumper/main.cpp`.
@@ -97,6 +99,6 @@ if (!arc::saveWrite("best", best)) { /* Покажи помилку збереж
 ## 8. На консоль
 
 ```bash
-./arclet build games/jumper                               # підписаний .arc і звіт про пам’ять
-./arclet run games/jumper --port /dev/ttyUSB0              # запуск на платі розробника
+arclet build games/jumper                                 # підписаний .arc і звіт про пам’ять
+arclet run games/jumper --port /dev/ttyUSB0              # запуск на платі розробника
 ```

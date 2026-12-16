@@ -362,13 +362,11 @@ including offline titles. Linked consoles automatically sync ARCS including RMS.
 
 ### Developer Console service settings
 
-Sign in with `./arclet login` as the owner of the matching Game ID. Run
-`./arclet run games/my-game` or `./arclet sim games/my-game` to sync on startup
-and every four seconds while Studio is open. For an external editor use
-`./arclet services games/my-game --watch`. Omit `--watch` for one exchange.
-`./arclet build` syncs once when signed in. Set ARCLET_NETWORK for a separate
-Studio instance and use the same origin with `login --network`.
-Studio syncs the matching owner's draft. Store listing fields are `name` and
+Sign in with `arclet login` as the owner of the matching Game ID. Run
+`arclet services games/my-game` for one exchange with the owner's draft,
+or add `--watch` for ongoing sync. Build, run and sim do not sync a draft.
+Set `ARCLET_NETWORK` for another server and use the same origin with
+`login --network`. Store listing fields are `name` and
 `description` (en/uk), `cover` (relative PNG/JPEG path), optional `icon`
 (relative square PNG/JPEG path, rendered as a 16×16 pixel icon in Store tiles)
 and `screenshots` (an ordered array of up to six relative PNG/JPEG paths, each

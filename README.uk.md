@@ -15,34 +15,52 @@ Arclet — відкрита портативна ігрова консоль н�
 > Xbox Wireless Controller працює, гра стає на паузу, коли геймпад відключився; гра через ESP-NOW ще попереду).
 > До версії 1.0 API для ігор і формат `.arc` можуть змінюватися, ігри перезбираються разом із системою.
 
-## П'ять частин
+## Компоненти
 
 | Частина | Тека | Що це |
 | --- | --- | --- |
 | **Arclet OS** | [`os/`](os/) | прошивка консолі: драйвери, завантажувач ігор, збереження, лаунчер, оновлення |
 | **Arclet Engine** | [`engine/`](engine/) | ігровий рушій і контракт API, під який збираються ігри; працює в OS і в симуляторі |
-| **Arclet SDK** | [`sdk/`](sdk/) | усе для авторів ігор: заголовки, інструменти збірки й ресурсів, шаблон, сумісність з Arduboy, документація |
-| **Arclet Studio** | [`studio/`](studio/) | запуск і профілювання ігор в емуляторі ESP32 або на консолі через USB |
+| **Arclet SDK** | [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) | версійні заголовки, бібліотеки, інструменти ресурсів і збірки ігор |
+| **Arclet CLI** | [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI) | встановлення SDK, створення проєктів, збірка, команди Network |
+| **Arclet Studio** | [Arclet-Studio](https://github.com/ostapyrih/Arclet-Studio) | необов’язкове Studio Core для симуляції, профілювання, QEMU та USB |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | каталог ігор: окремий репозиторій, що збирає, підписує і публікує ігри на GitHub Pages; консолі ставлять їх по Wi-Fi |
 
 Ще в репозиторії: [`games/`](games/) (власні й портовані ігри), [`apps/`](apps/) (системні апки з каталогу, як-от магазин), [`third_party/`](third_party/)
 (бібліотека Arduboy2 без змін), `hardware/` (робота над платою), `keys/` (локальний ключ підпису, не в git).
 
-Поки API змінюється, усе живе в одному репозиторії (Store вже має свій). Після версії 1.0 Studio,
-SDK і Engine можна винести в окремі.
+## Розробка гри
 
-## Швидкий старт
+Окремі інструменти поки в **приватних репозиторіях**. Див.
+[встановлення CLI](https://github.com/ostapyrih/Arclet-CLI#readme) з доступного
+репозиторію або офлайн. Після встановлення CLI, SDK і компілятора Xtensa можна
+працювати в будь-якому редакторі (зокрема VS Code) без цього репозиторію та GUI:
 
-```bash
-./arclet new games/my-game "Моя гра"   # нова гра з шаблону
-./arclet run games/my-game             # емулятор ESP32 із профайлером (Espressif QEMU)
-./arclet run --profiles                # типово breadboard-mono; є breadboard-color і h1
-./arclet run games/my-game --profile h1 # запуск на віртуальній H1
-./arclet run games/my-game --port /dev/ttyUSB0  # запуск із профайлером на dev-прошивці
-./arclet build games/my-game           # підписаний модуль build/games/my-game.arc
-./arclet flash                         # прошити ОС по USB; ігри встановлюються окремо
-./arclet test                          # підписи + усі ігри в симуляторі
+```sh
+arclet new my-game "Моя гра"
+cd my-game
+arclet build                    # build/my-game.arc, версія SDK у game.json
+arclet sim . --frames 90        # за наявності Studio Core
 ```
+
+## Робота над Arclet OS
+
+Команда `./arclet` керує ОС, а встановлена `arclet` працює з іграми.
+Для збірки прошивки, вбудованих пакетів і тестів достатньо локальних
+копій [`sdk/`](sdk/) та [`studio/`](studio/). Приватні інструменти не потрібні.
+
+```sh
+./arclet test
+./arclet build apps/store       # build/games/store.arc
+./arclet run --profiles
+./arclet run sdk/examples/engine-demo --profile h1
+./arclet flash                  # записує ОС на консоль через USB
+```
+
+`./arclet dev <аргументи>` викликає встановлену CLI з активного віртуального
+середовища Python. Команди збірки й запуску не змінюють чернетку в магазині.
+Для синхронізації використовуй `arclet services .` у теці гри.
+Див. [опис переходу, команд і ключів](os/tools/README.md).
 
 Документація SDK: [English](sdk/docs/en/README.md) · [Українською](sdk/docs/uk/README.md).
 

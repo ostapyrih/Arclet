@@ -174,8 +174,8 @@ def play(base, session, meta, mode, count, args):
     return launch(base, game, call("ticket", code, "wasm" if meta.get("server") else "relay"), args)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(prog="./arclet online", description=__doc__)
     parser.add_argument("game", type=Path)
     parser.add_argument("--nick", required=True, action="append", help="Repeat for additional clients")
     parser.add_argument("--cloud",action="store_true",help="Synchronize saves, including offline games")
@@ -194,7 +194,11 @@ def main():
     group.add_argument("--servers", action="store_true")
     group.add_argument("--server", type=int)
     group.add_argument("--create-server")
-    args = parser.parse_args()
+    return parser, parser.parse_args(argv)
+
+
+def main():
+    parser, args = parse_args()
     base = "http://127.0.0.1:8787" if args.development else args.network.rstrip("/")
     if not (0<=args.lag<=5000 and 0<=args.loss<=100 and 0<=args.cut<=86400):
         parser.error("Invalid network simulation parameters")
@@ -207,9 +211,6 @@ def main():
         parser.error("Use an HTTPS service")
     if not all(re.fullmatch("[a-zA-Z0-9_]{3,20}", n) for n in args.nick):
         parser.error("Invalid nickname")
-    sys.path.insert(0,str(ROOT / "sdk/tools"))
-    from service_sync import automatic
-    automatic(args.game,watch=True,base=base)
     meta = json.loads((args.game / "game.json").read_text())
     if not re.fullmatch("[a-zA-Z0-9_-]{1,63}",meta["id"]):
         parser.error("Invalid game ID")

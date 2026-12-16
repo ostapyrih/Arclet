@@ -1,4 +1,8 @@
-# Arclet Studio
+# Arclet OS: emulator and test harness
+
+This snapshot tests firmware from this checkout. For independent games use
+[Arclet Studio Core](https://github.com/ostapyrih/Arclet-Studio) via the installed
+`arclet` or `arclet-studio` command. See the [migration guide](../os/tools/README.md).
 
 `./arclet run` builds a game's Xtensa `.arc`, sends it to the target, and starts
 the firmware profiler before launching the game. Use a source directory or an

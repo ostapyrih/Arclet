@@ -6,19 +6,19 @@
 
 ## Швидкий старт
 
-```bash
-./arclet new games/my-game "Моя гра"   # нова гра з шаблону
-./arclet run games/my-game              # емулятор ESP32 із профайлером
-./arclet run games/my-game --port /dev/ttyUSB0  # запуск на платі через USB
-./arclet sim games/my-game --frames 90 --snap 90 --out shots   # без вікна: знімок кадру 90
-./arclet build games/my-game            # підписаний модуль build/games/my-game.arc
-./arclet flash                          # запис dev-прошивки на консоль по USB
-./arclet test                           # тести SDK: підписи і прогін усіх ігор у симуляторі
+Спершу встанови [Arclet CLI](https://github.com/ostapyrih/Arclet-CLI#readme)
+та відповідну версію SDK. Для симуляції знадобляться Studio Core і компілятор C++.
+
+```sh
+arclet new my-game "Моя гра"
+cd my-game
+arclet build                  # build/my-game.arc
+arclet sim . --frames 90
 ```
 
-Для нативних ігор `./arclet build` також показує [звіт про пам’ять](api.md#память-сесії) для кожного чипа.
-
-Потрібно: Python 3, компілятор C++ (clang або gcc) для симулятора, PlatformIO для збірки під консоль.
+Нативна збірка показує [звіт про пам’ять](api.md#память-сесії) для кожного чипа.
+У цьому репозиторії `./arclet dev` викликає CLI. Приклади ОС без версії SDK
+збираються і підписуються локально. Див. [опис переходу](../../../os/tools/README.md).
 
 ## Документи
 
@@ -43,7 +43,7 @@ games/<id>/
 `game.json`:
 
 ```json
-{"id": "my-game", "name": {"en": "My Game", "uk": "Моя гра"}, "type": "native",
+{"id": "my-game", "sdk": "0.1.0", "name": {"en": "My Game", "uk": "Моя гра"}, "type": "native",
  "version": "1.0.0", "author": "Я", "display": ["color", "mono"], "license": "MIT", "ram": 20000,
  "requires": {"buttons": ["dpad", "a"]}, "uses": {"buttons": ["b", "x"], "features": ["audio"]}}
 ```
@@ -56,12 +56,15 @@ games/<id>/
 
 ## Підпис модулів
 
+Нижче йдеться про ключі **збірки ОС**. Для окремих проєктів використовується
+`$ARCLET_HOME/keys/dev.key` (типово `~/.arclet/keys/dev.key`), а не ключ репозиторію ОС.
+
 SDK підписує пакети `.arc` за допомогою Ed25519. При першій збірці створюється твій ключ розробника `keys/dev.key` (не потрапляє в git). Прошивка, зібрана на твоїй машині в режимі розробника (`ARCLET_DEV_MODE=1`), довіряє цьому ключу й приймає непідписані модулі. Релізна прошивка перевіряє підпис за довіреним релізним ключем напряму або через сертифікат видавця, підписаний довіреним коренем на кшталт `keys/project.pub`. Зіпсований або змінений підписаний модуль не завантажиться.
 
 Для локального тестування можна засвідчити ключ видавця своїм ключем розробника. Такий сертифікат працює на dev-прошивці, яка довіряє твоєму ключу:
 
     python3 sdk/tools/arckeys.py publisher studio-x                    # keys/publishers/studio-x.key
     python3 sdk/tools/arckeys.py cert keys/dev.key keys/publishers/studio-x.pub "Studio X" studio-x.cert
-    ARCLET_SIGN_KEY=keys/publishers/studio-x.key ARCLET_SIGN_CERT=studio-x.cert ./arclet build games/my-game
+    ARCLET_SIGN_KEY=keys/publishers/studio-x.key ARCLET_SIGN_CERT=studio-x.cert ./arclet build games/ardubreakout
 
 Кожен `.arc` містить код для кожного підтримуваного чипа (ESP32, ESP32-S3; згодом RISC-V); `./arclet build` збирає всі, а консоль завантажує свій.

@@ -27,6 +27,7 @@ drivers/   port/<chip>/   boards/
 | `port/esp32/` | HAL for ESP32 and ESP32-S3 on ESP-IDF: entry point and serial console, tasks, executable RAM, LittleFS, NVS, Wi-Fi station, HTTPS, SNTP, OTA, I²C/SPI, ADC, LEDC/DAC/I²S sound, crash record |
 | `boards/` | boards as data: display, buttons, HOME combo, audio output. One file per board |
 | `partitions/` | flash layout: two system slots (A/B updates), [unified Flash and SD storage](STORAGE.md) |
+| `selftest/` | the tiny probe module embedded for the update self-check; never listed in the library |
 | `tests/` | host tests (signature verifier against the Python signer) |
 | `hwtest/` | standalone Arduino sketch to check a freshly wired board (not part of the firmware) |
 
@@ -94,13 +95,13 @@ per board with size, SHA-512 and partition layout) plus `firmware.json.sig`, sig
 project root key or with the CI's own "system" key, which the root vouched for
 (`keys/publishers/system.cert` in front of the signature), so the root key stays offline. The console accepts only a newer version, for its own board and partition
 layout, signed by a trusted key. The image is streamed into the other system slot and checked
-against the hash. After the reboot the new system checks itself (display, storage, the first
-built-in game) and confirms the slot; if it fails or crashes, the bootloader goes back to the old
+against the hash. After the reboot the new system checks itself (display driver, storage, and an
+embedded signed module from [`selftest/`](selftest/) that it loads and runs like a game) and confirms the slot; if it fails or crashes, the bootloader goes back to the old
 one and the launcher says so.
 
 A release: raise `os/version.txt`, push, then Actions → Release → Run workflow with the changes
 in English and Ukrainian. It builds every board with `ARCLET_RELEASE=1` (no dev key; built-in
-games signed with the store key), signs `firmware.json` and publishes `v<version>`. Secrets:
+games and the self-test module signed with the store key), signs `firmware.json` and publishes `v<version>`. Secrets:
 `ARCLET_SYSTEM_KEY`/`ARCLET_SYSTEM_CERT` and `ARCLET_STORE_KEY`/`ARCLET_STORE_CERT` (key file text,
 certificate in base64). `./arclet release` does the same on your computer with `keys/project.key`.
 In the serial console `?` checks for an update and `!` installs it. Dev builds also accept the dev
@@ -239,6 +240,6 @@ On `heltec-v3`, prefix each command with `arc:` (e.g. `arc:p`, `arc:0`, `arc:q`)
 Unframed serial input is ignored during navigation and gameplay.
 
 In the launcher: `U D L R A B` press a button;
-`0`–`9` start a game by its library position; `v` verify signatures; `l` list saves; `m` memory;
+`0`–`9` start a game by its library position; `v` verify signatures and run the self-test module; `l` list saves; `m` memory;
 `c` capabilities; `w` network, update and store status; `s` scan for Wi-Fi networks; `g` pair a gamepad, `G` forget gamepads, `p` gamepad status; `@<url>` set the update manifest URL
 (`@` alone resets it); `#<url>` set the store catalog URL (`#` alone resets it); `?` check for a system update, `!` install it, `$<id>` install a game from the store. In a game: `U D L R A B` press a button, `q` = HOME.

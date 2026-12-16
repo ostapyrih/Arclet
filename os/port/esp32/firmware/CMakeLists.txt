@@ -13,7 +13,7 @@ list(APPEND SRCS "${ROOT}/third_party/qrcodegen/qrcodegen.c")
 list(APPEND SRCS "${ROOT}/apps/j2me/vm/inflate.cpp" "${ROOT}/apps/j2me/midp/natives.cpp")
 idf_component_register(
   SRCS ${SRCS}
-  INCLUDE_DIRS "${ROOT}" "${ROOT}/os" "${ROOT}/engine/include" "${ROOT}/sdk/include" "${ROOT}/build/generated"
+  INCLUDE_DIRS "${ROOT}" "${ROOT}/os" "${ROOT}/build/toolchain/sdk/engine/include" "${ROOT}/build/toolchain/sdk/sdk/include" "${ROOT}/build/generated"
   REQUIRES fatfs esp_driver_sdspi sdmmc esp_wifi esp_eth esp_netif esp_event esp_http_client esp-tls mbedtls nvs_flash app_update esp_partition
            spi_flash esp_timer esp_driver_gpio esp_driver_uart esp_driver_i2c esp_driver_spi esp_driver_ledc
            esp_driver_i2s esp_adc esp_lcd lwip esp_system heap freertos bt)

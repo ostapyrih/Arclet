@@ -1,1 +1,0 @@
-../../vendor/arclet-sdk/sdk/tools/ed25519.py

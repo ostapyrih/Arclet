@@ -8,6 +8,6 @@ are in [`sdk/examples`](../sdk/examples).
 
 | Game | Type | Licence |
 | --- | --- | --- |
-| `ardubreakout` | Arduboy, unchanged source from `third_party/arduboy2/examples` | LGPL-2.1 |
+| `ardubreakout` | Arduboy, unchanged upstream sketch in `games/ardubreakout/upstream/` | LGPL-2.1 |
 | `arduventure` | Arduboy port, Store-only (not in firmware) | MIT (`LICENSE`) |
 | `tinydungeon` | Arduboy port of Lorandil's TinyDungeon, Store-only | MIT (`LICENSE`) |

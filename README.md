@@ -38,7 +38,7 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 
 Also in the repository: [`games/`](games/) (first-party and ported games), [`apps/`](apps/) (system
 apps installed from the catalog, such as the Store),
-[`third_party/`](third_party/) (Arduboy2 library, unchanged upstream), `hardware/` (board design work),
+[`third_party/`](third_party/) (firmware’s upstream dependencies), `hardware/` (board design work),
 `keys/` (your local signing key, never committed).
 
 ## Developing a game
@@ -57,7 +57,7 @@ arclet sim . --frames 90        # optional Studio Core
 ## Maintaining Arclet OS
 
 This checkout's `./arclet` is the OS driver, **not** the installed `arclet`.
-Firmware builds, bundled packages and host tests use [pinned SDK and Studio sources](vendor/README.md)
+Firmware builds, bundled packages and host tests use [pinned SDK and Studio releases](os/tools/README.md)
 alongside the firmware-specific adapters. No credentials or private tools are needed;
 a new checkout prepares the cache once, then builds can run offline.
 
@@ -66,7 +66,7 @@ a new checkout prepares the cache once, then builds can run offline.
 ./arclet test
 ./arclet build apps/store       # build/games/store.arc
 ./arclet run --profiles
-./arclet run sdk/examples/engine-demo --profile h1
+./arclet run build/toolchain/sdk/sdk/examples/engine-demo --profile h1
 ./arclet flash                  # writes the OS to the USB console
 ```
 
@@ -76,7 +76,7 @@ for automatic routing, signing and explicit Network sync.
 
 You need Python 3 and a C++ compiler; the console build needs [PlatformIO](https://platformio.org/)
 on Python 3.10+ (ESP-IDF 6.1 through pioarduino's platform; the first build downloads the toolchain
-and ESP-IDF, about 15 minutes). The emulator needs Espressif QEMU; see [Studio setup](studio/README.md).
+and ESP-IDF, about 15 minutes). The emulator needs Espressif QEMU; see [Studio setup](os/sim/README.md).
 
 ```bash
 pio run -e breadboard-mono            # build the firmware
@@ -84,7 +84,7 @@ pio run -e breadboard-mono -t upload  # flash
 pio device monitor                    # serial log
 ```
 
-Start with the SDK documentation: [English](sdk/docs/en/README.md) · [Українською](sdk/docs/uk/README.md).
+Start with the SDK documentation: [English](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/docs/en/README.md) · [Українською](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/docs/uk/README.md).
 
 ## Hardware
 
@@ -124,7 +124,7 @@ Drivers and games never hard-code pins.
 
 ## Licence
 
-Free and open source. The system (`os/`, `engine/`, `studio/`) is **GPL-3.0-or-later**;
-the SDK and the API contract (`sdk/`, `engine/include/`) are **MIT**, so games can use any
+Free and open source. The system (`os/`, `engine/`) is **GPL-3.0-or-later**;
+the separate SDK and its API contract are **MIT**, so games can use any
 licence, closed source included. Details and the game exception: [LICENSING.md](LICENSING.md).
 Third-party code keeps its own licence: Arduboy2 (BSD-3-Clause), ArduBreakout (LGPL-2.1).

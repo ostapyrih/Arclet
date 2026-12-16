@@ -1,1 +1,0 @@
-../../vendor/arclet-studio/arclet_studio/studio/simulator/link.h

@@ -1,5 +1,5 @@
 // Builds the SystemApi table from the portable engine plus a few platform hooks.
-// The firmware (os/kernel/runner.cpp) and the simulator (studio/simulator) each provide a Platform.
+// The firmware (os/kernel/runner.cpp) and the simulator (os/sim) each provide a Platform.
 #pragma once
 #include <arclet/system_api.h>
 

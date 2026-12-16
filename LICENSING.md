@@ -7,10 +7,10 @@ stays open while games can be released under any licence their authors choose.
 | --- | --- | --- |
 | `os/` | [GPL-3.0-or-later](LICENSE) | the console firmware: forks and modified firmware stay open |
 | `engine/` (except `engine/include/`) | [GPL-3.0-or-later](LICENSE) | the engine is part of the firmware and of the simulator |
-| `studio/`, `vendor/arclet-studio/` | [GPL-3.0-or-later](LICENSE) | OS simulator and pinned Studio support |
-| `engine/include/` | [MIT](engine/include/LICENSE) | the API contract (`system_api.h`, `arc_format.h`) that games compile against |
-| `sdk/`, `vendor/arclet-sdk/` | [MIT](sdk/LICENSE) | headers, tools, runtime and the Arduboy layer that end up in or build games |
-| `sdk/examples/` | [MIT](sdk/examples/LICENSE-MIT) | example games, free to copy |
+| `os/sim/`, [Studio release support](https://github.com/ostapyrih/Arclet-Studio) | [GPL-3.0-or-later](LICENSE) | OS simulator and pinned Studio support |
+| SDK API contract | [MIT](https://github.com/ostapyrih/Arclet-SDK/blob/main/engine/include/LICENSE) | the API contract (`system_api.h`, `arc_format.h`) that games compile against |
+| SDK release | [MIT](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/LICENSE) | headers, tools, runtime and the Arduboy layer that end up in or build games |
+| SDK examples | [MIT](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/examples/LICENSE-MIT) | example games, free to copy |
 | `apps/` | [GPL-3.0-or-later](LICENSE) | system apps (the Store): part of the system, installed from the catalog |
 | `games/ardubreakout` | LGPL-2.1 | upstream licence |
 | `games/arduventure` | [MIT code, assets reserved](games/arduventure/LICENSE) | upstream code licence; the story, characters, art and music are not MIT |
@@ -19,8 +19,7 @@ stays open while games can be released under any licence their authors choose.
 
 ## Games are not covered by the GPL
 
-A game talks to the system only through the `SystemApi` function table defined in
-`engine/include/arclet/system_api.h` (MIT), and is linked only with MIT code from `sdk/`.
+A game talks to the system only through the SDK’s `SystemApi` function table (MIT) and is linked only with MIT SDK code.
 As an additional permission under section 7 of the GPL-3.0, the Arclet contributors state that
 a game module (`.arc`) that uses Arclet only through that interface is not a work based on
 Arclet OS, Arclet Engine or Arclet Studio, even when the system loads it into memory and runs it,

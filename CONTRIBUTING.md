@@ -9,7 +9,7 @@ before large work and say what you want to build.
   `engine/`: it must also build for the simulator.
 - **ABI:** before 1.0, bump `ARCLET_ABI_MINOR` when changing the `SystemApi` layout and rebuild native packages for the new ABI.
 - **Language:** code, comments, commit messages and English docs first; Ukrainian docs in
-  `sdk/docs/uk` are welcome alongside.
+  the Ukrainian docs in [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) are welcome alongside.
 - **Licences:** a contribution is licensed under the licence of the part it changes, see
   [LICENSING.md](LICENSING.md).
 - **Security:** never commit private keys (`keys/*.key`). Report signature or loader issues

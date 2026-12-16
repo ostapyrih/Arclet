@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+sys.path.insert(0, os.path.join(ROOT, "os", "tools"))
 import ed25519  # noqa: E402
 
 exe = os.path.join(tempfile.mkdtemp(), "ed25519_test")

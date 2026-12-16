@@ -59,29 +59,26 @@ def main():
         import pinned_tools
         staged = tmp / "pinned"
         data = json.loads(pinned_tools.LOCK.read_bytes())
-        shutil.copytree(ROOT / "vendor", staged / "vendor")
-        for source, target in data["aliases"].items():
-            alias = staged / source
-            alias.parent.mkdir(parents=True, exist_ok=True)
-            alias.symlink_to(os.path.relpath(staged / target, alias.parent))
+        shutil.copytree(pinned_tools.CACHE, staged / "build/toolchain")
         pinned_tools.ROOT = staged
-        pinned_tools.LOCK = staged / "vendor/arclet-toolchain.lock.json"
+        pinned_tools.CACHE = staged / "build/toolchain"
+        pinned_tools.LOCK = ROOT / "toolchain.lock.json"
         pinned_tools.verify()
         sample = next(iter(data["sources"]["sdk"]["files"]))
-        source = staged / "vendor/arclet-sdk" / sample
+        source = pinned_tools.CACHE / "sdk" / sample
         source.write_bytes(source.read_bytes() + bytes([0]))
         try:
             pinned_tools.verify()
         except ValueError as exc:
-            assert "Pinned source drift" in str(exc)
+            assert "Toolchain cache drift" in str(exc)
         else:
             raise AssertionError("Corrupt SDK source was accepted")
 
 
-        sys.path.insert(0, str(ROOT / "sdk/tools"))
+        sys.path.insert(0, str(ROOT / "os/tools"))
         import local_project
         assert local_project.bundled(ROOT / "apps/store")
-        assert local_project.bundled(ROOT / "sdk/examples/pixel-yard")
+        assert local_project.bundled(ROOT / "build/toolchain/sdk/sdk/examples/pixel-yard")
         local_project.ROOT = tmp / "os"
         game = local_project.ROOT / "games/demo"
         game.mkdir(parents=True)

@@ -114,7 +114,7 @@ jobs:
           umask 022
           boards=""
           for f in images/firmware-*.bin; do b=${f#images/firmware-}; boards="$boards ${b%.bin}=$f"; done
-          python3 sdk/tools/arcrelease.py --out dist --key "$RUNNER_TEMP/system.key" --cert "$RUNNER_TEMP/system.cert" \
+          python3 os/tools/arcrelease.py --out dist --key "$RUNNER_TEMP/system.key" --cert "$RUNNER_TEMP/system.cert" \
             --changes-en "$CHANGES_EN" ${CHANGES_UK:+--changes-uk "$CHANGES_UK"} $boards
       - name: Publish
         env:

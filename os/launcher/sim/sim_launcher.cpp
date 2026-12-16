@@ -1,4 +1,4 @@
-// The launcher as a simulator "game" (studio/sim_build.py launcher): same code as on
+// The launcher as a simulator "game" (os/tools/sim_build.py launcher): same code as on
 // the console, with a desktop LauncherHost (sim_host.h). Picking a game only logs it.
 #include "launcher/sim/sim_host.h"
 

@@ -1,1 +1,0 @@
-../../vendor/arclet-sdk/sdk/tools/jet_obj.py

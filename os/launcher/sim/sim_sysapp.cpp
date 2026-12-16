@@ -1,5 +1,5 @@
 // System apps in the simulator: the kernel's ArcSystemApi (os/kernel/sysapp.cpp) and the
-// launcher's widgets over the pretend store of sim_host.h. studio/sim_build.py adds this
+// launcher's widgets over the pretend store of sim_host.h. os/tools/sim_build.py adds this
 // for a module with "kind": "system"; the simulator's system_app hook finds it.
 #include "engine/api.h"
 #include "kernel/sysapp.h"
@@ -18,7 +18,7 @@ class AppSimHost : public arclet::launcher::sim::SimHost {
 };
 }  // namespace
 
-extern const void *(*arclet_sim_system_app)();  // studio/simulator/sim_main.cpp
+extern const void *(*arclet_sim_system_app)();  // os/sim/sim_main.cpp
 
 namespace {
 const void *systemApp() {

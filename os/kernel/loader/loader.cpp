@@ -4,7 +4,7 @@
 #include <string.h>
 #include <algorithm>
 
-#include "arc_keys.h"  // generated from keys/*.pub by sdk/tools/arckeys.py
+#include "arc_keys.h"  // generated from keys/*.pub by os/tools/arckeys.py
 #include "hal/hal.h"
 #include "kernel/loader/ed25519_verify.h"
 #include "kernel/loader/sha512.h"

@@ -6,7 +6,7 @@
  },
  "type": "arduboy",
  "source": {
-  "vendored": "third_party/arduboy2/examples/ArduBreakout"
+  "vendored": "games/ardubreakout/upstream"
  },
  "license": "LGPL-2.1",
  "version": "0.1.1",

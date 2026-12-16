@@ -13,7 +13,7 @@
 #endif
 
 #ifdef ARCLET_SIM_MATCH
-#include "studio/simulator/link.h"
+#include "link.h"
 #endif
 namespace arclet {
 // UDP wire v1. A key is used for one match seat only. Opposite directions

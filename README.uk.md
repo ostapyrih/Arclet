@@ -46,7 +46,7 @@ arclet sim . --frames 90        # за наявності Studio Core
 
 Команда `./arclet` керує ОС, а встановлена `arclet` працює з іграми.
 Для збірки прошивки, вбудованих пакетів і тестів достатньо локальних
-копій [SDK і Studio з перевіркою версій і хешів](vendor/README.md) та адаптерів ОС.
+копій [SDK і Studio з перевіркою версій і хешів](os/tools/README.md) та адаптерів ОС.
 Приватний доступ не потрібен. Підготуй кеш один раз, після цього можна збирати без мережі.
 
 ```sh
@@ -54,7 +54,7 @@ arclet sim . --frames 90        # за наявності Studio Core
 ./arclet test
 ./arclet build apps/store       # build/games/store.arc
 ./arclet run --profiles
-./arclet run sdk/examples/engine-demo --profile h1
+./arclet run build/toolchain/sdk/sdk/examples/engine-demo --profile h1
 ./arclet flash                  # записує ОС на консоль через USB
 ```
 
@@ -63,7 +63,7 @@ arclet sim . --frames 90        # за наявності Studio Core
 Для синхронізації використовуй `arclet services .` у теці гри.
 Див. [опис переходу, команд і ключів](os/tools/README.md).
 
-Документація SDK: [English](sdk/docs/en/README.md) · [Українською](sdk/docs/uk/README.md).
+Документація SDK: [English](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/docs/en/README.md) · [Українською](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/docs/uk/README.md).
 
 ## Kodeck v0.5
 
@@ -83,7 +83,7 @@ pio run -e kodeck-v05 -t upload  # прошити через USB
 
 ## Ліцензія
 
-Вільний відкритий код. Система (`os/`, `engine/`, `studio/`) — **GPL-3.0-or-later**;
-SDK і контракт API (`sdk/`, `engine/include/`) — **MIT**, тож ігри можуть мати будь-яку ліцензію,
+Вільний відкритий код. Система (`os/`, `engine/`) — **GPL-3.0-or-later**;
+Окремий SDK і його контракт API — **MIT**, тож ігри можуть мати будь-яку ліцензію,
 зокрема закриту. Подробиці й виняток для ігор: [LICENSING.md](LICENSING.md).
 Сторонній код має власні ліцензії: Arduboy2 (BSD-3-Clause), ArduBreakout (LGPL-2.1).

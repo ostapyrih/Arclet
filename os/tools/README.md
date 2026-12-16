@@ -1,68 +1,61 @@
-# OS workspace and game development
+# Arclet OS development and toolchain
 
-Use the installed **`arclet`** for game development, including VS Code. Use
-**`./arclet`** in this repository for OS maintenance. The OS does not fetch or
-auto-install a different compiler, CLI, SDK, key or emulator from a game. On a
-fresh OS checkout, run `./arclet bootstrap-toolchain` before building or testing.
-An OS checkout still needs the build dependencies described in the root README.
+Use installed [Arclet CLI](https://github.com/ostapyrih/Arclet-CLI) for game
+development, [SDK](https://github.com/ostapyrih/Arclet-SDK) for the game API,
+and optional [Studio](https://github.com/ostapyrih/Arclet-Studio) for game
+simulation, USB and profiling. They are separate public projects; none needs
+an Arclet OS checkout to make a game. The OS does not ship copies or aliases
+of these repositories.
 
-## Existing game projects
+## Prepare a fresh OS checkout
 
-1. Install [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI) and
-   [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) in a Python virtual
-   environment. These are Git repositories, not PyPI packages.
-   For simulation, profiling, USB or QEMU, add
-   [Arclet-Studio Core](https://github.com/ostapyrih/Arclet-Studio) to the same
-   environment. Core is not a GUI. Its standalone entry is `arclet-studio`.
-2. Pin the version you installed, e.g. `"sdk": "0.1.0"`, in the top-level
-   `game.json` of an independent project. New projects already include the pin.
-   Do not add a pin to OS fixtures: they track this checkout's API and toolchain.
-3. In the project's directory, use `arclet build`. The output is
-   `build/<id>.arc` **inside that project**. A missing SDK is an error; no
-   fallback to an unrelated OS checkout. Use `arclet sim . --frames 90` for
-   headless simulation. Native QEMU requires matching developer firmware.
-4. Sign in only when needed. Use `arclet services .` for a single draft sync,
-   or add `--watch` to keep syncing. Build, sim, run and online no longer start
-   draft sync. Set a custom service origin on login and services, not run.
-   `arclet upload .` builds a pinned game before uploading. For a bundled OS
-   package, pass its existing signed file, e.g. `arclet upload build/games/store.arc`
-   from this checkout. Upload is not part of building.
+```sh
+./arclet bootstrap-toolchain
+./arclet verify-toolchain
+./arclet test
+```
 
-Standalone builds default to `$ARCLET_HOME/keys/dev.key` (normally
-`~/.arclet/keys/dev.key`). This does not change the set of keys trusted by
-an OS image. Normal signed launches require firmware that trusts that signer.
-Do not add private keys to a project, disable verification or modify a signed
-package. The existing explicit emulator-only test mode remains separate.
+[toolchain.lock.json](../../toolchain.lock.json) names the exact release tags,
+ZIP filenames, SHA-256 digests and required members. Bootstrap fetches the
+named HTTPS assets without credentials, validates each archive before opening
+it, and writes only the listed, hash-checked files under `build/toolchain/`.
+No source checkout, floating tag, GitHub token or package install is needed.
+A matching prepared cache is reusable offline. To preseed a fresh checkout
+without network access, transfer both exact ZIPs and run:
 
-## Routing from this checkout
+```sh
+./arclet bootstrap-toolchain \
+  --sdk-file /path/to/arclet-sdk-0.1.0.zip \
+  --studio-file /path/to/arclet-studio-os-0.1.1.zip
+```
 
-| Command | Owner |
-| --- | --- |
-| `./arclet test`, `flash`, `release`, `j2me` | OS only |
-| `./arclet run` without a game, `run --profiles`, `sim launcher` | Local OS emulator / simulator |
-| `./arclet build`, `sim`, `run` or `online` on an unpinned bundled fixture | Local tools; packages go to the repository's `build/games/` |
-| `./arclet run build/games/<id>.arc` | Local OS emulator / USB transport |
-| External or SDK-pinned projects, other package paths | Installed CLI and, where needed, Studio Core |
-| `./arclet new`, `sdk`, `login`, `logout`, `services`, `upload`, `usb` | Installed CLI |
-| `./arclet dev <args>` | Always installed CLI, e.g. `./arclet dev run --profiles` bypasses OS option parsing |
+Normal builds verify cached inputs and fail if files are missing or changed;
+they never fetch them implicitly. The firmware/Store compile toolchain
+(PlatformIO, Xtensa, Python and other system dependencies) is separate. If
+upgrading from the old layout, the ignored legacy `vendor/arclet-sdk` and
+`vendor/arclet-studio` caches are no longer used.
 
-The bridge runs `python3 -I -m arclet_cli` in the active environment, never a
-same-named script found on the project path. For a CLI installed separately
-(e.g. via pipx), invoke its `arclet` directly. Paths are resolved from the
-caller's directory. Fixture roots are `apps/`, `games/`, `sdk/examples/`,
-`os/tests/` and `studio/tests/`; symlinks to external projects stay external.
+## OS-specific work stays here
 
-## What still belongs here
+* Firmware packaging, release catalog/keys, J2ME and USB/QEMU board support:
+  [`os/tools/`](.) and [`os/port/esp32/emulator.ini`](../port/esp32/emulator.ini).
+* Host tests and fixtures that exercise this firmware: [`os/tests/`](../tests).
+  The public SDK release supplies its own example games to that test matrix.
+* Firmware's C++ simulator entry and local transport: [`os/sim/`](../sim).
+  The Studio release supplies shared serial-panel, cloud and simulator helpers.
+* Signing keys belong to the OS or Store as before; no keys come from SDK or
+  Studio. Local development defaults to `keys/dev.key`. A release still needs
+  its existing matching key and certificate. Normal build and simulator paths
+  do not sync draft listings. Use CLI's `arclet services .` explicitly.
 
-* PlatformIO and release CI use `sdk/tools/pio_build_games.py`,
-  `build_game.py`, signing utilities and `arcrelease.py` directly. Store CI
-  also uses `./arclet build` on bundled projects with explicit signing inputs.
-  Those paths resolve to [pinned shared source](../../vendor/README.md) where
-  possible. The OS-specific compiler recipe and signing remain in this checkout.
-* Host CI compiles the checked-in WASM examples and exercises the local
-  simulator, OS loader, signatures, update path and device profiles. Game
-  scaffolding belongs to the standalone tools, not firmware CI.
-* The in-tree Studio harness boots **this** firmware. The local service header
-  generator and Network compatibility imports (`service_sync`, `project_sync`,
-  `developer_cli`) remain for build and integration tests. They do not start
-  sync during builds. Retire those imports only after their consumers migrate.
+`./arclet flash`, `release`, `j2me`, `test`, `sim launcher` and
+`run --profiles` stay in the OS. Use `./arclet build apps/store` for a signed
+bundled package. An independent project uses the standalone CLI and its
+`game.json` SDK pin; `./arclet dev` explicitly bridges to the installed CLI.
+SDK examples in the verified cache are OS regression targets, not second
+editable source copies.
+
+For a pin update, review upstream releases, verify both archive and required
+file hashes, update the lock, and exercise fresh online and preseeded offline
+builds plus the board CI matrix. Store uses the OS builder and signing APIs;
+the Network integration test uses CLI and the pinned SDK header helper.

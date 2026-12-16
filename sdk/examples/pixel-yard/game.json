@@ -1,7 +1,0 @@
-{
-  "id":"pixel-yard", "version":"0.1.0", "type":"native", "author":"Arclet", "license":"MIT",
-  "name":{"en":"Pixel Yard","uk":"Піксельний двір"}, "display":["mono","color"],
-  "requires":{"buttons":["dpad","a","b"],"features":["match"]},
-  "server":"server/yard.cpp",
-  "world":{"max_players":32,"player_servers":true}
-}

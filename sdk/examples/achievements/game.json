@@ -1,9 +1,0 @@
-{
-  "id": "achievements", "name": {"en": "Achievements", "uk": "Досягнення"},
-  "type": "native", "version": "0.1.0", "author": "Arclet", "license": "MIT",
-  "display": ["color", "mono"], "requires": {"buttons": ["a"]},
-  "achievements": [
-    {"id": "start", "title": "First launch"},
-    {"id": "five", "title": "Five taps", "goal": 5}
-  ]
-}

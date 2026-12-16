@@ -23,10 +23,10 @@ jobs:
       - name: Install SDL2, zlib and Pillow
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev zlib1g-dev clang lld && pip install pillow
       - name: Build the WASM example
-        run: clang++ --target=wasm32 -Oz -nostdlib -Isdk/include -Wl,--no-entry,--strip-all,--max-memory=262144 sdk/examples/online-race/server/race.cpp -o /tmp/race.wasm
+        run: clang++ --target=wasm32 -Oz -nostdlib -Ibuild/toolchain/sdk/sdk/include -Wl,--no-entry,--strip-all,--max-memory=262144 build/toolchain/sdk/sdk/examples/online-race/server/race.cpp -o /tmp/race.wasm
       - name: Build the bundled persistent world example
         run: |
-          clang++ --target=wasm32 -mbulk-memory -Oz -nostdlib -Isdk/include -Wl,--no-entry,--export=arc_world,--strip-all,--max-memory=262144 sdk/examples/pixel-yard/server/yard.cpp -o /tmp/yard.wasm
+          clang++ --target=wasm32 -mbulk-memory -Oz -nostdlib -Ibuild/toolchain/sdk/sdk/include -Wl,--no-entry,--export=arc_world,--strip-all,--max-memory=262144 build/toolchain/sdk/sdk/examples/pixel-yard/server/yard.cpp -o /tmp/yard.wasm
       - name: Run host tests
         run: ./arclet test
 

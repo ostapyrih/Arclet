@@ -2,7 +2,7 @@
 
   ./arclet test                          host and simulator regression tests
   ./arclet bootstrap-toolchain           prepare the pinned SDK and Studio cache
-  ./arclet verify-toolchain              verify SDK/Studio sources
+  ./arclet verify-toolchain              verify SDK/Studio release inputs
   ./arclet flash [PIO options]           flash OS via USB (ARCLET_ENV=breadboard-mono)
   ./arclet release [changes-en [changes-uk]]  local signed release build
   ./arclet j2me <game.jar> [options]     convert or install Java ME games
@@ -23,8 +23,7 @@ import subprocess
 import sys
 
 ROOT = str(Path(__file__).resolve().parents[2])
-TOOLS = os.path.join(ROOT, "sdk", "tools")
-STUDIO = os.path.join(ROOT, "studio")
+TOOLS = os.path.join(ROOT, "os", "tools")
 sys.path.insert(0, str(Path(__file__).parent))
 from pinned_tools import verify  # noqa: E402
 sys.path.insert(0, TOOLS)
@@ -60,7 +59,7 @@ def cmd_sim(args):
     if not args or (args[0] != "launcher" and not bundled(args[0])):
         developer("sim", *args)
     verify()
-    py(os.path.join(STUDIO, "sim_build.py"), args[0])
+    py("sim_build.py", args[0])
     name = "launcher" if args[0] == "launcher" else game_id(args[0])
     exe = os.path.join(ROOT, "build", "sim", name)
     sys.exit(subprocess.run([exe, *args[1:]]).returncode)
@@ -70,7 +69,6 @@ def cmd_studio(command, args):
     # Use the actual parser: --profile, --port and other values may come
     # before the positional project. Do not mistake them for paths.
     verify()
-    sys.path.insert(0, STUDIO)
     if command == "run":
         import run as adapter
     else:
@@ -88,6 +86,7 @@ def cmd_flash(args):
 
 
 def cmd_j2me(args):
+    verify()
     py("j2me.py", *args)
 
 
@@ -106,10 +105,11 @@ def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_store.py"))
     py(os.path.join("..", "..", "os", "tests", "run_launcher.py"))
     py(os.path.join("..", "..", "os", "tests", "run_mipi_dma.py"))
-    py(os.path.join("..", "..", "studio", "tests", "run_sim_games.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_sim_games.py"))
 
 
 def cmd_release(args):
+    verify()
     key = os.path.join(ROOT, "keys", "project.key")
     if not os.path.exists(key):
         sys.exit("arclet: keys/project.key is needed to sign a firmware release (keep it offline otherwise)")

@@ -11,7 +11,7 @@ import time
 from littlefs import LittleFS
 
 root = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(root / "studio"))
+sys.path.insert(0, str(root / "os/tools"))
 import run
 
 

@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+sys.path.insert(0, os.path.join(ROOT, "os", "tools"))
 import arccatalog  # noqa: E402
 import arckeys  # noqa: E402
 import arcpack  # noqa: E402
@@ -116,7 +116,7 @@ case("bad_hash_skips_game", catalog("hash", tamper=lambda b: b.replace(b'"sha512
 exe = os.path.join(tmp, "store_test")
 K = os.path.join(ROOT, "os", "kernel")
 subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
-                "-I", os.path.join(ROOT, "engine", "include"), "-I", ROOT,
+                "-I", os.path.join(ROOT, "build/toolchain/sdk/engine/include"), "-I", ROOT,
                 os.path.join(ROOT, "os", "tests", "store_test.cpp"), os.path.join(K, "json.cpp"),
                 os.path.join(K, "store", "catalog.cpp"), os.path.join(K, "update", "manifest.cpp"),
                 os.path.join(K, "loader", "loader.cpp"), os.path.join(K, "loader", "ed25519_verify.cpp"),

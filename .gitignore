@@ -22,7 +22,7 @@ backups/
 __pycache__/
 *.py[cod]
 
-# Prepared source projections (use ./arclet bootstrap-toolchain).
+# Legacy caches from releases before the release-asset migration.
 /vendor/arclet-sdk/
 /vendor/arclet-studio/
 /vendor/.sdk-*/

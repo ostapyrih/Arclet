@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+sys.path.insert(0, os.path.join(ROOT, "os", "tools"))
 import arcpack  # noqa: E402
 import ed25519  # noqa: E402
 
@@ -107,7 +107,7 @@ case("other_chip_only", sign(module(arch=3), root), WRONG_ARCH)
 exe = os.path.join(tmp, "loader_test")
 L = os.path.join(ROOT, "os", "kernel", "loader")
 subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
-                "-I", os.path.join(ROOT, "engine", "include"), "-I", ROOT,
+                "-I", os.path.join(ROOT, "build/toolchain/sdk/engine/include"), "-I", ROOT,
                 os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
                 os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", exe], check=True)
 sys.exit(subprocess.run([exe] + cases).returncode)

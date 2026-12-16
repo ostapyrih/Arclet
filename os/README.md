@@ -21,7 +21,7 @@ drivers/   port/<chip>/   boards/
 | --- | --- |
 | `kernel/` | start-up, launcher ↔ game cycle, Input Manager (1 kHz sampling, HOME), saves, settings, capabilities, game library |
 | `kernel/loader/` | `.arc` loader: picks the code segment for this chip, code to executable RAM, data to DRAM, relocations; Ed25519 signatures and publisher certificates |
-| `launcher/` | the system menu: Library, Continue, Settings, About, first-run language choice. Draws through `SystemApi` like a game, so it also runs in the simulator (`studio/sim_build.py launcher`) |
+| `launcher/` | the system menu: Library, Continue, Settings, About, first-run language choice. Draws through `SystemApi` like a game, so it also runs in the simulator (`./arclet sim launcher`) |
 | `hal/` | what the kernel may use: `hal.h` (time, memory, tasks, sync, crash record, audio), `bus.h` (GPIO, I²C, SPI panel), `storage.h` (file systems, key-value), `devices.h` (display and input devices) |
 | `drivers/` | devices on HAL buses: `oled_i2c` (SH1106/SSD1306), `mipi_dcs` (ST7789/ILI9341/ST7735), `gpio_buttons`, `pca9555` (16 buttons on I²C), `analog_sticks` (ADC, self-calibrating) |
 | `port/esp32/` | HAL for ESP32 and ESP32-S3 on ESP-IDF: entry point and serial console, tasks, executable RAM, LittleFS, NVS, Wi-Fi station, HTTPS, SNTP, OTA, I²C/SPI, ADC, LEDC/DAC/I²S sound, crash record |
@@ -107,7 +107,7 @@ In the serial console `?` checks for an update and `!` installs it. Dev builds a
 key; to test an update from your computer:
 
 ```
-python3 sdk/tools/arcrelease.py --out dist --key keys/dev.key breadboard-mono
+python3 os/tools/arcrelease.py --out dist --key keys/dev.key breadboard-mono
 cd dist && python3 -m http.server 8000      # then on the console's serial: @http://<ip>:8000/firmware.json
 ```
 
@@ -140,7 +140,7 @@ The Store app is not in the firmware: it is a module in [`apps/store`](../apps/s
 card offers to install it when missing or update it from signed system metadata when obsolete.
 Store does not appear in the games list.
 
-A system app gets `system_app()` (`engine/include/arclet/system_app.h`): the launcher's widgets
+A system app gets `system_app()` (`engine/include/arclet/system_app.h` in the SDK): the launcher's widgets
 (lists, dialogs, tiles, progress bar, the Wi-Fi screen) and the store calls (catalog, refresh,
 install, start a game when the app exits). The kernel starts a module as a system app only if
 it is signed by a root key itself, or by a key a root vouched for under the name "system" or
@@ -181,14 +181,14 @@ of application startup. It enables UART for this boot only; release builds do
 not accept it. ROM/bootloader output before Arclet starts is separate.
 An enabled developer console supplies the d-pad, A and B, so a board without
 buttons can enter the launcher and run games that use those controls without a gamepad.
-Use `sdk/tools/devconsole.py` with Python and pyserial. For example:
+Use `os/tools/devconsole.py` with Python and pyserial. For example:
 
 ```sh
-python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --boot
-python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile on
-python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile live  # stream until Ctrl-C
-python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile off
-python3 sdk/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --screenshot screen.png
+python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --boot
+python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile on
+python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile live  # stream until Ctrl-C
+python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --profile off
+python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env heltec-v3 --screenshot screen.png
 ```
 
 `--boot` resets via RTS; it can be combined with either action. The USB J2ME

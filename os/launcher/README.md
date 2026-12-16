@@ -25,9 +25,8 @@ The launcher is portable. It draws with the same `SystemApi` as games (mono 128Ã
 160Ã—120) and talks to the system only through `LauncherHost` (`launcher.h`): the firmware
 implements it in `os/kernel/kernel.cpp`, the simulator in `sim/sim_launcher.cpp`.
 
-    python3 studio/sim_build.py launcher
-    build/sim/launcher --window            # arrows, Z = A, X = B
-    build/sim/launcher --display mono --window
+    ./arclet sim launcher --window         # arrows, Z = A, X = B
+    ./arclet sim launcher --display mono --window
 
 Reuse the same `--saves DIR` to test the player picker across simulator restarts.
 The launcher simulator logs game launches. Standalone game simulations still use

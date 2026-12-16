@@ -27,3 +27,9 @@ __pycache__/
 /vendor/arclet-studio/
 /vendor/.sdk-*/
 /vendor/.studio-*/
+
+# KiCad lock files, local history and tool backups
+*.lck
+hardware/kicad/.history/
+hardware/kicad/.mcp-backups/
+*-backups/

@@ -1,7 +1,7 @@
 # Arclet OS: emulator and test harness
 
 This OS harness tests firmware from this checkout and uses
-[pinned Studio sources](../vendor/README.md) for shared helpers. For independent games use
+[pinned Studio sources](../tools/README.md) for shared helpers. For independent games use
 [Arclet Studio Core](https://github.com/ostapyrih/Arclet-Studio) via the installed
 `arclet` or `arclet-studio` command. See the [migration guide](../tools/README.md).
 

@@ -65,7 +65,7 @@ serial port. Run these commands from the repository root before uploading.
 
     esptool --port PORT read-flash 0 ALL backup.bin
     python -m pip install littlefs-python==0.19.2
-    python sdk/tools/migrate_storage.py backup.bin fs.bin
+    python os/tools/migrate_storage.py backup.bin fs.bin
 
 The converter checks the original partition table, copies both filesystems,
 and reads every file back. It produces only the data partition. If conversion

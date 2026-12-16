@@ -1,7 +1,8 @@
 # Third-party code
 
-Vendored unmodified. Our changes live in `sdk/` as overlays and patches.
+Vendored for the firmware. Arduboy2 and Jet now live in
+[Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK/tree/main/third_party).
 
-| Directory | Upstream | Commit | License |
+| Directory | Upstream | Version | License |
 | --- | --- | --- | --- |
-| `arduboy2/` | https://github.com/MLXXXp/Arduboy2 | bc460a2cff1a3e116880991aa2f88bae4b2e3160 (6.0.0+12) | BSD-3-Clause (library); examples per file header |
+| `qrcodegen/` | https://www.nayuki.io/page/qr-code-generator-library | v1.8.0 | MIT (in source headers) |

@@ -21,7 +21,7 @@ the serial monitor and leave the console in the launcher. To build the
 bundled Rock Rain example first:
 
 ```sh
-PYTHONPATH=sdk/tools python3 -c 'import j2me; j2me.build_tools()'
+PYTHONPATH=os/tools python3 -c 'import j2me; j2me.build_tools()'
 python3 apps/j2me/samples/rockrain/build.py build/j2me/lib build/j2me/rockrain.jar
 ./arclet j2me build/j2me/rockrain.jar --env breadboard-mono --port /dev/cu.usbserial-0001
 ```
@@ -111,7 +111,7 @@ package on its home screen, checks its suite ID and installs it through the same
 streaming validator as USB. The server discards it on completion or after 24 hours.
 The console no longer runs an HTTP listener. The QR code is for Arclet ID pairing.
 
-Regenerate the converter with `python3 sdk/tools/build_j2me_web.py` using
+Regenerate the converter with `python3 os/tools/build_j2me_web.py` using
 Emscripten 4.0.23 and a JDK. Copy the three outputs to Arclet-Network/web/java.
 USB installation and offline launch with the runtime installed remain available.
 

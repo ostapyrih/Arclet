@@ -67,7 +67,7 @@
 З кореня Arclet виконайте
 
 ```sh
-pio run -c studio/platformio.ini -e studio-breadboard-mono -e studio-breadboard-color -e studio-h1
+pio run -c os/port/esp32/emulator.ini -e studio-breadboard-mono -e studio-breadboard-color -e studio-h1
 ./arclet build os/tests/runtime-probe
 for profile in breadboard-mono breadboard-color h1; do
   python3 os/tests/run_runtime.py "$profile" --baseline

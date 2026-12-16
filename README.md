@@ -9,12 +9,13 @@ Arclet is an open handheld game console built on the ESP32. Games are small sign
 modules (`.arc`) that the system loads and runs, without reflashing or rebooting. The engine is colour-first and
 also runs on 128×64 mono screens; Arduboy games are recompiled from source through
 a compatibility layer. The same game runs on every board build and in a desktop simulator.
+An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 
-[Українською](README.uk.md)
+[Українською](README.uk.md) · [Website](https://arclet.ostapyrih.com/) · [Developer documentation](https://ostapyrih.github.io/Arclet-Docs/)
 
 > **Status:** early development. Phases 0–5 are done: loader, Arduboy layer, saves, engine, SDK,
 > simulator, platform layers (HAL, capabilities, multi-chip `.arc`), launcher, Wi-Fi with signed
-> A/B system updates, the store with an online API for games, and Bluetooth LE gamepads (Phase 6: an Xbox Wireless Controller works, a game pauses when the gamepad drops; ESP-NOW play is still to come). Nothing is stable yet: until 1.0 the game API and `.arc` format may change and games are rebuilt with the system.
+> A/B system updates, the store with an online API for games, and Bluetooth LE gamepads (Phase 6: an Xbox Wireless Controller works, a game pauses when the gamepad drops; ESP-NOW play is still to come). The native game ABI is frozen at 0.1 and grows only by appending, so games built for it keep working ([policy](os/native-game-abi.md)). The SDK helpers and tools may still change before 1.0.
 
 ## Components
 
@@ -25,8 +26,10 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 | **Arclet SDK** | [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) | versioned game headers, runtime, asset tools and compiler driver |
 | **Arclet CLI** | [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI) | SDK installation, project creation, builds and Network commands |
 | **Arclet Studio** | [Arclet-Studio](https://github.com/ostapyrih/Arclet-Studio) | optional Studio Core for simulation, profiling, QEMU and USB |
+| **Java ME** | [`apps/j2me/`](apps/j2me/DESIGN.md) | experimental runtime for a subset of CLDC 1.1 / MIDP 2.0; a system app installed from the catalog |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | the game catalogue: a separate repository that builds, signs and publishes games to GitHub Pages; consoles install them over Wi-Fi |
 | **Arclet Network** | [Arclet-Network](https://github.com/ostapyrih/Arclet-Network) | the web Store and Developer Console, Arclet ID and console linking, and online services for games |
+| **Arclet Docs** | [Arclet-Docs](https://github.com/ostapyrih/Arclet-Docs) | the [developer documentation site](https://ostapyrih.github.io/Arclet-Docs/): CLI, SDK, Studio Core and publishing |
 
 ```
               Arclet-SDK: engine/include/arclet/system_api.h   (the contract)
@@ -38,14 +41,14 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 ```
 
 Also in the repository: [`games/`](games/) (first-party and ported games), [`apps/`](apps/) (system
-apps installed from the catalog, such as the Store),
+apps installed from the catalog: the Store and the Java ME runtime),
 [`third_party/`](third_party/) (firmware’s upstream dependencies), `hardware/` (board design work),
 `keys/` (your local signing key, never committed).
 
 ## Developing a game
 
-Follow the [CLI setup](https://github.com/ostapyrih/Arclet-CLI#readme)
-for a source checkout or offline installation. With the CLI, SDK and Xtensa toolchain set up,
+Follow the [quickstart](https://ostapyrih.github.io/Arclet-Docs/start/) or the [installation guide](https://ostapyrih.github.io/Arclet-Docs/cli-install/),
+which also covers offline setup. With the CLI, SDK and Xtensa toolchain set up,
 use any editor (including VS Code), without this repository or a GUI:
 
 ```sh
@@ -85,7 +88,7 @@ pio run -e breadboard-mono -t upload  # flash
 pio device monitor                    # serial log
 ```
 
-Start with the SDK documentation: [English](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/docs/en/README.md) · [Українською](https://github.com/ostapyrih/Arclet-SDK/blob/main/sdk/docs/uk/README.md).
+Game API and tool documentation: [English](https://ostapyrih.github.io/Arclet-Docs/) · [Українською](https://ostapyrih.github.io/Arclet-Docs/uk/).
 
 ## Hardware
 

@@ -18,17 +18,18 @@ a compatibility layer. The same game runs on every board build and in a desktop 
 
 ## Components
 
-| Part | Folder | What it is |
+| Part | Location | What it is |
 | --- | --- | --- |
 | **Arclet OS** | [`os/`](os/) | the console firmware: drivers, game loader, saves, launcher, updates |
-| **Arclet Engine** | [`engine/`](engine/) | the game engine and the API contract games are built against; runs inside the OS and the simulator |
+| **Arclet Engine** | [`engine/`](engine/) | the engine implementation of the SDK's game API; runs inside the OS and the simulator |
 | **Arclet SDK** | [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) | versioned game headers, runtime, asset tools and compiler driver |
 | **Arclet CLI** | [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI) | SDK installation, project creation, builds and Network commands |
 | **Arclet Studio** | [Arclet-Studio](https://github.com/ostapyrih/Arclet-Studio) | optional Studio Core for simulation, profiling, QEMU and USB |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | the game catalogue: a separate repository that builds, signs and publishes games to GitHub Pages; consoles install them over Wi-Fi |
+| **Arclet Network** | [Arclet-Network](https://github.com/ostapyrih/Arclet-Network) | the web Store and Developer Console, Arclet ID and console linking, and online services for games |
 
 ```
-              engine/include/arclet/system_api.h   (the contract)
+              Arclet-SDK: engine/include/arclet/system_api.h   (the contract)
              /                                      \
    SDK: games are built against it       Engine: implements it
                                           /                \

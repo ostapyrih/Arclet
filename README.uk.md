@@ -17,14 +17,15 @@ Arclet — відкрита портативна ігрова консоль н�
 
 ## Компоненти
 
-| Частина | Тека | Що це |
+| Частина | Де міститься | Що це |
 | --- | --- | --- |
 | **Arclet OS** | [`os/`](os/) | прошивка консолі: драйвери, завантажувач ігор, збереження, лаунчер, оновлення |
-| **Arclet Engine** | [`engine/`](engine/) | ігровий рушій і контракт API, під який збираються ігри; працює в OS і в симуляторі |
+| **Arclet Engine** | [`engine/`](engine/) | реалізація ігрового API з SDK; працює у прошивці й симуляторі |
 | **Arclet SDK** | [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK) | версійні заголовки, бібліотеки, інструменти ресурсів і збірки ігор |
 | **Arclet CLI** | [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI) | встановлення SDK, створення проєктів, збірка, команди Network |
 | **Arclet Studio** | [Arclet-Studio](https://github.com/ostapyrih/Arclet-Studio) | необов’язкове Studio Core для симуляції, профілювання, QEMU та USB |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | каталог ігор: окремий репозиторій, що збирає, підписує і публікує ігри на GitHub Pages; консолі ставлять їх по Wi-Fi |
+| **Arclet Network** | [Arclet-Network](https://github.com/ostapyrih/Arclet-Network) | вебмагазин і кабінет розробника, Arclet ID та прив’язування консолей, онлайн-сервіси для ігор |
 
 Ще в репозиторії: [`games/`](games/) (власні й портовані ігри), [`apps/`](apps/) (системні апки з каталогу, як-от магазин), [`third_party/`](third_party/)
 (бібліотека Arduboy2 без змін), `hardware/` (робота над платою), `keys/` (локальний ключ підпису, не в git).

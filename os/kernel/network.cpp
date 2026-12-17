@@ -69,6 +69,7 @@ Service service;
 // One modal request at a time. HTTPS runs on the network worker, not the UI stack.
 enum class IdState { Idle, Queued, Busy, Done };
 IdState idState = IdState::Idle;
+bool idAbandoned = false;
 int idSlot;
 identity::Request idRequest(identity::Op::Me);
 identity::Reply idResult;
@@ -464,8 +465,9 @@ void step() {
     auto result = runIdentity(idSlot, idRequest);
     Locked l;
     idRequest = identity::Request(identity::Op::Me);
-    idResult = std::move(result);
-    idState = IdState::Done;
+    idResult = idAbandoned ? identity::Reply{} : std::move(result);
+    idState = idAbandoned ? IdState::Idle : IdState::Done;
+    idAbandoned = false;
     return;
   }
   bool want_scan, want_join, want_forget, want_check, want_install, want_store;
@@ -737,6 +739,17 @@ bool takeIdentity(identity::Reply &reply) {
   return true;
 }
 
+void abandonIdentity() {
+  Locked l;
+  if (idState == IdState::Busy) {
+    idAbandoned = true;
+    return;
+  }
+  idRequest = identity::Request(identity::Op::Me);
+  idResult = {};
+  idState = IdState::Idle;
+}
+
 bool serviceAvailable() { return service.ready(); }
 
 const char *version() { return ARCLET_VERSION; }
@@ -854,6 +867,17 @@ void pause() {
   hal::semTake(g_step_lock, hal::kForever);
   radioOff(true);
   hal::semGive(g_step_lock);
+}
+bool tryPause() {
+  {
+    Locked l;
+    g_paused = true;
+  }
+  if (!g_step_lock) return true;
+  if (!hal::semTake(g_step_lock, 0)) return false;
+  radioOff(true);
+  hal::semGive(g_step_lock);
+  return true;
 }
 void resume() {
   Locked l;

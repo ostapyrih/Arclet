@@ -60,6 +60,7 @@ void scan();                                               // search for network
 void join(const std::string &ssid, const std::string &pass);  // remember it and connect
 void forget();                                             // forget the saved network
 void pause();         // radio off (a game is about to run)
+bool tryPause();      // the same without waiting; false: work is still going on, call again or resume()
 void resume();        // back in the launcher
 
 void checkUpdate();
@@ -80,6 +81,7 @@ bool submitSync(int slot, identity::Request request);
 bool takeSync(identity::Reply &reply);
 bool submitIdentity(int slot, const identity::Request &request);
 bool takeIdentity(identity::Reply &reply);
+void abandonIdentity();  // nobody will take the reply
 identity::Reply runIdentity(int slot, const identity::Request &request);
 const char *version();  // this firmware, "0.1.0"
 std::string updateUrl();

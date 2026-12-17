@@ -31,7 +31,13 @@ struct Save {
   uint32_t size = 0;
   hal::Fs *volume = nullptr;
 
-  bool load(const std::string &id) {
+  // open() finds the archive; step() hashes it piece by piece, so that background work
+  // never holds the main task for a whole large save. The file is closed between steps.
+  Sha512 sha;
+  uint32_t hashed = 0;
+  enum class Hash { More, Done, Failed };
+
+  bool open(const std::string &id) {
     path = saves::directory() + "/" + id + ".sav";
     stamp = path + ".cloud";
     volume = &volumes::target(volumes::Saves, path);
@@ -42,19 +48,10 @@ struct Save {
     if (file) {
       if (fseek(file.get(), 0, SEEK_END)) return false;
       const long bytes = ftell(file.get());
-      if (bytes < 6 || uint64_t(bytes) > UINT32_MAX || fseek(file.get(), 0, SEEK_SET)) return false;
-      uint8_t chunk[hal::kFileStreamChunk];
-      Sha512 sha;
-      sha.init();
+      if (bytes < 6 || uint64_t(bytes) > UINT32_MAX) return false;
       size = uint32_t(bytes);
-      for (uint32_t left = size; left;) {
-        const size_t n = std::min<size_t>(left, sizeof chunk);
-        if (fread(chunk, 1, n, file.get()) != n) return false;
-        sha.update(chunk, n);
-        left -= n;
-      }
-      hash = checksum(sha);
     }
+    sha.init();
     std::vector<uint8_t> b;
     if (hal::fsStorage().read(stamp.c_str(), b) && b.size() > 129 && b[128] == ' ') {
       prior.assign(b.begin(), b.begin()+128);
@@ -62,6 +59,26 @@ struct Save {
     }
     return true;
   }
+
+  Hash step(uint32_t limit) {
+    if (!size || !hash.empty()) return Hash::Done;
+    File file(volume->openRead(path.c_str()), fclose);
+    if (!file || fseek(file.get(), 0, SEEK_END) || ftell(file.get()) != long(size) ||
+        fseek(file.get(), long(hashed), SEEK_SET)) return Hash::Failed;
+    uint8_t chunk[hal::kFileStreamChunk];
+    for (uint32_t left = std::min(limit, size - hashed); left;) {
+      const size_t n = std::min<size_t>(left, sizeof chunk);
+      if (fread(chunk, 1, n, file.get()) != n) return Hash::Failed;
+      sha.update(chunk, n);
+      left -= n;
+      hashed += n;
+    }
+    if (hashed < size) return Hash::More;
+    hash = checksum(sha);
+    return Hash::Done;
+  }
+
+  bool load(const std::string &id) { return open(id) && step(UINT32_MAX) == Hash::Done; }
 
   void mark(uint64_t version) {
     if (!version || (version == revision && hash == prior)) return;
@@ -124,12 +141,13 @@ void complete(const identity::Reply &result, bool samePlayer) {
   if (uploading() && (!samePlayer || !sent.advance(result))) sent = {};
 }
 
-// Use the companion queue so requests do not block input or consume game replies.
-bool enqueue(int slot) {
+// Called by the background service. Its queue keeps these requests apart from game replies.
+background::Cloud enqueue(int slot) {
+  using background::Cloud;
   if (player != slot) { pending.clear(); player = slot; retry = 0; sent = {}; }
   if (!uploading()) {
     if (pending.empty()) {
-      if (int32_t(hal::millis()-retry) < 0) return false;
+      if (int32_t(hal::millis()-retry) < 0) return Cloud::Idle;
       retry = hal::millis()+60000;
       for (bool card : {false, true}) {
         auto &fs = volumes::disk(card);
@@ -139,24 +157,31 @@ bool enqueue(int slot) {
             pending.push_back(e.name.substr(0, e.name.size()-4));
       }
     }
-    if (pending.empty()) return false;
+    if (pending.empty()) return Cloud::Idle;
     sent.id = pending.back();
     pending.pop_back();
-    if (!sent.save.load(sent.id) || sent.save.hash.empty() || sent.save.hash == sent.save.prior) {
+    if (!sent.save.open(sent.id) || !sent.save.size) {
       sent = {};
-      return false;
+      return Cloud::Idle;
+    }
+  }
+  if (sent.save.hash.empty()) {
+    constexpr uint32_t kStepBytes = 4096;
+    const auto step = sent.save.step(kStepBytes);
+    if (step == Save::Hash::More) return Cloud::Preparing;
+    if (step == Save::Hash::Failed || sent.save.hash == sent.save.prior) {
+      sent = {};
+      return Cloud::Idle;
     }
   }
   identity::Request q(identity::Op::Lobby);
-  if (sent.build(q) && network::submitSync(slot, std::move(q))) return true;
+  if (sent.build(q) && network::submitSync(slot, std::move(q))) return Cloud::Sent;
   sent = {};
-  return false;
+  return Cloud::Idle;
 }
 
 bool request(const identity::Request &q, identity::Reply &r) {
-  if (!g_host.idSubmit(q)) return false;
-  while (!g_host.idTake(r)) hal::delayMs(10);
-  return r.status == 200;
+  return g_host.identityCall(q, r) && r.status == 200;
 }
 
 bool uploadNow(Upload upload) {
@@ -235,6 +260,7 @@ bool before(const std::string &id) {
   if (!local.hash.empty()) {
     if (head.next == local.revision) return true;
     if (local.hash != local.prior) {
+      g_host.hideWait();
       engine::beginGame();
       const int choice = launcher::chooseCloud(&engine::api(), g_host, id, head.code);
       engine::endGame();

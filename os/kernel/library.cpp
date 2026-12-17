@@ -130,10 +130,16 @@ void scan() {
         if (g.id + ".arc" != e.name || g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
             (g.manifest.kind == ARC_KIND_SYSTEM) != (dir[1] == 'a')) continue;
         g.size = e.size;
-        // An installed copy replaces the built-in one with the same id (an update).
-        for (size_t i = 0; i < g_games.size(); i++)
-          if (g_games[i].id == g.id) { g_games.erase(g_games.begin() + i); break; }
-        g_games.push_back(g);
+        // An installed copy replaces the built-in one with the same id, unless a system
+        // update has brought a newer built-in version.
+        bool outdated = false;
+        for (size_t i = 0; i < g_games.size(); i++) {
+          if (g_games[i].id != g.id) continue;
+          outdated = g_games[i].builtin && g_games[i].manifest.game_version > g.manifest.game_version;
+          if (!outdated) g_games.erase(g_games.begin() + i);
+          break;
+        }
+        if (!outdated) g_games.push_back(g);
       }
     }
   }

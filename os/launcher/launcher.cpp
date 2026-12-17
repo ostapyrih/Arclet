@@ -2141,6 +2141,13 @@ void showBoot(const SystemApi *sys) {
   engine::gfxShutdown();
 }
 
+void beginText(const SystemApi *sys, LauncherHost &host) {
+  S = sys;
+  H = &host;
+  OX = OY = 0;
+  setupLook();
+}
+
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text) {
   S = sys;
   H = &host;

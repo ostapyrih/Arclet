@@ -184,6 +184,8 @@ class LauncherHost {
 // Shows the menu until the player picks a game; returns its id.
 std::string run(const SystemApi *sys, LauncherHost &host);
 
+// After engine::beginGame(): the launcher's canvas, for showText() outside the menu.
+void beginText(const SystemApi *sys, LauncherHost &host);
 // One frame of plain text (no input): "connect a gamepad" and the like.
 void showBoot(const SystemApi *sys);
 void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text);

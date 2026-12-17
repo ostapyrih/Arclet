@@ -440,7 +440,8 @@ void gameTask(void *arg) {
 }
 }  // namespace
 
-int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, LaunchStatus *status) {
+int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, LaunchStatus *status,
+        void (*background)()) {
   hal::profileLoopHeap("prepare_game_image");
   constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
 
@@ -489,6 +490,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
 #ifndef ARCLET_STUDIO_QEMU
     switchRadio();
 #endif
+    if (background && !engine::exitRequested() && !input::homeRequested()) background();
 
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
     bool serial_q = false;
@@ -518,6 +520,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
       else
         hal::log("[runner] game did not exit in time, stopped in system code at %08x\n", unsigned(pc));
       ctx.result = -1;
+      if (status) status->stopped = true;
       break;
     }
   }

@@ -40,6 +40,7 @@ const char *const kEn[S_COUNT] = {
     "Not enough RAM for this Java game.",
     "Players", "Add player", "Rename current", "Name", "Invalid or duplicate name.", "Could not save player.",
     "The catalog took too long.\nCheck Wi-Fi and try again.",
+    "One moment...\nB: cancel", "%s stopped with an error.\nUpdate the app or the system.",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Бібліотека", "Налаштування", "Про систему",
@@ -75,6 +76,7 @@ const char *const kUk[S_COUNT] = {
     "Бракує RAM для цієї Java-гри.",
     "Гравці", "Додати гравця", "Змінити ім’я", "Ім’я", "Некоректне або зайняте ім’я.", "Не вдалося зберегти профіль.",
     "Каталог не відповів вчасно.\nПеревір Wi-Fi й спробуй ще раз.",
+    "Зачекай...\nB: скасувати", "%s: помилка.\nОнови застосунок або систему.",
 };
 }  // namespace
 

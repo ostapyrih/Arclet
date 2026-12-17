@@ -1,3 +1,4 @@
+#include "kernel/background.h"
 // Exercise the actual firmware synchronizer against a simulated Network worker.
 namespace arclet {
 namespace hal { void delayMs(uint32_t) {} }
@@ -32,6 +33,8 @@ struct MockHost {
     return true;
   }
   std::string cloudPart(size_t offset) const;
+  bool identityCall(const identity::Request &q, identity::Reply &r) { return idSubmit(q) && idTake(r); }
+  void hideWait() {}
 } g_host;
 #include "kernel/cloud.inc"
 
@@ -44,6 +47,16 @@ std::string cloudHash(const std::vector<uint8_t> &data) {
   hash.init();
   hash.update(data.data(), data.size());
   return cloud::checksum(hash);
+}
+
+// The background service hashes a save in steps; one call must not read all of it.
+bool enqueue(int *steps = nullptr) {
+  for (int n = 0;; ++n) {
+    const auto state = cloud::enqueue(0);
+    if (state == background::Cloud::Preparing) continue;
+    if (steps) *steps = n;
+    return state == background::Cloud::Sent;
+  }
 }
 
 void testCloud() {
@@ -60,14 +73,15 @@ void testCloud() {
   network::online=true;
   assert(cloud::before("test") && hal::storage.files.at(path)==data);
   hal::storage.files[path].back()=42;
-  assert(cloud::enqueue(0) && network::queued.action=="cloudBegin" && network::queued.job==1 && network::queued.game=="test");
+  int steps = 0;
+  assert(enqueue(&steps) && steps == 16 && network::queued.action=="cloudBegin" && network::queued.job==1 && network::queued.game=="test");
   identity::Reply ack;
   ack.status = 200;
   ack.next = 2;
   cloud::complete(ack, true);
   size_t bytes = 0;
   do {
-    assert(cloud::enqueue(0));
+    assert(enqueue());
     if (network::queued.action == "cloudCommit") break;
     assert(network::queued.action=="cloudPush" && network::queued.job==2 && network::queued.cursor==bytes);
     bytes += network::queued.operation.size()/2;

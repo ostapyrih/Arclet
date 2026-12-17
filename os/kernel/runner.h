@@ -24,12 +24,14 @@ void release(void *ptr);
 void memoryStats(ArcMemoryStats *stats);
 
 // Blocks the caller until the game returns or is stopped after HOME.
-// Returns the game's exit code (-1 if it was stopped).
+// Returns the game's exit code (-1 if it was stopped). `background` is called from the
+// supervising loop while the module runs; it must return quickly, HOME waits for it.
 struct LaunchStatus {
   enum Error { Ok, TaskMemory, HeapBudget };
   Error error = Ok;
+  bool stopped = false;  // it did not return by itself after HOME
 };
 int run(const loader::Module &m, uint32_t stack_bytes = kNativeGameStackBytes, int no_task_memory = -1,
-        LaunchStatus *status = nullptr);
+        LaunchStatus *status = nullptr, void (*background)() = nullptr);
 
 }  // namespace arclet::runner

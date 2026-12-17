@@ -132,6 +132,7 @@ Fs &fsCard() { return card; }
 namespace loader {
 bool peek(const uint8_t *, size_t, ArcManifest &out) {
   std::strcpy(out.id, "native");
+  out.game_version = 2;
   return true;
 }
 bool hasManifest(const ArcHeader &header, size_t size) {
@@ -332,6 +333,34 @@ int main() {
     saves::close();
     assert(saves::eraseGame("native") && !saves::bytesFor("native"));
     assert(hal::storage.exists("/saves/native.sav"));
+  }
+  // An installed copy wins over the built-in one unless the system brought a newer version.
+  {
+    ArcHeader header{};
+    header.magic = ARC_MAGIC;
+    header.manifest_offset = sizeof header;
+    header.segment_offset = sizeof header + sizeof(ArcManifest);
+    header.segment_count = 1;
+    ArcManifest manifest{};
+    manifest.magic = ARC_MANIFEST_MAGIC;
+    strcpy(manifest.id, "native");
+    ArcSegment segment{};
+    segment.arch = ARC_ARCH_XTENSA_ESP32;
+    segment.abi_major = ARCLET_ABI_MAJOR;
+    segment.abi_minor = ARCLET_ABI_MINOR;
+    for (uint32_t version : {1u, 2u, 3u}) {  // built in: 2
+      manifest.game_version = version;
+      auto &file = hal::storage.files["/games/native.arc"];
+      file.resize(header.segment_offset + sizeof segment);
+      memcpy(file.data(), &header, sizeof header);
+      memcpy(file.data() + header.manifest_offset, &manifest, sizeof manifest);
+      memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
+      library::scan();
+      const auto *g = library::find("native");
+      assert(g && g->builtin == (version < 2) && g->manifest.game_version == std::max(version, 2u));
+      assert(library::games().size() == 1);
+    }
+    hal::storage.remove("/games/native.arc");
   }
   // Remove and reinstall a built-in game and an imported Java suite.
   hal::storage.files["/games/java.j2p"] = {1};

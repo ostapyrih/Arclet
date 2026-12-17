@@ -445,7 +445,7 @@ Error TestGrant::authorize(std::string_view game, std::string_view pin, std::str
 #endif
 }
 
-Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, uint64_t nowUs, int64_t utc) {
+Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, uint64_t nowUs, int64_t utc, void (*beforeAcquireMemory)(const Module &)) {
   m=Module{};
   if (!grant.valid(nowUs, utc)) return Error::TestExpired;
   if (!file || fseek(file,0,SEEK_END)) return Error::BadSignature;
@@ -471,6 +471,10 @@ Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, ui
   if (e!=Error::None) return e;
   auto &a=m.info.manifest;
   if (a.kind!=ARC_KIND_GAME || strcmp(a.id,grant.game_)) return Error::BadHeader;
+  if ((a.uses | a.needs) & ARC_FEAT_CLOUD_DATABASE) {
+    memcpy(m.databaseGame,a.id,sizeof m.databaseGame);
+    memcpy(m.databaseDigest,digest,sizeof m.databaseDigest);
+  }
   a.uses=a.needs=0;
   m.privateTest=true;
   m.testDeadlineUs=grant.deadlineUs_;
@@ -480,6 +484,7 @@ Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, ui
     a.id[6 + 2*i] = hex[digest[i] & 15];
   }
   a.id[25] = 0;
+  if (beforeAcquireMemory) beforeAcquireMemory(m);
   return loadVerifiedFile(file,m);
 }
 

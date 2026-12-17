@@ -105,6 +105,7 @@ int main(int argc, char **argv) {
       assert(authorize(validPermit)==Error::None);
       assert(load(now,issued)==Error::None);
       assert(trial.privateTest && !trial.info.signer && !trial.info.manifest.uses);
+      assert(!trial.databaseGame[0]);  // ordinary signed test does not enable Database
       assert(std::string(trial.name)=="test_"+std::string(pin,20));
       assert(!trial.testExpired(stop-1) && trial.testExpired(stop));
       loader::unload(trial);
@@ -141,6 +142,28 @@ int main(int argc, char **argv) {
       puts("ok   AT28 signature, 28-day ceiling, package binding, expiry and clock rollback");
 #endif
     }
+#ifdef ARCLET_TEST_SIGNER_HEX
+    if (strstr(argv[i],"/testers_database.arc")) {
+      Sha512 hash;
+      hash.init();
+      hash.update(b.data(),b.size());
+      uint8_t bytes[64];
+      hash.final(bytes);
+      char pin[129];
+      for (int j=0;j<64;j++) snprintf(pin+2*j,3,"%02x",bytes[j]);
+      loader::Module trial;
+      loader::TestGrant grant;
+      constexpr uint64_t issued = 1797415200, requested = 9000000, now = 9500000;
+      assert(grant.authorize("test",pin,validPermit,issued,requested,now,issued)==loader::Error::BadSignature);
+      assert(grant.authorize("test",pin,databasePermit,issued,requested,now,issued)==loader::Error::None);
+      assert(loader::loadTest(f,grant,trial,ARC_MODE_MONO,now,issued)==loader::Error::None);
+      assert(trial.privateTest && !trial.info.manifest.uses && !trial.info.manifest.needs);
+      assert(std::string(trial.name)=="test_"+std::string(pin,20));
+      assert(!strcmp(trial.databaseGame,"test") && !memcmp(trial.databaseDigest,bytes,sizeof bytes));
+      loader::unload(trial);
+      puts("ok   signed Database Testers proof retains exact original game/hash, not generic Wi-Fi/sessions or a public save ID");
+    }
+#endif
     fclose(f);
     loader::Module m;
     const loader::Error e = loader::load(b.data(), b.size(), m, ARC_MODE_MONO);

@@ -24,6 +24,7 @@ struct Fake final : background::Env {
   std::vector<int> sentSlots;
   std::optional<identity::Reply> reply;
   std::string receipts, why;
+  bool denyReceiptWrite = false;
   std::map<std::string, Installed> games;
   std::vector<std::string> installs, removed, updates, details;
   std::vector<Cloud> cloud;
@@ -50,7 +51,7 @@ struct Fake final : background::Env {
   void prepareSync(int, identity::Request &) override {}
   bool completeSync(int, const identity::Request &, const identity::Reply &) override { ++completed; return false; }
   std::string receipt() override { return receipts; }
-  void setReceipt(const std::string &r) override { receipts = r; }
+  void setReceipt(const std::string &r) override { if (!denyReceiptWrite) receipts = r; }
   Cloud cloudStep(int) override {
     if (cloud.empty()) return Cloud::Idle;
     const auto step = cloud.front();
@@ -225,6 +226,27 @@ void trust() {
   b.env.reply = b.command("", "");
   b.tick();
   assert(b.service.takeTest(job) && job == 7 && !b.service.takeTest(job) && !b.env.dropped);
+
+  // Simulate a reboot after execution was handed to the native game but
+  // before the normal exit handler could persist completion.
+  assert(b.env.receipts == "7:test interrupted by restart");
+  Bench noStorage;
+  noStorage.env.denyReceiptWrite = true;
+  noStorage.deliver(noStorage.command("test", "draft"));
+  noStorage.service.answer(true);
+  noStorage.tick();
+  noStorage.env.reply = noStorage.command("", "");
+  noStorage.tick();
+  uint64_t blocked = 0;
+  assert(!noStorage.service.takeTest(blocked) && !blocked && noStorage.env.dropped == 1);
+  assert(noStorage.service.takeNotice(notice) && notice.status == 507);
+
+  Bench rebooted;
+  rebooted.env.receipts = b.env.receipts;  // NVS survives the reset.
+  rebooted.later(20000);
+  assert(rebooted.env.sent.back().job == 7 &&
+         rebooted.env.sent.back().outcome == "failed" &&
+         rebooted.env.sent.back().detail == "test interrupted by restart");
 
   b.deliver(test);
   b.service.answer(false);

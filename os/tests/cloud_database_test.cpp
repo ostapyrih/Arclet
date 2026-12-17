@@ -1,0 +1,140 @@
+#include <arclet/database.h>
+#include "kernel/cloud_database_wire.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+using namespace arclet::cloud_database;
+const SystemApi *arc_sys;
+Queue queue;
+Lease lease;
+bool connected = true;
+uint64_t clockUs = 0;
+uint32_t expectedJob = 17;
+int launches = 0, requests = 0;
+uint64_t revision = 0;
+std::string stored;
+std::string device(64,'a'), paired(64,'b');
+std::string leaseToken = "cd1." + std::string(64,'c');
+
+const ArcCaps *caps() {
+  static ArcCaps c{};
+  c.flags = queue.active() ? ARC_CAP_CLOUD_DATABASE : 0;
+  return &c;
+}
+
+int32_t dispatch(int32_t op, uint32_t arg, ArcLocal *m) {
+  return m ? queue.call(op,arg,*m,connected) : ARC_DATABASE_INVALID;
+}
+
+Response localServer(void *ctx, const Request &r, char *out, size_t cap) {
+  const auto &work = *static_cast<const Work *>(ctx);
+  assert(queue.current(work)); // test executes entirely locally
+  if (r.method == Method::Launch) {
+    ++launches;
+    assert(r.path == "/api/v1/id/cloud-data-launch" && r.bearer == paired);
+    assert(r.body.find("\"game\":\"demo\"") != std::string::npos);
+    assert(r.body.find("\"version\":256") != std::string::npos);
+    assert(r.body.find(std::string(128,'f')) != std::string::npos);
+    assert(r.body.find(device) != std::string::npos && r.body.find(paired) == std::string::npos);
+    assert(r.body.find("\"job\":" + std::to_string(expectedJob) + "}") != std::string::npos);
+    const auto body = "{\"credential\":\"" + leaseToken + "\",\"expiresIn\":120}";
+    assert(body.size() <= cap);
+    memcpy(out,body.data(),body.size());
+    return {200,0,0,uint16_t(body.size())};
+  }
+  ++requests;
+  assert(r.path == "/api/v1/cloud-data/database/record/hello" && r.bearer == leaseToken);
+  assert(r.bearer != paired && r.bearer != device);
+  if (!connected) return {ARC_DATABASE_OFFLINE};
+  if (r.method == Method::Get) {
+    if (!revision) return {404};
+    assert(stored.size() <= cap);
+    memcpy(out,stored.data(),stored.size());
+    return {200,revision,1,uint16_t(stored.size())};
+  }
+  if (r.schema != 1 || r.revision != revision) return {409};
+  if (r.method == Method::Delete) { stored.clear(); revision = 0; return {204}; }
+  assert(r.method == Method::Put);
+  stored = r.body;
+  return {204,++revision,1,0};
+}
+
+void pump() {
+  Work work;
+  assert(queue.take(work));
+  Transport wire{localServer, +[](void *ctx) { return queue.current(*static_cast<Work *>(ctx)); },
+                +[](void *) -> uint64_t { return clockUs; }, &work};
+  const auto response = transact(work,device,paired,lease,wire);
+  queue.finish(work,response.status,{response.revision,response.schema,response.length,0});
+}
+
+int main() {
+  SystemApi api{};
+  api.caps = caps;
+  api.local = dispatch;
+  arc_sys = &api;
+  arc::Database db, other;
+  assert(db.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
+  Scope scope;
+  strcpy(scope.game,"demo");
+  memset(scope.digest,255,sizeof scope.digest);
+  scope.version = 256; scope.job = 17; scope.slot = 3;
+  queue.start(scope);
+  assert(queue.active() && queue.scopedOnly());
+  assert(db.get("record","../hello") == ARC_DATABASE_INVALID);
+  assert(db.get("record","hello") == 0 && db.poll() == 0 && other.get("record","hello") == ARC_DATABASE_BUSY);
+  pump(); assert(db.poll() == 404 && requests == 1 && launches == 1);
+  const auto payload = "{\"x\":\"" + std::string(ARC_DATABASE_MAX_JSON-8,'q') + "\"}";
+  assert(payload.size() == ARC_DATABASE_MAX_JSON);
+  assert(db.put("record","hello",1,0,payload.data(),payload.size()+1) == ARC_DATABASE_INVALID);
+  assert(db.put("record","hello",1,0,payload.data(),payload.size()) == 0);
+  assert(db.poll() == 0);
+  pump(); assert(db.poll()==204 && db.result.revision==1 && stored==payload && launches == 1);
+  assert(db.get("record","hello") == 0); pump();
+  assert(db.poll() == 200 && db.result.length == ARC_DATABASE_MAX_JSON && db.result.revision == 1);
+  assert(other.get("record","hello") == ARC_DATABASE_BUSY);
+  std::string text;
+  char chunk[315];  // SDK bounds each OS call regardless of caller capacity
+  while (db.busy()) {
+    int got = db.read(chunk,sizeof chunk);
+    assert(got>0 && got<=ARC_LOCAL_MAX);
+    text.append(chunk,size_t(got));
+  }
+  assert(text == payload);
+
+  assert(db.put("record","hello",1,0,"{}",2)==0);
+  pump(); assert(db.poll() == 409); // no replay on conflict
+  assert(db.erase("record","hello",1,1)==0);
+  pump(); assert(db.poll()==204 && stored.empty() && db.result.revision==0);
+  assert(db.get("record","hello")==0);
+  Work abandoned;
+  assert(queue.take(abandoned));
+  assert(db.cancel() && !queue.current(abandoned));
+  assert(other.get("record","hello")==ARC_DATABASE_BUSY); // no second 4 KiB while draining
+  queue.finish(abandoned,200,{2,1,2,0});
+  assert(other.get("record","hello")==0);
+  assert(other.cancel());
+  Work never;
+  assert(!queue.take(never)); // cancelled before worker reached anything
+  connected = false;
+  assert(db.get("record","hello") == ARC_DATABASE_OFFLINE);
+  connected = true;
+  clockUs += 120000000;
+  assert(db.get("record","hello") == 0); pump();
+  assert(db.poll() == 404 && launches == 2);
+  assert(db.get("record","hello") == 0);
+  connected = false; pump();
+  assert(db.poll() == ARC_DATABASE_OFFLINE && !db.busy()); // transition during work
+  connected = true;
+  queue.stop();
+  assert(db.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
+  scope.job = expectedJob = 0;
+  queue.start(scope);
+  assert(!queue.scopedOnly());
+  assert(db.get("record","hello") == 0); pump();
+  assert(db.poll() == 404 && launches == 3);  // new Store launch, do not reuse Testers lease
+  assert(sizeof(ArcLocal) == 256 && ARC_GAME_RPC == 12 && ARC_SESSION_BEGIN == 10);
+  puts("Cloud Database scoped wire + async SDK: 4096-byte CAS/read/delete, exact identity, busy, cancellation/drain, Wi-Fi loss, lease expiry, separate Testers/Store launch; synthetic transport only.");
+}

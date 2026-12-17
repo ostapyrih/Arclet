@@ -76,6 +76,10 @@ Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t 
 struct Module {
   bool privateTest = false;
   uint64_t testDeadlineUs = 0;
+  // Original authenticated Testers identity. Runtime/save identity is still
+  // test_<hash> and all generic feature permissions remain zeroed.
+  char databaseGame[28] = {};
+  uint8_t databaseDigest[64] = {};
   bool testExpired(uint64_t nowUs) const { return privateTest && nowUs >= testDeadlineUs; }
   char name[28] = {};
   uint32_t *text = nullptr;  // owned executable RAM
@@ -107,12 +111,13 @@ class TestGrant {
            uint64_t(utc) >= issued_ && uint64_t(utc) < expires_;
   }
  private:
-  friend Error loadTest(FILE *, const TestGrant &, Module &, uint32_t, uint64_t, int64_t);
+  friend Error loadTest(FILE *, const TestGrant &, Module &, uint32_t, uint64_t, int64_t, void (*)(const Module &));
   uint8_t digest_[64] = {};
   char game_[sizeof(ArcManifest::id)] = {};
   uint64_t requestedUs_ = 0, deadlineUs_ = 0, issued_ = 0, expires_ = 0;
 };
-Error loadTest(FILE *, const TestGrant &, Module &, uint32_t modes, uint64_t nowUs, int64_t utc);
+Error loadTest(FILE *, const TestGrant &, Module &, uint32_t modes, uint64_t nowUs, int64_t utc,
+               void (*beforeAcquireMemory)(const Module &) = nullptr);
 int32_t readResource(const Module &m, uint32_t offset, void *buf, uint32_t size);
 void unload(Module &m);
 

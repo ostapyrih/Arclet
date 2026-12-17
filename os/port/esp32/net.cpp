@@ -25,6 +25,7 @@
 
 #include "hal/hal.h"
 #include "hal/net.h"
+#include "port/esp32/api_client.h"
 
 namespace arclet::hal::net {
 
@@ -313,6 +314,8 @@ int64_t unixTimeMillis() {
 // request, body logging or game access.
 namespace {
 esp_http_client_handle_t g_api = nullptr;
+api::HeaderSink g_header_sink = nullptr;  // the current request's response headers
+void *g_header_ctx = nullptr;
 std::string g_api_origin;
 bool g_api_open = false;    // a connection may still be open
 uint32_t g_api_used = 0;    // when the last request ended
@@ -327,8 +330,17 @@ std::string originOf(const char *url) {
   return path ? std::string(url, size_t(path - url)) : std::string(url);
 }
 
+esp_err_t onApiEvent(esp_http_client_event_t *event) {
+  if (event->event_id == HTTP_EVENT_ON_HEADER && g_header_sink && event->header_key && event->header_value)
+    g_header_sink(g_header_ctx, event->header_key, event->header_value);
+  return ESP_OK;
+}
+}  // namespace
+
+namespace api {
 // The client set up for this request. reused = it goes over a connection already open.
-esp_http_client_handle_t api(const char *url, esp_http_client_method_t method, int timeout_ms, bool &reused) {
+esp_http_client_handle_t begin(const char *url, esp_http_client_method_t method, int timeout_ms, bool &reused,
+                               const char *content_type, uint32_t max_idle_ms) {
   const std::string origin = originOf(url);
   if (g_api && origin != g_api_origin) {
     esp_http_client_cleanup(g_api);
@@ -345,11 +357,12 @@ esp_http_client_handle_t api(const char *url, esp_http_client_method_t method, i
     cfg.user_agent = "Arclet";
     cfg.keep_alive_enable = true;
     cfg.save_client_session = true;
+    cfg.event_handler = onApiEvent;
     g_api = esp_http_client_init(&cfg);
     if (!g_api) return nullptr;
     g_api_origin = origin;
   } else {
-    if (g_api_open && nowMs() - g_api_used >= kApiIdleMs) {
+    if (g_api_open && nowMs() - g_api_used >= std::min(kApiIdleMs, max_idle_ms)) {
       esp_http_client_close(g_api);
       g_api_open = false;
     }
@@ -357,27 +370,34 @@ esp_http_client_handle_t api(const char *url, esp_http_client_method_t method, i
     esp_http_client_set_method(g_api, method);
     esp_http_client_set_timeout_ms(g_api, timeout_ms);
   }
-  if (method == HTTP_METHOD_GET) esp_http_client_delete_header(g_api, "Content-Type");
-  else esp_http_client_set_header(g_api, "Content-Type", "application/json");
+  if (content_type) esp_http_client_set_header(g_api, "Content-Type", content_type);
+  else esp_http_client_delete_header(g_api, "Content-Type");
   reused = g_api_open;
   return g_api;
 }
 
 // Opens the request; a new connection says how long it took (resumed ones are quick).
-bool apiOpen(esp_http_client_handle_t c, size_t length, bool reused) {
+bool open(esp_http_client_handle_t c, size_t length, bool reused) {
   const uint32_t started = nowMs();
   const bool ok = esp_http_client_open(c, int(length)) == ESP_OK;
   if (!reused) hal::log("[net] Arclet Network %s in %u ms\n", ok ? "connected" : "not reached", unsigned(nowMs() - started));
   return ok;
 }
 
-void apiDone(esp_http_client_handle_t c, bool keep) {
+void watchHeaders(HeaderSink sink, void *ctx) {
+  g_header_sink = sink;
+  g_header_ctx = ctx;
+}
+
+void done(esp_http_client_handle_t c, bool keep) {
   keep = keep && esp_http_client_is_complete_data_received(c) && esp_http_client_is_persistent_connection(c);
   if (!keep) esp_http_client_close(c);
   g_api_open = keep;
   g_api_used = nowMs();
+  g_header_sink = nullptr;
+  g_header_ctx = nullptr;
 }
-}  // namespace
+}  // namespace api
 
 void apiRelease() {
   if (g_api && g_api_open) esp_http_client_close(g_api);
@@ -388,11 +408,11 @@ static int post(const char *url, const std::string &body, std::string *response,
                 size_t responseLimit = 0) {
   for (int attempt = 0;; ++attempt) {
     bool reused = false;
-    auto c = api(url, HTTP_METHOD_POST, receive ? 20000 : 6000, reused);
+    auto c = api::begin(url, HTTP_METHOD_POST, receive ? 20000 : 6000, reused, "application/json");
     if (!c) return 0;
     int status = 0;
     bool answered = false;
-    if (apiOpen(c, body.size(), reused) &&
+    if (api::open(c, body.size(), reused) &&
         esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
         esp_http_client_fetch_headers(c) >= 0) {
       answered = true;
@@ -425,7 +445,7 @@ static int post(const char *url, const std::string &body, std::string *response,
         else response->resize(n);
       }
     }
-    apiDone(c, answered && status == 200 && !receive);
+    api::done(c, answered && status == 200 && !receive);
     // Only a connection kept from before can fail without the server having seen the
     // request (it closed the socket while idle): then once more, on a fresh one.
     if (answered || !reused || attempt) return status;
@@ -435,11 +455,11 @@ static int post(const char *url, const std::string &body, std::string *response,
 int apiGet(const char *url, Sink sink, void *ctx) {
   for (int attempt = 0;; ++attempt) {
     bool reused = false;
-    auto c = api(url, HTTP_METHOD_GET, 6000, reused);
+    auto c = api::begin(url, HTTP_METHOD_GET, 6000, reused, nullptr);
     if (!c) return -1;
     int status = -3;
     bool answered = false;
-    if (apiOpen(c, 0, reused) && esp_http_client_fetch_headers(c) >= 0) {
+    if (api::open(c, 0, reused) && esp_http_client_fetch_headers(c) >= 0) {
       answered = true;
       status = esp_http_client_get_status_code(c);
       char buf[128];
@@ -452,7 +472,7 @@ int apiGet(const char *url, Sink sink, void *ctx) {
       const auto m = hal::memInfo();
       hal::log("[network] TLS free=%u largest=%u\n", unsigned(m.data_free), unsigned(m.data_largest));
     }
-    apiDone(c, answered && status == 200);
+    api::done(c, answered && status == 200);
     if (answered || !reused || attempt) return status;
   }
 }

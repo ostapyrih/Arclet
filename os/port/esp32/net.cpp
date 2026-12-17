@@ -389,8 +389,17 @@ void watchHeaders(HeaderSink sink, void *ctx) {
   g_header_ctx = ctx;
 }
 
-void done(esp_http_client_handle_t c, bool keep) {
+void done(esp_http_client_handle_t c, bool keep, bool answered) {
   keep = keep && esp_http_client_is_complete_data_received(c) && esp_http_client_is_persistent_connection(c);
+  if (answered && !keep) {
+    // Body bytes that came with the headers wait in the client's cache until read, and a
+    // closed connection does not clear it: the next reply would begin with them. Read
+    // what is left of this reply first (an error's body, say), for half a second at most.
+    esp_http_client_set_timeout_ms(c, 250);
+    const uint32_t started = nowMs();
+    char scrap[64];
+    while (nowMs() - started < 500 && esp_http_client_read(c, scrap, sizeof scrap) > 0) {}
+  }
   if (!keep) esp_http_client_close(c);
   g_api_open = keep;
   g_api_used = nowMs();
@@ -445,7 +454,7 @@ static int post(const char *url, const std::string &body, std::string *response,
         else response->resize(n);
       }
     }
-    api::done(c, answered && status == 200 && !receive);
+    api::done(c, answered && status == 200 && !receive, answered);
     // Only a connection kept from before can fail without the server having seen the
     // request (it closed the socket while idle): then once more, on a fresh one.
     if (answered || !reused || attempt) return status;
@@ -472,7 +481,7 @@ int apiGet(const char *url, Sink sink, void *ctx) {
       const auto m = hal::memInfo();
       hal::log("[network] TLS free=%u largest=%u\n", unsigned(m.data_free), unsigned(m.data_largest));
     }
-    api::done(c, answered && status == 200);
+    api::done(c, answered && status == 200, answered);
     if (answered || !reused || attempt) return status;
   }
 }

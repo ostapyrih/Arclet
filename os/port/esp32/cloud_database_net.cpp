@@ -54,11 +54,11 @@ bool pathOK(const Request &r) {
 // connection stays open only after a complete answer (keep).
 struct Call {
   esp_http_client_handle_t c;
-  bool keep = false;
+  bool keep = false, answered = false;
   ~Call() {
     if (!c) return;
     for (auto name : {"Authorization", "Arclet-Schema", "Arclet-Revision"}) esp_http_client_delete_header(c, name);
-    api::done(c, keep);
+    api::done(c, keep, answered);
   }
 };
 struct Auth {
@@ -127,7 +127,7 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
       }
       const int64_t len = esp_http_client_fetch_headers(c);
       if (len < 0) return {ARC_DATABASE_OFFLINE};
-      answered = true;
+      answered = call.answered = true;
       response.status = esp_http_client_get_status_code(c);
       if (response.status < 200 || response.status > 599) { why = "status"; return {ARC_DATABASE_PROTOCOL}; }
       if (response.status != 200 && response.status != 204) return {response.status};

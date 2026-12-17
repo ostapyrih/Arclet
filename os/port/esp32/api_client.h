@@ -18,6 +18,7 @@ bool open(esp_http_client_handle_t c, size_t length, bool reused);
 // Response headers of the current request go to sink until done().
 void watchHeaders(HeaderSink sink, void *ctx);
 // Ends the request: keep the connection only after a complete reply on a persistent one.
-void done(esp_http_client_handle_t c, bool keep);
+// answered: the reply's headers came, so the rest of it is read away when not kept.
+void done(esp_http_client_handle_t c, bool keep, bool answered);
 
 }  // namespace arclet::hal::net::api

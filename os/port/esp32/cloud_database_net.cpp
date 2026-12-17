@@ -1,3 +1,4 @@
+#include "hal/hal.h"
 #include "hal/net.h"
 #include "kernel/cloud_database_wire.h"
 #include "port/esp32/api_client.h"
@@ -112,6 +113,8 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
       if (!header("Arclet-Schema",schema) || !header("Arclet-Revision",revision))
         return {ARC_DATABASE_PROTOCOL};
     }
+    const char *why = "";
+    const auto started = hal::millis();
     const auto result = [&]() -> Response {
       if (!stillActive(ctx)) return {ARC_DATABASE_CANCELLED};
       if (!api::open(c, r.body.size(), reused)) return {ARC_DATABASE_OFFLINE};
@@ -126,32 +129,44 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
       if (len < 0) return {ARC_DATABASE_OFFLINE};
       answered = true;
       response.status = esp_http_client_get_status_code(c);
-      if (response.status < 200 || response.status > 599) return {ARC_DATABASE_PROTOCOL};
+      if (response.status < 200 || response.status > 599) { why = "status"; return {ARC_DATABASE_PROTOCOL}; }
       if (response.status != 200 && response.status != 204) return {response.status};
       if (!headers.valid ||
-          (!launch && r.method != Method::Delete && (!headers.seenSchema || !headers.seenRevision))) return {ARC_DATABASE_PROTOCOL};
+          (!launch && r.method != Method::Delete && (!headers.seenSchema || !headers.seenRevision))) {
+        why = headers.valid ? "no schema or revision" : "bad header";
+        return {ARC_DATABASE_PROTOCOL};
+      }
       if (!read) {
         // A 204 has no length: esp_http_client calls every such reply chunked, so
         // completeness is the check here, not the chunked flag.
-        if (response.status != 204 || len != 0 || !esp_http_client_is_complete_data_received(c))
+        if (response.status != 204 || len != 0 || !esp_http_client_is_complete_data_received(c)) {
+          why = "write reply";
           return {ARC_DATABASE_PROTOCOL};
+        }
         call.keep = true;
         return response;
       }
       if (response.status != 200 || esp_http_client_is_chunked_response(c) || !headers.json || len <= 0 ||
-          len > int64_t(cap))
+          len > int64_t(cap)) {
+        why = esp_http_client_is_chunked_response(c) ? "chunked" : !headers.json ? "type" : "length";
         return {ARC_DATABASE_PROTOCOL};
+      }
       for (size_t at = 0; at < size_t(len);) {
         if (!stillActive(ctx)) return {ARC_DATABASE_CANCELLED};
         const auto n = esp_http_client_read(c,out+at,int(std::min<size_t>(512,size_t(len)-at)));
         if (n <= 0) return {ARC_DATABASE_OFFLINE};
         at += size_t(n);
       }
-      if (!esp_http_client_is_complete_data_received(c)) return {ARC_DATABASE_PROTOCOL};
+      if (!esp_http_client_is_complete_data_received(c)) { why = "incomplete"; return {ARC_DATABASE_PROTOCOL}; }
       response.length = uint16_t(len);
       call.keep = true;
       return response;
     }();
+    // What each exchange did, so a failure on a console says where. No credentials or data.
+    static constexpr const char *kNames[] = {"GET", "PUT", "DELETE", "launch"};
+    hal::log("[database] %s %ld len=%u %s%s %lu ms%s%s\n", kNames[int(r.method)], long(result.status),
+             unsigned(result.length), reused ? "kept" : "new", attempt ? " retry" : "",
+             (unsigned long)(hal::millis() - started), *why ? " protocol: " : "", why);
     // Only a kept connection can fail before the server saw anything (closed while idle);
     // then once more on a fresh one, while there is time. A PUT never gets here reused.
     if (answered || !reused || attempt || result.status != ARC_DATABASE_OFFLINE || !stillActive(ctx)) return result;

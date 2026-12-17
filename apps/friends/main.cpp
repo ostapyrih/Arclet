@@ -54,7 +54,11 @@ struct Page {
     if (i < l.above) r.label = l.before[i], r.value = ">";
     else if (api().id_item(uint32_t(i - l.above), &item)) {
       if (l.games) {
-        snprintf(r.text, sizeof r.text, "%.10s", item.at);
+        // The date part of an ISO time; the SDK's printf has no precision for %s.
+        const char *at = item.at ? item.at : "";
+        size_t n = 0;
+        for (; n < 10 && at[n]; ++n) r.text[n] = at[n];
+        r.text[n] = 0;
         r.label = item.game, r.value = strlen(r.text) == 10 ? r.text + 5 : r.text;
       } else {
         r.label = item.nick, r.value = label(*item.status ? item.status : item.state);

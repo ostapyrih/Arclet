@@ -489,6 +489,8 @@ bool stepDatabase() {
     volatile char *p = secret->data();
     for (size_t i=0;i<secret->size();++i) p[i]=0;
   }
+  hal::log("[database] request %d: %ld, schema %lu, revision %s, %u B\n", int(work.request.method), long(got.status),
+           (unsigned long)got.schema, got.revision ? "set" : "none", unsigned(got.length));
   Locked lock;
   database.finish(work,got.status,{got.revision,got.schema,got.length,0});
   return true;

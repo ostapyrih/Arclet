@@ -67,7 +67,7 @@ void resume();        // back in the launcher
 // Only the kernel may create a launch scope; games see bounded dispatcher ops.
 bool startDatabase(const cloud_database::Scope &scope);
 void stopDatabase();
-bool databaseAvailable();
+bool databaseAvailable(bool files = false);
 int32_t databaseCall(int32_t operation, uint32_t arg, ArcLocal *message);
 
 void checkUpdate();

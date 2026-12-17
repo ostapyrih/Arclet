@@ -127,6 +127,7 @@ int main(int argc,char **argv) {
   if(base.compare(0,prefix.size(),prefix) || base.size()==prefix.size() ||
      base.find_first_not_of("0123456789",prefix.size())!=std::string::npos) return 3;
   Scope scope;
+  scope.allowDatabase = true;
   scope.developer = argc == 11;
   const std::string_view game=argv[3], digest=argv[5], collection=argv[8], key=argv[9];
   uint64_t version, slot;

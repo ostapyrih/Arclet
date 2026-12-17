@@ -9,6 +9,7 @@ struct Request {
   std::string_view path, bearer, body;
   uint64_t revision = 0;
   uint32_t schema = 0;
+  bool files = false;
 };
 struct Response {
   int32_t status = ARC_DATABASE_PROTOCOL;
@@ -27,6 +28,7 @@ struct Lease {
   uint64_t expiresUs = 0;
   uint32_t launch = 0;
   char token[69]{};
+  bool files = false;
   void clear();
 };
 Response transact(Work &, std::string_view installation, std::string_view deviceSession,

@@ -1,3 +1,4 @@
+#include <arclet/files_abi.h>
 #include "kernel/caps.h"
 #include "kernel/network.h"
 
@@ -54,7 +55,7 @@ Missing check(const ArcManifest &m) {
 #ifndef ARCLET_STUDIO_QEMU
   // The runtime flag is per trusted launch; installation can advertise support
   // without pre-authorizing a game or requiring the console to be online.
-  have |= ARC_FEAT_CLOUD_DATABASE;
+  have |= ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES;
 #endif
   if (c.flags & ARC_CAP_LOCAL) have |= ARC_FEAT_LOCAL;
   if (c.flags & ARC_CAP_SD) have |= ARC_FEAT_SD;

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <psa/crypto.h>
 
 namespace arclet::hal::net {
 namespace {
@@ -15,11 +16,29 @@ using namespace cloud_database;
 constexpr auto kOrigin = "https://arclet.ostapyrih.com";
 constexpr std::string_view kLaunch = "/api/v1/id/cloud-data-launch";
 constexpr std::string_view kData = "/api/v1/cloud-data/database/";
+constexpr std::string_view kFiles = "/api/v1/cloud-data/files/";
 struct Headers {
   Response &reply;
   bool valid = true, seenSchema = false, seenRevision = false, seenMime = false;
-  bool json = false, seenEncoding = false;
+  bool json = false, binary = false, seenEncoding = false, seenSum = false;
+  char sum[65]{};
 };
+
+bool hashFile(std::string_view data, char (&text)[65]) {
+  uint8_t digest[32];
+  // This buffer was bounded by the fixed native profile before hashing.
+  const auto *bytes = reinterpret_cast<const unsigned char *>(data.data());
+  size_t written = 0;
+  if (psa_crypto_init() != PSA_SUCCESS ||
+      psa_hash_compute(PSA_ALG_SHA_256, bytes, data.size(), digest, sizeof digest, &written) != PSA_SUCCESS ||
+      written != sizeof digest) return false;
+  constexpr char digits[] = "0123456789abcdef";
+  for (size_t i = 0; i < sizeof digest; ++i) {
+    text[2*i] = digits[digest[i] >> 4]; text[2*i+1] = digits[digest[i] & 15];
+  }
+  text[64] = 0;
+  return true;
+}
 
 void onHeader(void *opaque, const char *name, const char *value) {
   auto &h = *static_cast<Headers *>(opaque);
@@ -32,10 +51,15 @@ void onHeader(void *opaque, const char *name, const char *value) {
     if (h.seenRevision || !unsignedValue({value, strnlen(value, 21)}, n, INT64_MAX) || !n) h.valid = false;
     else h.reply.revision = n;
     h.seenRevision = true;
+  } else if (!strcasecmp(name, "Arclet-Sha256")) {
+    if (h.seenSum || !hex({value,strnlen(value,65)},64)) h.valid = false;
+    else memcpy(h.sum, value, 64);
+    h.seenSum = true;
   } else if (!strcasecmp(name, "Content-Type")) {
     if (h.seenMime) h.valid = false;
     h.seenMime = true;
     h.json = !strcmp(value, "application/json");
+    h.binary = !strcmp(value, "application/octet-stream");
   } else if (!strcasecmp(name, "Content-Encoding")) {
     if (h.seenEncoding || strcmp(value, "identity")) h.valid = false;
     h.seenEncoding = true;
@@ -44,8 +68,9 @@ void onHeader(void *opaque, const char *name, const char *value) {
 
 bool pathOK(const Request &r) {
   if (r.method == Method::Launch) return r.path == kLaunch && hex(r.bearer, 64);
-  if (r.path.substr(0, kData.size()) != kData || !credential(r.bearer)) return false;
-  const auto tail = r.path.substr(kData.size());
+  const auto base = r.files ? kFiles : kData;
+  if (r.path.substr(0, base.size()) != base || !credential(r.bearer)) return false;
+  const auto tail = r.path.substr(base.size());
   const auto split = tail.find('/');
   return split != std::string_view::npos && label(tail.substr(0,split)) && label(tail.substr(split+1));
 }
@@ -57,7 +82,7 @@ struct Call {
   bool keep = false, answered = false;
   ~Call() {
     if (!c) return;
-    for (auto name : {"Authorization", "Arclet-Schema", "Arclet-Revision"}) esp_http_client_delete_header(c, name);
+    for (auto name : {"Authorization", "Arclet-Schema", "Arclet-Revision", "Arclet-Sha256"}) esp_http_client_delete_header(c, name);
     api::done(c, keep, answered);
   }
 };
@@ -87,6 +112,8 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
   if ((launch || put) != !r.body.empty() || (read && !cap) ||
       (!read && (!r.schema || r.revision > INT64_MAX))) return {ARC_DATABASE_INVALID};
 
+  char uploadSum[65]{};
+  if (r.files && put && !hashFile(r.body, uploadSum)) return {ARC_DATABASE_PROTOCOL};
   Auth auth(r.bearer);
   std::string url(kOrigin);
   url += r.path;
@@ -97,7 +124,7 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
     bool reused = false, answered = false;
     // A PUT is never sent twice, so it never goes over a kept connection that the server
     // may have closed meanwhile: it opens one (resuming the session, a fraction of a second).
-    Call call{api::begin(url.c_str(), method, 2750, reused, (launch || put) ? "application/json" : nullptr,
+    Call call{api::begin(url.c_str(), method, 2750, reused, launch ? "application/json" : put ? r.files ? "application/octet-stream" : "application/json" : nullptr,
                          put ? 0 : UINT32_MAX)};
     const auto c = call.c;
     if (!c) return {ARC_DATABASE_NO_MEMORY};
@@ -106,6 +133,7 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
       return esp_http_client_set_header(c,name,value) == ESP_OK;
     };
     if (!header("Authorization", auth.bearer)) return {ARC_DATABASE_PROTOCOL};
+    if (r.files && put && !header("Arclet-Sha256", uploadSum)) return {ARC_DATABASE_PROTOCOL};
     if (!read) {
       char schema[16], revision[24];
       snprintf(schema,sizeof schema,"%lu", (unsigned long)r.schema);
@@ -146,9 +174,11 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
         call.keep = true;
         return response;
       }
-      if (response.status != 200 || esp_http_client_is_chunked_response(c) || !headers.json || len <= 0 ||
+      const bool typeOK = r.files ? headers.binary && headers.seenSum : headers.json;
+      if (r.files && response.status == 200 && typeOK && len > int64_t(cap)) return {413};
+      if (response.status != 200 || esp_http_client_is_chunked_response(c) || !typeOK || len <= 0 ||
           len > int64_t(cap)) {
-        why = esp_http_client_is_chunked_response(c) ? "chunked" : !headers.json ? "type" : "length";
+        why = esp_http_client_is_chunked_response(c) ? "chunked" : !typeOK ? "type" : "length";
         return {ARC_DATABASE_PROTOCOL};
       }
       for (size_t at = 0; at < size_t(len);) {
@@ -158,6 +188,10 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
         at += size_t(n);
       }
       if (!esp_http_client_is_complete_data_received(c)) { why = "incomplete"; return {ARC_DATABASE_PROTOCOL}; }
+      if (r.files) {
+        char digest[65];
+        if (!hashFile({out,size_t(len)},digest) || strcmp(digest,headers.sum)) { why = "checksum"; return {ARC_DATABASE_PROTOCOL}; }
+      }
       response.length = uint16_t(len);
       call.keep = true;
       return response;

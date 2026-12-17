@@ -81,6 +81,7 @@ std::string missingText(const ArcManifest &m) {
   if (miss.features & ARC_FEAT_LOCAL) add("local");
   if (miss.features & ARC_FEAT_RUMBLE) add("rumble");
   if (miss.features & ARC_FEAT_CLOUD_DATABASE) add("Cloud Database");
+  if (miss.features & ARC_FEAT_CLOUD_FILES) add("Cloud Files");
   return s;
 }
 
@@ -1010,12 +1011,14 @@ void devCommand(int c) {
 bool cloudInstalledScope(cloud_database::Scope &scope, const loader::Module &m, FILE *file, size_t size,
                          bool usbLaunch) {
   const auto &a = m.info.manifest;
-  if (!file || !size || a.kind != ARC_KIND_GAME || !((a.needs|a.uses)&ARC_FEAT_CLOUD_DATABASE) ||
+  if (!file || !size || a.kind != ARC_KIND_GAME || !((a.needs|a.uses)&(ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES)) ||
       !g_host.idLinked()) return false;
   // Decided from verified loader state, not from game.json or an SDK flag.
   const auto realm = cloud_database::installedRealm(m.info.signer ? m.info.signer : "",
       m.info.cert_name, hal::consoleEnabled() && (usbLaunch || ARCLET_DEV_MODE));
   if (realm == cloud_database::InstalledRealm::None) return false;
+  scope.allowDatabase = ((a.needs|a.uses) & ARC_FEAT_CLOUD_DATABASE) != 0;
+  scope.allowFiles = ((a.needs|a.uses) & ARC_FEAT_CLOUD_FILES) != 0;
   scope.developer = realm == cloud_database::InstalledRealm::Development;
   if (fseek(file,0,SEEK_SET)) return false;
   Sha512 sha;
@@ -1048,6 +1051,8 @@ int launch(const std::string &id) {
           if (verified.databaseGame[0] && g_host.testJob &&
               g_host.testSlot == settings::get().players.active) {
             cloud_database::Scope scope;
+            scope.allowDatabase = (verified.cloudFeatures & ARC_FEAT_CLOUD_DATABASE) != 0;
+            scope.allowFiles = (verified.cloudFeatures & ARC_FEAT_CLOUD_FILES) != 0;
             memcpy(scope.game,verified.databaseGame,sizeof scope.game);
             memcpy(scope.digest,verified.databaseDigest,sizeof scope.digest);
             scope.version = verified.info.manifest.game_version;
@@ -1155,7 +1160,7 @@ int launch(const std::string &id) {
   const bool app = g->manifest.kind == ARC_KIND_SYSTEM;
   const bool multiplayer = (g->manifest.uses & (ARC_FEAT_MATCH | ARC_FEAT_WORLD | ARC_FEAT_SESSIONS)) != 0;
   const bool needsDatabaseRadio = !app && g_host.idLinked() &&
-      ((g->manifest.uses|g->manifest.needs)&ARC_FEAT_CLOUD_DATABASE);
+      ((g->manifest.uses|g->manifest.needs)&(ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES));
   bool online_game = app || multiplayer || needsDatabaseRadio;
   if (!app && online::wantsNet(g->manifest)) {
     const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));

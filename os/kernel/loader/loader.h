@@ -82,6 +82,7 @@ struct Module {
   uint64_t testDeadlineUs = 0;
   // Original authenticated Testers identity. Runtime/save identity is still
   // test_<hash> and all generic feature permissions remain zeroed.
+  uint32_t cloudFeatures = 0;
   char databaseGame[28] = {};
   uint8_t databaseDigest[64] = {};
   bool testExpired(uint64_t nowUs) const { return privateTest && nowUs >= testDeadlineUs; }

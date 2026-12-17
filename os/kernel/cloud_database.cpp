@@ -43,7 +43,7 @@ bool Queue::current(const Work &work) const {
   return scope_.active() && generation_ == work.generation && phase_ == Phase::Busy;
 }
 
-int32_t Queue::begin(ArcLocal &msg, bool online) {
+int32_t Queue::begin(ArcLocal &msg, bool online, bool files) {
   if (phase_ != Phase::Idle) return ARC_DATABASE_BUSY;
   if (!online) return ARC_DATABASE_OFFLINE;
   if (msg.size != sizeof(ArcDatabaseRequest)) return ARC_DATABASE_INVALID;
@@ -54,7 +54,7 @@ int32_t Queue::begin(ArcLocal &msg, bool online) {
       req.method < ARC_DATABASE_GET || req.method > ARC_DATABASE_DELETE)
     return ARC_DATABASE_INVALID;
   if ((req.method == ARC_DATABASE_GET && (req.length || req.schema || req.revision)) ||
-      (req.method == ARC_DATABASE_PUT && (req.length < 2 || !req.schema)) ||
+      (req.method == ARC_DATABASE_PUT && (req.length < (files ? 1 : 2) || !req.schema)) ||
       (req.method == ARC_DATABASE_DELETE && (req.length || !req.schema || !req.revision)))
     return ARC_DATABASE_INVALID;
   if (req.length) {
@@ -62,16 +62,20 @@ int32_t Queue::begin(ArcLocal &msg, bool online) {
     if (!payload_) return ARC_DATABASE_NO_MEMORY;
   }
   request_ = req;
+  files_ = files;
   offset_ = 0;
   phase_ = req.length ? Phase::Writing : Phase::Queued;
   return 0;
 }
 
 int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
-  if (!scope_.active()) return ARC_DATABASE_UNAVAILABLE;
+  const bool files = op >= ARC_CLOUD_FILES_BEGIN && op <= ARC_CLOUD_FILES_CANCEL;
+  if (!available(files)) return ARC_DATABASE_UNAVAILABLE;
+  if (files) op = ARC_CLOUD_DATABASE_BEGIN + (op - ARC_CLOUD_FILES_BEGIN);
+  if (op != ARC_CLOUD_DATABASE_BEGIN && phase_ != Phase::Idle && files != files_) return ARC_DATABASE_INVALID;
   switch (op) {
     case ARC_CLOUD_DATABASE_BEGIN:
-      return arg == 0 ? begin(msg, online) : ARC_DATABASE_INVALID;
+      return arg == 0 ? begin(msg, online, files) : ARC_DATABASE_INVALID;
     case ARC_CLOUD_DATABASE_WRITE: {
       if (phase_ != Phase::Writing) return ARC_DATABASE_INVALID;
       const uint16_t n = msg.size;
@@ -123,6 +127,7 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
 bool Queue::take(Work &work) {
   if (phase_ != Phase::Queued || !scope_.active()) return false;
   work.scope = scope_;
+  work.files = files_;
   work.request = request_;
   work.generation = generation_;
   work.launch = launch_;

@@ -1,3 +1,4 @@
+#include <arclet/files_abi.h>
 #include "kernel/native_abi.h"
 #include "kernel/loader/loader.h"
 
@@ -480,7 +481,8 @@ Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, ui
   if (e!=Error::None) return e;
   auto &a=m.info.manifest;
   if (a.kind!=ARC_KIND_GAME || strcmp(a.id,grant.game_)) return Error::BadHeader;
-  if ((a.uses | a.needs) & ARC_FEAT_CLOUD_DATABASE) {
+  m.cloudFeatures = (a.uses | a.needs) & (ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES);
+  if (m.cloudFeatures) {
     memcpy(m.databaseGame,a.id,sizeof m.databaseGame);
     memcpy(m.databaseDigest,digest,sizeof m.databaseDigest);
   }

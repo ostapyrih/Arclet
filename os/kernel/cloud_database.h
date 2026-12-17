@@ -1,5 +1,6 @@
 #pragma once
 #include <arclet/database_abi.h>
+#include <arclet/files_abi.h>
 #include <memory>
 #include <string_view>
 
@@ -18,6 +19,7 @@ struct Scope {
   uint32_t version = 0;
   uint64_t job = 0, deadlineUs = 0;
   int slot = -1;
+  bool allowDatabase = false, allowFiles = false;
   bool developer = false;  // kernel classification, not a game manifest option
   bool active() const { return slot >= 0 && game[0] && version; }
 };
@@ -62,6 +64,7 @@ struct Work {
   ArcDatabaseRequest request{};
   uint32_t generation = 0, launch = 0;
   Bytes payload{};
+  bool files = false;
 };
 
 // Called while holding the existing Network state mutex. Transfers ownership
@@ -70,6 +73,7 @@ struct Work {
 class Queue {
  public:
   bool active() const { return scope_.active(); }
+  bool available(bool files) const { return active() && (files ? scope_.allowFiles : scope_.allowDatabase); }
   uint32_t launch() const { return launch_; }
   bool validAt(uint64_t nowUs) const { return active() && (!scope_.deadlineUs || nowUs < scope_.deadlineUs); }
   bool current(const Work &work) const;
@@ -89,7 +93,8 @@ class Queue {
   ArcDatabaseRequest request_{};
   ArcDatabaseResult result_{};
   Bytes payload_{};
-  int32_t begin(ArcLocal &msg, bool online);
+  bool files_ = false;
+  int32_t begin(ArcLocal &msg, bool online, bool files);
   void cancel();
 };
 }

@@ -255,7 +255,7 @@ int sessionControl(int op, ArcLocal &msg) {
 }
 
 int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
-  if (op >= ARC_CLOUD_DATABASE_BEGIN && op <= ARC_CLOUD_DATABASE_CANCEL)
+  if (op >= ARC_CLOUD_DATABASE_BEGIN && op <= ARC_CLOUD_FILES_CANCEL)
     return network::databaseCall(op,arg,info);
   if (op == ARC_SESSION_BEGIN || op == ARC_SESSION_RESULT) return sessionControl(op,*info);
   if (op == ARC_MATCH_POLL || op == ARC_MATCH_SEND) return match.poll(op, *info, hal::millis());
@@ -282,11 +282,13 @@ int pBattery() { return hal::batteryPercent(); }
 const ArcCaps *pCaps() {
   const auto &base = caps::current();
 #ifndef ARCLET_STUDIO_QEMU
-  if (network::databaseAvailable()) {
-    static ArcCaps withDatabase;
-    withDatabase = base;
-    withDatabase.flags |= ARC_CAP_CLOUD_DATABASE;
-    return &withDatabase;
+  const bool database = network::databaseAvailable(), files = network::databaseAvailable(true);
+  if (database || files) {
+    static ArcCaps withCloud;
+    withCloud = base;
+    if (database) withCloud.flags |= ARC_CAP_CLOUD_DATABASE;
+    if (files) withCloud.flags |= ARC_CAP_CLOUD_FILES;
+    return &withCloud;
   }
 #endif
   return &base;

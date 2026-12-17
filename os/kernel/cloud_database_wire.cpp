@@ -11,6 +11,7 @@ void Lease::clear() {
   for (size_t i = 0; i < sizeof token; ++i) p[i] = 0;
   expiresUs = 0;
   launch = 0;
+  files = false;
 }
 namespace {
 void erase(std::string &secret) {
@@ -26,7 +27,7 @@ bool gameId(const char (&id)[28]) {
   return true;
 }
 
-std::string ticketBody(const Scope &scope, std::string_view device) {
+std::string ticketBody(const Scope &scope, std::string_view device, bool files) {
   std::string body("{\"game\":\"");
   body.reserve(320);
   body += scope.game;
@@ -40,6 +41,7 @@ std::string ticketBody(const Scope &scope, std::string_view device) {
   body += device;
   body += "\",\"slot\":" + std::to_string(scope.slot) + ",\"job\":" + std::to_string(scope.job);
   if (scope.developer) body += ",\"developer\":true";
+  if (files) body += ",\"kind\":\"files\"";
   body += "}";
   return body;
 }
@@ -72,9 +74,9 @@ Response transact(Work &work, std::string_view installation, std::string_view de
       !std::any_of(std::begin(work.scope.digest), std::end(work.scope.digest), [](uint8_t b) { return b != 0; }))
     return {ARC_DATABASE_UNAVAILABLE};
   const auto started = wire.now(wire.ctx);
-  if (lease.launch != work.launch || lease.expiresUs <= started + 3000000 || !credential(lease.token)) {
+  if (lease.files != work.files || lease.launch != work.launch || lease.expiresUs <= started + 3000000 || !credential(lease.token)) {
     lease.clear();
-    auto body = ticketBody(work.scope, installation);
+    auto body = ticketBody(work.scope, installation, work.files);
     std::string reply(160, '\0');
     // The device credential only goes to the same-origin dedicated launch route.
     Response result = wire.send(wire.ctx, {Method::Launch, "/api/v1/id/cloud-data-launch",
@@ -85,11 +87,12 @@ Response transact(Work &work, std::string_view installation, std::string_view de
     if (result.length == 0 || result.length > reply.size()) { erase(reply); return {ARC_DATABASE_PROTOCOL}; }
     reply.resize(result.length);
     if (!takeLease(reply, lease, work.launch, started)) return {ARC_DATABASE_PROTOCOL};
+    lease.files = work.files;
   }
   if (!wire.current(wire.ctx)) return {ARC_DATABASE_CANCELLED};
   if (wire.now(wire.ctx) >= lease.expiresUs) { lease.clear(); return {401}; }
   const auto &r = work.request;
-  std::string path("/api/v1/cloud-data/database/");
+  std::string path(work.files ? "/api/v1/cloud-data/files/" : "/api/v1/cloud-data/database/");
   path += r.collection;
   path += '/';
   path += r.key;
@@ -97,13 +100,13 @@ Response transact(Work &work, std::string_view installation, std::string_view de
   if (r.method == ARC_DATABASE_GET) {
     work.payload.reset(new(std::nothrow) char[ARC_DATABASE_MAX_JSON]);
     if (!work.payload) return {ARC_DATABASE_NO_MEMORY};
-    result = wire.send(wire.ctx, {Method::Get, path, lease.token, {}}, work.payload.get(), ARC_DATABASE_MAX_JSON);
+    result = wire.send(wire.ctx, {Method::Get, path, lease.token, {}, 0, 0, work.files}, work.payload.get(), ARC_DATABASE_MAX_JSON);
   } else {
     const bool put = r.method == ARC_DATABASE_PUT;
     if (put && !work.payload) return {ARC_DATABASE_INVALID};
     const auto body = put ? std::string_view(work.payload.get(), r.length) : std::string_view{};
     result = wire.send(wire.ctx, {put ? Method::Put : Method::Delete, path, lease.token, body,
-                         r.revision,r.schema}, nullptr, 0);
+                         r.revision,r.schema,work.files}, nullptr, 0);
   }
   if (!wire.current(wire.ctx)) return {ARC_DATABASE_CANCELLED};
   // No automatic retry of any operation. Retrying a timed-out PUT can race another device.
@@ -111,7 +114,8 @@ Response transact(Work &work, std::string_view installation, std::string_view de
   if ((result.status == 200 || result.status == 204) &&
       ((r.method == ARC_DATABASE_GET) != (result.status == 200))) return {ARC_DATABASE_PROTOCOL};
   if (result.status == 200) {
-    if (result.length < 2 || result.length > ARC_DATABASE_MAX_JSON) return {ARC_DATABASE_PROTOCOL};
+    if (result.length < (work.files ? 1 : 2) || result.length > ARC_DATABASE_MAX_JSON) return {ARC_DATABASE_PROTOCOL};
+    if (work.files) return result;
     auto data = std::string_view(work.payload.get(), result.length);
     const auto first = data.find_first_not_of(" \t\r\n"), last = data.find_last_not_of(" \t\r\n");
     if (first == std::string_view::npos || data[first] != '{' || data[last] != '}') return {ARC_DATABASE_PROTOCOL};

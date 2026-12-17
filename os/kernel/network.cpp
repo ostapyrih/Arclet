@@ -976,10 +976,10 @@ void stopDatabase() {
   database.stop();
 }
 
-bool databaseAvailable() {
+bool databaseAvailable(bool files) {
   if (!g_lock) return false;
   Locked lock;
-  return !g_paused && database.validAt(hal::micros64());
+  return !g_paused && database.validAt(hal::micros64()) && database.available(files);
 }
 
 int32_t databaseCall(int32_t op, uint32_t arg, ArcLocal *message) {

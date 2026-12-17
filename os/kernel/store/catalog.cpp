@@ -1,3 +1,4 @@
+#include <arclet/files_abi.h>
 #include "kernel/store/catalog.h"
 
 #include <stdlib.h>
@@ -41,7 +42,7 @@ const Name kButtons[] = {{"up", ARC_BTN_UP},       {"down", ARC_BTN_DOWN},     {
                          {"start", ARC_BTN_START}, {"select", ARC_BTN_SELECT}, {"l3", ARC_BTN_L3},
                          {"r3", ARC_BTN_R3},       {"dpad", ARC_BTN_DPAD},     {"core", ARC_BTN_CORE}};
 const Name kFeatures[] = {{"audio", ARC_FEAT_AUDIO}, {"net", ARC_FEAT_NET}, {"sd", ARC_FEAT_SD}, {"rumble", ARC_FEAT_RUMBLE}, {"local", ARC_FEAT_LOCAL}, {"match", ARC_FEAT_MATCH}, {"server", ARC_FEAT_SERVER},
-                          {"cloud-database", ARC_FEAT_CLOUD_DATABASE}};
+                          {"cloud-database", ARC_FEAT_CLOUD_DATABASE}, {"cloud-files", ARC_FEAT_CLOUD_FILES}};
 const Name kArchs[] = {{"esp32", 1u << ARC_ARCH_XTENSA_ESP32}, {"esp32s3", 1u << ARC_ARCH_XTENSA_ESP32S3},
                        {"riscv32", 1u << ARC_ARCH_RISCV32}};
 const Name kDisplays[] = {{"mono", ARC_MODE_MONO}, {"color", ARC_MODE_COLOR}};

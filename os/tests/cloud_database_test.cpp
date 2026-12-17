@@ -1,4 +1,5 @@
 #include <arclet/database.h>
+#include <arclet/files.h>
 #include "kernel/cloud_database_wire.h"
 #include <cassert>
 #include <cstdio>
@@ -21,7 +22,7 @@ std::string leaseToken = "cd1." + std::string(64,'c');
 
 const ArcCaps *caps() {
   static ArcCaps c{};
-  c.flags = queue.active() ? ARC_CAP_CLOUD_DATABASE : 0;
+  c.flags = (queue.available(false) ? ARC_CAP_CLOUD_DATABASE : 0) | (queue.available(true) ? ARC_CAP_CLOUD_FILES : 0);
   return &c;
 }
 
@@ -39,14 +40,15 @@ Response localServer(void *ctx, const Request &r, char *out, size_t cap) {
     assert(r.body.find("\"version\":256") != std::string::npos);
     assert(r.body.find(std::string(128,'f')) != std::string::npos);
     assert(r.body.find(device) != std::string::npos && r.body.find(paired) == std::string::npos);
-    assert(r.body.find("\"job\":" + std::to_string(expectedJob) + (expectedDeveloper ? ",\"developer\":true}" : "}")) != std::string::npos);
+    assert(r.body.find("\"job\":" + std::to_string(expectedJob) + (expectedDeveloper ? ",\"developer\":true" : "") + (work.files ? ",\"kind\":\"files\"}" : "}")) != std::string::npos);
     const auto body = "{\"credential\":\"" + leaseToken + "\",\"expiresIn\":120}";
     assert(body.size() <= cap);
     memcpy(out,body.data(),body.size());
     return {200,0,0,uint16_t(body.size())};
   }
   ++requests;
-  assert(r.path == "/api/v1/cloud-data/database/record/hello" && r.bearer == leaseToken);
+  assert(r.files == work.files);
+  assert(r.path == (work.files ? "/api/v1/cloud-data/files/record/hello" : "/api/v1/cloud-data/database/record/hello") && r.bearer == leaseToken);
   assert(r.bearer != paired && r.bearer != device);
   if (!connected) return {ARC_DATABASE_OFFLINE};
   if (r.method == Method::Get) {
@@ -87,6 +89,7 @@ int main() {
   arc::Database db, other;
   assert(db.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
   Scope scope;
+  scope.allowDatabase = true;
   strcpy(scope.game,"demo");
   memset(scope.digest,255,sizeof scope.digest);
   scope.version = 256; scope.job = 17; scope.slot = 3;
@@ -151,5 +154,25 @@ int main() {
   assert(db.get("record","hello") == 0);
   pump();
   assert(db.poll() == 404 && launches == 4);  // new owner dev session, never reuse Store
+  arc::Files files;
+  assert(!files.available() && files.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
+  queue.stop();
+  scope.allowFiles = true;
+  queue.start(scope);
+  const char binary[] = {0, 0x7f, 0x10};
+  assert(files.put("record","hello",1,0,binary,sizeof binary) == 0);
+  assert(db.get("record","hello") == ARC_DATABASE_BUSY);
+  pump(); assert(files.poll() == 204 && launches == 5);
+  assert(files.get("record","hello") == 0); pump();
+  assert(files.poll() == 200 && files.result.length == sizeof binary);
+  assert(files.read(chunk,sizeof chunk) == sizeof binary && !memcmp(chunk,binary,sizeof binary));
+  assert(files.erase("record","hello",1,files.result.revision) == 0);
+  pump(); assert(files.poll() == 204 && !files.result.revision);
+  assert(files.put("record","hello",1,0,binary,1) == 0);
+  pump(); assert(files.poll() == 204);
+  assert(db.get("record","hello") == 0); pump();
+  // Fixture storage isn't realm/kind scoped; JSON validation still rejects this binary data.
+  assert(db.poll() == ARC_DATABASE_PROTOCOL && launches == 6);
+  puts("Cloud Data Files scoped binary wire and SDK verified with synthetic transport.");
   puts("Cloud Database scoped wire + async SDK: 4096-byte CAS/read/delete, exact identity, busy, cancellation/drain, Wi-Fi loss, lease expiry, separate Development/Testers/Store launches; synthetic transport only.");
 }

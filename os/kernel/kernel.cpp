@@ -966,10 +966,15 @@ void devCommand(int c) {
 }
 
 #ifndef ARCLET_STUDIO_QEMU
-bool cloudStoreScope(cloud_database::Scope &scope, const loader::Module &m, FILE *file, size_t size) {
+bool cloudInstalledScope(cloud_database::Scope &scope, const loader::Module &m, FILE *file, size_t size) {
   const auto &a = m.info.manifest;
   if (!file || !size || a.kind != ARC_KIND_GAME || !((a.needs|a.uses)&ARC_FEAT_CLOUD_DATABASE) ||
-      !m.info.signer || strcmp(m.info.cert_name,"store") || !g_host.idLinked()) return false;
+      !g_host.idLinked()) return false;
+  // Decided from verified loader state, not from game.json or an SDK flag.
+  const auto realm = cloud_database::installedRealm(m.info.signer ? m.info.signer : "",
+      m.info.cert_name, ARCLET_DEV_MODE);
+  if (realm == cloud_database::InstalledRealm::None) return false;
+  scope.developer = realm == cloud_database::InstalledRealm::Development;
   if (fseek(file,0,SEEK_SET)) return false;
   Sha512 sha;
   sha.init();
@@ -1125,7 +1130,7 @@ int launch(const std::string &id) {
     if (file) err = loader::loadNativeFile(file.get(), size, caps::displayModes(), m);
 #ifndef ARCLET_STUDIO_QEMU
     if (err == loader::Error::None && needsDatabaseRadio)
-      cloudStoreScope(databaseScope,m,file.get(),size);
+      cloudInstalledScope(databaseScope,m,file.get(),size);
 #endif
     if (!m.resource_file) file.reset();
   }

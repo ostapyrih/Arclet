@@ -12,6 +12,7 @@ Lease lease;
 bool connected = true;
 uint64_t clockUs = 0;
 uint32_t expectedJob = 17;
+bool expectedDeveloper = false;
 int launches = 0, requests = 0;
 uint64_t revision = 0;
 std::string stored;
@@ -38,7 +39,7 @@ Response localServer(void *ctx, const Request &r, char *out, size_t cap) {
     assert(r.body.find("\"version\":256") != std::string::npos);
     assert(r.body.find(std::string(128,'f')) != std::string::npos);
     assert(r.body.find(device) != std::string::npos && r.body.find(paired) == std::string::npos);
-    assert(r.body.find("\"job\":" + std::to_string(expectedJob) + "}") != std::string::npos);
+    assert(r.body.find("\"job\":" + std::to_string(expectedJob) + (expectedDeveloper ? ",\"developer\":true}" : "}")) != std::string::npos);
     const auto body = "{\"credential\":\"" + leaseToken + "\",\"expiresIn\":120}";
     assert(body.size() <= cap);
     memcpy(out,body.data(),body.size());
@@ -71,6 +72,14 @@ void pump() {
 }
 
 int main() {
+  assert(installedRealm("store (via project)", "store", true) == InstalledRealm::Production);
+  assert(installedRealm("store (via project)", "store", false) == InstalledRealm::Production);
+  assert(installedRealm("", "", true) == InstalledRealm::Development);
+  assert(installedRealm("dev", "", true) == InstalledRealm::Development);
+  assert(installedRealm("", "", false) == InstalledRealm::None);
+  assert(installedRealm("dev", "", false) == InstalledRealm::None);
+  assert(installedRealm("system (via project)", "system", true) == InstalledRealm::None);
+  assert(installedRealm("unknown", "", true) == InstalledRealm::None);
   SystemApi api{};
   api.caps = caps;
   api.local = dispatch;
@@ -136,5 +145,11 @@ int main() {
   assert(db.get("record","hello") == 0); pump();
   assert(db.poll() == 404 && launches == 3);  // new Store launch, do not reuse Testers lease
   assert(sizeof(ArcLocal) == 256 && ARC_GAME_RPC == 12 && ARC_SESSION_BEGIN == 10);
-  puts("Cloud Database scoped wire + async SDK: 4096-byte CAS/read/delete, exact identity, busy, cancellation/drain, Wi-Fi loss, lease expiry, separate Testers/Store launch; synthetic transport only.");
+  queue.stop();
+  scope.developer = expectedDeveloper = true;
+  queue.start(scope);
+  assert(db.get("record","hello") == 0);
+  pump();
+  assert(db.poll() == 404 && launches == 4);  // new owner dev session, never reuse Store
+  puts("Cloud Database scoped wire + async SDK: 4096-byte CAS/read/delete, exact identity, busy, cancellation/drain, Wi-Fi loss, lease expiry, separate Development/Testers/Store launches; synthetic transport only.");
 }

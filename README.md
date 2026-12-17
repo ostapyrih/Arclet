@@ -18,8 +18,8 @@ An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 > Bluetooth LE gamepads, an experimental Java ME runtime and Arclet Network: Arclet ID, friends, chat and
 > Cloud Database for games. Settings, Games, Players, Arclet ID, Friends and Chat are system apps built
 > into the firmware; the Store and Java ME come from the catalog. Local ESP-NOW play is still to come,
-> and cloud saves and online play are being tested. The native game ABI is frozen at 0.1 and grows only by appending,
-> so games built for it keep working ([policy](os/native-game-abi.md)). The SDK helpers and tools may still change before 1.0.
+> and cloud saves and online play are being tested. The game ABI, SDK and tools still change
+> freely before 1.0: games are rebuilt rather than kept compatible.
 
 ## Components
 

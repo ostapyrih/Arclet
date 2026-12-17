@@ -7,8 +7,8 @@ static ArcCaps caps{};
 static SystemApi api{};
 const SystemApi *arc_sys = &api;
 namespace arclet::hal::net {
-int httpGet(const char *url, Sink sink, void *ctx, int32_t *, bool probe) {
-  assert(probe && std::string(url) == ARCLET_NETWORK_URL "/api/v1/status");
+int apiGet(const char *url, Sink sink, void *ctx) {
+  assert(std::string(url) == ARCLET_NETWORK_URL "/api/v1/status");
   ++calls;
   for (uint8_t c : body) if (!sink(ctx, &c, 1)) return -4;
   return code;

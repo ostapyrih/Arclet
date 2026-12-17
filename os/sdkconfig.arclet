@@ -61,6 +61,8 @@ CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
 # CONFIG_MBEDTLS_ECP_DP_BP384R1_ENABLED is not set
 # CONFIG_MBEDTLS_ECP_DP_BP512R1_ENABLED is not set
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+# Resume the Arclet Network session: a reconnect skips the key exchange and the chain.
+CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
 # CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA is not set
 # Six hardware RX buffers match the default block-ack window and save 6,400 B.
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6

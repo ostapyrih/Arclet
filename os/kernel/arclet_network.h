@@ -28,7 +28,7 @@ class Service {
       rest.remove_prefix(n);
       return true;
     };
-    int code = hal::net::httpGet(ARCLET_NETWORK_URL "/api/v1/status", sink, &reply, nullptr, true);
+    int code = hal::net::apiGet(ARCLET_NETWORK_URL "/api/v1/status", sink, &reply);
     available = last_ready = code == 200 && reply.empty();
     interval = last_ready ? 60000 : interval >= 60000 ? 120000 : interval * 2;
     return true;

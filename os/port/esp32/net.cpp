@@ -3,6 +3,7 @@
 #include <esp_crt_bundle.h>
 #include <esp_event.h>
 #include <esp_http_client.h>
+#include <esp_timer.h>
 #include <esp_netif.h>
 #include <esp_sntp.h>
 #include <esp_wifi.h>
@@ -59,6 +60,7 @@ bool openEthernet() {
 }  // namespace
 
 void stop() {
+  apiRelease();
   if (g_started && !g_failed && ethernet) esp_eth_stop(ethernet);
   if (glue) esp_eth_del_netif_glue(glue);
   if (g_netif) esp_netif_destroy(g_netif);
@@ -150,6 +152,7 @@ void connect(const char *ssid, const char *pass) {
 }
 
 void stop() {
+  apiRelease();
   g_state = State::Off;
   g_station_started = false;
   if (g_started) {  // off for real: a game gets the radio's memory back
@@ -304,54 +307,154 @@ int64_t unixTimeMillis() {
   return int64_t(now.tv_sec) * 1000 + now.tv_usec / 1000;
 }
 
-// Fixed-origin identity requests. No redirect, retry, body logging or game access.
+// ---- Arclet Network: one client for every request to it. The client keeps the TLS
+// session, so a new connection resumes it (no key exchange, no certificate chain), and keeps
+// its connection while requests follow each other. No redirect, retry of an answered
+// request, body logging or game access.
+namespace {
+esp_http_client_handle_t g_api = nullptr;
+std::string g_api_origin;
+bool g_api_open = false;    // a connection may still be open
+uint32_t g_api_used = 0;    // when the last request ended
+// An older socket may have been closed by the server: reconnect (resumed) instead.
+constexpr uint32_t kApiIdleMs = 45000;
+
+uint32_t nowMs() { return uint32_t(esp_timer_get_time() / 1000); }
+
+std::string originOf(const char *url) {
+  const char *host = strstr(url, "://");
+  const char *path = host ? strchr(host + 3, '/') : nullptr;
+  return path ? std::string(url, size_t(path - url)) : std::string(url);
+}
+
+// The client set up for this request. reused = it goes over a connection already open.
+esp_http_client_handle_t api(const char *url, esp_http_client_method_t method, int timeout_ms, bool &reused) {
+  const std::string origin = originOf(url);
+  if (g_api && origin != g_api_origin) {
+    esp_http_client_cleanup(g_api);
+    g_api = nullptr;
+    g_api_open = false;
+  }
+  if (!g_api) {
+    esp_http_client_config_t cfg = {};
+    cfg.url = url;
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.timeout_ms = timeout_ms;
+    cfg.disable_auto_redirect = true;
+    cfg.method = method;
+    cfg.user_agent = "Arclet";
+    cfg.keep_alive_enable = true;
+    cfg.save_client_session = true;
+    g_api = esp_http_client_init(&cfg);
+    if (!g_api) return nullptr;
+    g_api_origin = origin;
+  } else {
+    if (g_api_open && nowMs() - g_api_used >= kApiIdleMs) {
+      esp_http_client_close(g_api);
+      g_api_open = false;
+    }
+    if (esp_http_client_set_url(g_api, url) != ESP_OK) return nullptr;
+    esp_http_client_set_method(g_api, method);
+    esp_http_client_set_timeout_ms(g_api, timeout_ms);
+  }
+  if (method == HTTP_METHOD_GET) esp_http_client_delete_header(g_api, "Content-Type");
+  else esp_http_client_set_header(g_api, "Content-Type", "application/json");
+  reused = g_api_open;
+  return g_api;
+}
+
+// Opens the request; a new connection says how long it took (resumed ones are quick).
+bool apiOpen(esp_http_client_handle_t c, size_t length, bool reused) {
+  const uint32_t started = nowMs();
+  const bool ok = esp_http_client_open(c, int(length)) == ESP_OK;
+  if (!reused) hal::log("[net] Arclet Network %s in %u ms\n", ok ? "connected" : "not reached", unsigned(nowMs() - started));
+  return ok;
+}
+
+void apiDone(esp_http_client_handle_t c, bool keep) {
+  keep = keep && esp_http_client_is_complete_data_received(c) && esp_http_client_is_persistent_connection(c);
+  if (!keep) esp_http_client_close(c);
+  g_api_open = keep;
+  g_api_used = nowMs();
+}
+}  // namespace
+
+void apiRelease() {
+  if (g_api && g_api_open) esp_http_client_close(g_api);
+  g_api_open = false;
+}
+
 static int post(const char *url, const std::string &body, std::string *response, Receive receive, void *ctx,
                 size_t responseLimit = 0) {
-  esp_http_client_config_t cfg = {};
-  cfg.url = url;
-  cfg.crt_bundle_attach = esp_crt_bundle_attach;
-  cfg.timeout_ms = receive ? 20000 : 6000;
-  cfg.disable_auto_redirect = true;
-  cfg.method = HTTP_METHOD_POST;
-  auto c = esp_http_client_init(&cfg);
-  if (!c) return 0;
-  int status = 0;
-  if (esp_http_client_set_header(c, "Content-Type", "application/json") == ESP_OK &&
-      esp_http_client_open(c, body.size()) == ESP_OK &&
-      esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
-      esp_http_client_fetch_headers(c) >= 0) {
-    status = esp_http_client_get_status_code(c);
-    if (status == 200 && receive) {
-      const auto length = esp_http_client_get_content_length(c);
-      if (length <= 0 || length > 4 * 1024 * 1024 + 4096) status = 0;
-      else {
-        struct Stream { esp_http_client_handle_t client; size_t left; } stream{c, size_t(length)};
-        status = receive(ctx, uint32_t(length), [](void *opaque, uint8_t *dst, size_t count) {
-          auto &s = *static_cast<Stream *>(opaque);
-          if (count > s.left) return false;
-          while (count) {
-            int n = esp_http_client_read(s.client, reinterpret_cast<char *>(dst), int(count));
-            if (n <= 0) return false;
-            dst += n;
-            count -= n;
-            s.left -= n;
-          }
-          // Release TLS buffers before the installer allocates the inflate workspace.
-          if (!s.left) esp_http_client_close(s.client);
-          return true;
-        }, &stream);
+  for (int attempt = 0;; ++attempt) {
+    bool reused = false;
+    auto c = api(url, HTTP_METHOD_POST, receive ? 20000 : 6000, reused);
+    if (!c) return 0;
+    int status = 0;
+    bool answered = false;
+    if (apiOpen(c, body.size(), reused) &&
+        esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
+        esp_http_client_fetch_headers(c) >= 0) {
+      answered = true;
+      status = esp_http_client_get_status_code(c);
+      if (status == 200 && receive) {
+        const auto length = esp_http_client_get_content_length(c);
+        if (length <= 0 || length > 4 * 1024 * 1024 + 4096) status = 0;
+        else {
+          struct Stream { esp_http_client_handle_t client; size_t left; } stream{c, size_t(length)};
+          status = receive(ctx, uint32_t(length), [](void *opaque, uint8_t *dst, size_t count) {
+            auto &s = *static_cast<Stream *>(opaque);
+            if (count > s.left) return false;
+            while (count) {
+              int n = esp_http_client_read(s.client, reinterpret_cast<char *>(dst), int(count));
+              if (n <= 0) return false;
+              dst += n;
+              count -= n;
+              s.left -= n;
+            }
+            // Release TLS buffers before the installer allocates the inflate workspace.
+            if (!s.left) esp_http_client_close(s.client);
+            return true;
+          }, &stream);
+        }
+      } else if (status == 200) {
+        const size_t limit = responseLimit ? responseLimit : (strstr(url, "/social") || strstr(url, "/lobby")) ? 2048 : 768;
+        response->resize(limit);
+        int n = esp_http_client_read_response(c, response->data(), response->size());
+        if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
+        else response->resize(n);
       }
-    } else if (status == 200) {
-      const size_t limit = responseLimit ? responseLimit : (strstr(url, "/social") || strstr(url, "/lobby")) ? 2048 : 768;
-      response->resize(limit);
-      int n = esp_http_client_read_response(c, response->data(), response->size());
-      if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
-      else response->resize(n);
     }
+    apiDone(c, answered && status == 200 && !receive);
+    // Only a connection kept from before can fail without the server having seen the
+    // request (it closed the socket while idle): then once more, on a fresh one.
+    if (answered || !reused || attempt) return status;
   }
-  esp_http_client_close(c);
-  esp_http_client_cleanup(c);
-  return status;
+}
+
+int apiGet(const char *url, Sink sink, void *ctx) {
+  for (int attempt = 0;; ++attempt) {
+    bool reused = false;
+    auto c = api(url, HTTP_METHOD_GET, 6000, reused);
+    if (!c) return -1;
+    int status = -3;
+    bool answered = false;
+    if (apiOpen(c, 0, reused) && esp_http_client_fetch_headers(c) >= 0) {
+      answered = true;
+      status = esp_http_client_get_status_code(c);
+      char buf[128];
+      for (;;) {
+        const int n = esp_http_client_read(c, buf, sizeof buf);
+        if (n < 0) { status = -4; break; }
+        if (n == 0) break;
+        if (status == 200 && !sink(ctx, reinterpret_cast<uint8_t *>(buf), size_t(n))) { status = -6; break; }
+      }
+      const auto m = hal::memInfo();
+      hal::log("[network] TLS free=%u largest=%u\n", unsigned(m.data_free), unsigned(m.data_largest));
+    }
+    apiDone(c, answered && status == 200);
+    if (answered || !reused || attempt) return status;
+  }
 }
 
 int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit) {

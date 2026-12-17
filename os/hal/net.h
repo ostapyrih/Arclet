@@ -40,7 +40,6 @@ int64_t unixTimeMillis();  // UTC milliseconds since 1970, or 0 before sync
 // HTTP(S) GET, streamed: `sink` gets the body in pieces and returns false to stop.
 // HTTPS checks the server with the built-in CA bundle. Follows redirects.
 // Returns the HTTP status (200...), or a negative number on a network error.
-int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit = 0);
 using Sink = bool (*)(void *ctx, const uint8_t *data, size_t len);
 int httpGet(const char *url, Sink sink, void *ctx, int32_t *content_length = nullptr, bool probe = false);
 
@@ -55,6 +54,13 @@ struct GetPairStatus {
 };
 // Fetch two resources on the same origin in order, reusing the connection where possible.
 GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second);
+
+// Arclet Network: postJson, postStream and apiGet share one client. Its TLS session lets a
+// new connection skip the key exchange and the certificate chain, and its connection stays
+// open while requests follow each other. Only the network task calls these.
+int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit = 0);
+int apiGet(const char *url, Sink sink, void *ctx);  // a short GET, the status probe
+void apiRelease();  // closes the connection and keeps the session; stop() calls it
 
 // Authenticated POST with a pull reader for packages too large for RAM.
 using Reader = bool (*)(void *, uint8_t *, size_t);

@@ -4,7 +4,7 @@
   "type": "native",
   "name": {"en": "UI test", "uk": "Тест UI"},
   "version": "0.1.0",
-  "min_system": "0.1.41",
+  "min_system": "0.1.47",
   "permissions": ["wifi"],
   "author": "Arclet",
   "license": "GPL-3.0-or-later",

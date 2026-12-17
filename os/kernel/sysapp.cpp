@@ -8,6 +8,7 @@
 #include "engine/api.h"
 #include "kernel/app_bridge.h"
 #include "launcher/launcher.h"
+#include "system/ui_api.h"
 
 namespace arclet::sysapp {
 
@@ -401,6 +402,7 @@ void open(uint32_t permissions) {
   g_api.id_item = idItem;
   g_api.launch_with = launchWith;
   g_api.launch_argument = launchArgument;
+  g_api.ui = &arc::ui::firmwareApi();
   g_active = true;
 }
 

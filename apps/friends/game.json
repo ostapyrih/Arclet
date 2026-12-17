@@ -1,6 +1,6 @@
 {
  "id": "friends", "type": "native", "kind": "system", "embedded": true, "name": {"en": "Friends", "uk": "Друзі"},
- "version": "0.1.0", "min_system": "0.1.43",
+ "version": "0.1.1", "min_system": "0.1.47",
  "permissions": ["social", "launch"],
  "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
  "genre": "system", "description": {"en": "Friends from Arclet ID.", "uk": "Друзі з Arclet ID."}

@@ -7,6 +7,9 @@ endif()
 file(GLOB_RECURSE SRCS ${TRACK_SOURCE_FILES}
      "${ROOT}/os/kernel/*.cpp" "${ROOT}/os/launcher/*.cpp" "${ROOT}/os/drivers/*.cpp" "${ROOT}/os/boards/*.cpp"
      "${ROOT}/os/port/esp32/*.cpp" "${ROOT}/engine/*.cpp")
+# arc::ui, once for all system apps (they link os/system/link instead).
+file(GLOB SYSTEM_UI_SRCS ${TRACK_SOURCE_FILES} "${ROOT}/os/system/*.cpp")
+list(APPEND SRCS ${SYSTEM_UI_SRCS})
 list(FILTER SRCS EXCLUDE REGEX "/os/launcher/sim/")
 # Only package decompression and the RGB332 display adapter are used by the OS.
 list(APPEND SRCS "${ROOT}/apps/j2me/vm/inflate.cpp" "${ROOT}/apps/j2me/midp/natives.cpp")

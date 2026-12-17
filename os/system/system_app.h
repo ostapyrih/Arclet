@@ -314,6 +314,9 @@ typedef struct ArcSystemApi {
   /* Like launch_after, with a word for another system app: launch_argument() there. */
   void (*launch_with)(const char *id, const char *argument);
   const char *(*launch_argument)(void);               /* "" = opened from the home screen */
+
+  /* ---- since 0.1.47 */
+  const void *ui; /* arc::ui::Api (system/ui_api.h): the firmware's arc::ui, shared by all apps */
 } ArcSystemApi;
 
 #ifdef __cplusplus

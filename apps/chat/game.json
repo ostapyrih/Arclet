@@ -1,6 +1,6 @@
 {
  "id": "chat", "type": "native", "kind": "system", "embedded": true, "name": {"en": "Chat", "uk": "Чат"},
- "version": "0.1.0", "min_system": "0.1.43",
+ "version": "0.1.1", "min_system": "0.1.47",
  "permissions": ["social", "launch"],
  "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
  "genre": "system", "description": {"en": "Messages from friends.", "uk": "Повідомлення від друзів."}

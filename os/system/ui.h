@@ -1,6 +1,7 @@
 // arc::ui: the screens of Arclet's own apps (spec 6.5), drawn over the System API with the
-// system's look on colour and mono displays. Built into each system app; no heap, no
-// std::string. Games use arc::game_ui from the public SDK instead.
+// system's look on colour and mono displays. One copy lives in the firmware; apps call it
+// through system/ui_api.h (os/system/link/ui_link.cpp). No heap, no std::string. Games use
+// arc::game_ui from the public SDK instead.
 //
 // A whole screen (list, dialog, keyboard) runs its own frame loop and returns. HOME ends
 // any screen as "back", and closing() is true from then on: return from game_main.

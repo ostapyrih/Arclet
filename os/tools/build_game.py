@@ -173,8 +173,8 @@ def main():
     if meta.get("kind") == "system":  # the System API and arc::ui belong to this repository
         incs.append("-I" + os.path.join(ROOT, "os"))
     java_runtime = os.path.realpath(game_dir) == os.path.join(ROOT, "apps", "j2me")
-    if meta.get("kind") == "system" and not java_runtime:
-        sources += sorted(glob.glob(os.path.join(ROOT, "os", "system", "*.cpp")))
+    if meta.get("kind") == "system" and not java_runtime:  # arc::ui is the firmware's (system/ui_api.h)
+        sources += [os.path.join(ROOT, "os", "system", "link", "ui_link.cpp")]
     # A resource file is a byte range; the game defines its block format and index.
     flash = meta.get("flash_xip", False) or "resources" in meta
     assembly = None

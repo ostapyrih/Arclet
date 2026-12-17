@@ -1,6 +1,6 @@
 {
  "id": "arclet-id", "type": "native", "kind": "system", "embedded": true, "name": {"en": "Arclet ID", "uk": "Arclet ID"},
- "version": "0.1.0", "min_system": "0.1.43",
+ "version": "0.1.1", "min_system": "0.1.47",
  "permissions": ["account", "players"],
  "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
  "genre": "system", "description": {"en": "Sign in with Arclet ID.", "uk": "Вхід через Arclet ID."}

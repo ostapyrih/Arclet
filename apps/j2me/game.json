@@ -6,6 +6,7 @@
   "name": {"en": "Java ME", "uk": "Java ME"},
   "version": "0.1.6",
   "min_system": "0.1.28",
+  "permissions": ["java"],
   "requires": {"buttons": []},
   "uses": {"buttons": ["core"]},
   "author": "Arclet",

@@ -98,7 +98,7 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
   const auto error = verifyInstall(f, size, modes, m.info);
   if (error != Error::None) return error;
   if (!m.info.signer || !systemTrusted(m.info) || m.info.manifest.kind != ARC_KIND_SYSTEM ||
-      strcmp(m.info.manifest.id, "j2me")) return Error::UntrustedKey;
+      !(m.info.permissions & ARC_PERM_JAVA) || strcmp(m.info.manifest.id, "j2me")) return Error::UntrustedKey;
   const auto &s = m.info.segment;
   uint32_t header[2];
   if (s.data_size < sizeof header || !readAt(f, s.offset + s.text_size, header, sizeof header) ||

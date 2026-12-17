@@ -1,6 +1,6 @@
 #include "kernel/volumes.h"
 #include "kernel/kernel.h"
-#include <arclet/java_host.h>
+#include "system/java_host.h"
 #include "kernel/diagnostics.h"
 
 #include <stdio.h>
@@ -92,11 +92,6 @@ class FirmwareHost : public launcher::LauncherHost {
   hal::Fs::Usage storage_usage_, card_usage_;
   bool usage_running_ = false, usage_requested_ = false, usage_ready_ = false;
   bool card_offer_shown_ = false;
-
-  // The library, the profiles and the Store job belong to the kernel's main task. While a
-  // system app is open its own task reads them through this host, next to the background
-  // service: both sides hold this lock for one short call.
-  std::mutex system_mutex_;
 
   static void measureStorage(void *arg) {
     auto &host = *static_cast<FirmwareHost *>(arg);
@@ -218,8 +213,8 @@ class FirmwareHost : public launcher::LauncherHost {
     return {now.active, now.title, now.progress};
   }
   void runBackground(const std::string &open_app) {
-    std::lock_guard<std::mutex> lock(system_mutex_);
     settleStore();
+    sysapp::service();  // what the open system app asked for
     service().tick(open_app);
   }
 
@@ -341,17 +336,14 @@ class FirmwareHost : public launcher::LauncherHost {
       return g;
   }
   launcher::StoreInfo store() override {
-    std::lock_guard<std::mutex> lock(system_mutex_);
     return storeInfo(false);
   }
   launcher::StoreInfo storeBrowse(uint64_t known) override {
-    std::lock_guard<std::mutex> lock(system_mutex_);
     return storeInfo(true, known);
   }
   void storePage(uint32_t page) override { network::storePage(page); }
   void storeDetail(const std::string &id) override { network::storeDetail(id); }
   int storeDetailStatus(launcher::StoreGame &out) override {
-    std::lock_guard<std::mutex> lock(system_mutex_);
     auto st = network::status();
     if (st.detail_loading) return 0;
     if (!st.detail) return -1;
@@ -419,7 +411,6 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   void storeRefresh() override { network::storeRefresh(); }
   void storeInstall(const std::string &id) override {
-    std::lock_guard<std::mutex> lock(system_mutex_);
     playerInstall = id;
     playerUpdate = library::find(id.c_str()) != nullptr;
     playerInstallEnded = 0;
@@ -1107,7 +1098,7 @@ int launch(const std::string &id) {
     settings::save();
   }
   printMemory("game loaded");
-  sysapp::setActive(app);
+  if (app) sysapp::open(m.info.permissions);
   runner::LaunchStatus launch;
   if (!app) playtime::begin(settings::get().players.active, id, m.info.manifest.game_version);
   // The radio stays on for an app, so background work goes on next to it.
@@ -1128,7 +1119,7 @@ int launch(const std::string &id) {
     g_message = text;
   }
   runner::closeMatch();
-  sysapp::setActive(false);
+  sysapp::close();
   const std::string next = sysapp::takeLaunch();  // "Play" in the Store
   if (!next.empty()) g_launch = next;
   loader::unload(m);

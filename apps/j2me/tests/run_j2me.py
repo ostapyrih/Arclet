@@ -42,7 +42,7 @@ for name, (raw, level) in samples.items():
 FLAGS = ["c++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-ffp-contract=off", "-fsanitize=address,undefined",
           "-I", VM]
 root = os.path.join(VM, "..", "..")
-vm_flags = FLAGS + ["-I", root, "-I", os.path.join(root, "build/toolchain/sdk/engine/include")]
+vm_flags = FLAGS + ["-I", root, "-I", os.path.join(root, "os"), "-I", os.path.join(root, "build/toolchain/sdk/engine/include")]
 exe = os.path.join(tmp, "j2me_test")
 cpp = [os.path.join(VM, "vm", f) for f in ("inflate.cpp", "zip.cpp", "classfile.cpp")]
 subprocess.run(FLAGS + [os.path.join(HERE, "j2me_test.cpp")] + cpp + ["-o", exe], check=True)

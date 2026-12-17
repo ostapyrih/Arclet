@@ -21,13 +21,19 @@ class AppSimHost : public arclet::launcher::sim::SimHost {
 extern const void *(*arclet_sim_system_app)();  // os/sim/sim_main.cpp
 
 namespace {
+// The module's own "permissions" (sim_build.py), or fewer for a test.
+uint32_t permissions() {
+  const char *less = getenv("ARCLET_SIM_PERMISSIONS");
+  return less ? uint32_t(atoi(less)) : uint32_t(ARCLET_SIM_APP_PERMISSIONS);
+}
+
 const void *systemApp() {
   static AppSimHost *host = nullptr;
   if (!host) {
     arclet::launcher::sim::g_sys = &arclet::engine::api();
     host = new AppSimHost;
-    arclet::sysapp::begin(*host);
-    arclet::sysapp::setActive(true);
+    arclet::sysapp::begin(*host, true);
+    arclet::sysapp::open(permissions());
   }
   return arclet::sysapp::api();
 }

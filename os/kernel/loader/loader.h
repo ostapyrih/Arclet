@@ -10,6 +10,8 @@
 #include <arclet/arc_format.h>
 #include <arclet/system_api.h>
 
+#include "system/system_app.h"
+
 namespace arclet::loader {
 
 enum class Error {
@@ -28,6 +30,7 @@ enum class Error {
   WrongArch,      // no code for this chip in the module
   NoDataBlock,    // enough DRAM in total, but no single block large enough
   TestExpired,    // missing time, not yet valid or expired private-test permit
+  NeedsSystem,    // a system app for a newer OS: its version, or a permission unknown here
 };
 const char *errorName(Error e);
 
@@ -38,7 +41,13 @@ struct Info {
   const char *signer = nullptr;  // "project", "dev", or the publisher's name; nullptr = unsigned
   char signer_buf[40] = {};
   char cert_name[24] = {};       // signed through a publisher certificate: its name; "" = by a root itself
+  uint32_t permissions = 0;      // a system app: ARC_PERM_*
 };
+
+// The system app's own part of the manifest (system_app.h): what it may do and the OS it
+// needs. block: the manifest_size - sizeof(ArcManifest) bytes after ArcManifest; none for an
+// app published before permissions existed.
+Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions);
 
 // May a module, as verified, use the system apps' privileged API (system_app.h)? Signed by
 // a root key itself, or by a key a root vouched for as "system" or "store"; an unsigned

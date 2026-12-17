@@ -3,7 +3,7 @@
 // ArcSystemApi; the console fetches and checks everything itself.
 #include <stddef.h>
 #include <arclet/arclet.h>
-#include <arclet/system_app.h>
+#include "system/system_app.h"
 #include <stdio.h>
 #include <string.h>
 

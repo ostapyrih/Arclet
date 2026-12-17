@@ -141,12 +141,31 @@ The Store app is not in the firmware: it is a module in [`apps/store`](../apps/s
 card offers to install it when missing or update it from signed system metadata when obsolete.
 Store does not appear in the games list.
 
-A system app gets `system_app()` (`engine/include/arclet/system_app.h` in the SDK): the launcher's widgets
-(lists, dialogs, tiles, progress bar, the Wi-Fi screen) and the store calls (catalog, refresh,
-install, start a game when the app exits). The kernel starts a module as a system app only if
-it is signed by a root key itself, or by a key a root vouched for under the name "system" or
-"store" (`loader::systemTrusted`); the catalog lists only the ids in Arclet-Store's
-`system_apps`. Firmware keeps what the console needs offline: loader, drivers, saves, the
+A system app gets `system_app()`: the System API ([`os/system/system_app.h`](system/system_app.h)),
+a contract inside this repository that the public SDK does not contain. The kernel starts a
+module as a system app only if it is signed by a root key itself, or by a key a root vouched
+for under the name "system" or "store" (`loader::systemTrusted`); the catalog lists only the
+ids in Arclet-Store's `system_apps`.
+
+`game.json` of a system app names its `"permissions"` (`store`, `launch`, `wifi`, `java`) and
+the oldest OS it runs on (`"min_system"`). Both are packed behind `ArcManifest`, so the
+signature covers them, and are checked at installation and at every start
+(`loader::checkSystem`). An app that needs a newer OS, or a permission this OS does not know,
+is refused; a request without its permission does nothing.
+
+The app runs in its own task and never calls the kernel directly. `os/kernel/app_bridge.h`
+queues its requests for the main task and gives it snapshots of the state; a read after a
+request already shows the result of that request.
+
+`arc::ui` ([`os/system/ui.h`](system/ui.h)) is the library such an app draws with: status bar,
+list, dialog, on-screen keyboard, progress, on colour and mono displays, without a heap.
+`os/tests/ui-app` shows every screen; `python3 os/tests/run_system_ui.py` runs it in the
+simulator. Games have their own kit, `arc::game_ui`, in the SDK.
+
+`"embedded": true` builds an app from `apps/` into the firmware image (this chip's code only).
+A newer compatible version from the catalog replaces the built-in one.
+
+Firmware keeps what the console needs offline: loader, drivers, saves, the
 launcher with settings and Wi-Fi, and system updates.
 
 ## Bluetooth gamepads (spec 6.3)

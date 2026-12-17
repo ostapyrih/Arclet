@@ -150,7 +150,9 @@ int main(int argc, char **argv) {
     }
     const char last = argv[i + 1][strlen(argv[i + 1]) - 1];
     const bool sys_ok = last == 's' ? loader::systemTrusted(m.info) : last == 'n' ? !loader::systemTrusted(m.info) : true;
-    const bool ok = int(e) == atoi(argv[i + 1]) && staged_error == e && file_error == e && sys_ok;
+    const char *wanted = strchr(argv[i + 1], 'p');  // "0p5": accepted with these permissions
+    const bool may = !wanted || m.info.permissions == strtoul(wanted + 1, nullptr, 0);
+    const bool ok = int(e) == atoi(argv[i + 1]) && staged_error == e && file_error == e && sys_ok && may;
     const char *name = strrchr(argv[i], '/') ? strrchr(argv[i], '/') + 1 : argv[i];
     printf("%s %s: %s%s%s%s\n", ok ? "ok  " : "FAIL", name, loader::errorName(e), m.info.signer ? ", signer " : "",
            m.info.signer ? m.info.signer : "", last == 's' ? ", may be a system app" : last == 'n' ? ", not a system app" : "");

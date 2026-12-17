@@ -2,6 +2,7 @@
 """Loader test on the host: .arc files signed in Python (root key, publisher + certificate,
 forged and broken variants) must be accepted or refused by the firmware's C++ loader."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -16,7 +17,7 @@ import arcpack  # noqa: E402
 import ed25519  # noqa: E402
 
 # loader::Error values
-OK, BAD_HEADER, BAD_ABI, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH = 0, 1, 2, 7, 8, 9, 10, 12
+OK, BAD_HEADER, BAD_ABI, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH, NEEDS_SYSTEM = 0, 1, 2, 7, 8, 9, 10, 12, 15
 
 tmp = tempfile.mkdtemp()
 root, dev, other, pub, pub2 = (os.urandom(32) for _ in range(5))
@@ -37,8 +38,8 @@ with open(os.path.join(tmp, "arc_keys.h"), "w") as f:
 major, minor = arcpack.read_abi()
 
 
-def module(arch=1, ram=0, abi=(major, minor)):
-    manifest = arcpack.pack_manifest("test", None, ram)
+def module(arch=1, ram=0, abi=(major, minor), manifest=None):
+    manifest = manifest or arcpack.pack_manifest("test", None, ram)
     hsize = struct.calcsize(arcpack.HEADER_FMT)
     seg_off = hsize + len(manifest)
     body_off = seg_off + struct.calcsize(arcpack.SEGMENT_FMT)
@@ -122,6 +123,37 @@ with open(os.path.join(tmp, "test_permits.h"), "w") as f:
         ("wrongMagic", test_permit(magic=b"ARSG")),
     ):
         f.write(f'static constexpr const char *{label} = "{permit}";\n')
+# System apps: permissions and the oldest OS are part of the signed manifest.
+meta = Path(tmp) / "game.json"
+
+
+def app(permissions=("store", "wifi"), min_system="0.1.41", block=None):
+    meta.write_text(json.dumps({"kind": "system", "permissions": permissions, "min_system": min_system}))
+    manifest = arcpack.pack_manifest("app", meta, 0)
+    size = struct.calcsize(arcpack.SYSTEM_FMT)
+    return module(manifest=manifest if block is None else manifest[:-size] + block(manifest[-size:]))
+
+
+case("app_permissions", sign(app(), root), OK, "p5")
+case("app_without_permissions", sign(app(permissions=[]), root), OK, "p0")
+case("app_before_permissions", sign(app(block=lambda b: b""), root), OK, "p15")
+case("app_for_newer_os", sign(app(min_system="0.1.42"), root), NEEDS_SYSTEM)
+case("app_for_next_major", sign(app(min_system="1.0.0"), root), NEEDS_SYSTEM)
+case("app_unknown_permission", sign(app(block=lambda b: b[:8] + struct.pack("<I", 1 << 20) + b[12:]), root), NEEDS_SYSTEM)
+case("app_longer_block", sign(app(block=lambda b: b[:4] + struct.pack("<H", 20) + b[6:] + bytes(4)), root), OK, "p5")
+case("app_short_block", sign(app(block=lambda b: b[:12]), root), BAD_HEADER)
+case("app_block_without_magic", sign(app(block=lambda b: bytes(4) + b[4:]), root), BAD_HEADER)
+changed = bytearray(sign(app(), root))
+changed[changed.index(struct.pack("<I", arcpack.ARC_SYSTEM_MANIFEST_MAGIC)) + 8] ^= 2
+case("app_permissions_changed", changed, BAD_SIG)
+for bad in ({"permissions": ["root"]}, {"permissions": ["wifi", "wifi"]}, {"permissions": None}, {"min_system": "1"},
+            {"min_system": "0.1.256"}):
+    meta.write_text(json.dumps({"kind": "system", "permissions": [], "min_system": "0.1.41", **bad}))
+    try:
+        arcpack.pack_manifest("app", meta, 0)
+    except SystemExit:
+        continue
+    raise AssertionError(f"packed {bad}")
 flipped = bytearray(sign(module(), root))
 flipped[40] ^= 1
 case("bit_flipped", bytes(flipped), BAD_SIG)
@@ -141,7 +173,7 @@ include = Path(ROOT) / "build/toolchain/sdk/engine/include"
 
 def build_loader(output, api_include, signer=True):
     flags = [f'-DARCLET_TEST_SIGNER_HEX="{test_pub.hex()}"'] if signer else []
-    subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", *flags, "-I", tmp, "-I", os.path.join(ROOT, "os"),
+    subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", '-DARCLET_VERSION="0.1.41"', *flags, "-I", tmp, "-I", os.path.join(ROOT, "os"),
                     "-I", str(api_include), "-I", ROOT, "-include", "engine/native_abi_0_1.h",
                     os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
                     os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", output], check=True)

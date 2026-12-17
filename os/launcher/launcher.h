@@ -11,7 +11,7 @@
 #include "profiles.h"
 #include "identity.h"
 #include "storage_types.h"
-#include <arclet/system_app.h>
+#include "system/system_app.h"
 
 namespace arclet::launcher {
 
@@ -91,6 +91,10 @@ struct PadInfo {
   bool paired = false;  // a gamepad is remembered
   std::string name;     // the connected one
 };
+
+// Local minutes since midnight for the status bar (UTC, or Kyiv time for Ukrainian);
+// -1 before the clock is set.
+int localMinutes(int64_t unix_time, int language);
 
 class LauncherHost {
  public:
@@ -179,6 +183,7 @@ class LauncherHost {
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
   virtual int64_t unixTime() { return 0; }  // UTC seconds; 0 before clock sync
+  virtual int clock() { return localMinutes(unixTime(), setting("lang")); }
 };
 
 // Shows the menu until the player picks a game; returns its id.
@@ -198,7 +203,7 @@ bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &titl
 
 const char *uiText(int lang, int id);
 
-// The launcher's widgets for a system app (arclet/system_app.h): its look, lists, dialogs
+// The launcher's widgets for a system app (system/system_app.h): its look, lists, dialogs
 // and the Wi-Fi screen, drawn with `sys` while the app runs.
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host);  // launcher strings for the kernel (Str ids from ui_text.h)
 bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host);

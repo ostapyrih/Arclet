@@ -1,10 +1,10 @@
-// System apps (engine/include/arclet/system_app.h): modules of kind "system", such as
-// the Store, that get the launcher's widgets and the privileged ArcSystemApi.
+// System apps (os/system/system_app.h): modules of kind "system", such as the Store, that
+// get the system's widgets and the privileged ArcSystemApi. Requests and snapshots cross
+// to the kernel's main task through AppBridge.
 #pragma once
 #include <string>
 
-#include <arclet/system_app.h>
-
+#include "system/system_app.h"
 
 namespace arclet::launcher {
 class LauncherHost;
@@ -12,14 +12,18 @@ class LauncherHost;
 
 namespace arclet::sysapp {
 
-// The host the launcher uses: the apps' widgets and store calls go through it.
+// The kernel's host: only the main task calls it, from open(), service() and close().
 void begin(launcher::LauncherHost &host);
+// One task does everything (the simulator): the app's own reads serve its requests.
+void begin(launcher::LauncherHost &host, bool one_task);
 
+// Around a trusted system app's run. SystemApi::system_app() returns the API in between.
+void open(uint32_t permissions);
+void service();  // from the loop that supervises the app
+void close();
 
-// While a trusted system app runs: SystemApi::system_app() returns the API.
-void setActive(bool on);
 void setJavaHost(const ArcJavaHost *host);
-const void *api();  // the engine's system_app hook: nullptr unless active
+const void *api();  // the engine's system_app hook: nullptr unless an app is open
 
 // The game the app asked to start after it returns ("Play"); "" = none. Clears it.
 std::string takeLaunch();

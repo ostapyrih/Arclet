@@ -170,7 +170,11 @@ def main():
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
     add_jet(meta, incs, sources)
     sources += sorted(glob.glob(os.path.join(ROOT, "build", "toolchain", "sdk", "sdk", "runtime", "*.c*")))
+    if meta.get("kind") == "system":  # the System API and arc::ui belong to this repository
+        incs.append("-I" + os.path.join(ROOT, "os"))
     java_runtime = os.path.realpath(game_dir) == os.path.join(ROOT, "apps", "j2me")
+    if meta.get("kind") == "system" and not java_runtime:
+        sources.append(os.path.join(ROOT, "os", "system", "ui.cpp"))
     # A resource file is a byte range; the game defines its block format and index.
     flash = meta.get("flash_xip", False) or "resources" in meta
     assembly = None
@@ -260,7 +264,7 @@ def main():
              *(["-Wl,--export=arc_world"] if "world" in meta or meta.get("sessions", {}).get("save") else []), source, "-o", wasm])
         pack += ["--server", wasm]
     run(pack)
-    if meta.get("per_arch_download"):
+    if meta.get("per_arch_download") or (meta.get("kind") == "system" and meta.get("embedded")):
         for arch in arches:
             out = os.path.join(BUILD, "games", f"{game_id}.{arch}.arc")
             elf = os.path.join(BUILD, "games", f"{game_id}.{arch}.elf")

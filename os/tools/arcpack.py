@@ -88,6 +88,10 @@ def pack_segment(elf_path):
     text_bytes = bytearray(elf.data(text))
     data_bytes = bytearray(elf.data(data)) if data and data[5] else bytearray()
     bss_size = bss[5] if bss else 0
+    # With an empty .data the SDK's linker script put .bss right behind the code: the module
+    # would write over memory that is not its own.
+    if bss_size and not DATA_BASE <= bss[3] < DATA_BASE + (1 << 28):
+        die(f"{elf_path}: .bss is linked at {bss[3]:#x}, outside the data segment")
     text_end = len(text_bytes)
     data_end = DATA_BASE + len(data_bytes) + bss_size
 
@@ -275,6 +279,23 @@ def bits(names, table, what):
 KINDS = {"game": 0, "system": 1}
 
 
+# System apps (os/system/system_app.h): what each may do, signed with the module.
+PERMISSIONS = {"store": 1, "launch": 2, "wifi": 4, "java": 8}
+ARC_SYSTEM_MANIFEST_MAGIC, SYSTEM_FMT = 0x50535241, "<IHHII"
+
+
+def system_block(meta):
+    asked = meta.get("permissions")
+    if not isinstance(asked, list) or len(set(asked)) != len(asked):
+        die('a system app lists its "permissions" in game.json ([] = none)')
+    version = str(meta.get("min_system", ""))
+    if not re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", version) or max(map(int, version.split("."))) > 255:
+        die('a system app names the oldest OS it runs on: "min_system": "X.Y.Z"')
+    major, minor, patch = map(int, version.split("."))
+    return struct.pack(SYSTEM_FMT, ARC_SYSTEM_MANIFEST_MAGIC, struct.calcsize(SYSTEM_FMT), 0,
+                       bits(asked, PERMISSIONS, "permission"), major << 16 | minor << 8 | patch)
+
+
 def pack_manifest(name, meta_path, ram):
     return manifest_with_policy(name, meta_path, ram)[0]
 
@@ -334,11 +355,12 @@ def manifest_with_policy(name, meta_path, ram):
         encoded = 0x53010000 | (policy["max_players"] << 8)
         for i, key in enumerate(("player_create", "relay", "wasm", "save")):
             encoded |= policy[key] << i
+    block = system_block(meta) if app_kind == "system" else b""
     return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
                        mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
                        ram_wanted, 0, 0, 0, utf8_field(name, 28),
                        utf8_field(titles.get("en", name), 32), utf8_field(titles.get("uk", titles.get("en", name)), 48),
-                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64), KINDS[app_kind]), encoded, (
+                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64), KINDS[app_kind]) + block, encoded, (
                            ram_min, ram_wanted, mode_bits)
 
 

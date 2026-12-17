@@ -14,6 +14,10 @@
 #define ARCLET_DEV_MODE 0  // release: only project-signed modules
 #endif
 
+#ifndef ARCLET_VERSION
+#define ARCLET_VERSION "0.0.0"
+#endif
+
 namespace arclet::loader {
 
 const char *errorName(Error e) {
@@ -33,11 +37,24 @@ const char *errorName(Error e) {
     case Error::WrongDisplay: return "the game does not support this display";
     case Error::WrongArch: return "no code for this chip in the module";
     case Error::TestExpired: return "test expired or time unavailable";
+    case Error::NeedsSystem: return "needs a newer Arclet OS";
   }
   return "?";
 }
 
 namespace {
+// "1.2.3" -> 0x010203, as in the manifest.
+constexpr uint32_t packVersion(const char *s) {
+  uint32_t v = 0, part = 0;
+  for (; *s; ++s) {
+    if (*s == '.') v = v << 8 | part, part = 0;
+    else if (*s >= '0' && *s <= '9') part = part * 10 + uint32_t(*s - '0');
+    else break;
+  }
+  return v << 8 | part;
+}
+constexpr uint32_t kSystemVersion = packVersion(ARCLET_VERSION);
+
 void sha512parts(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const uint8_t *c, size_t cn,
                  uint8_t out[64]) {
   Sha512 x;
@@ -110,6 +127,19 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
   return checkManifest(m);
 }
 
+Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions) {
+  permissions = ARC_PERM_LEGACY;
+  if (!size) return Error::None;
+  ArcSystemManifest m;
+  permissions = 0;
+  if (size < sizeof m) return Error::BadHeader;
+  memcpy(&m, block, sizeof m);
+  if (m.magic != ARC_SYSTEM_MANIFEST_MAGIC || m.size < sizeof m || m.size > size) return Error::BadHeader;
+  if (m.min_system > kSystemVersion || m.permissions & ~uint32_t(ARC_PERM_ALL)) return Error::NeedsSystem;
+  permissions = m.permissions;
+  return Error::None;
+}
+
 bool systemTrusted(const Info &info) {
   if (!info.signer) return ARCLET_DEV_MODE;
   if (!info.cert_name[0]) return true;
@@ -164,6 +194,16 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   if (m.magic != ARC_MANIFEST_MAGIC) return Error::BadHeader;
   m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = 0;
   m.title_uk[sizeof m.title_uk - 1] = m.author[sizeof m.author - 1] = 0;
+
+  if (m.kind == ARC_KIND_SYSTEM) {
+    uint8_t block[sizeof(ArcSystemManifest)];
+    const size_t extra = h.manifest_size - sizeof(ArcManifest);
+    const size_t n = extra < sizeof block ? extra : sizeof block;
+    if (!in(h.manifest_offset, h.manifest_size, signed_len) ||
+        (n && !read(h.manifest_offset + sizeof(ArcManifest), block, n))) return Error::Truncated;
+    const Error e = checkSystem(block, extra, info.permissions);
+    if (e != Error::None) return e;
+  }
 
   // ---- the code segment for this chip
   if (h.segment_count > 8 || !in(h.segment_offset, h.segment_count * sizeof(ArcSegment), signed_len))

@@ -1,5 +1,5 @@
-#include <arclet/java_host.h>
-#include <arclet/system_app.h>
+#include "system/java_host.h"
+#include "system/system_app.h"
 #include <algorithm>
 #include <new>
 #include <reent.h>

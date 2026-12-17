@@ -256,20 +256,17 @@ struct StatusBarState {
   int battery;
   NetInfo::State wifi;
   bool blink;
-  int64_t utc_minute;
-  int language;
+  int clock;  // minutes since midnight, -1 = unknown
 
   bool operator==(const StatusBarState &other) const {
     return battery == other.battery && wifi == other.wifi && blink == other.blink &&
-           utc_minute == other.utc_minute && language == other.language;
+           clock == other.clock;
   }
 };
 
 StatusBarState statusBarState(uint32_t now) {
   const auto wifi = H->netState();
-  const int64_t timestamp = H->unixTime();
-  return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0,
-          timestamp > 0 ? timestamp / 60 : -1, lang()};
+  return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0, H->clock()};
 }
 
 // Returns the left edge of the battery indicator.
@@ -313,20 +310,7 @@ void statusBar(const std::string &title, const StatusBarState &state) {
   const int y = L.compact ? 1 : 3;
   const int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery) - 4, y, state.wifi, state.blink);
   char clock[6] = "--:--";
-  const time_t timestamp = time_t(state.utc_minute * 60);
-  tm utc{};
-  if (state.utc_minute >= 0 && gmtime_r(&timestamp, &utc)) {
-    if (state.language == ARC_LANG_UK) {
-      // Kyiv starts/ends daylight saving at 01:00 UTC on the last Sunday
-      // in March/October, respectively.
-      const bool afterTransition = utc.tm_mday - utc.tm_wday + 7 > 31 &&
-                                   (utc.tm_wday != 0 || utc.tm_hour >= 1);
-      const bool summer = (utc.tm_mon > 2 && utc.tm_mon < 9) ||
-                          (utc.tm_mon == 2 && afterTransition) || (utc.tm_mon == 9 && !afterTransition);
-      utc.tm_hour = (utc.tm_hour + (summer ? 3 : 2)) % 24;
-    }
-    strftime(clock, sizeof clock, "%H:%M", &utc);
-  }
+  if (state.clock >= 0) snprintf(clock, sizeof clock, "%02d:%02d", state.clock / 60 % 24, state.clock % 60);
   const uint32_t ink = L.mono ? 7 : 6;
   const int clockWidth = S->text_width(clock);
   const int clockLeft = L.w / 2 - clockWidth / 2;
@@ -1961,45 +1945,13 @@ std::string home() {
 }
 
 
-// ---------------- widgets for system apps (arclet/system_app.h)
-
-// While an app runs, menus read the app's own input and HOME ends them.
-class AppHost : public LauncherHost {
- public:
-  LauncherHost *h = nullptr;
-  uint32_t navigation() override { return S->buttons_pressed() & ARC_BTN_CORE; }
-  std::string launchRequest() override { return S->should_exit() ? "exit" : ""; }
-  int gameCount() override { return h->gameCount(); }
-  GameEntry game(int i) override { return h->game(i); }
-  bool deleteGame(const std::string &id) override { return h->deleteGame(id); }
-  bool deleteSaves(const std::string &id) override { return h->deleteSaves(id); }
-  std::string message() override { return ""; }
-  void clearMessage() override {}
-  int setting(const char *key) override { return h->setting(key); }
-  void setSetting(const char *key, int value) override { h->setSetting(key, value); }
-  int themeCount() override { return h->themeCount(); }
-  const char *themeName(int i) override { return h->themeName(i); }
-  std::string lastGame() override { return h->lastGame(); }
-  void factoryReset() override {}
-  NetInfo net() override { return h->net(); }
-  NetInfo::State netState() override { return h->netState(); }
-  void netScan() override { h->netScan(); }
-  void netJoin(const std::string &ssid, const std::string &pass) override { h->netJoin(ssid, pass); }
-  void netForget() override { h->netForget(); }
-  UpdateInfo update() override { return h->update(); }
-  StoreInfo store() override { return h->store(); }
-  void storeRefresh() override { h->storeRefresh(); }
-  void storeInstall(const std::string &id) override { h->storeInstall(id); }
-  bool appInstalled(const std::string &id) override { return h->appInstalled(id); }
-  SystemInfo info() override { return h->info(); }
-  int battery() override { return h->battery(); }
-  int64_t unixTime() override { return h->unixTime(); }
-} g_app_host;
+// ---------------- widgets for system apps (system/system_app.h)
 
 namespace kit {
+LauncherHost *app_host = nullptr;
 void begin() {
   engine::CriticalGameCall guard;
-  H = &g_app_host;
+  H = app_host;
   OX = OY = 0;
   setupLook();
 }
@@ -2092,6 +2044,7 @@ int appDialog(const char *title, const char *message, const char *const *buttons
 }
 void wifi() {
   engine::CriticalGameCall guard;
+  begin();  // an app that draws with arc::ui has not called it
   wifiScreen();
 }
 
@@ -2101,6 +2054,22 @@ const ArcUi kUi = {
 };
 }  // namespace kit
 }  // namespace
+
+int localMinutes(int64_t unix_time, int language) {
+  const time_t timestamp = time_t(unix_time);
+  tm utc{};
+  if (unix_time <= 0 || !gmtime_r(&timestamp, &utc)) return -1;
+  int hour = utc.tm_hour;
+  if (language == ARC_LANG_UK) {
+    // Kyiv starts/ends daylight saving at 01:00 UTC on the last Sunday
+    // in March/October, respectively.
+    const bool afterTransition = utc.tm_mday - utc.tm_wday + 7 > 31 && (utc.tm_wday != 0 || utc.tm_hour >= 1);
+    const bool summer = (utc.tm_mon > 2 && utc.tm_mon < 9) ||
+                        (utc.tm_mon == 2 && afterTransition) || (utc.tm_mon == 9 && !afterTransition);
+    hour = (hour + (summer ? 3 : 2)) % 24;
+  }
+  return hour * 60 + utc.tm_min;
+}
 
 std::string run(const SystemApi *sys, LauncherHost &host) {
   L.font = nullptr;
@@ -2268,8 +2237,7 @@ bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
 
 const ArcUi *appUi(const SystemApi *sys, LauncherHost &host) {
   S = sys;
-  g_app_host.h = &host;
-  H = &g_app_host;
+  H = kit::app_host = &host;
   return &kit::kUi;
 }
 

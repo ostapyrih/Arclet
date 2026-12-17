@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <setjmp.h>
-#include <arclet/java_host.h>
+#include "system/java_host.h"
 
 #include <algorithm>
 #include <atomic>

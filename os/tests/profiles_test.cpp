@@ -130,7 +130,14 @@ Storage card;
 Fs &fsCard() { return card; }
 }  // namespace hal
 namespace loader {
-bool peek(const uint8_t *, size_t, ArcManifest &out) {
+bool builtinApp = false;
+bool peek(const uint8_t *, size_t size, ArcManifest &out) {
+  if (size == 1) {
+    std::strcpy(out.id, "panel");
+    out.kind = ARC_KIND_SYSTEM;
+    out.game_version = 2;
+    return builtinApp;
+  }
   std::strcpy(out.id, "native");
   out.game_version = 2;
   return true;
@@ -139,6 +146,9 @@ bool hasManifest(const ArcHeader &header, size_t size) {
   return header.magic == ARC_MAGIC && header.manifest_offset + sizeof(ArcManifest) <= size;
 }
 bool checkManifest(ArcManifest &manifest) { return manifest.magic == ARC_MANIFEST_MAGIC; }
+Error checkSystem(const uint8_t *block, size_t size, uint32_t &) {  // the real one: loader_test
+  return size && block[0] ? Error::NeedsSystem : Error::None;
+}
 }  // namespace loader
 #ifndef ARCLET_TEST_JAVA_INSTALL
 namespace j2me_host {
@@ -225,6 +235,7 @@ static void testInstalledAbi() {
   ArcHeader header{};
   header.magic = ARC_MAGIC;
   header.manifest_offset = sizeof header;
+  header.manifest_size = sizeof(ArcManifest);
   header.segment_offset = sizeof header + sizeof(ArcManifest);
   header.segment_count = 1;
   ArcManifest manifest{};
@@ -288,6 +299,50 @@ static void testInstalledAbi() {
   hal::storage.remove(path);
 }
 
+// A system app built into the firmware: a newer copy from the catalog replaces it, an older
+// one or one this OS cannot run does not, and nothing removes the built-in one.
+static void testBuiltinApp() {
+  loader::builtinApp = true;
+  library::scan();
+  assert(library::find("panel") && library::find("panel")->builtin);
+  const char *path = "/apps/panel.arc";
+  constexpr size_t kBlock = sizeof(ArcSystemManifest);
+  for (bool fits : {true, false}) {
+    for (uint32_t version : {1u, 2u, 3u}) {  // built in: 2
+      ArcHeader header{};
+      header.magic = ARC_MAGIC;
+      header.manifest_offset = sizeof header;
+      header.manifest_size = sizeof(ArcManifest) + kBlock;
+      header.segment_offset = header.manifest_offset + header.manifest_size;
+      header.segment_count = 1;
+      ArcManifest manifest{};
+      manifest.magic = ARC_MANIFEST_MAGIC;
+      manifest.kind = ARC_KIND_SYSTEM;
+      manifest.game_version = version;
+      strcpy(manifest.id, "panel");
+      ArcSegment segment{};
+      segment.arch = ARC_ARCH_XTENSA_ESP32;
+      segment.abi_major = ARCLET_ABI_MAJOR;
+      segment.abi_minor = ARCLET_ABI_MINOR;
+      auto &file = hal::storage.files[path];
+      file.assign(header.segment_offset + sizeof segment, 0);
+      memcpy(file.data(), &header, sizeof header);
+      memcpy(file.data() + header.manifest_offset, &manifest, sizeof manifest);
+      file[header.manifest_offset + sizeof manifest] = !fits;
+      memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
+      library::scan();
+      const auto *g = library::find("panel");
+      const bool installed = fits && version >= 2;
+      assert(g && g->builtin == !installed && g->manifest.game_version == (installed ? version : 2));
+    }
+  }
+  assert(!library::remove("panel") && library::find("panel"));
+  hal::storage.remove(path);
+  loader::builtinApp = false;
+  library::scan();
+  puts("ok   built-in system app: newer copies replace it, unfit ones do not, it cannot be removed");
+}
+
 int main() {
   saves::begin();
   hal::kv::setStr("last", "native");
@@ -298,6 +353,7 @@ int main() {
   kernel::testCloud();
   testNamedSaves();
   testInstalledAbi();
+  testBuiltinApp();
   saves::open("private", true);
   assert(saves::beginNamed("test", 2) == ARC_SAVE_EIO);
   assert(saves::achievement("win","Win",1,1)<0);

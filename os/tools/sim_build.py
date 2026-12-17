@@ -50,7 +50,8 @@ def main():
     if meta.get("kind") == "system":  # a system app: the launcher's widgets and the kernel's store calls
         launcher = os.path.join(ROOT, "os", "launcher")
         sources += [os.path.join(launcher, "launcher.cpp"), os.path.join(launcher, "ui_text.cpp"),
-                    os.path.join(launcher, "sim", "sim_sysapp.cpp"), os.path.join(ROOT, "os", "kernel", "sysapp.cpp")]
+                    os.path.join(launcher, "sim", "sim_sysapp.cpp"), os.path.join(ROOT, "os", "system", "ui.cpp")]
+        sources += [os.path.join(ROOT, "os", "kernel", name) for name in ("sysapp.cpp", "app_bridge.cpp")]
         incs.append("-I" + os.path.join(ROOT, "os"))
     if game_id == "launcher" or meta.get("kind") == "system":
         sources.append(os.path.join(ROOT, "third_party", "qrcodegen", "qrcodegen.c"))
@@ -72,6 +73,9 @@ def main():
              "-Wall", "-Wno-unused-function"]
     if game_id == "launcher":
         flags.append("-DARCLET_SIM_LAUNCHER")
+    if meta.get("kind") == "system":
+        import arcpack
+        flags.append(f"-DARCLET_SIM_APP_PERMISSIONS={arcpack.bits(meta['permissions'], arcpack.PERMISSIONS, 'permission')}")
     if resource := bg.resource_path(game_dir, meta):
         bundled = os.path.join(obj_dir, "resources.bin")
         shutil.copyfile(resource, bundled)

@@ -49,7 +49,9 @@ firmware minimum and board capabilities otherwise match.
 ## Separate compatibility gates
 
 `min_system` belongs to the signed catalogue; it is not part of an
-installed native package's `ArcManifest`. Architecture, container
+installed native package's `ArcManifest`. Only a system app carries its own
+minimum OS and permissions, in an `ArcSystemManifest` behind `ArcManifest`
+(`os/system/system_app.h`); `manifest_size` covers both. Architecture, container
 format, signature/trust, minimum ABI, display and capabilities remain
 separate. Native slices of one package agree on ABI. The public
 `system_app` slot returns a borrowed optional privileged interface which

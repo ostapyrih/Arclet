@@ -33,6 +33,19 @@ bool compatible(hal::Fs &fs, const char *path, const ArcHeader &header, uint32_t
   }
   return false;
 }
+
+// An installed system app that this OS cannot run does not hide the built-in one, for
+// example after the console returned to an older system.
+bool systemFits(hal::Fs &fs, const char *path, const ArcHeader &header) {
+  uint8_t block[sizeof(ArcSystemManifest)];
+  if (header.manifest_size < sizeof(ArcManifest)) return false;
+  const size_t extra = header.manifest_size - sizeof(ArcManifest);
+  const size_t n = extra < sizeof block ? extra : sizeof block;
+  uint32_t permissions;
+  return (!n || fs.readAt(path, header.manifest_offset + sizeof(ArcManifest), block, n) == int(n)) &&
+         loader::checkSystem(block, extra, permissions) == loader::Error::None;
+}
+
 // Bind accidental corruption (including a sidecar copied to the wrong game)
 // to the ID. A checksum is not a signature; these bytes are only artwork.
 struct Icon {
@@ -108,7 +121,7 @@ void scan() {
     Game g;
     if (!loader::peek(e.image, e.size, g.manifest)) continue;
     g.id = g.manifest.id;
-    if (hidden(g.id)) continue;
+    if (g.manifest.kind == ARC_KIND_GAME && hidden(g.id)) continue;
     g.size = uint32_t(e.size);
     g.builtin = true;
     g.image = e.image;
@@ -128,7 +141,8 @@ void scan() {
             !loader::checkManifest(g.manifest) || !compatible(fs, g.path.c_str(), h, e.size)) continue;
         g.id = g.manifest.id;
         if (g.id + ".arc" != e.name || g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
-            (g.manifest.kind == ARC_KIND_SYSTEM) != (dir[1] == 'a')) continue;
+            (g.manifest.kind == ARC_KIND_SYSTEM) != (dir[1] == 'a') ||
+            (dir[1] == 'a' && !systemFits(fs, g.path.c_str(), h))) continue;
         g.size = e.size;
         // An installed copy replaces the built-in one with the same id, unless a system
         // update has brought a newer built-in version.
@@ -168,7 +182,7 @@ const uint8_t *image(const Game &g, std::vector<uint8_t> &buf, size_t &size) {
 
 bool remove(const char *id) {
   const Game *g = find(id);
-  if (!g || (g->java && g->path.empty())) return false;
+  if (!g || (g->java && g->path.empty()) || (g->builtin && g->manifest.kind == ARC_KIND_SYSTEM)) return false;
   bool ok;
   if (g->builtin) {
     std::string &h = settings::get().hidden;

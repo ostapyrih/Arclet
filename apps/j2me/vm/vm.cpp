@@ -1,5 +1,5 @@
 #include "vm/vm.h"
-#include <arclet/java_host.h>
+#include "system/java_host.h"
 
 #include <math.h>
 #include <stdlib.h>

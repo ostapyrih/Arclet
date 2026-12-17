@@ -53,6 +53,42 @@ int main(int argc, char **argv) {
     if (size < 0 || fseek(f, 0, SEEK_SET) != 0) return 1;
     loader::Info staged;
     const auto staged_error = loader::verifyInstall(f, size_t(size), ARC_MODE_MONO, staged);
+    const std::string fixture = argv[i];
+    if (fixture.find("/dev_key_in_release.arc") != std::string::npos ||
+        fixture.find("/local_signed_system_usb.arc") != std::string::npos ||
+        fixture.find("/local_signed_tampered.arc") != std::string::npos) {
+      loader::Info local;
+      const auto keyed = loader::verifyInstall(f, size_t(size), ARC_MODE_MONO, local,
+                                                loader::InstallSource::LocalUsbGame, usbFixtureKey);
+      using loader::Error;
+      assert(staged_error == Error::UntrustedKey);
+      if (fixture.find("/dev_key_in_release.arc") != std::string::npos) {
+        assert(keyed == Error::None && !strcmp(local.signer, "dev"));
+        assert(loader::verifyInstall(f, size_t(size), ARC_MODE_MONO, local,
+                                    loader::InstallSource::Normal, usbFixtureKey) == Error::UntrustedKey);
+      } else {
+        assert(keyed == (fixture.find("/local_signed_tampered.arc") != std::string::npos ?
+                         Error::BadSignature : Error::UntrustedKey));
+      }
+    }
+    if (fixture.find("/unsigned.arc") != std::string::npos ||
+        fixture.find("/unsigned_system_usb.arc") != std::string::npos ||
+        fixture.find("/app_permissions.arc") != std::string::npos ||
+        fixture.find("/dev_key_in_release.arc") != std::string::npos ||
+        fixture.find("/bit_flipped.arc") != std::string::npos) {
+      loader::Info local;
+      const auto usb = loader::verifyInstall(f, size_t(size), ARC_MODE_MONO, local,
+                                             loader::InstallSource::LocalUsbGame);
+      if (fixture.find("/unsigned.arc") != std::string::npos) {
+        assert(staged_error == loader::Error::Unsigned && usb == loader::Error::None);
+        assert(local.manifest.kind == ARC_KIND_GAME && !local.signer && !loader::systemTrusted(local));
+      } else if (fixture.find("/dev_key_in_release.arc") != std::string::npos ||
+                 fixture.find("/bit_flipped.arc") != std::string::npos) {
+        assert(staged_error == usb && usb != loader::Error::None);
+      } else {
+        assert(usb == loader::Error::UntrustedKey);
+      }
+    }
     loader::Module streamed;
     const auto file_error = loader::loadFile(f, size_t(size), streamed, ARC_MODE_MONO);
     if (file_error == loader::Error::None && staged.flash.resource_size) {

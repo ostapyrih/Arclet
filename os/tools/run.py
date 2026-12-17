@@ -204,7 +204,7 @@ def studio_reply(conn, proc, timeout=20):
     raise ValueError("No Studio reply. Use current developer firmware, the correct USB port and a free serial console.")
 
 
-def deploy(conn, proc, package, installed=None, expected_board=None, pressure=False):
+def deploy(conn, proc, package, installed=None, expected_board=None, pressure=False, local_key=None):
     ready = studio_reply(conn, proc, 90 if proc else 30).split()
     if len(ready) != 2 or ready[0] != b"ready":
         raise ValueError(f"Unexpected Studio greeting: {ready!r}")
@@ -225,7 +225,8 @@ def deploy(conn, proc, package, installed=None, expected_board=None, pressure=Fa
     if installed:
         conn.write(prefix + b"I" + installed.encode("ascii") + b"\n")
     else:
-        conn.write(prefix + b"T%d\n" % len(package))
+        key_arg = b" " + local_key.hex().encode("ascii") if local_key else b""
+        conn.write(prefix + b"T%d" % len(package) + key_arg + b"\n")
     offset = 0
     while offset < len(package):
         reply = studio_reply(conn, proc)
@@ -310,11 +311,35 @@ def test_package(package):
     raise ValueError("Invalid game signature envelope.")
 
 
+def find_local_key(package, explicit=None):
+    if len(package) < 72 or package[-72:-68] != b"ARSG":
+        if explicit:
+            raise ValueError("--local-key applies to a directly signed game")
+        return None
+    home = Path(os.environ.get("ARCLET_HOME", str(Path.home() / ".arclet")))
+    paths = [explicit] if explicit else [home / "keys/dev.pub", ROOT / "keys/dev.pub"]
+    for path in paths:
+        if path.suffix != ".pub" or not path.is_file():
+            continue
+        try:
+            key = bytes.fromhex(path.read_text().strip())
+        except (ValueError, UnicodeError):
+            if explicit:
+                raise ValueError("Expected a 32-byte hexadecimal public key (.pub), not a signing key")
+            continue
+        if len(key) == 32 and key[:4] == package[-68:-64]:
+            return key
+    if explicit:
+        raise ValueError("Public key does not match the game package")
+    return None
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog="./arclet run", description=__doc__)
     parser.add_argument("game", nargs="?", type=Path, help="Game source directory or built .arc")
     parser.add_argument("--installed", metavar="ID", help="Launch an existing library ID, including an installed MIDlet")
     parser.add_argument("--port", help="Run on this USB serial device instead of QEMU")
+    parser.add_argument("--local-key", type=Path, help="Public .pub key for this USB game, if not the default developer key")
     parser.add_argument("--devices", action="store_true", help="List serial devices and exit")
     parser.add_argument("--profiles", action="store_true", help="List emulator boards and exit")
     parser.add_argument("--profile", choices=PROFILES, help=f"Emulator board (default: {DEFAULT_PROFILE})")
@@ -350,6 +375,8 @@ def main():
     system = not args.game and not args.installed
     if args.game and args.installed or args.port and (args.headless or system):
         parser.error("Specify a game or --installed ID; --headless applies only to the emulator.")
+    if args.local_key and (not args.port or not args.game):
+        parser.error("--local-key needs a game package and a USB port")
     if args.installed and any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for c in args.installed):
         parser.error("Invalid library ID.")
     path = args.game
@@ -374,6 +401,7 @@ def main():
         package = test_package(package)
     if path and not package:
         parser.error("Empty game package.")
+    local_key = find_local_key(package, args.local_key) if args.port and path else None
     binary = None if args.port else build_emulator(profile)
     from devconsole import boot, symbolizer
     with ExitStack() as stack:
@@ -410,7 +438,7 @@ def main():
                 return play(conn, proc, b"", None, name)
         elf = args.elf or (profile.build_dir / "firmware.elf" if proc else None)
         resolve = symbolizer(elf, parser) if elf else None
-        prefix = deploy(conn, proc, package, args.installed, profile.env if proc else None)
+        prefix = deploy(conn, proc, package, args.installed, profile.env if proc else None, local_key=local_key)
         return play(conn, proc, prefix, resolve, name if proc else None)
 
 

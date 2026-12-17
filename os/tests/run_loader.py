@@ -119,6 +119,8 @@ struct.pack_into("<II", testers_database, struct.calcsize(arcpack.HEADER_FMT) + 
 case("testers_database", bytes(testers_database), UNSIGNED)
 
 with open(os.path.join(tmp, "test_permits.h"), "w") as f:
+    f.write("static constexpr uint8_t usbFixtureKey[32] = {" +
+            ", ".join(str(byte) for byte in ed25519.public_key(dev)) + "};\n")
     for label, permit in (
         ("validPermit", test_permit()), ("databasePermit", test_permit(data=bytes(testers_database))), ("overlong", test_permit(expires+1)),
         ("emptyRange", test_permit(issued)), ("reverseRange", test_permit(issued-1)),
@@ -139,6 +141,11 @@ def app(permissions=("store", "wifi"), min_system="0.1.41", block=None):
 
 
 case("app_permissions", sign(app(), root), OK, "p5")
+case("unsigned_system_usb", app(), UNSIGNED)
+case("local_signed_system_usb", sign(app(), dev), UNTRUSTED)
+local_tamper = bytearray(sign(module(), dev))
+local_tamper[40] ^= 2
+case("local_signed_tampered", local_tamper, UNTRUSTED)
 case("app_without_permissions", sign(app(permissions=[]), root), OK, "p0")
 case("app_before_permissions", sign(app(block=lambda b: b""), root), OK, "p15")
 case("app_for_newer_os", sign(app(min_system="0.1.42"), root), NEEDS_SYSTEM)

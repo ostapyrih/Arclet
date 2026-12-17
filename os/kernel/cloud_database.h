@@ -5,9 +5,9 @@
 
 namespace arclet::cloud_database {
 enum class InstalledRealm { None, Development, Production };
-inline InstalledRealm installedRealm(std::string_view signer, std::string_view certificate, bool developerFirmware) {
+inline InstalledRealm installedRealm(std::string_view signer, std::string_view certificate, bool localDeveloperLaunch) {
   if (!signer.empty() && certificate == "store") return InstalledRealm::Production;
-  if (developerFirmware && certificate.empty() && (signer.empty() || signer == "dev")) return InstalledRealm::Development;
+  if (localDeveloperLaunch && certificate.empty() && (signer.empty() || signer == "dev")) return InstalledRealm::Development;
   return InstalledRealm::None;
 }
 

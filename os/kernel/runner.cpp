@@ -20,6 +20,7 @@
 #include "kernel/saves.h"
 #include "kernel/settings.h"
 #include "kernel/sysapp.h"
+#include "system/system_app.h"
 #include "launcher/launcher.h"
 #include "launcher/ui_text.h"
 #include "engine/mixer.h"
@@ -61,6 +62,9 @@ uint32_t pMicros() { return hal::micros() - g_paused_ms * 1000u; }
 // Called from the game task, once a frame: when the gamepad drops mid-game, hold the game
 // on a system screen until it is back, a board button is pressed, or HOME.
 void holdWhilePadLost() {
+  // Settings pair and forget gamepads: losing one there is the player's own doing.
+  if (game_module && game_module->info.manifest.kind == ARC_KIND_SYSTEM &&
+      (game_module->info.permissions & ARC_PERM_GAMEPAD)) return;
   if (input::sourceConnected(input::Source::Gamepad)) {
     g_pad_in_game = true;
     return;

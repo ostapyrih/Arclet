@@ -147,7 +147,8 @@ module as a system app only if it is signed by a root key itself, or by a key a 
 for under the name "system" or "store" (`loader::systemTrusted`); the catalog lists only the
 ids in Arclet-Store's `system_apps`.
 
-`game.json` of a system app names its `"permissions"` (`store`, `launch`, `wifi`, `java`) and
+`game.json` of a system app names its `"permissions"` (`store`, `launch`, `wifi`, `java`,
+`settings`, `gamepad`, `update`, `storage`, `reset`) and
 the oldest OS it runs on (`"min_system"`). Both are packed behind `ArcManifest`, so the
 signature covers them, and are checked at installation and at every start
 (`loader::checkSystem`). An app that needs a newer OS, or a permission this OS does not know,
@@ -165,8 +166,14 @@ simulator. Games have their own kit, `arc::game_ui`, in the SDK.
 `"embedded": true` builds an app from `apps/` into the firmware image (this chip's code only).
 A newer compatible version from the catalog replaces the built-in one.
 
-Firmware keeps what the console needs offline: loader, drivers, saves, the
-launcher with settings and Wi-Fi, and system updates.
+Settings ([`apps/settings`](../apps/settings)) are such a built-in app: language, sound, display,
+Wi-Fi, gamepad, system update, storage, About and the factory reset.
+`python3 os/tests/run_settings.py` goes through its screens in the simulator. If it is missing
+or failed, the Settings card opens the firmware's recovery screen instead: Wi-Fi, the system
+update and another try.
+
+Firmware keeps what the console needs offline: loader, drivers, saves, the home screen, the
+first run and that recovery screen.
 
 ## Bluetooth gamepads (spec 6.3)
 

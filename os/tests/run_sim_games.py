@@ -148,14 +148,35 @@ result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--disp
 ok = result.returncode == 0 and "[store] launcher timed out waiting for the catalog" in result.stdout
 print(f"{'ok  ' if ok else 'FAIL'} launcher times out when the Store catalog stalls")
 fails += not ok
-# Pick Ukrainian at first run, then switch the language back in Settings.
+# Pick Ukrainian at first run, then open Settings; the launcher comes back to their card.
 script = os.path.join(tmp, "launcher_input.txt")
-open(script, "w").write("20 RIGHT\n22 -\n30 A\n32 -\n50 RIGHT\n52 -\n56 RIGHT\n58 -\n62 RIGHT\n64 -\n70 A\n72 -\n80 RIGHT\n82 -\n")
+first = "20 RIGHT\n22 -\n30 A\n32 -\n"
+to_settings = "50 RIGHT\n52 -\n56 RIGHT\n58 -\n62 RIGHT\n64 -\n70 A\n72 -\n"
 for display in ("color", "mono"):
-    r = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display, "--frames", "100",
-                         "--saves", tmp, "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT, env=env)
-    ok = all(x in r.stdout for x in ("setting lang = 1", "setting lang_set = 1", "setting lang = 0"))
+    def launcher(keys, frames, **more):
+        open(script, "w").write(keys)
+        return subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display, "--frames", str(frames),
+                               "--saves", tmp, "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
+                              env=dict(env, **more))
+
+    r = launcher(first + to_settings + "90 A\n92 -\n", 110)
+    ok = (all(x in r.stdout for x in ("setting lang = 1", "setting lang_set = 1"))
+          and r.stdout.count("[launcher] start settings") == 2)
     print(f"{'ok  ' if ok else 'FAIL'} launcher ({display})")
+    fails += not ok
+
+    # Settings do not start: Wi-Fi, the update and another try are still there.
+    keys = "RIGHT RIGHT RIGHT A A".split() + ["-"] * 8 + "UP A A".split()         # Wi-Fi: search, then Back
+    broken = "".join(f"{10 + 8*i} {key}\n{12 + 8*i} -\n" for i, key in enumerate(keys))
+    r = launcher(broken, 110, ARCLET_SIM_LANG="0", ARCLET_SIM_SETTINGS="broken")
+    keys = "RIGHT RIGHT RIGHT A DOWN A".split() + ["-"] * 7 + ["A"]
+    update = "".join(f"{10 + 8*i} {key}\n{12 + 8*i} -\n" for i, key in enumerate(keys))
+    u = launcher(update, 320, ARCLET_SIM_LANG="0", ARCLET_SIM_SETTINGS="broken")
+    again = "".join(f"{10 + 8*i} {key}\n{12 + 8*i} -\n" for i, key in enumerate("RIGHT RIGHT RIGHT A DOWN DOWN A".split()))
+    t = launcher(again, 80, ARCLET_SIM_LANG="0", ARCLET_SIM_SETTINGS="broken")
+    ok = ("wifi scan" in r.stdout and "start settings" not in r.stdout + u.stdout and "update install 0.2.0" in u.stdout
+          and "restart into 0.2.0" in u.stdout and "start settings" in t.stdout)
+    print(f"{'ok  ' if ok else 'FAIL'} launcher without Settings ({display})")
     fails += not ok
 
     # Create "q" from Players, switch back, then choose q at the next boot.
@@ -194,21 +215,6 @@ for display in ("color", "mono"):
         ok = result.returncode == 0 and result.stdout.count("Arclet ID linked to player 1") == int(mode == "online")
         print(f"{'ok  ' if ok else 'FAIL'} Arclet ID {mode} ({display})")
         fails += not ok
-
-    # Settings → Storage → Saves → Move, then change the default for new games.
-    storage_script = os.path.join(tmp, "storage_input.txt")
-    keys = "RIGHT RIGHT RIGHT A UP UP UP UP A DOWN DOWN A A A B DOWN A A B B B"
-    with open(storage_script, "w") as f:
-        for i, key in enumerate(keys.split()):
-            f.write(f"{10 + 8*i} {key}\n{12 + 8*i} -\n")
-    result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,
-                             "--frames", "210", "--input", storage_script, "--saves", os.path.join(tmp, "storage")],
-                            capture_output=True, text=True, timeout=60, cwd=ROOT,
-                            env=dict(env, ARCLET_SIM_LANG="0", ARCLET_SIM_LAST=""))
-    ok = (result.returncode == 0 and "moved ardubreakout.sav SD=1" in result.stdout
-          and "default 0 SD=1" in result.stdout)
-    print(f"{'ok  ' if ok else 'FAIL'} storage menu ({display})")
-    fails += not ok
 
     # Refresh the Java runtime before launch. A accepts, B keeps the installed copy.
     for mode, button in (("update", "A"), ("update", "B"), ("missing", "A"), ("current", "A"),

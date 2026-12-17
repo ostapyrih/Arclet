@@ -16,10 +16,12 @@ namespace arc::ui {
 
 // Call once, first. False = not running as a system app, or on an OS without this API.
 bool begin(const SystemApi *sys);
+const SystemApi &system();   // the same API games draw with
 const ArcSystemApi &api();
 ArcSystemState state();
 bool closing();
-const char *tr(const char *en, const char *uk);  // by the system language
+const char *tr(const char *en, const char *uk);  // by the system language, as of the last frame
+void wipe(void *secret, size_t size);            // not optimized away
 
 struct Look {
   int w, h, bar_h, row_h, pad;
@@ -73,7 +75,8 @@ enum KeyboardFlags : uint32_t {
 // Types into text (size bytes with the final 0). False = cancelled, text is unchanged.
 bool keyboard(const char *title, const char *prompt, char *text, size_t size, uint32_t flags = 0);
 
-// One frame of a job: a title, what is being done and 0..100 (below 0 = no bar).
-void working(const char *title, const char *message, int percent);
+// One frame of a job: a title, what is being done and 0..100 with a hint below. Below 0 =
+// no bar; the message may then take several lines.
+void working(const char *title, const char *message, int percent, const char *hint = nullptr);
 
 }  // namespace arc::ui

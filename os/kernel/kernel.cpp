@@ -50,6 +50,8 @@ namespace arclet::kernel {
 namespace {
 
 std::string g_message;  // shown by the launcher next time it opens
+std::string g_open_app;    // the system app on screen
+std::string g_failed_app;  // the last system app that did not start or stopped with an error
 std::string g_launch;   // dev console: start this game
 #if ARCLET_DEV_MODE
 bool g_studio_launch = false;
@@ -257,6 +259,10 @@ class FirmwareHost : public launcher::LauncherHost {
       playtime::forget(slot);
     return true;
   }
+  void idAbandon() override {
+    network::abandonIdentity();
+    pendingIdentitySlot = -1;
+  }
   Profiles *profiles() override { return &settings::get().players; }
   std::vector<Achievement> achievements() override { return saves::awards(); }
   bool checkLink() override {
@@ -409,6 +415,7 @@ class FirmwareHost : public launcher::LauncherHost {
     const library::Game *g = library::find(id.c_str());
     return g && g->manifest.kind == ARC_KIND_SYSTEM;
   }
+  bool canRun(const std::string &id) override { return id != g_failed_app && hasApp(id); }
   void storeRefresh() override { network::storeRefresh(); }
   void storeInstall(const std::string &id) override {
     playerInstall = id;
@@ -487,6 +494,7 @@ class FirmwareHost : public launcher::LauncherHost {
       library::scan();
       for (auto &g : library::games()) {
         if (g.path.empty() || (g.manifest.kind == ARC_KIND_SYSTEM) != (type == volumes::Apps)) continue;
+        if (g.id == g_open_app) continue;  // an app is not moved or deleted under itself
         result.push_back({g.id, titleOf(g.manifest), g.path, g.size, g.card});
       }
     }
@@ -605,8 +613,7 @@ class FirmwareHost : public launcher::LauncherHost {
       if (!network::serviceAvailable() || !keepWaiting()) return false;
     while (!idTake(reply)) {
       if (keepWaiting()) continue;
-      network::abandonIdentity();
-      pendingIdentitySlot = -1;
+      idAbandon();
       return false;
     }
     return true;
@@ -949,8 +956,6 @@ void devCommand(int c) {
   }
 }
 
-std::string g_open_app;  // the system app on screen
-
 int launch(const std::string &id) {
   g_host.beginWait();
   struct HideWait { ~HideWait() { g_host.hideWait(); } } hideWait;
@@ -1098,7 +1103,10 @@ int launch(const std::string &id) {
     settings::save();
   }
   printMemory("game loaded");
-  if (app) sysapp::open(m.info.permissions);
+  if (app) {
+    input::update();  // presses made while it was loading are not for it
+    sysapp::open(m.info.permissions);
+  }
   runner::LaunchStatus launch;
   if (!app) playtime::begin(settings::get().players.active, id, m.info.manifest.game_version);
   // The radio stays on for an app, so background work goes on next to it.
@@ -1120,6 +1128,7 @@ int launch(const std::string &id) {
   }
   runner::closeMatch();
   sysapp::close();
+  g_open_app.clear();
   const std::string next = sysapp::takeLaunch();  // "Play" in the Store
   if (!next.empty()) g_launch = next;
   loader::unload(m);
@@ -1127,7 +1136,7 @@ int launch(const std::string &id) {
   hal::log("[loader] game exited with code %d\n", code);
   printMemory("after unload");
   network::resume();
-  library::scan();  // save sizes changed
+  if (!app) library::scan();  // save sizes changed; what an app changes is scanned as it happens
   while (input::update(), input::held()) hal::delayMs(10);  // wait until HOME buttons are released
   return code;
 }
@@ -1176,6 +1185,7 @@ void setup() {
     const library::Game *g = library::find(crashed);
     g_message = (g ? titleOf(g->manifest) : std::string(crashed)) + " " +
                 launcher::uiText(settings::get().language, launcher::S_CRASHED);
+    g_failed_app = crashed;
   }
   library::scan();
   hal::profileLoopHeap("library_engine");
@@ -1193,6 +1203,7 @@ void setup() {
   if (!networkReady) hal::log("[network] task did not start\n");
   hal::profileLoopHeap("network_task");
   sysapp::begin(g_host);
+  sysapp::setTaps(input::navigation);
   hal::profileLoopHeap("system_apps");
   const auto boot = update::afterBoot(otaState, checksPassed && networkReady, network::version());
   const int lang = settings::get().language;
@@ -1243,7 +1254,10 @@ void loop() {
 #endif
   hal::log("[launcher] start %s\n", id.c_str());
   hal::profileLoopHeap("since_boot_to_launch", true);
+  g_failed_app.clear();
   const int code = launch(id);
+  const auto *app = library::find(id.c_str());
+  if (code < 0 && app && app->manifest.kind == ARC_KIND_SYSTEM) g_failed_app = id;
   if (code>=0 && g_host.idLinked() && id!=":test") {
     cloud::player=settings::get().players.active;
     cloud::pending.push_back(id);

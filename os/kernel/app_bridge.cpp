@@ -17,6 +17,24 @@ uint32_t permissionFor(Op op) {
     case Op::WifiScan:
     case Op::WifiJoin:
     case Op::WifiForget: return ARC_PERM_WIFI;
+    case Op::SetLanguage:
+    case Op::SetVolume:
+    case Op::SetBrightness:
+    case Op::SetTheme:
+    case Op::NameAsk:
+    case Op::NameChange: return ARC_PERM_SETTINGS;
+    case Op::PadPair:
+    case Op::PadCancel:
+    case Op::PadForget: return ARC_PERM_GAMEPAD;
+    case Op::UpdateCheck:
+    case Op::UpdateInstall: return ARC_PERM_UPDATE;
+    case Op::StorageMeasure:
+    case Op::FileList:
+    case Op::FileMove:
+    case Op::FileDelete:
+    case Op::DefaultCard:
+    case Op::CardFormat: return ARC_PERM_STORAGE;
+    case Op::FactoryReset: return ARC_PERM_RESET;
   }
   return ~0u;
 }
@@ -34,12 +52,15 @@ void AppBridge::close() {
   if (!host_) return;
   service();
   if (allowed(ARC_PERM_STORE)) host_->storePage(0);
+  if (name_now_.state == ARC_NAME_WAITING) host_->idAbandon();
+  name_now_ = {};
   host_ = nullptr;
   permissions_ = 0;
   std::lock_guard<std::mutex> lock(mutex_);
   posted_ = served_ = 0;
-  net_fresh_ = store_fresh_ = {};
-  net_ = {};
+  net_ = {}, pad_ = {}, update_ = {}, prefs_ = {}, info_ = {}, name_ = {};
+  files_.reset();
+  store_fresh_ = {};
   store_ = {};
   detail_asked_ = false;
 }
@@ -60,29 +81,72 @@ void AppBridge::service() {
       head_ = (head_ + 1) % kQueue;
       --count_;
     }
-    run(request);
+    const int result = run(request);
     std::fill(request.secret.begin(), request.secret.end(), '\0');
     std::lock_guard<std::mutex> lock(mutex_);
+    result_ = result;
     ++served_;
   }
+  if (name_now_.state == ARC_NAME_WAITING) pollName();
   const uint32_t now = env_.millis();
-  bool net, store, state;
+  bool store, state;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    net = due(net_fresh_, now);
     store = due(store_fresh_, now);
     state = now - state_at_ >= env_.refresh_ms;
   }
   if (state) publishState();
-  if (net) publishNet();
   if (store) publishStore();
+  publish(net_, [&] { return host_->net(); });
+  publish(pad_, [&] { return host_->pad(); });
+  publish(update_, [&] { return host_->update(); });
+  publish(name_, [&] { return name_now_; });
+  publish(prefs_, [&] {
+    Prefs p;
+    p.language = host_->setting("lang");
+    p.volume = host_->setting("volume");
+    p.brightness = host_->setting("bright");
+    p.theme = host_->setting("theme");
+    p.themes = host_->themeCount();
+    p.theme_name = host_->themeName(p.theme);
+    return p;
+  });
+  publish(info_, [&] {
+    Info i;
+    i.system = host_->info();
+    i.name = host_->consoleName();
+    i.can_format = host_->canFormatCard();
+    for (auto type : {volumes::Games, volumes::Apps, volumes::Saves})
+      if (host_->defaultCard(type)) i.on_card |= uint8_t(1u << type);
+    return i;
+  });
+}
+
+template <class T, class Take>
+void AppBridge::publish(Snapshot<T> &s, Take take) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!due(s.fresh, env_.millis())) return;
+  }
+  auto next = std::make_shared<const T>(take());
+  std::lock_guard<std::mutex> lock(mutex_);
+  s.data.swap(next);  // the old one is freed after the lock
+  s.fresh.ready = true;
+  s.fresh.served = served_;
+  s.fresh.at = env_.millis();
 }
 
 bool AppBridge::due(const Fresh &f, uint32_t now) const {
   return f.wanted && (!f.ready || f.served != served_ || now - f.at >= env_.refresh_ms);
 }
 
-void AppBridge::run(Request &r) {
+int AppBridge::run(Request &r) {
+  const auto set = [&](const char *key, int low, int high) {
+    const int value = int(r.number);
+    if (value < low || value > high) return 0;
+    host_->setSetting(key, value);
+    return 1;
+  };
   switch (r.op) {
     case Op::StorePage:
       if (!r.number) {
@@ -105,7 +169,65 @@ void AppBridge::run(Request &r) {
     case Op::WifiScan: host_->netScan(); break;
     case Op::WifiJoin: host_->netJoin(r.text, r.secret); break;
     case Op::WifiForget: host_->netForget(); break;
+    case Op::SetLanguage: return set("lang", 0, ARC_LANG_COUNT - 1);
+    case Op::SetVolume: return set("volume", 0, 10);
+    case Op::SetBrightness: return set("bright", 1, 4);
+    case Op::SetTheme: return set("theme", 0, host_->themeCount() - 1);
+    case Op::NameAsk:
+    case Op::NameChange: askName(r); break;
+    case Op::PadPair: host_->padPair(); break;
+    case Op::PadCancel: host_->padCancel(); break;
+    case Op::PadForget: host_->padForget(); break;
+    case Op::UpdateCheck: host_->updateCheck(); break;
+    case Op::UpdateInstall: host_->updateInstall(); break;
+    case Op::StorageMeasure: host_->refreshStorageInfo(); break;
+    case Op::FileList: {
+      if (r.number >= ARC_FILES_KINDS) return 0;
+      files_kind_ = volumes::Type(r.number);
+      auto next = std::make_shared<const Files>(host_->files(files_kind_));
+      std::lock_guard<std::mutex> lock(mutex_);
+      files_.swap(next);
+      break;
+    }
+    case Op::FileMove: return changeFile(r.number, true);
+    case Op::FileDelete: return changeFile(r.number, false);
+    case Op::DefaultCard:
+      return r.number < ARC_FILES_KINDS && host_->setDefaultCard(volumes::Type(r.number), r.flag);
+    case Op::CardFormat: return host_->formatCard();
+    case Op::FactoryReset: host_->factoryReset(); break;
   }
+  return 1;
+}
+
+// The app names a row of the list it was given; what is in that row only the kernel decides.
+int AppBridge::changeFile(uint32_t index, bool move) {
+  Shared<Files> files;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    files = files_;
+  }
+  return files && index < files->size() && host_->changeFile(files_kind_, (*files)[index], move);
+}
+
+void AppBridge::askName(const Request &r) {
+  if (name_now_.state == ARC_NAME_WAITING) return;  // one question at a time
+  name_now_ = {};
+  name_now_.linked = host_->idLinked();
+  name_now_.state = ARC_NAME_DONE;
+  if (!name_now_.linked) return;
+  identity::Request q(identity::Op::ConsoleName);
+  q.action = r.op == Op::NameAsk ? "get" : "rename";
+  q.text = r.text;
+  if (host_->idSubmit(q)) name_now_.state = ARC_NAME_WAITING;
+}
+
+void AppBridge::pollName() {
+  identity::Reply reply;
+  if (!host_->idTake(reply)) return;
+  name_now_.state = ARC_NAME_DONE;
+  name_now_.status = reply.status;
+  name_now_.owner = reply.owner;
+  name_now_.name = reply.value;
 }
 
 void AppBridge::publishState() {
@@ -118,15 +240,6 @@ void AppBridge::publishState() {
   std::lock_guard<std::mutex> lock(mutex_);
   state_ = s;
   state_at_ = env_.millis();
-}
-
-void AppBridge::publishNet() {
-  NetInfo next = host_->net();
-  std::lock_guard<std::mutex> lock(mutex_);
-  net_ = std::move(next);
-  net_fresh_.ready = true;
-  net_fresh_.served = served_;
-  net_fresh_.at = env_.millis();
 }
 
 void AppBridge::publishStore() {
@@ -163,14 +276,33 @@ void AppBridge::publishStore() {
 // ---------------- the app's task
 
 bool AppBridge::post(Op op, const std::string &text, const std::string &secret, uint32_t number) {
-  if (!allowed(permissionFor(op))) return false;
+  uint32_t sequence;
+  return enqueue(Request{op, number, text, secret, false}, sequence);
+}
+
+int AppBridge::call(Op op, uint32_t number, bool flag) {
+  uint32_t sequence;
+  if (!enqueue(Request{op, number, {}, {}, flag}, sequence)) return 0;
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (served_ == sequence) return result_;
+    }
+    if (env_.closing()) return 0;
+    env_.pause();
+  }
+}
+
+// Only the app's task adds requests, so after call() the last one done is its own.
+bool AppBridge::enqueue(Request &&request, uint32_t &sequence) {
+  if (!allowed(permissionFor(request.op))) return false;
   for (;;) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (count_ < kQueue) {
-        queue_[(head_ + count_) % kQueue] = Request{op, number, text, secret};
+        queue_[(head_ + count_) % kQueue] = std::move(request);
         ++count_;
-        ++posted_;
+        sequence = ++posted_;
         break;
       }
     }
@@ -205,11 +337,18 @@ ArcSystemState AppBridge::state() {
   return state_;
 }
 
-NetInfo AppBridge::net() {
-  if (!allowed(ARC_PERM_WIFI)) return {};
+template <class T>
+AppBridge::Shared<T> AppBridge::read(Snapshot<T> &s, uint32_t permission) {
+  static const Shared<T> none = std::make_shared<const T>();
+  if (!allowed(permission)) return none;
   std::unique_lock<std::mutex> lock(mutex_);
-  await(lock, net_fresh_);
-  return net_;
+  await(lock, s.fresh);
+  return s.data ? s.data : none;
+}
+
+AppBridge::Shared<AppBridge::Files> AppBridge::files() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return files_;
 }
 
 AppBridge::Store AppBridge::store() {
@@ -219,4 +358,13 @@ AppBridge::Store AppBridge::store() {
   return store_;
 }
 
+}  // namespace arclet::sysapp
+
+namespace arclet::sysapp {
+template AppBridge::Shared<launcher::NetInfo> AppBridge::read(Snapshot<launcher::NetInfo> &, uint32_t);
+template AppBridge::Shared<launcher::PadInfo> AppBridge::read(Snapshot<launcher::PadInfo> &, uint32_t);
+template AppBridge::Shared<launcher::UpdateInfo> AppBridge::read(Snapshot<launcher::UpdateInfo> &, uint32_t);
+template AppBridge::Shared<AppBridge::Prefs> AppBridge::read(Snapshot<Prefs> &, uint32_t);
+template AppBridge::Shared<AppBridge::Info> AppBridge::read(Snapshot<Info> &, uint32_t);
+template AppBridge::Shared<AppBridge::Name> AppBridge::read(Snapshot<Name> &, uint32_t);
 }  // namespace arclet::sysapp

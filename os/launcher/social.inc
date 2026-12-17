@@ -18,7 +18,7 @@ int choose(const std::string &title, const std::vector<std::string> &choices) {
   return list([&] { return title; }, [&](std::vector<Item> &rows) {
     for (const auto &s : choices) rows.push_back({s, ""});
     rows.push_back({T(S_BACK), ""});
-  }, sel, nullptr, nullptr, true, 500);
+  }, sel, nullptr, true, 500);
 }
 
 std::string label(const std::string &key) {

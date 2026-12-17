@@ -10,6 +10,7 @@ const SystemApi *S;
 const ArcSystemApi *A;
 Look L;
 int OY = 0;  // a dialog slides in over its first frames
+uint8_t language = ARC_LANG_EN;
 
 bool continuation(char c) { return (uint8_t(c) & 0xC0) == 0x80; }
 
@@ -30,6 +31,7 @@ struct Enter {
 
 void statusBar(const char *title) {
   const ArcSystemState st = state();
+  language = st.language;
   const uint32_t ink = L.mono ? 7 : 6;
   const int y = L.compact ? 1 : 3;
   if (!L.mono) fill(0, 0, L.w, L.bar_h, 0);
@@ -105,9 +107,11 @@ bool begin(const SystemApi *sys) {
     L.dim = 5, L.sel_bg = 12, L.sel_fg = 7, L.warn = 8, L.panel = 1, L.accent = 9;
   }
   S->set_frame_rate(60);
+  language = state().language;
   return true;
 }
 
+const SystemApi &system() { return *S; }
 const ArcSystemApi &api() { return *A; }
 const Look &look() { return L; }
 bool closing() { return S->should_exit() != 0; }
@@ -116,11 +120,15 @@ ArcSystemState state() {
   A->state(&st);
   return st;
 }
-const char *tr(const char *en, const char *uk) { return S->language() == ARC_LANG_UK ? uk : en; }
+const char *tr(const char *en, const char *uk) { return language == ARC_LANG_UK ? uk : en; }
+void wipe(void *secret, size_t size) {
+  for (volatile char *p = static_cast<char *>(secret); size--; ++p) *p = 0;
+}
 
 uint32_t navigation() {
   constexpr uint32_t kDirections = ARC_BTN_UP | ARC_BTN_DOWN | ARC_BTN_LEFT | ARC_BTN_RIGHT;
-  return (S->buttons_pressed() & ARC_BTN_CORE) | (S->buttons_repeat() & kDirections);
+  const bool latched = A->size >= offsetof(ArcSystemApi, taps) + sizeof(A->taps);
+  return (latched ? A->taps() : S->buttons_pressed() & ARC_BTN_CORE) | (S->buttons_repeat() & kDirections);
 }
 
 void frame(const char *title) {
@@ -345,8 +353,7 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
   };
   const auto finish = [&](bool accepted) {
     if (accepted) memcpy(out, typed, length + 1);
-    volatile char *wipe = typed;
-    for (size_t i = 0; i < sizeof typed; i++) wipe[i] = 0;
+    wipe(typed, sizeof typed);
     return accepted;
   };
 
@@ -430,12 +437,21 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
   return finish(false);
 }
 
-void working(const char *title, const char *message, int percent) {
+void working(const char *title, const char *message, int percent, const char *hint) {
   frame(title);
   const int cy = L.h / 2 - (L.compact ? 4 : 8), w = L.w - (L.compact ? 16 : 30);
-  char fitted[160];
-  text(fit(message, L.w - 8, fitted, sizeof fitted), L.w / 2, percent < 0 ? cy : cy - L.font->h - 4, L.fg, ARC_ALIGN_CENTER);
-  if (percent >= 0) progress((L.w - w) / 2, cy, w, percent);
+  if (percent < 0) {
+    S->text_box(message, 4, cy - L.font->h / 2, L.w - 8, L.fg, ARC_ALIGN_CENTER);
+  } else {
+    char fitted[160];
+    text(fit(message, L.w - 8, fitted, sizeof fitted), L.w / 2, cy - L.font->h - 4, L.fg, ARC_ALIGN_CENTER);
+    progress((L.w - w) / 2, cy, w, percent);
+    if (hint) {
+      S->text_font(L.small);
+      S->text_box(hint, 4, cy + (L.mono ? 7 : 10) + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+      S->text_font(L.font);
+    }
+  }
   S->gfx_end_frame();
 }
 

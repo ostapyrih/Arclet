@@ -157,17 +157,22 @@ void MipiDcs::waitFrame() {
 }
 
 void MipiDcs::setTheme(uint16_t fg, uint16_t bg) {
-  waitFrame();  // the renderer must finish before its theme and band cache change
+  // The renderer must finish before its theme and band cache change, and a system app may
+  // present its next frame from the other core meanwhile: hold the slot.
+  if (task_) hal::semTake(slot_free_, hal::kForever);
   fg_ = fg;
   bg_ = bg;
   hash_valid_ = false;
+  if (task_) hal::semGive(slot_free_);
 }
 
 void MipiDcs::setBrightness(uint8_t level) {
   if (cfg_.backlight < 0) return;
-  waitFrame();  // serialize with the display task's first-frame backlight enable
+  // Serialize with the display task's first-frame backlight enable.
+  if (task_) hal::semTake(slot_free_, hal::kForever);
   brightness_ = level;
   if (panel_on_) applyBacklight();
+  if (task_) hal::semGive(slot_free_);
 }
 
 void MipiDcs::applyBacklight() {

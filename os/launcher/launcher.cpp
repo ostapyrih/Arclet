@@ -80,7 +80,6 @@ void rbox(int x, int y, int w, int h, int r, uint32_t c);
 struct Item {
   std::string label, value;
   bool enabled = true;
-  bool adjustable = false;  // LEFT/RIGHT (or select) change the value
   bool info = false;        // a read-only line: drawn, skipped by the cursor... unless all are info
 };
 
@@ -90,8 +89,7 @@ struct ListResult {
 
 // A full-screen list. Rebuild live rows every frame unless they have a slower refresh interval.
 int list(const std::function<std::string()> &title, const std::function<void(std::vector<Item> &)> &build,
-         int &sel, const std::function<void(int, int)> &adjust = nullptr,
-         const std::function<std::string()> &message = nullptr, bool back_allowed = true,
+         int &sel, const std::function<std::string()> &message = nullptr, bool back_allowed = true,
          uint32_t refresh_ms = 0, uint32_t timeout_ms = 0) {
   const uint32_t opened = S->millis();
   std::vector<Item> items;
@@ -124,20 +122,9 @@ int list(const std::function<std::string()> &title, const std::function<void(std
         if (selectable(i)) { sel = i; return; }
       }
     };
-    // A horizontal press edits the current setting; a diagonal must not
-    // move to another row, even if its vertical contact arrives a frame later.
-    if (!adjust || !selectable(sel) || !items[sel].adjustable ||
-        !((S->buttons_held() | nav) & (ARC_BTN_LEFT | ARC_BTN_RIGHT))) {
-      if (n && (nav & ARC_BTN_DOWN)) step(1);
-      if (n && (nav & ARC_BTN_UP)) step(-1);
-    }
-    if (n && selectable(sel) && items[sel].adjustable && adjust) {
-      if (nav & ARC_BTN_RIGHT) adjust(sel, 1);
-      if (nav & ARC_BTN_LEFT) adjust(sel, -1);
-      if (nav & ARC_BTN_A) adjust(sel, 1);
-    } else if ((nav & ARC_BTN_A) && n && selectable(sel) && items[sel].enabled) {
-      return sel;
-    }
+    if (n && (nav & ARC_BTN_DOWN)) step(1);
+    if (n && (nav & ARC_BTN_UP)) step(-1);
+    if ((nav & ARC_BTN_A) && n && selectable(sel) && items[sel].enabled) return sel;
     if ((nav & ARC_BTN_B) && back_allowed) return -1;
 
     // ---- draw
@@ -168,11 +155,9 @@ int list(const std::function<std::string()> &title, const std::function<void(std
       int vx = L.w - L.pad;
       int vw = 0;
       if (!it.value.empty()) {
-        std::string v = it.value;
-        if (on && it.adjustable) v = "< " + v + " >";
         // the value takes what the label leaves, but no less than half the row
         const int room = L.w - 2 * L.pad - 4 - S->text_width(it.label.c_str());
-        v = fit(v, room > L.w / 2 ? room : L.w / 2);
+        const std::string v = fit(it.value, room > L.w / 2 ? room : L.w / 2);
         vw = S->text_draw(v.c_str(), vx, ry, c, ARC_ALIGN_RIGHT);
       }
       S->text_draw(fit(it.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0)).c_str(), L.pad, ry, c, ARC_ALIGN_LEFT);
@@ -194,16 +179,6 @@ std::string kb(uint32_t bytes) {
   char b[16];
   if (bytes >= 1024 * 1024) snprintf(b, sizeof b, "%u.%u MB", unsigned(bytes >> 20), unsigned((bytes >> 20) ? (bytes % (1 << 20)) * 10 >> 20 : 0));
   else snprintf(b, sizeof b, "%u KB", unsigned((bytes + 1023) / 1024));
-  return b;
-}
-
-// "used/total KB" in one unit, short enough for a row next to its label on 128 px.
-std::string kbOf(uint64_t used, uint64_t total) {
-  char b[24];
-  if (total >= 10 * 1024 * 1024)
-    snprintf(b, sizeof b, "%u/%u MB", unsigned((used + (1 << 19)) >> 20), unsigned((total + (1 << 19)) >> 20));
-  else
-    snprintf(b, sizeof b, "%u/%u KB", unsigned((used + 1023) / 1024), unsigned((total + 1023) / 1024));
   return b;
 }
 
@@ -958,9 +933,6 @@ std::string library() {
   }
 }
 
-void about();
-void consoleNameScreen();
-
 std::string fmt(Str s, const std::string &arg) {
   char b[160];
   snprintf(b, sizeof b, T(s), arg.c_str());
@@ -1147,7 +1119,7 @@ void wifiScreen() {
           if (n.saved) add(S_FORGET, FORGET);
           add(S_BACK, BACK);
         },
-        sel, nullptr,
+        sel,
         [] {
           const NetInfo n = H->net();
           std::string m = netLine(n);
@@ -1170,44 +1142,9 @@ void wifiScreen() {
   }
 }
 
-// Gamepads: pair, stop looking, forget. The state line follows the radio live.
-void padScreen() {
-  int sel = 0;
-  enum { PAIR, STOP, FORGET, BACK };
-  std::vector<int> tags;
-  for (;;) {
-    const int r = list(
-        [] { return std::string(T(S_GAMEPAD)); },
-        [&](std::vector<Item> &v) {
-          tags.clear();
-          auto add = [&](Str label, int tag) {
-            v.push_back(Item{T(label), ""});
-            tags.push_back(tag);
-          };
-          const PadInfo p = H->pad();
-          if (p.pairing) add(S_STOP_PAIRING, STOP);
-          else add(S_PAIR, PAIR);
-          if (p.paired) add(S_FORGET_PAD, FORGET);
-          add(S_BACK, BACK);
-        },
-        sel, nullptr,
-        [] {
-          const PadInfo p = H->pad();
-          if (p.connected) return fmt(S_PAD_CONNECTED, p.name.empty() ? T(S_GAMEPAD) : p.name);
-          if (p.connecting) return std::string(T(S_PAD_CONNECTING));
-          if (p.pairing) return std::string(T(S_PAD_SEARCHING)) + "\n" + T(S_PAD_HINT);
-          return std::string(T(p.paired ? S_PAD_WAITING : S_PAD_NONE));
-        });
-    if (r < 0 || tags[r] == BACK) return;
-    if (tags[r] == PAIR) H->padPair();
-    if (tags[r] == STOP) H->padCancel();
-    if (tags[r] == FORGET && confirm(T(S_GAMEPAD), S_CONFIRM_FORGET_PAD)) H->padForget();
-  }
-}
-
-// Downloading: a progress bar until the console restarts (or the download fails).
+// Downloading: a progress bar until the console restarts (or the download fails). Also
+// shown when Settings were left during the download.
 void installScreen() {
-  H->updateInstall();
   for (;;) {
     S->next_frame();
     H->navigation();  // keeps the dev console alive; nothing to choose here
@@ -1260,7 +1197,7 @@ void updateScreen() {
           else if (u.state != UpdateInfo::CHECKING) add(S_CHECK_AGAIN, CHECK);
           add(S_BACK, BACK);
         },
-        sel, nullptr,
+        sel,
         [] {
           const UpdateInfo u = H->update();
           std::string m = std::string(T(S_VERSION)) + " " + u.current + "\n";
@@ -1277,7 +1214,10 @@ void updateScreen() {
     if (r < 0 || tags[r] == BACK) return;
     if (tags[r] == CHECK) H->updateCheck();
     if (tags[r] == WIFI) wifiScreen();
-    if (tags[r] == INSTALL) installScreen();
+    if (tags[r] == INSTALL) {
+      H->updateInstall();
+      installScreen();
+    }
   }
 }
 
@@ -1386,43 +1326,11 @@ std::string openSystemApp(const char *id, const char *title) {
   }
 }
 
-const char *medium(bool card) { return card ? "SD" : "Flash"; }
-
-void storageFiles(volumes::Type type, const std::string &title) {
-  const bool ua = lang() == ARC_LANG_UK;
-  int sel = 0;
-  for (;;) {
-    const auto files = H->files(type);
-    const int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
-      if (files.empty()) rows.push_back({ua ? "Порожньо" : "Empty", "", false, false, true});
-      for (const auto &file : files) rows.push_back({file.title, medium(file.card)});
-      rows.push_back({T(S_BACK), ""});
-    }, sel);
-    if (pick < 0 || size_t(pick) >= files.size()) return;
-    const auto &file = files[pick];
-    int action = 0;
-    const int choice = list([&] { return file.title; }, [&](std::vector<Item> &rows) {
-      rows.push_back({medium(file.card), kb(file.size), false, false, true});
-      rows.push_back({ua ? "Перенести" : "Move to", medium(!file.card)});
-      rows.push_back({ua ? "Видалити" : "Delete", ""});
-      rows.push_back({T(S_BACK), ""});
-    }, action);
-    if (choice != 1 && choice != 2) continue;
-    if (choice == 2 && dialog(file.title, ua ? "Видалити файл?" : "Delete file?", {T(S_YES), T(S_NO)}, 1) != 0)
-      continue;
-    if (choice == 1) showText(S, *H, title.c_str(), ua ? "Перенесення..." : "Moving...");
-    if (!H->changeFile(type, file, choice == 1))
-      notice(title, ua ? "Перевір SD, місце та збіги файлів." : "Check SD, free space and duplicate files.");
-  }
-}
-
-void formatCard(bool atBoot) {
+// At boot, for a card without a readable file system.
+void formatCard() {
   const bool ua = lang() == ARC_LANG_UK;
   const std::string title = ua ? "Форматувати SD" : "Format SD";
-  const char *question = atBoot
-      ? (ua ? "FAT не читається.\nСтерти всі файли SD?"
-            : "No readable FAT.\nErase all SD files?")
-      : (ua ? "Стерти всі файли на SD?" : "Erase all SD files?");
+  const char *question = ua ? "FAT не читається.\nСтерти всі файли SD?" : "No readable FAT.\nErase all SD files?";
   if (dialog(title, question, {T(S_NO), T(S_YES)}, 0) != 1) return;
   showText(S, *H, title.c_str(), ua ? "Форматуємо..." : "Formatting...");
   if (H->formatCard())
@@ -1431,150 +1339,28 @@ void formatCard(bool atBoot) {
     notice(title, ua ? "Перевір SD і повтори спробу." : "Check the SD card and try again.");
 }
 
-void storageScreen() {
+// Settings are a system app (apps/settings) built into the firmware. When it cannot run,
+// these screens still connect the console and bring a working system (PLAN.md 6.5).
+// Returns the id to start ("settings": try once more) or "".
+std::string recovery() {
+  int sel = 0;
   const bool ua = lang() == ARC_LANG_UK;
-  const std::string title = ua ? "Сховище" : "Storage";
-  const char *names[] = {T(S_GAMES), ua ? "Застосунки" : "Apps", T(S_SAVES)};
-  int sel = 2;
   for (;;) {
-    H->refreshStorageInfo();
-    const bool canFormat = H->canFormatCard();
-    constexpr int defaultsRow = 5, formatRow = 6;
-    const int backRow = canFormat ? formatRow + 1 : formatRow;
-    const int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
-      const auto info = H->info();
-      const char *unknown = info.storage_pending ? "..." : "-";
-      rows.push_back({"Flash", info.storage_total ? kbOf(info.storage_used, info.storage_total) : unknown,
-                      false, false, true});
-      rows.push_back({"SD", info.card_total ? kbOf(info.card_used, info.card_total) : unknown, false, false, true});
-      for (const char *name : names) rows.push_back({name, ">"});
-      rows.push_back({ua ? "Куди зберігати" : "Defaults", ">"});
-      if (canFormat) rows.push_back({ua ? "Форматувати SD" : "Format SD", ""});
-      rows.push_back({T(S_BACK), ""});
-    }, sel, nullptr, nullptr, true, 250);
-    if (pick < 0 || pick == backRow) return;
-    if (pick == formatRow) {
-      formatCard(false);
-      continue;
-    }
-    if (pick != defaultsRow) {
-      storageFiles(volumes::Type(pick - 2), names[pick - 2]);
-      continue;
-    }
-    int row = 0;
-    for (;;) {
-      const bool defaults[] = {H->defaultCard(volumes::Games), H->defaultCard(volumes::Apps),
-                               H->defaultCard(volumes::Saves)};
-      const int i = list([&] { return std::string(ua ? "Куди зберігати" : "Defaults"); },
-          [&](std::vector<Item> &rows) {
-            for (int j = 0; j < 3; ++j) rows.push_back({names[j], medium(defaults[j])});
-            rows.push_back({T(S_BACK), ""});
-          }, row);
-      if (i < 0 || i == 3) break;
-      const auto type = volumes::Type(i);
-      if (!H->setDefaultCard(type, !defaults[i]))
-        notice(title, ua ? "SD недоступна" : "SD unavailable");
-    }
-  }
-}
-
-void settings() {
-  int sel = 0;
-  enum { LANG, VOL, BRIGHT, THEME, WIFI, PAD, UPDATE, STORAGE, ABOUT, RESET, BACK };
-  std::vector<int> tags;
-  NetInfo net;
-  PadInfo pad;
-  bool updateAvailable = false, sampled = false;
-  uint32_t lastSample = 0;
-  for (;;) {
-    const int r = list(
-        [] { return std::string(T(S_SETTINGS)); },
-        [&](std::vector<Item> &v) {
-          tags.clear();
-          auto add = [&](Str label, const std::string &value, int tag, bool adj) {
-            Item it{T(label), value};
-            it.adjustable = adj;
-            v.push_back(it);
-            tags.push_back(tag);
-          };
-          add(S_LANGUAGE, lang() == ARC_LANG_UK ? "Українська" : "English", LANG, true);
-          add(S_VOLUME, std::to_string(H->setting("volume")), VOL, true);
-          add(S_BRIGHTNESS, std::to_string(H->setting("bright")), BRIGHT, true);
-          if (!L.mono && H->themeCount() > 1) add(S_THEME, H->themeName(H->setting("theme")), THEME, true);
-          const uint32_t now = S->millis();
-          if (!sampled || now - lastSample >= 500) {
-            net = H->net();
-            pad = H->pad();
-            updateAvailable = H->update().state == UpdateInfo::AVAILABLE;
-            sampled = true;
-            lastSample = now;
-          }
-          add(S_WIFI, net.state == NetInfo::CONNECTED ? net.ssid : net.state == NetInfo::CONNECTING ? "..." : "-", WIFI, false);
-          if (pad.supported)
-            add(S_GAMEPAD, pad.connected ? (pad.name.empty() ? "+" : pad.name) : pad.pairing || pad.connecting ? "..." : "-", PAD, false);
-          add(S_SYSTEM_UPDATE, updateAvailable ? "!" : "", UPDATE, false);
-          v.push_back({lang() == ARC_LANG_UK ? "Сховище" : "Storage", ">"});
-          tags.push_back(STORAGE);
-          add(S_ABOUT, "", ABOUT, false);
-          add(S_RESET, "", RESET, false);
-          add(S_BACK, "", BACK, false);
-        },
-        sel,
-        [&](int i, int dir) {
-          auto cycle = [&](const char *key, int lo, int hi) {
-            int x = H->setting(key) + dir;
-            if (x > hi) x = lo;
-            if (x < lo) x = hi;
-            H->setSetting(key, x);
-          };
-          switch (tags[i]) {
-            case LANG: cycle("lang", 0, ARC_LANG_COUNT - 1); break;
-            case VOL: cycle("volume", 0, 10); break;
-            case BRIGHT: cycle("bright", 1, 4); break;
-            case THEME: cycle("theme", 0, H->themeCount() - 1); break;
-          }
-        });
-    if (r < 0 || tags[r] == BACK) return;
-    if (tags[r] == STORAGE) storageScreen();
-    if (tags[r] == ABOUT) about();
-    if (tags[r] == WIFI) wifiScreen();
-    if (tags[r] == PAD) padScreen();
-    if (tags[r] == UPDATE) updateScreen();
-    if (tags[r] == RESET && confirm(T(S_SETTINGS), S_CONFIRM_RESET)) {
-      H->factoryReset();
-      firstRun();
-      return;  // a fresh start: back to the home screen
-    }
-  }
-}
-
-// Keep the system details scrollable on the 128x64 display.
-void about() {
-  H->refreshStorageInfo();
-  int sel = 0;
-  for (;;) {
-    const auto name = H->consoleName();
-    int back = -1;
-    const int r = list([] { return std::string(T(S_ABOUT)); },
+    const bool retry = H->hasApp("settings");
+    const int r = list([] { return std::string(T(S_SETTINGS)); },
                        [&](std::vector<Item> &v) {
-                         const SystemInfo s = H->info();
-                         auto line = [&](Str label, const std::string &value) { v.push_back({T(label), value}); };
-                         line(S_NAME, name);
-                         line(S_VERSION, s.version);
-                         line(S_BOARD, s.board);
-                         line(S_CHIP, s.chip);
-                         line(S_STORAGE, s.storage_total ? kbOf(s.storage_used, s.storage_total) :
-                                             s.storage_pending ? "..." : "-");
-                         if (s.card_total) line(S_GAMES_SPACE, kbOf(s.card_used, s.card_total));
-                         line(S_MEMORY, kb(s.ram_free));
-                         if (s.psram_total) line(S_PSRAM, kb(s.psram_free));
-                         v.push_back({T(S_LICENSE)});
-                         back = int(v.size());
-                         v.push_back({T(S_BACK)});
+                         v.push_back({T(S_WIFI), ""});
+                         v.push_back({T(S_SYSTEM_UPDATE), ""});
+                         if (retry) v.push_back({ua ? "Спробувати ще раз" : "Try again", ""});
+                         v.push_back({T(S_BACK), ""});
                        },
-                       sel, nullptr, nullptr, true, 250);
-    if (r < 0 || r == back) return;
-    if (r == 0) consoleNameScreen();
+                       sel, [&] {
+                         return std::string(ua ? "Налаштування не запускаються.\nОнови систему."
+                                               : "Settings do not start.\nUpdate the system.");
+                       });
+    if (r == 0) wifiScreen();
+    else if (r == 1) updateScreen();
+    else return r == 2 && retry ? "settings" : "";
   }
 }
 
@@ -1628,27 +1414,6 @@ bool idCall(const identity::Request &q, identity::Reply &reply, bool background 
   return false;
 }
 
-void consoleNameScreen() {
-  const bool ua = lang() == ARC_LANG_UK;
-  const char *title = T(S_NAME);
-  if (!H->idLinked()) {
-    notice(title, ua ? "Увійди як власник в Arclet ID" : "Sign in as the owner with Arclet ID");
-    return;
-  }
-  identity::Request q(identity::Op::ConsoleName);
-  identity::Reply reply;
-  q.action = "get";
-  if (!idCall(q, reply)) return;
-  if (!reply.owner) {
-    notice(title, ua ? "Назву змінює власник" : "Only the owner can rename");
-    return;
-  }
-  q.text = reply.value;
-  if (!keyboard(title, title, q.text, 48, false, true) || q.text == reply.value) return;
-  q.action = "rename";
-  if (idCall(q, reply)) notice(title, reply.value);
-}
-
 bool browserPairingScreen(const std::string &code, bool ua) {
   constexpr char url[] = "https://arclet.ostapyrih.com/id/";
   uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(2)], work[sizeof qr];
@@ -1697,7 +1462,7 @@ void accountMenu() {
     if (!idCall(identity::Request(Op::Me), reply)) return;
     int action = 1;
     int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
-      rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, false, true});
+      rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, true});
       rows.push_back({ua ? "Друзі та чат" : "Friends and chat", ">"});
       if (reply.owner) rows.push_back({ua ? "Запити Store" : "Store requests", ">"});
       rows.push_back({ua ? "Вийти з ID" : "Sign out", ""});
@@ -1792,7 +1557,7 @@ void playerMenu(Profiles &players, bool boot) {
             items.push_back({awards, ">"});
             items.push_back({erase, players.names[players.active]});
           }
-        }, sel, nullptr, nullptr, !boot);
+        }, sel, nullptr, !boot);
     if (r < 0) return;
     if (!boot && r == players.count + int(players.count < Profiles::limit)) {
       accountMenu();
@@ -1866,9 +1631,13 @@ void playerMenu(Profiles &players, bool boot) {
   }
 }
 
+bool g_back_to_settings = false;  // the launcher starts anew after an app
+
 std::string home() {
   int sel = 0, want = -1;  // want: keep the cursor on this card when the set changes
   enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS, PLAYERS };
+  if (g_back_to_settings) want = SETTINGS;
+  g_back_to_settings = false;
   for (;;) {
     std::vector<int> tags;
     GameEntry last;
@@ -1939,7 +1708,13 @@ std::string home() {
         sel = 0;
         want = -1;
         break;
-      case SETTINGS: settings(); break;
+      case SETTINGS: {
+        const std::string id = H->canRun("settings") ? "settings" : recovery();
+        if (!H->launchRequest().empty()) return H->launchRequest();
+        if (id.empty()) break;
+        g_back_to_settings = true;
+        return id;
+      }
     }
   }
 }
@@ -2031,7 +1806,7 @@ int appList(const char *title, ArcUiListFill fill, void *ctx, int *selected) {
           v.push_back(it);
         }
       },
-      sel, nullptr, [&] { return msg; });
+      sel, [&] { return msg; });
   if (selected) *selected = sel;
   return r;
 }
@@ -2086,7 +1861,9 @@ std::string run(const SystemApi *sys, LauncherHost &host) {
     notice("Arclet", msg);
     H->clearMessage();
   }
-  if (H->offerCardFormat()) formatCard(true);
+  if (H->offerCardFormat()) formatCard();
+  const auto update = H->update().state;
+  if (update == UpdateInfo::DOWNLOADING || update == UpdateInfo::RESTARTING) installScreen();
   return home();
 }
 

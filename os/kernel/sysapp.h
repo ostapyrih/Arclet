@@ -19,6 +19,8 @@ void begin(launcher::LauncherHost &host, bool one_task);
 
 // Around a trusted system app's run. SystemApi::system_app() returns the API in between.
 void open(uint32_t permissions);
+// Where the app's presses come from, called in its task. Default: buttons_pressed().
+void setTaps(uint32_t (*taps)());
 void service();  // from the loop that supervises the app
 void close();
 

@@ -133,6 +133,7 @@ class LauncherHost {
   virtual CompanionDownload companion() { return {}; }
   virtual bool idSubmit(const identity::Request &) { return false; }
   virtual bool idTake(identity::Reply &) { return false; }
+  virtual void idAbandon() {}  // nobody will take the answer
   virtual Profiles *profiles() { return nullptr; }
   virtual bool saveName(int, const std::string &) { return false; }
   virtual void selectPlayer(int) {}
@@ -164,6 +165,9 @@ class LauncherHost {
   virtual void storeInstall(const std::string &id) { (void)id; }
   // Is this system app (the Store, "store") installed?
   virtual bool appInstalled(const std::string &id) { (void)id; return false; }
+  // A built-in or installed app, and whether it is worth starting: it did not fail since boot.
+  virtual bool hasApp(const std::string &id) { return appInstalled(id); }
+  virtual bool canRun(const std::string &id) { return hasApp(id); }
 
   // Gamepads: pairing looks for a minute; the console reconnects a paired one by itself.
   virtual PadInfo pad() { return {}; }

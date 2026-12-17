@@ -115,6 +115,13 @@ class SimHost : public LauncherHost {
     return false;
   }
 
+  // Built into the firmware; ARCLET_SIM_SETTINGS=broken: it does not start.
+  bool hasApp(const std::string &id) override { return id == "settings" || appInstalled(id); }
+  bool canRun(const std::string &id) override {
+    const char *mode = getenv("ARCLET_SIM_SETTINGS");
+    return hasApp(id) && !(id == "settings" && mode && !strcmp(mode, "broken"));
+  }
+
   uint32_t navigation() override {
     frame++;
     tick();
@@ -132,7 +139,7 @@ class SimHost : public LauncherHost {
       n.networks = {{"Home", -48, false}, {"Cafe Lviv", -63, true}, {"TP-Link_5G", -71, false}, {"Neighbours", -84, false}};
     }
     if (n.state == NetInfo::CONNECTING && t > 40) {
-      if (join_pass == "wrong") n.state = NetInfo::FAILED;
+      if (join_pass == "wrong" || getenv("ARCLET_SIM_JOIN")) n.state = NetInfo::FAILED;
       else n.state = NetInfo::CONNECTED, n.ip = "192.168.1.42", n.saved = true;
     }
     const uint32_t k = frame - upd_at;

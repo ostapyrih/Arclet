@@ -19,7 +19,16 @@
 
 namespace arclet::sysapp {
 
-enum class Op : uint8_t { StorePage, StoreDetail, StoreInstall, WifiScan, WifiJoin, WifiForget };
+enum class Op : uint8_t {
+  StorePage, StoreDetail, StoreInstall,
+  WifiScan, WifiJoin, WifiForget,
+  SetLanguage, SetVolume, SetBrightness, SetTheme,
+  NameAsk, NameChange,  // answered by Arclet Network: see name()
+  PadPair, PadCancel, PadForget,
+  UpdateCheck, UpdateInstall,
+  StorageMeasure, FileList, FileMove, FileDelete, DefaultCard, CardFormat,
+  FactoryReset,
+};
 uint32_t permissionFor(Op op);  // ARC_PERM_*
 
 class AppBridge {
@@ -40,6 +49,25 @@ class AppBridge {
     bool online = false;
   };
 
+  struct Prefs {
+    int language = 0, volume = 0, brightness = 0, theme = 0, themes = 0;
+    const char *theme_name = "";
+  };
+  struct Info {
+    launcher::SystemInfo system;
+    std::string name;
+    bool can_format = false;
+    uint8_t on_card = 0;  // bit volumes::Type
+  };
+  struct Name {
+    uint8_t state = ARC_NAME_IDLE;
+    bool linked = false, owner = false;
+    int status = 0;
+    std::string name;
+  };
+  using Files = std::vector<volumes::Item>;
+  template <class T> using Shared = std::shared_ptr<const T>;
+
   explicit AppBridge(const Env &env) : env_(env) {}
 
   // ---- the kernel's main task
@@ -51,9 +79,18 @@ class AppBridge {
   bool allowed(uint32_t permission) const { return (permissions_ & permission) == permission; }
   // False = no permission, or the app is closing and the queue is full.
   bool post(Op op, const std::string &text = "", const std::string &secret = "", uint32_t number = 0);
+  // Posts and waits until it is done. Returns what it answered; 0 = refused, or closing.
+  int call(Op op, uint32_t number = 0, bool flag = false);
   ArcSystemState state();
-  launcher::NetInfo net();
   Store store();
+  // Never null; empty without the permission.
+  Shared<launcher::NetInfo> net() { return read(net_, ARC_PERM_WIFI); }
+  Shared<launcher::PadInfo> pad() { return read(pad_, ARC_PERM_GAMEPAD); }
+  Shared<launcher::UpdateInfo> update() { return read(update_, ARC_PERM_UPDATE); }
+  Shared<Prefs> prefs() { return read(prefs_, ARC_PERM_SETTINGS); }
+  Shared<Info> info() { return read(info_, ARC_PERM_SETTINGS); }
+  Shared<Name> name() { return read(name_, ARC_PERM_SETTINGS); }
+  Shared<Files> files();  // of the last FileList
 
  private:
   static constexpr size_t kQueue = 8;
@@ -61,6 +98,7 @@ class AppBridge {
     Op op = Op::StorePage;
     uint32_t number = 0;
     std::string text, secret;
+    bool flag = false;
   };
   // One kind of snapshot: read by the app, refreshed only while the app reads it.
   struct Fresh {
@@ -68,16 +106,26 @@ class AppBridge {
     uint32_t served = 0;  // requests done when it was taken
     uint32_t at = 0;
   };
-  void run(Request &request);
+  template <class T> struct Snapshot {
+    Fresh fresh;
+    Shared<T> data;
+  };
+  bool enqueue(Request &&request, uint32_t &sequence);
+  int run(Request &request);
+  int changeFile(uint32_t index, bool move);
+  void askName(const Request &request);
+  void pollName();
   void publishState();
-  void publishNet();
   void publishStore();
+  template <class T, class Take> void publish(Snapshot<T> &snapshot, Take take);
+  template <class T> Shared<T> read(Snapshot<T> &snapshot, uint32_t permission);
   bool due(const Fresh &f, uint32_t now) const;
   void await(std::unique_lock<std::mutex> &lock, Fresh &f);
 
   Env env_;
   launcher::LauncherHost *host_ = nullptr;  // main task only
   uint32_t permissions_ = 0;                // fixed while the app runs
+  Name name_now_;                           // main task only
 
   std::mutex mutex_;  // everything below
   std::array<Request, kQueue> queue_;
@@ -85,8 +133,16 @@ class AppBridge {
   uint32_t posted_ = 0, served_ = 0;
   ArcSystemState state_ = {};
   uint32_t state_at_ = 0;
-  Fresh net_fresh_, store_fresh_;
-  launcher::NetInfo net_;
+  int result_ = 0;  // of the last request done
+  Snapshot<launcher::NetInfo> net_;
+  Snapshot<launcher::PadInfo> pad_;
+  Snapshot<launcher::UpdateInfo> update_;
+  Snapshot<Prefs> prefs_;
+  Snapshot<Info> info_;
+  Snapshot<Name> name_;
+  Shared<Files> files_;
+  volumes::Type files_kind_ = volumes::Games;  // main task only
+  Fresh store_fresh_;
   Store store_;
   bool detail_asked_ = false;
 };

@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <memory>
 
 #include "engine/api.h"
@@ -14,6 +15,9 @@ namespace {
 launcher::LauncherHost *g_host = nullptr;
 bool g_active = false;
 std::string g_launch;
+uint32_t (*g_taps)() = nullptr;
+
+uint32_t taps() { return (g_taps ? g_taps() : engine::api().buttons_pressed()) & ARC_BTN_CORE; }
 
 AppBridge &bridge(bool one_task = false) {
   static AppBridge b([&] {
@@ -31,13 +35,13 @@ AppBridge &bridge(bool one_task = false) {
 // everything else goes through the bridge.
 class AppHost : public launcher::LauncherHost {
  public:
-  uint32_t navigation() override { return engine::api().buttons_pressed() & ARC_BTN_CORE; }
+  uint32_t navigation() override { return taps(); }
   std::string launchRequest() override { return engine::exitRequested() ? "exit" : ""; }
   int setting(const char *key) override { return strcmp(key, "lang") ? 0 : bridge().state().language; }
   int battery() override { return bridge().state().battery; }
   int clock() override { return bridge().state().clock; }
   launcher::NetInfo::State netState() override { return launcher::NetInfo::State(bridge().state().wifi); }
-  launcher::NetInfo net() override { return bridge().net(); }
+  launcher::NetInfo net() override { return *bridge().net(); }
   void netScan() override { bridge().post(Op::WifiScan); }
   void netJoin(const std::string &ssid, const std::string &pass) override { bridge().post(Op::WifiJoin, ssid, pass); }
   void netForget() override { bridge().post(Op::WifiForget); }
@@ -131,6 +135,111 @@ void storeRefresh() {
 }
 void storeInstall(const char *id) { request(Op::StoreInstall, id); }
 
+// ---- the console itself. Each g_* below keeps the strings of its last status alive.
+template <class T> T *held(std::shared_ptr<T> &keep, std::shared_ptr<T> next) {
+  keep = std::move(next);
+  return keep.get();
+}
+std::shared_ptr<const AppBridge::Info> g_info;
+std::shared_ptr<const AppBridge::Name> g_name;
+std::shared_ptr<const launcher::NetInfo> g_net;
+std::shared_ptr<const launcher::PadInfo> g_pad;
+std::shared_ptr<const launcher::UpdateInfo> g_update;
+std::shared_ptr<const AppBridge::Files> g_files;
+
+void settingsStatus(ArcSettings *out) {
+  engine::CriticalGameCall guard;
+  const auto p = bridge().prefs();
+  *out = ArcSettings{uint8_t(p->language), uint8_t(p->volume), uint8_t(p->brightness), uint8_t(p->theme),
+                     uint8_t(p->themes), {}, p->theme_name};
+}
+void setSetting(uint32_t which, int value) {
+  static const Op ops[] = {Op::SetLanguage, Op::SetVolume, Op::SetBrightness, Op::SetTheme};
+  if (which < sizeof ops / sizeof ops[0]) request(ops[which], "", uint32_t(value));
+}
+void systemInfo(ArcSystemInfo *out) {
+  engine::CriticalGameCall guard;
+  const auto &i = *held(g_info, bridge().info());
+  const auto &s = i.system;
+  *out = ArcSystemInfo{};
+  out->version = s.version.c_str(), out->board = s.board.c_str(), out->chip = s.chip.c_str();
+  out->name = i.name.c_str();
+  out->flash_used = s.storage_used, out->flash_total = s.storage_total;
+  out->card_used = s.card_used, out->card_total = s.card_total;
+  out->ram_free = s.ram_free, out->psram_free = s.psram_free, out->psram_total = s.psram_total;
+  out->storage_pending = s.storage_pending;
+  out->can_format = i.can_format;
+  out->on_card = i.on_card;
+}
+void consoleName(ArcConsoleName *out) {
+  engine::CriticalGameCall guard;
+  const auto &n = *held(g_name, bridge().name());
+  *out = ArcConsoleName{n.state, n.linked, n.owner, 0, n.status, n.name.c_str()};
+}
+void consoleNameRequest(const char *name) { request(name ? Op::NameChange : Op::NameAsk, name); }
+
+void netStatus(ArcNetStatus *out) {
+  engine::CriticalGameCall guard;
+  const auto &n = *held(g_net, bridge().net());
+  *out = ArcNetStatus{uint8_t(n.state), n.saved, n.scanning, 0, uint32_t(n.networks.size()), n.ssid.c_str(), n.ip.c_str()};
+}
+int netNetwork(uint32_t i, ArcNetwork *out) {
+  if (!g_net || i >= g_net->networks.size()) return 0;
+  const auto &w = g_net->networks[i];
+  *out = ArcNetwork{w.ssid.c_str(), int16_t(w.rssi), w.open, 0};
+  return 1;
+}
+void netScan() { request(Op::WifiScan); }
+void netJoin(const char *ssid, const char *password) {
+  engine::CriticalGameCall guard;
+  std::string secret = password ? password : "";
+  bridge().post(Op::WifiJoin, ssid ? ssid : "", secret);
+  std::fill(secret.begin(), secret.end(), '\0');
+}
+void netForget() { request(Op::WifiForget); }
+
+void padStatus(ArcPadStatus *out) {
+  engine::CriticalGameCall guard;
+  const auto &p = *held(g_pad, bridge().pad());
+  *out = ArcPadStatus{p.supported, p.pairing, p.connecting, p.connected, p.paired, {}, p.name.c_str()};
+}
+void padCommand(uint32_t command) {
+  static const Op ops[] = {Op::PadPair, Op::PadCancel, Op::PadForget};
+  if (command < sizeof ops / sizeof ops[0]) request(ops[command]);
+}
+
+void updateStatus(ArcUpdateStatus *out) {
+  engine::CriticalGameCall guard;
+  const auto &u = *held(g_update, bridge().update());
+  *out = ArcUpdateStatus{uint8_t(u.state), uint8_t(u.progress), {}, u.current.c_str(), u.version.c_str(),
+                         u.changes.c_str(), u.error.c_str()};
+}
+void updateCheck() { request(Op::UpdateCheck); }
+void updateInstall() { request(Op::UpdateInstall); }
+
+int call(Op op, uint32_t number = 0, bool flag = false) {
+  engine::CriticalGameCall guard;
+  return bridge().call(op, number, flag);
+}
+void storageMeasure() { request(Op::StorageMeasure); }
+uint32_t storageList(uint32_t kind) {
+  const bool ok = call(Op::FileList, kind);
+  engine::CriticalGameCall guard;
+  g_files = ok ? bridge().files() : nullptr;
+  return g_files ? uint32_t(g_files->size()) : 0;
+}
+int storageFile(uint32_t i, ArcFile *out) {
+  if (!g_files || i >= g_files->size()) return 0;
+  const auto &f = (*g_files)[i];
+  *out = ArcFile{f.title.c_str(), f.size, f.card, {}};
+  return 1;
+}
+int storageMove(uint32_t i) { return call(Op::FileMove, i); }
+int storageDelete(uint32_t i) { return call(Op::FileDelete, i); }
+int storageDefault(uint32_t kind, int card) { return call(Op::DefaultCard, kind, card != 0); }
+int storageFormat() { return call(Op::CardFormat); }
+int factoryReset() { return call(Op::FactoryReset); }
+
 void launchAfter(const char *id) {
   if (!bridge().allowed(ARC_PERM_LAUNCH)) return;
   engine::CriticalGameCall guard;
@@ -175,8 +284,34 @@ void open(uint32_t permissions) {
   g_api.permissions = permissions;
   g_api.state = state;
   g_api.canvas = canvas;
+  g_api.settings = settingsStatus;
+  g_api.set_setting = setSetting;
+  g_api.system_info = systemInfo;
+  g_api.console_name = consoleName;
+  g_api.console_name_request = consoleNameRequest;
+  g_api.net_status = netStatus;
+  g_api.net_network = netNetwork;
+  g_api.net_scan = netScan;
+  g_api.net_join = netJoin;
+  g_api.net_forget = netForget;
+  g_api.pad_status = padStatus;
+  g_api.pad_command = padCommand;
+  g_api.update_status = updateStatus;
+  g_api.update_check = updateCheck;
+  g_api.update_install = updateInstall;
+  g_api.storage_measure = storageMeasure;
+  g_api.storage_list = storageList;
+  g_api.storage_file = storageFile;
+  g_api.storage_move = storageMove;
+  g_api.storage_delete = storageDelete;
+  g_api.storage_default = storageDefault;
+  g_api.storage_format = storageFormat;
+  g_api.factory_reset = factoryReset;
+  g_api.taps = taps;
   g_active = true;
 }
+
+void setTaps(uint32_t (*taps)()) { g_taps = taps; }
 
 void service() {
   if (g_active) bridge().service();
@@ -187,6 +322,7 @@ void close() {
   g_active = false;
   g_store = {};
   g_detail.reset();
+  g_info.reset(), g_name.reset(), g_net.reset(), g_pad.reset(), g_update.reset(), g_files.reset();
   bridge().close();
 }
 

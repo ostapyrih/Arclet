@@ -4,6 +4,7 @@
 #include "engine/local_session.h"
 #include "hal/net.h"
 #include "kernel/network.h"
+#include "kernel/legacy_service_ops.h"
 #include "kernel/runner.h"
 #include "kernel/playtime.h"
 #include "kernel/diagnostics.h"
@@ -167,7 +168,7 @@ int sessionControl(int op, ArcLocal &msg) {
   if (op == ARC_SESSION_BEGIN) {
     ArcSessionRequest r{};
     memcpy(&r,msg.data,sizeof r);
-    if (pendingSession || !r.action || r.action>ARC_WORLD_JOIN || r.limit>128 || r.mode>2 ||
+    if (pendingSession || !r.action || r.action>ARC_WORLD_JOIN || retiredDataOp(r.action) || r.limit>128 || r.mode>2 ||
         r.tag[24] || r.save[24] || r.code[12] || r.nick[20]) return -1;
     if (r.action>=ARC_WORLD_LIST) {
       if (!(manifest->uses & ARC_FEAT_WORLD)) return -1;
@@ -176,7 +177,7 @@ int sessionControl(int op, ArcLocal &msg) {
     } else if (!(manifest->uses & ARC_FEAT_SESSIONS)) return -1;
     static const char *actions[]={"","sessionCreate","sessionFind","sessionJoin","sessionResume",
                                   "sessionStart","sessionInvite","sessionLeave",
-                                  "dataRead","dataWrite","dataDelete","dataList","gameRPC",
+                                  nullptr,nullptr,nullptr,nullptr,"gameRPC",
                                   "current","create","quick","join","ready","start","ticket","leave",
                                   "worldList","worldCreate","worldJoin"};
     identity::Request q(identity::Op::Lobby);
@@ -187,10 +188,9 @@ int sessionControl(int op, ArcLocal &msg) {
     if (r.action>=ARC_ROOM_CURRENT) {
       q.operation.clear();
       if (r.action==ARC_ROOM_TICKET) q.operation=(manifest->uses & ARC_FEAT_SERVER)?"wasm":"relay";
-    } else if (r.action>=ARC_DATA_READ) {
+    } else if (r.action==ARC_GAME_RPC) {
       q.operation.clear();
       q.sessionLimit=1;
-      if (r.action==ARC_DATA_WRITE || r.action==ARC_DATA_DELETE) q.job=r.cursor;
       for (unsigned i=0;i<r.limit;i++) {
         const char *hex="0123456789abcdef";
         auto b=msg.data[sizeof r+i];
@@ -218,7 +218,7 @@ int sessionControl(int op, ArcLocal &msg) {
   if (action>=ARC_ROOM_CURRENT && action<ARC_WORLD_LIST) {
     result.next=(reply.host?ARC_ROOM_HOST:0)|(reply.started?ARC_ROOM_STARTED:0);
   }
-  if (action==ARC_DATA_READ || action==ARC_GAME_RPC) {
+  if (action==ARC_GAME_RPC) {
     if (reply.value.size()>256 || reply.value.size()%2) return -1;
     auto bytes=reinterpret_cast<unsigned char *>(result.entries);
     for (unsigned i=0;i<reply.value.size();i++) {
@@ -240,11 +240,6 @@ int sessionControl(int op, ArcLocal &msg) {
     if (action>=ARC_ROOM_CURRENT) {
       snprintf(e.tag,sizeof e.tag,"%.20s",row.nick.c_str());
       e.count=row.state=="ready";
-      continue;
-    }
-    if (action==ARC_DATA_LIST) {
-      snprintf(e.tag,sizeof e.tag,"%s",row.text.c_str());
-      snprintf(e.code,sizeof e.code,"%u",unsigned(row.id));
       continue;
     }
     snprintf(e.code,sizeof e.code,"%s",row.text.c_str());

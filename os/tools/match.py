@@ -51,8 +51,10 @@ def sessions(base, session, meta, args):
         cursor, action, limit, flags, mode, code, tag, save, nick = struct.unpack("<I4B13s25s25s21s", data[:92])
         if not 1<=action<=23:
             raise ValueError()
+        if 8<=action<=11:  # four reserved ABI slots; never forwarded or repurposed
+            return struct.pack("<i", -1)
         name = ("session"+actions[action] if action<8 else
-                ["dataRead","dataWrite","dataDelete","dataList","gameRPC",
+                [None,None,None,None,"gameRPC",
                  "current","create","quick","join","ready","start","ticket","leave",
                  "worldList","worldCreate","worldJoin"][action-8])
         request = dict(session, action=name, game=meta["id"], version=version,
@@ -60,8 +62,8 @@ def sessions(base, session, meta, args):
                        operation=modes[mode], code=string(code), text=string(tag), detail=string(save), nick=string(nick))
         if action>=13:
             request.update(operation=("wasm" if meta.get("server") else "relay") if action==19 else "")
-        elif action>=8:
-            request.update(job=cursor if action in (9,10) else 0, operation=data[92:].hex(), limit=1)
+        elif action==12:
+            request.update(job=0, operation=data[92:].hex(), limit=1)
         page = api(base, "lobby", request)
         items = page.get("items", [])[:4]
         next_value,code=page.get("next",0),page.get("code","")
@@ -73,7 +75,7 @@ def sessions(base, session, meta, args):
             next_value=items[-1]["id"]
         result = struct.pack("<I13sBB", next_value, code.encode(),
                              len(items), page.get("canCreate", False))
-        if action in (8,12):
+        if action==12:
             raw = bytes.fromhex(page.get("value", ""))
             result = struct.pack("<I13sBB", page.get("next", 0), b"", len(raw), 0)+raw
         for item in items:
@@ -84,9 +86,6 @@ def sessions(base, session, meta, args):
                 continue
             if 13<=action<=20:
                 result += struct.pack("<13s25sBBB", b"", item["nick"].encode(),item["state"]=="ready",0,0)
-                continue
-            if action==11:
-                result += struct.pack("<13s25sBBB", str(item["id"]).encode(), item["text"].encode(), 0,0,0)
                 continue
             result += struct.pack("<13s25sBBB", item["text"].encode(), item.get("status", "").encode(),
                                   item.get("online", 0), item["id"], modes.index(item["state"]))

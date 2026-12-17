@@ -578,6 +578,7 @@ size_t heapBytes(const std::string &arg) {
 const void *(*arclet_sim_system_app)() = nullptr;
 
 #ifdef ARCLET_SIM_MATCH
+#include "kernel/legacy_service_ops.h"
 static int sessionFD = -1;
 static int controlAction;
 static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
@@ -585,8 +586,8 @@ static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
   if (op==ARC_SESSION_BEGIN && !controlAction) {
     ArcSessionRequest req;
     memcpy(&req,msg->data,sizeof req);
-    if (req.limit>128 || !req.action || req.action>ARC_WORLD_JOIN) return -1;
-    int bytes=sizeof req+(req.action>=ARC_DATA_READ && req.action<=ARC_GAME_RPC ? req.limit : 0);
+    if (req.limit>128 || !req.action || req.action>ARC_WORLD_JOIN || arclet::retiredDataOp(req.action)) return -1;
+    int bytes=sizeof req+(req.action==ARC_GAME_RPC ? req.limit : 0);
     if (send(sessionFD,msg->data,bytes,MSG_DONTWAIT)!=bytes) return -1;
     controlAction=req.action;
     return 0;

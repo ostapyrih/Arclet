@@ -183,7 +183,7 @@ int main() {
   answer = "{\"lobby\":{\"started\":true},\"ticket\":\"" + std::string(64, 'c') + "\"}";
   auto access = network::runIdentity(0, lobby);
   assert(access.started && access.ticket == std::string(64,'c') && nvs.at("aid_token") == a);
-  lobby.action="dataWrite";
+  lobby.action="gameRPC";
   lobby.detail="slot";
   lobby.sessionLimit=1;
   lobby.sessionFlags=1;

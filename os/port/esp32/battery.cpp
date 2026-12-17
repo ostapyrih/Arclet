@@ -24,6 +24,7 @@ namespace {
 
 constexpr uint32_t kSampleIntervalUs = 5000000;
 std::atomic<int> percent{-1};
+std::atomic<bool> usbPower{false};
 
 int estimatePercent(int millivolts) {
   if (millivolts < 2800 || millivolts > 4350) return -1;
@@ -87,8 +88,19 @@ void sample(void *) {
 #else
 constexpr uint32_t kRetryIntervalUs = 200000;  // try again quickly until the first valid read
 uint32_t lastSample = 0;
+// VBUS before the diode through 100 kΩ over 100 kΩ: about 2.5 V with USB, 0 V without.
+// The battery never shows up on this pin, so it tells only whether USB is plugged in.
+constexpr int kUsbDetectPin = 2;
+constexpr int kUsbPresentMv = 1500;
+uint32_t lastUsb = 0;
+
 void sample(void *) {
   const uint32_t now = micros();
+  if (!lastUsb || now - lastUsb >= 1000000) {
+    lastUsb = now;
+    const int mv = adcReadMillivolts(kUsbDetectPin);
+    if (mv >= 0) usbPower.store(mv >= kUsbPresentMv, std::memory_order_relaxed);
+  }
   const uint32_t interval =
       percent.load(std::memory_order_relaxed) < 0 ? kRetryIntervalUs : kSampleIntervalUs;
   if (lastSample && now - lastSample < interval) return;
@@ -143,15 +155,18 @@ void batteryBegin() {
 }
 
 int batteryPercent() { return percent.load(std::memory_order_relaxed); }
+bool externalPower() { return usbPower.load(std::memory_order_relaxed); }
 #elif defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
 void batteryBegin() {}
 int batteryPercent() {
   const int charge = studio::peripheralConfig() & 0xff;
   return charge <= 100 ? charge : -1;
 }
+bool externalPower() { return false; }
 #else
 void batteryBegin() {}
 int batteryPercent() { return -1; }
+bool externalPower() { return false; }
 #endif
 
 }  // namespace arclet::hal

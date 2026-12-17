@@ -48,6 +48,15 @@ void statusBar(const char *title) {
   else snprintf(b, sizeof b, "%d%%", int(st.battery));
   text(b, x - 3, y, ink, ARC_ALIGN_RIGHT);
   int right = x - 3 - S->text_width(b) - 4;
+  if (st.power) {  // USB power: a 3x5 lightning bolt
+    right -= 1;
+    fill(right + 2, y, 1, 1, ink);
+    fill(right + 1, y + 1, 1, 1, ink);
+    fill(right, y + 2, 3, 1, ink);
+    fill(right + 1, y + 3, 1, 1, ink);
+    fill(right, y + 4, 1, 1, ink);
+    right -= 4;
+  }
 
   // Wi-Fi: three bars; the first blinks while it connects
   if (st.wifi == ARC_WIFI_CONNECTED || st.wifi == ARC_WIFI_CONNECTING) {

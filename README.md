@@ -116,7 +116,7 @@ Game API and tool documentation: [English](https://ostapyrih.github.io/Arclet-Do
 **Kodeck v0.5** uses the [official pin map](https://github.com/kodeckproject/kodeck-library/blob/main/src/KodeckConfig.h)
 for the ESP32-S3 board and test bench (16 MB flash, octal PSRAM).
 The stick also acts as a D-pad. Hold **L + R** for 1.5 seconds for HOME.
-Arclet supports the shared SPI microSD slot and battery level; touch and USB power sensing are not used.
+Arclet supports the shared SPI microSD slot, battery level and USB detection (a lightning bolt beside the battery while USB is connected); touch is not used.
 
 ```bash
 pio run -e kodeck-v05            # build

@@ -225,20 +225,33 @@ struct StatusBarState {
   NetInfo::State wifi;
   bool blink;
   int clock;  // minutes since midnight, -1 = unknown
+  bool power = false;  // USB power connected
 
   bool operator==(const StatusBarState &other) const {
     return battery == other.battery && wifi == other.wifi && blink == other.blink &&
-           clock == other.clock;
+           clock == other.clock && power == other.power;
   }
 };
 
 StatusBarState statusBarState(uint32_t now) {
   const auto wifi = H->netState();
-  return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0, H->clock()};
+  return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0, H->clock(),
+          H->externalPower()};
+}
+
+// A 3x5 lightning bolt left of `right`, for USB power. Returns its left edge.
+int boltIcon(int right, int y, uint32_t c) {
+  const int x = right - 3;
+  S->gfx_fill_rect(x + 2, y, 1, 1, c);
+  S->gfx_fill_rect(x + 1, y + 1, 1, 1, c);
+  S->gfx_fill_rect(x, y + 2, 3, 1, c);
+  S->gfx_fill_rect(x + 1, y + 3, 1, 1, c);
+  S->gfx_fill_rect(x, y + 4, 1, 1, c);
+  return x;
 }
 
 // Returns the left edge of the battery indicator.
-int battery(int right, int y, int reading) {
+int battery(int right, int y, int reading, bool power) {
   const bool unknown = reading < 0;
   const int bat = std::clamp(reading, 0, 100);
   const uint32_t c = L.mono ? 7 : (!unknown && bat <= 15 ? 8 : 6);
@@ -253,7 +266,8 @@ int battery(int right, int y, int reading) {
   else snprintf(b, sizeof b, "%d%%", bat);
   S->text_font(L.small);
   S->text_draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
-  return x - 3 - S->text_width(b);
+  const int left = x - 3 - S->text_width(b);
+  return power ? boltIcon(left - 2, y, L.mono ? 7 : 6) : left;
 }
 
 // Wi-Fi: three rising bars while connected (one blinking while it connects), nothing when off.
@@ -276,7 +290,7 @@ void statusBar(const std::string &title, const StatusBarState &state) {
   if (!L.mono) S->gfx_fill_rect(0, 0, L.w, L.bar_h, 0);
   S->text_font(L.small);
   const int y = L.compact ? 1 : 3;
-  const int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery) - 4, y, state.wifi, state.blink);
+  const int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery, state.power) - 4, y, state.wifi, state.blink);
   char clock[6] = "--:--";
   if (state.clock >= 0) snprintf(clock, sizeof clock, "%02d:%02d", state.clock / 60 % 24, state.clock % 60);
   const uint32_t ink = L.mono ? 7 : 6;

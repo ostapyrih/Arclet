@@ -579,6 +579,7 @@ class FirmwareHost : public launcher::LauncherHost {
     return s;
   }
   int battery() override { return hal::batteryPercent(); }
+  bool externalPower() override { return hal::externalPower(); }
   int64_t unixTime() override {
     return hal::net::unixTimeMillis() / 1000;
   }

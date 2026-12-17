@@ -122,5 +122,6 @@ const char *audioName();
 // ---- power
 void batteryBegin();
 int batteryPercent();  // -1 = unknown
+bool externalPower();  // USB power is connected (the battery may be charging); false = no or unknown
 
 }  // namespace arclet::hal

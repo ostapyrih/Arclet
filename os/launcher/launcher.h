@@ -188,6 +188,7 @@ class LauncherHost {
   virtual void refreshStorageInfo() {}
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
+  virtual bool externalPower() { return false; }  // USB power connected: draw the charging mark
   virtual int64_t unixTime() { return 0; }  // UTC seconds; 0 before clock sync
   virtual int clock() { return localMinutes(unixTime(), setting("lang")); }
 };

@@ -64,7 +64,8 @@ typedef struct ArcSystemState {
   int8_t battery;     /* 0..100; -1 = unknown */
   uint8_t wifi;       /* ARC_WIFI_* */
   uint8_t language;   /* ARC_LANG_* */
-  uint8_t reserved[3];
+  uint8_t power;      /* 1 = USB power connected (may be charging); 0 = no or unknown. Was reserved. */
+  uint8_t reserved[2];
 } ArcSystemState;
 
 /* ---------------- the store (privileged) ---------------- */

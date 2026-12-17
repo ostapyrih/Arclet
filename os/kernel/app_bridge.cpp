@@ -430,6 +430,7 @@ void AppBridge::publishState() {
   const int battery = host_->battery();
   s.battery = int8_t(battery < 0 ? -1 : std::min(battery, 100));
   s.wifi = uint8_t(host_->netState());
+  s.power = host_->externalPower() ? 1 : 0;
   s.language = uint8_t(host_->setting("lang"));
   s.clock = int16_t(launcher::localMinutes(host_->unixTime(), s.language));
   std::lock_guard<std::mutex> lock(mutex_);

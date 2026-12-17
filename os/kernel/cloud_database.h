@@ -4,6 +4,13 @@
 #include <string_view>
 
 namespace arclet::cloud_database {
+enum class InstalledRealm { None, Development, Production };
+inline InstalledRealm installedRealm(std::string_view signer, std::string_view certificate, bool localDeveloperLaunch) {
+  if (!signer.empty() && certificate == "store") return InstalledRealm::Production;
+  if (localDeveloperLaunch && certificate.empty() && (signer.empty() || signer == "dev")) return InstalledRealm::Development;
+  return InstalledRealm::None;
+}
+
 // Trusted kernel state, never serialized through ArcLocal or supplied by a game.
 struct Scope {
   char game[28]{};
@@ -11,6 +18,7 @@ struct Scope {
   uint32_t version = 0;
   uint64_t job = 0, deadlineUs = 0;
   int slot = -1;
+  bool developer = false;  // kernel classification, not a game manifest option
   bool active() const { return slot >= 0 && game[0] && version; }
 };
 

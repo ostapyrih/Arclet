@@ -107,8 +107,8 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
   return loadMapped(f, occupied, header[1], m);
 }
 
-Error loadNativeFile(FILE *f, uint32_t size, uint32_t modes, Module &m) {
-  const auto verified = verifyInstall(f, size, modes, m.info);
+Error loadNativeFile(FILE *f, uint32_t size, uint32_t modes, Module &m, InstallSource source, const uint8_t *localKey) {
+  const auto verified = verifyInstall(f, size, modes, m.info, source, localKey);
   if (verified != Error::None) return verified;
   const auto &s = m.info.segment;
   if (m.info.flash.ram_offset && !(s.reserved[2] & ARC_SEGMENT_STREAM) &&

@@ -221,10 +221,14 @@ about 1.25 MB of the 1.5 MB slot.
 
 ## Developer serial commands (115200 baud)
 
-Arclet's UART driver, commands and logs are off by default. A developer build
-accepts the exact flag `--arclet-dev` followed by a newline in the first 700 ms
-of application startup. It enables UART for this boot only; release builds do
-not accept it. ROM/bootloader output before Arclet starts is separate.
+Arclet's UART commands and logs are off by default. On physical hardware, send
+`--arclet-dev` followed by a newline in the first 700 ms of application startup
+to enable them for this boot only. ROM/bootloader output is separate. Official
+firmware can run a local game received over this session once, without installing
+it over a Store game. The USB runner can send the game's local public signing
+key for that run; the key is not stored or trusted for anything else. The
+session does not allow unsigned system apps or change
+Store, Testers or firmware-update signature checks.
 An enabled developer console supplies the d-pad, A and B, so a board without
 buttons can enter the launcher and run games that use those controls without a gamepad.
 Use `os/tools/devconsole.py` with Python and pyserial. For example:

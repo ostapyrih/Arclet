@@ -63,7 +63,10 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &out);
 // display_modes: ARC_MODE_* of this console.
 Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info);
 // Same package checks, using bounded reads. Runtime RAM is checked when launching.
-Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info);
+// LocalUsbGame is supplied only by the boot-scoped USB receiver/launcher.
+enum class InstallSource { Normal, LocalUsbGame };
+Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info,
+                    InstallSource source = InstallSource::Normal, const uint8_t *localKey = nullptr);
 
 // A detached signature (an ArcSignature, 72 bytes) over msg by a root key: the project
 // key, or the dev key in developer builds. Used for the firmware manifest and the store
@@ -75,6 +78,7 @@ Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t 
 
 struct Module {
   bool privateTest = false;
+  bool transientSaves = false;
   uint64_t testDeadlineUs = 0;
   // Original authenticated Testers identity. Runtime/save identity is still
   // test_<hash> and all generic feature permissions remain zeroed.

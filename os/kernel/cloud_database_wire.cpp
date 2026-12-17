@@ -28,7 +28,7 @@ bool gameId(const char (&id)[28]) {
 
 std::string ticketBody(const Scope &scope, std::string_view device) {
   std::string body("{\"game\":\"");
-  body.reserve(300);
+  body.reserve(320);
   body += scope.game;
   body += "\",\"version\":" + std::to_string(scope.version) + ",\"sha512\":\"";
   constexpr char digits[] = "0123456789abcdef";
@@ -38,7 +38,9 @@ std::string ticketBody(const Scope &scope, std::string_view device) {
   }
   body += "\",\"device\":\"";
   body += device;
-  body += "\",\"slot\":" + std::to_string(scope.slot) + ",\"job\":" + std::to_string(scope.job) + "}";
+  body += "\",\"slot\":" + std::to_string(scope.slot) + ",\"job\":" + std::to_string(scope.job);
+  if (scope.developer) body += ",\"developer\":true";
+  body += "}";
   return body;
 }
 

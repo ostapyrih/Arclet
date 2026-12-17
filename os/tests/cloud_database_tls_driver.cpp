@@ -121,12 +121,13 @@ bool pump() {
 }
 
 int main(int argc,char **argv) {
-  if(argc!=10)return 2;
+  if(argc!=10 && !(argc==11 && std::string_view(argv[10])=="developer"))return 2;
   base=argv[1]; ca=argv[2];
   std::string_view prefix="https://127.0.0.1:";
   if(base.compare(0,prefix.size(),prefix) || base.size()==prefix.size() ||
      base.find_first_not_of("0123456789",prefix.size())!=std::string::npos) return 3;
   Scope scope;
+  scope.developer = argc == 11;
   const std::string_view game=argv[3], digest=argv[5], collection=argv[8], key=argv[9];
   uint64_t version, slot;
   if (game.size()>=sizeof scope.game || !label(game)|| !hex(digest,128) ||

@@ -468,7 +468,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   g_playHeld.store(false,std::memory_order_relaxed);
   g_pad_in_game = false;
   input::clearHome();
-  saves::open(m.name, m.privateTest);
+  saves::open(m.name, m.privateTest || m.transientSaves);
 #ifndef ARCLET_STUDIO_QEMU
   manifest = m.info.manifest.kind == ARC_KIND_SYSTEM ? nullptr : &m.info.manifest;
 #endif

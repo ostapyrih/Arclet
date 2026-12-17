@@ -44,7 +44,6 @@ static int serialRead(uint8_t *data, size_t len, TickType_t timeout) {
 }
 
 void consoleBoot() {
-#if ARCLET_DEV_MODE
 #ifdef ARCLET_STUDIO_QEMU
   // Studio owns this virtual UART. Boot directly in developer mode rather
   // than buffering host key presses during the S3's PSRAM initialisation.
@@ -100,7 +99,6 @@ void consoleBoot() {
   }
 #ifdef ARCLET_CONSOLE_USB_JTAG
   if (!console_on) usb_serial_jtag_driver_uninstall();
-#endif
 #endif
 #endif
   if (!console_on) esp_log_level_set("*", ESP_LOG_NONE);

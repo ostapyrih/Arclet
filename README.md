@@ -13,9 +13,13 @@ An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 
 [Українською](README.uk.md) · [Website](https://arclet.ostapyrih.com/) · [Developer documentation](https://ostapyrih.github.io/Arclet-Docs/)
 
-> **Status:** early development. Phases 0–5 are done: loader, Arduboy layer, saves, engine, SDK,
-> simulator, platform layers (HAL, capabilities, multi-chip `.arc`), launcher, Wi-Fi with signed
-> A/B system updates, the store with an online API for games, and Bluetooth LE gamepads (Phase 6: an Xbox Wireless Controller works, a game pauses when the gamepad drops; ESP-NOW play is still to come). The native game ABI is frozen at 0.1 and grows only by appending, so games built for it keep working ([policy](os/native-game-abi.md)). The SDK helpers and tools may still change before 1.0.
+> **Status:** early development. Working on the breadboard prototype: the game loader and Arduboy layer,
+> saves, the colour/mono engine and SDK, the simulator, signed A/B system updates over Wi-Fi, the Store,
+> Bluetooth LE gamepads, an experimental Java ME runtime and Arclet Network: Arclet ID, friends, chat and
+> Cloud Database for games. Settings, Games, Players, Arclet ID, Friends and Chat are system apps built
+> into the firmware; the Store and Java ME come from the catalog. Local ESP-NOW play is still to come,
+> and cloud saves and online play are being tested. The native game ABI is frozen at 0.1 and grows only by appending,
+> so games built for it keep working ([policy](os/native-game-abi.md)). The SDK helpers and tools may still change before 1.0.
 
 ## Components
 
@@ -41,7 +45,8 @@ An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 ```
 
 Also in the repository: [`games/`](games/) (first-party and ported games), [`apps/`](apps/) (system
-apps installed from the catalog: the Store and the Java ME runtime),
+apps on the internal System API and `arc::ui`: Settings, Games, Players, Arclet ID, Friends and Chat are
+built into the firmware, the Store and the Java ME runtime come from the catalog),
 [`third_party/`](third_party/) (firmware’s upstream dependencies), `hardware/` (board design work),
 `keys/` (your local signing key, never committed).
 
@@ -85,7 +90,14 @@ and ESP-IDF, about 15 minutes). The emulator needs Espressif QEMU; see [Studio s
 ```bash
 pio run -e breadboard-mono            # build the firmware
 pio run -e breadboard-mono -t upload  # flash
-pio device monitor                    # serial log
+```
+
+Logs and the serial console are off until the host sends `--arclet-dev` within 700 ms of startup
+(developer builds only; [details](os/README.md#developer-serial-commands-115200-baud)):
+
+```bash
+python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env breadboard-mono --boot
+pio device monitor --rts 0 --dtr 0   # the log; U D L R A B press buttons
 ```
 
 Game API and tool documentation: [English](https://ostapyrih.github.io/Arclet-Docs/) · [Українською](https://ostapyrih.github.io/Arclet-Docs/uk/).
@@ -99,7 +111,7 @@ Game API and tool documentation: [English](https://ostapyrih.github.io/Arclet-Do
 | `gamepad-color` | ILI9341 320×240, SPI, no buttons | piezo | builds; not tried on hardware |
 | `heltec-v3` | Heltec WiFi LoRa 32 V3: SSD1306 128×64, PRG = HOME, no other buttons | none | gamepad-first; being tried |
 | `h1-s3-r1` | Arclet H1: ST7789 320×240, 16 buttons, sticks | I²S amplifier | builds; the board is not made yet |
-| `kodeck-v05` | Kodeck v0.5: ILI9341V 320×240, analog stick and six buttons | MAX98357A I²S | hardware test pending |
+| `kodeck-v05` | Kodeck v0.5: ILI9341V 320×240, analog stick and six buttons | MAX98357A I²S | runs on the test bench (0.1.28+) |
 
 **Kodeck v0.5** uses the [official pin map](https://github.com/kodeckproject/kodeck-library/blob/main/src/KodeckConfig.h)
 for the ESP32-S3 board and test bench (16 MB flash, octal PSRAM).

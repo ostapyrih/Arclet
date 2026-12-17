@@ -128,14 +128,18 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
       response.status = esp_http_client_get_status_code(c);
       if (response.status < 200 || response.status > 599) return {ARC_DATABASE_PROTOCOL};
       if (response.status != 200 && response.status != 204) return {response.status};
-      if (!headers.valid || esp_http_client_is_chunked_response(c) ||
+      if (!headers.valid ||
           (!launch && r.method != Method::Delete && (!headers.seenSchema || !headers.seenRevision))) return {ARC_DATABASE_PROTOCOL};
       if (!read) {
-        if (response.status != 204 || len != 0) return {ARC_DATABASE_PROTOCOL};
+        // A 204 has no length: esp_http_client calls every such reply chunked, so
+        // completeness is the check here, not the chunked flag.
+        if (response.status != 204 || len != 0 || !esp_http_client_is_complete_data_received(c))
+          return {ARC_DATABASE_PROTOCOL};
         call.keep = true;
         return response;
       }
-      if (response.status != 200 || !headers.json || len <= 0 || len > int64_t(cap))
+      if (response.status != 200 || esp_http_client_is_chunked_response(c) || !headers.json || len <= 0 ||
+          len > int64_t(cap))
         return {ARC_DATABASE_PROTOCOL};
       for (size_t at = 0; at < size_t(len);) {
         if (!stillActive(ctx)) return {ARC_DATABASE_CANCELLED};

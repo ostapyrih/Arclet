@@ -40,6 +40,7 @@ void outline(int x, int y, int w, int h, int radius, uint32_t color, uint32_t in
 // Cuts UTF-8 text to max_w pixels of the current font, ending in "..". Returns out.
 const char *fit(const char *text, int max_w, char *out, size_t size);
 void progress(int x, int y, int w, int percent);
+const char *sizeText(uint32_t bytes, char *out, size_t size);  // "12 KB", "1.5 MB"
 
 // ---- whole screens
 struct Row {
@@ -65,6 +66,8 @@ int list(const List &list, int &selected);  // the chosen row, or kBack
 
 int dialog(const char *title, const char *message, const char *const *buttons, int count, int selected = 0);
 void notice(const char *title, const char *message);
+// Choices and "Back". The choice, or kBack.
+int choose(const char *title, const char *const *choices, int count, int selected = 0);
 bool confirm(const char *title, const char *question);  // starts on "No"
 
 enum KeyboardFlags : uint32_t {

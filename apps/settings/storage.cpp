@@ -29,7 +29,7 @@ enum { DETAILS, MOVE, DELETE, ACTIONS_BACK, ACTIONS };
 void actionRow(void *, int i, ui::Row &r) {
   switch (i) {
     case DETAILS:
-      r.label = volume(file.card), r.value = sizeText(file.size, r.text, sizeof r.text), r.info = true;
+      r.label = volume(file.card), r.value = ui::sizeText(file.size, r.text, sizeof r.text), r.info = true;
       break;
     case MOVE: r.label = tr("Move to", "Перенести"), r.value = volume(!file.card); break;
     case DELETE: r.label = tr("Delete", "Видалити"); break;
@@ -117,12 +117,6 @@ void row(void *, int i, ui::Row &r) {
 }
 
 }  // namespace
-
-const char *sizeText(uint32_t bytes, char *out, size_t n) {
-  if (bytes >= 1 << 20) snprintf(out, n, "%u.%u MB", unsigned(bytes >> 20), unsigned((bytes & 0xFFFFF) * 10 >> 20));
-  else snprintf(out, n, "%u KB", unsigned((bytes + 1023) / 1024));
-  return out;
-}
 
 const char *usedText(uint64_t used, uint64_t total, char *out, size_t n) {
   const bool mega = total >= 10 << 20;

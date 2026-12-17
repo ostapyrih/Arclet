@@ -80,9 +80,9 @@ for display in ("color", "mono"):
 
     s = go("about").press("A").wait(4).snap().press("A").wait(30).press("B " * 8 + "A " + "UP UP " + "LEFT A").wait(30).snap()
     s.press("A B B")
-    check(f"{display}: about and the console's name", run(s, display, "about", ARCLET_SIM_NETWORK="online")[0],
+    check(f"{display}: about and the console's name", run(s, display, "about", ARCLET_SIM_NETWORK="online", ARCLET_SIM_ID="Olena")[0],
           ["console renamed to 'q'"])
-    for account, name in (({}, "signed-out"), ({"ARCLET_SIM_NETWORK": "guest"}, "guest")):
+    for account, name in (({}, "signed-out"), ({"ARCLET_SIM_NETWORK": "guest", "ARCLET_SIM_ID": "Olena"}, "guest")):
         s = go("about").press("A A").wait(30).snap().press("A B B")
         check(f"{display}: the name is the owner's ({name})", run(s, display, name, **account)[0], [])
 

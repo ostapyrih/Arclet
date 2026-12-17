@@ -30,6 +30,10 @@ struct Request {
   std::string action, text;
   uint64_t cursor = 0;
   explicit Request(Op operation) : op(operation) {}
+  void wipe() {  // what must not stay behind in freed memory
+    for (auto *secret : {&password, &recovery, &email, &ticket})
+      for (volatile char *p = secret->data(), *end = p + secret->size(); p != end; ++p) *p = 0;
+  }
 };
 struct SocialItem {
   int online = 0;

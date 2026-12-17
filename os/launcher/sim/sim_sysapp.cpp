@@ -3,21 +3,18 @@
 // for a module with "kind": "system"; the simulator's system_app hook finds it.
 #include "engine/api.h"
 #include "kernel/sysapp.h"
-#include "launcher/sim/sim_host.h"
+#include "launcher/sim/player_host.h"
 
 namespace {
 // The launcher ticks the pretend world from navigation(); an app's menus do not call it,
 // so here the world follows the simulator's clock.
-class AppSimHost : public arclet::launcher::sim::SimHost {
+class AppSimHost : public arclet::launcher::sim::PlayerHost {
   void advance() {
     const uint32_t now = arclet::launcher::sim::g_sys->millis() * 60 / 1000;
     if (now == frame) return;
     frame = now;
     tick();
   }
-  std::string name_ = "Arclet 1";
-  arclet::identity::Reply reply_;
-  uint32_t asked_at_ = 0;
 
  public:
   arclet::launcher::StoreInfo store() override { return advance(), st; }
@@ -26,27 +23,8 @@ class AppSimHost : public arclet::launcher::sim::SimHost {
   arclet::launcher::PadInfo pad() override { return advance(), pd; }
   arclet::launcher::UpdateInfo update() override { return advance(), u; }
 
-  // ARCLET_SIM_NETWORK=online: signed in as the owner; =guest: as somebody else.
-  std::string consoleName() override { return name_; }
-  bool idLinked() override { return getenv("ARCLET_SIM_NETWORK") != nullptr; }
-  bool idSubmit(const arclet::identity::Request &q) override {
-    reply_ = {};
-    reply_.status = 200;
-    reply_.owner = strcmp(getenv("ARCLET_SIM_NETWORK"), "guest") != 0;
-    if (q.action == "rename") {
-      printf("[launcher] console renamed to '%s'\n", q.text.c_str());
-      name_ = q.text;
-    }
-    reply_.value = name_;
-    asked_at_ = frame;
-    return true;
-  }
-  bool idTake(arclet::identity::Reply &reply) override {
-    advance();
-    if (frame - asked_at_ < 20) return false;
-    reply = reply_;
-    return true;
-  }
+  bool idSubmit(const arclet::identity::Request &q) override { return advance(), PlayerHost::idSubmit(q); }
+  bool idTake(arclet::identity::Reply &reply) override { return advance(), PlayerHost::idTake(reply); }
   bool canFormatCard() override { return true; }
   bool formatCard() override { return printf("[launcher] card formatted\n") > 0; }
 };
@@ -67,6 +45,16 @@ const void *systemApp() {
     arclet::launcher::sim::g_sys = &arclet::engine::api();
     host = new AppSimHost;
     arclet::sysapp::begin(*host, true);
+    // ARCLET_SIM_ARGUMENT: another app opened this one with launch_with().
+    if (const char *argument = getenv("ARCLET_SIM_ARGUMENT")) {
+      arclet::sysapp::open(ARC_PERM_LAUNCH);
+      static_cast<const ArcSystemApi *>(arclet::sysapp::api())->launch_with("", argument);
+      arclet::sysapp::close();
+    }
+    atexit([] {
+      const auto id = arclet::sysapp::takeLaunch();
+      if (!id.empty()) printf("[launcher] next: %s\n", id.c_str());
+    });
     arclet::sysapp::open(permissions());
   }
   return arclet::sysapp::api();

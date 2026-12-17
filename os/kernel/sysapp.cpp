@@ -15,6 +15,7 @@ namespace {
 launcher::LauncherHost *g_host = nullptr;
 bool g_active = false;
 std::string g_launch;
+std::string g_argument, g_next_argument;  // of launch_with: this app's, and the next one's
 uint32_t (*g_taps)() = nullptr;
 
 uint32_t taps() { return (g_taps ? g_taps() : engine::api().buttons_pressed()) & ARC_BTN_CORE; }
@@ -244,6 +245,109 @@ void launchAfter(const char *id) {
   if (!bridge().allowed(ARC_PERM_LAUNCH)) return;
   engine::CriticalGameCall guard;
   g_launch = id ? id : "";
+  g_next_argument.clear();
+}
+
+void launchWith(const char *id, const char *argument) {
+  launchAfter(id);
+  engine::CriticalGameCall guard;
+  g_next_argument = bridge().allowed(ARC_PERM_LAUNCH) && argument ? argument : "";
+}
+const char *launchArgument() { return g_argument.c_str(); }
+
+int callText(Op op, const char *text) {
+  engine::CriticalGameCall guard;
+  return bridge().call(op, 0, false, text ? text : "");
+}
+
+// ---- the library
+std::shared_ptr<const AppBridge::Games> g_games;
+
+uint32_t games(uint32_t *revision) {
+  engine::CriticalGameCall guard;
+  const auto library = bridge().library();
+  if (revision) *revision = library->revision;
+  return library->count;
+}
+uint32_t gamesLoad(uint32_t first) {
+  const bool ok = call(Op::GamesLoad, first);
+  engine::CriticalGameCall guard;
+  g_games = ok ? bridge().games() : nullptr;
+  return g_games ? uint32_t(g_games->list.size()) : 0;
+}
+int game(uint32_t i, ArcGame *out) {
+  if (!g_games || i < g_games->first || i - g_games->first >= g_games->list.size()) return 0;
+  const auto &g = g_games->list[i - g_games->first];
+  *out = ArcGame{g.entry.id.c_str(), g.entry.title.c_str(), g.entry.author.c_str(), g.entry.missing.c_str(),
+                 g.icon.empty() ? nullptr : g.icon.data(), g.entry.version, g.entry.size, g.entry.save_bytes};
+  return 1;
+}
+int gameDelete(const char *id) { return callText(Op::GameDelete, id); }
+int gameEraseSaves(const char *id) { return callText(Op::GameErase, id); }
+
+// ---- players
+std::shared_ptr<const AppBridge::Players> g_players;
+std::shared_ptr<const AppBridge::Awards> g_awards;
+
+void players(ArcPlayers *out) {
+  engine::CriticalGameCall guard;
+  const auto &p = *held(g_players, bridge().players());
+  *out = ArcPlayers{uint8_t(p.profiles.count), uint8_t(p.profiles.active), p.linked, p.attached, {}};
+  for (uint32_t i = 0; i < ARC_PLAYERS_MAX; ++i) out->names[i] = p.profiles.names[i].c_str();
+}
+int playerSelect(uint32_t slot) { return call(Op::PlayerSelect, slot); }
+int playerAdd(const char *name) { return callText(Op::PlayerAdd, name); }
+int playerRename(const char *name) { return callText(Op::PlayerRename, name); }
+int playerCanErase() { return call(Op::PlayerCanErase); }
+int playerErase() { return call(Op::PlayerErase); }
+uint32_t awardsLoad() {
+  const bool ok = call(Op::AwardsLoad);
+  engine::CriticalGameCall guard;
+  g_awards = ok ? bridge().awards() : nullptr;
+  return g_awards ? uint32_t(g_awards->size()) : 0;
+}
+int award(uint32_t i, ArcAward *out) {
+  if (!g_awards || i >= g_awards->size()) return 0;
+  const auto &a = (*g_awards)[i];
+  *out = ArcAward{a.game.c_str(), a.title.c_str(), a.progress, a.goal};
+  return 1;
+}
+static_assert(ARC_PLAYERS_MAX == Profiles::limit && ARC_PLAYER_NAME_MAX == Profiles::nameLimit);
+
+// ---- Arclet ID
+std::shared_ptr<const AppBridge::Answer> g_answer;
+
+int idRequest(const ArcIdRequest *r) {
+  using Id = identity::Op;
+  static const Id ops[] = {Id::Me, Id::Login, Id::Register, Id::Recover, Id::Start, Id::Poll, Id::Finish,
+                           Id::Logout, Id::Pending, Id::Accept, Id::Reject, Id::Links, Id::Detach, Id::Social};
+  static_assert(sizeof ops / sizeof ops[0] == ARC_ID_COUNT);
+  if (!r || r->op >= ARC_ID_COUNT) return 0;
+  engine::CriticalGameCall guard;
+  auto q = std::make_unique<identity::Request>(ops[r->op]);
+  const auto set = [](std::string &to, const char *from) { if (from) to = from; };
+  set(q->nick, r->nick), set(q->password, r->password), set(q->email, r->email), set(q->recovery, r->recovery);
+  set(q->action, r->action), set(q->text, r->text);
+  q->cursor = r->cursor;
+  return bridge().ask(std::move(q));
+}
+void idAnswer(ArcIdAnswer *out) {
+  engine::CriticalGameCall guard;
+  g_answer = bridge().answer();
+  *out = {};
+  out->nick = out->code = out->recovery = out->requester = out->operation = out->game = "";
+  if (!g_answer) return;
+  const auto &r = g_answer->reply;
+  *out = ArcIdAnswer{g_answer->state, g_answer->linked, r.owner, r.job != 0, r.status, uint32_t(r.items.size()),
+                     uint32_t(std::max(r.unread, 0)), r.next, r.nick.c_str(), r.code.c_str(), r.recovery.c_str(),
+                     r.requester.c_str(), r.operation.c_str(), r.game.c_str()};
+}
+int idItem(uint32_t i, ArcIdItem *out) {
+  if (!g_answer || i >= g_answer->reply.items.size()) return 0;
+  const auto &s = g_answer->reply.items[i];
+  *out = ArcIdItem{s.id, uint32_t(std::max(s.unread, 0)), s.nick.c_str(), s.state.c_str(), s.status.c_str(),
+                   s.avatar.c_str(), s.game.c_str(), s.text.c_str(), s.at.c_str()};
+  return 1;
 }
 
 void state(ArcSystemState *out) {
@@ -269,6 +373,8 @@ void begin(launcher::LauncherHost &host, bool one_task) {
 void open(uint32_t permissions) {
   if (!g_host) return;
   bridge().open(*g_host, permissions);
+  g_argument.swap(g_next_argument);
+  g_next_argument.clear();
   g_api = ArcSystemApi{};
   g_api.size = sizeof(ArcSystemApi);
   g_api.ui = launcher::appUi(&engine::api(), g_app_host);
@@ -308,6 +414,24 @@ void open(uint32_t permissions) {
   g_api.storage_format = storageFormat;
   g_api.factory_reset = factoryReset;
   g_api.taps = taps;
+  g_api.games = games;
+  g_api.games_load = gamesLoad;
+  g_api.game = game;
+  g_api.game_delete = gameDelete;
+  g_api.game_erase_saves = gameEraseSaves;
+  g_api.players = players;
+  g_api.player_select = playerSelect;
+  g_api.player_add = playerAdd;
+  g_api.player_rename = playerRename;
+  g_api.player_can_erase = playerCanErase;
+  g_api.player_erase = playerErase;
+  g_api.awards_load = awardsLoad;
+  g_api.award = award;
+  g_api.id_request = idRequest;
+  g_api.id_answer = idAnswer;
+  g_api.id_item = idItem;
+  g_api.launch_with = launchWith;
+  g_api.launch_argument = launchArgument;
   g_active = true;
 }
 
@@ -323,6 +447,7 @@ void close() {
   g_store = {};
   g_detail.reset();
   g_info.reset(), g_name.reset(), g_net.reset(), g_pad.reset(), g_update.reset(), g_files.reset();
+  g_games.reset(), g_players.reset(), g_awards.reset(), g_answer.reset();
   bridge().close();
 }
 

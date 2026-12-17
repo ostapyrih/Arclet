@@ -174,6 +174,12 @@ const char *fit(const char *s, int max_w, char *out, size_t size) {
   return out;
 }
 
+const char *sizeText(uint32_t bytes, char *out, size_t n) {
+  if (bytes >= 1 << 20) snprintf(out, n, "%u.%u MB", unsigned(bytes >> 20), unsigned((bytes & 0xFFFFF) * 10 >> 20));
+  else snprintf(out, n, "%u KB", unsigned((bytes + 1023) / 1024));
+  return out;
+}
+
 void progress(int x, int y, int w, int percent) {
   if (percent < 0) percent = 0;
   if (percent > 100) percent = 100;
@@ -298,6 +304,19 @@ int dialog(const char *title, const char *message, const char *const *buttons, i
 void notice(const char *title, const char *message) {
   const char *ok = "OK";
   dialog(title, message, &ok, 1);
+}
+
+int choose(const char *title, const char *const *choices, int count, int sel) {
+  struct Choices {
+    const char *const *text;
+    int count;
+  } c{choices, count};
+  const int i = list({title, &c, [](void *p) { return static_cast<Choices *>(p)->count + 1; },
+                      [](void *p, int row, Row &out) {
+                        const auto &all = *static_cast<Choices *>(p);
+                        out.label = row < all.count ? all.text[row] : tr("Back", "Назад");
+                      }}, sel);
+  return i == count ? kBack : i;
 }
 
 bool confirm(const char *title, const char *question) {

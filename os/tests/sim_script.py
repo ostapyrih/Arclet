@@ -7,6 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 tmp = Path(tempfile.mkdtemp())
+KEYS = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-_."]
 
 
 def build(source):
@@ -25,6 +26,16 @@ class Script:
             self.frame += 6
         return self
 
+    def type(self, text):
+        """Types on the system's keyboard, which has just opened, and confirms."""
+        x, y = 0, 1
+        for letter in text:
+            row = next(i for i, keys in enumerate(KEYS) if letter in keys)
+            column = KEYS[row].index(letter)
+            self.press(("DOWN " if row > y else "UP ") * abs(row - y) + ("RIGHT " if column > x else "LEFT ") * abs(column - x) + "A")
+            x, y = column, row
+        return self.press("DOWN " * (4 - y) + "RIGHT " * (4 - x // 2) + "A")
+
     def wait(self, frames):
         self.frame += frames
         return self
@@ -33,11 +44,12 @@ class Script:
         self.wait(2).snaps.append(self.frame)
         return self.wait(2)
 
-    def run(self, display, lang="en", frames=None, expect=0, **env):
+    def run(self, display, lang="en", frames=None, expect=0, saves=None, **env):
+        """What it printed, and the pictures. saves: a directory to keep between runs."""
         (tmp / "in.txt").write_text("\n".join(self.lines) + "\n")
         out = tmp / f"out-{display}"
         cmd = [self.sim, "--display", display, "--lang", lang, "--frames", str(frames or self.frame + 30), "--input",
-               tmp / "in.txt", "--saves", tmp, "--out", out]
+               tmp / "in.txt", "--saves", saves or tempfile.mkdtemp(dir=tmp), "--out", out]
         if self.snaps:
             cmd += ["--snap", ",".join(map(str, self.snaps))]
         r = subprocess.run(list(map(str, cmd)), capture_output=True, text=True, timeout=120,

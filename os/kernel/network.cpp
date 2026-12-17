@@ -464,6 +464,7 @@ void step() {
   if (identityJob) {
     auto result = runIdentity(idSlot, idRequest);
     Locked l;
+    idRequest.wipe();
     idRequest = identity::Request(identity::Op::Me);
     idResult = idAbandoned ? identity::Reply{} : std::move(result);
     idState = idAbandoned ? IdState::Idle : IdState::Done;
@@ -745,6 +746,7 @@ void abandonIdentity() {
     idAbandoned = true;
     return;
   }
+  idRequest.wipe();
   idRequest = identity::Request(identity::Op::Me);
   idResult = {};
   idState = IdState::Idle;

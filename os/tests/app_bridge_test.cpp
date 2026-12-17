@@ -135,8 +135,171 @@ void together(AppBridge &bridge, Host &host, uint32_t permissions, App app) {
 }
 }  // namespace
 
+// A host with a library, players and an Arclet Network that can be busy.
+struct FullHost : Host {
+  std::vector<launcher::GameEntry> library;
+  Profiles players;
+  uint32_t linked_slots = 0, online = 1;
+  int busy = 0, submits = 0;
+  bool takes = true;
+  std::string password;
+  identity::Reply reply;
+  FullHost() {
+    for (int i = 0; i < 20; ++i) library.emplace_back().id = "game" + std::to_string(i);
+    players.names[1] = "Olena", players.count = 2;
+    linked = false;
+    reply.status = 200;
+  }
+  int gameCount() override { return int(library.size()); }
+  launcher::GameEntry game(int i) override { return library[size_t(i)]; }
+  std::vector<uint8_t> gameIcon(const std::string &id) override { return std::vector<uint8_t>(id == "game1" ? 256 : 7); }
+  uint32_t gamesRevision() override { return 100 - uint32_t(library.size()); }
+  bool deleteGame(const std::string &id) override {
+    note("delete " + id);
+    library.erase(library.begin());
+    return true;
+  }
+  bool deleteSaves(const std::string &id) override { note("saves " + id); return true; }
+  Profiles *profiles() override { return &players; }
+  bool saveName(int slot, const std::string &name) override { note("name" + std::to_string(slot) + name); return true; }
+  void selectPlayer(int slot) override { note("select" + std::to_string(slot)); players.active = slot; }
+  bool playerLinked(int slot) override { return linked_slots >> slot & 1; }
+  bool idLinked() override { return playerLinked(players.active); }
+  bool checkLink() override { return idLinked(); }
+  bool erasePlayer() override { note("erase" + std::to_string(players.active)); return true; }
+  std::vector<Achievement> achievements() override { return std::vector<Achievement>(3); }
+  NetInfo::State netState() override { return online ? NetInfo::CONNECTED : NetInfo::OFF; }
+  bool idSubmit(const identity::Request &q) override {
+    ++submits;
+    if (busy && busy--) return false;
+    asked.op = q.op, asked.action = q.action, asked.nick = q.nick, asked.ticket = q.ticket, asked.job = q.job;
+    password = q.password;
+    return online;
+  }
+  bool idTake(identity::Reply &r) override {
+    if (!takes) return false;
+    r = reply;
+    return true;
+  }
+};
+
+std::unique_ptr<identity::Request> question(identity::Op op, const char *action = "", const char *nick = "") {
+  auto q = std::make_unique<identity::Request>(op);
+  q->action = action, q->nick = nick;
+  return q;
+}
+
+// Asks and waits like ui::ask(); the status, or -1 = refused.
+int answer(AppBridge &bridge, std::unique_ptr<identity::Request> q) {
+  if (!bridge.ask(std::move(q))) return -1;
+  while (bridge.answer()->state == ARC_ID_WAITING) nap();
+  assert(bridge.answer()->state == ARC_ID_DONE);
+  return bridge.answer()->reply.status;
+}
+
+void libraryAndPlayers(AppBridge &bridge) {
+  using Id = identity::Op;
+  FullHost host;
+  host.linked_slots = 1;  // the first player's name comes from Arclet ID
+  together(bridge, host, ARC_PERM_GAMES | ARC_PERM_PLAYERS, [&] {
+    assert(bridge.library()->count == 20);
+    assert(!bridge.games());
+    assert(bridge.call(Op::GamesLoad, 15) && bridge.games()->list.size() == 5 && bridge.games()->first == 15);
+    assert(bridge.call(Op::GamesLoad, 0) && bridge.games()->list.size() == ARC_GAMES_PAGE);
+    assert(bridge.games()->list[1].icon.size() == 256 && bridge.games()->list[0].icon.empty());
+    const auto revision = bridge.library()->revision;
+    for (const char *id : {"settings", "", "game99"})  // only games, never an app
+      assert(!bridge.call(Op::GameDelete, 0, false, id) && !bridge.call(Op::GameErase, 0, false, id));
+    assert(bridge.call(Op::GameErase, 0, false, "game3") && bridge.call(Op::GameDelete, 0, false, "game0"));
+    assert(bridge.library()->count == 19 && bridge.library()->revision != revision);
+
+    const auto players = bridge.players();
+    assert(players->linked == 1 && players->attached && players->profiles.names[1] == "Olena");
+    assert(!bridge.call(Op::PlayerRename, 0, false, "Mine"));  // Arclet ID's name
+    assert(!bridge.call(Op::PlayerErase));                     // not while the server knows it
+    assert(answer(bridge, question(Id::Detach)) == 200);
+    assert(!bridge.players()->attached && bridge.call(Op::PlayerErase));
+    assert(!bridge.call(Op::PlayerSelect, 2) && !bridge.call(Op::PlayerSelect, 9));
+    assert(bridge.call(Op::PlayerSelect, 1) && bridge.call(Op::PlayerRename, 0, false, "Olha"));
+    for (const char *name : {"", " a", "thirteen char", "Player 1"}) assert(!bridge.call(Op::PlayerRename, 0, false, name));
+    assert(bridge.players()->profiles.names[1] == "Olha");
+    assert(bridge.call(Op::PlayerAdd, 0, false, "Third") && bridge.call(Op::PlayerAdd, 0, false, "Fourth"));
+    assert(!bridge.call(Op::PlayerAdd, 0, false, "Fifth") && bridge.players()->profiles.count == 4);
+    assert(bridge.call(Op::AwardsLoad) && bridge.awards()->size() == 3);
+    // An account's own questions are not this app's.
+    assert(answer(bridge, question(Id::Me)) == -1 && answer(bridge, question(Id::Social, "contacts")) == -1);
+  });
+  const std::vector<std::string> wanted = {"saves game3", "delete game0", "erase0", "select1", "name1Olha",
+                                           "name2Third", "select2", "name3Fourth", "select3"};
+  assert(host.log == wanted);
+  std::puts("bridge: the library and players, and whose name Arclet ID keeps");
+}
+
+void network(AppBridge &bridge) {
+  using Id = identity::Op;
+  FullHost host;
+  together(bridge, host, ARC_PERM_ACCOUNT | ARC_PERM_SOCIAL, [&] {
+    assert(bridge.answer()->state == ARC_ID_IDLE && !bridge.answer()->linked);
+    for (Id op : {Id::Me, Id::Pending, Id::Logout}) assert(answer(bridge, question(op)) == 401);
+    assert(!host.submits);  // nobody is signed in: not a question for the server
+    for (Id op : {Id::Lobby, Id::Package, Id::Sync, Id::ConsoleName, Id::Links, Id::Detach})
+      assert(answer(bridge, question(op)) == -1);  // the kernel's own, or another app's
+    assert(answer(bridge, question(Id::Poll)) == -1 && answer(bridge, question(Id::Finish)) == -1);
+
+    // The ticket of a sign-in in the browser stays in the kernel.
+    host.reply.ticket = "secret-ticket", host.reply.code = "0123-ABCD";
+    assert(answer(bridge, question(Id::Start)) == 200);
+    assert(bridge.answer()->reply.ticket.empty() && bridge.answer()->reply.code == "0123-ABCD");
+    host.reply = {}, host.reply.status = 200;
+    assert(answer(bridge, question(Id::Poll)) == 200 && host.asked.ticket == "secret-ticket");
+    assert(answer(bridge, question(Id::Finish)) == -1);  // nobody confirmed it yet
+    host.reply.nick = "Olena";
+    assert(answer(bridge, question(Id::Poll)) == 200);
+    assert(answer(bridge, question(Id::Finish, "", "Mallory")) == 200 && host.asked.nick == "Olena");
+    assert(answer(bridge, question(Id::Poll)) == -1);  // used up
+
+    // A busy network task is asked again; without a network the answer comes at once.
+    host.busy = 3;
+    auto login = question(Id::Login, "", "Olena");
+    login->password = "a password longer than the short string";
+    assert(answer(bridge, std::move(login)) == 200 && host.password.size() == 39);
+    host.online = 0;
+    assert(answer(bridge, question(Id::Login, "", "Olena")) == 0);
+    host.online = 1, host.linked_slots = 1;
+
+    assert(answer(bridge, question(Id::Accept)) == -1);  // no request of the Store was shown
+    host.reply.job = 42;
+    assert(answer(bridge, question(Id::Pending)) == 200 && answer(bridge, question(Id::Accept)) == 200);
+    assert(host.asked.job == 42 && answer(bridge, question(Id::Reject)) == -1);
+
+    assert(answer(bridge, question(Id::Social, "contacts")) == 200);
+    for (const char *action : {"", "play", "playEnd", "consoleInstall", "invite"})
+      assert(answer(bridge, question(Id::Social, action, "Olena")) == -1);
+
+    host.takes = false;
+    assert(bridge.ask(question(Id::Me)) && !bridge.ask(question(Id::Me)));  // one at a time
+  });
+  assert(host.log.back() == "abandon");
+  std::puts("bridge: questions to Arclet Network, with the ticket and the rules in the kernel");
+
+  // Nothing of an abandoned question is left for the next app.
+  host.takes = true;
+  together(bridge, host, ARC_PERM_SOCIAL, [&] {
+    assert(bridge.answer()->state == ARC_ID_IDLE && bridge.answer()->reply.nick.empty());
+    assert(answer(bridge, question(Id::Poll)) == -1 && answer(bridge, question(Id::Login)) == -1);
+    assert(answer(bridge, question(Id::Social, "contacts")) == 200);
+  });
+  together(bridge, host, ARC_PERM_LAUNCH, [&] {
+    for (int op = int(Op::GamesLoad); op <= int(Op::IdAsk); ++op) assert(!bridge.call(Op(op), 0));
+    assert(!bridge.answer() && bridge.players()->profiles.names[1].empty() && !bridge.library()->count);
+  });
+  std::puts("bridge: and nothing without the permission for it");
+}
+
 int main() {
   AppBridge bridge(env());
+  libraryAndPlayers(bridge);
+  network(bridge);
   {
     Host host;
     together(bridge, host, ARC_PERM_STORE | ARC_PERM_WIFI, [&] {

@@ -50,11 +50,9 @@ def main():
     if meta.get("kind") == "system":  # a system app: the launcher's widgets and the kernel's store calls
         launcher = os.path.join(ROOT, "os", "launcher")
         sources += [os.path.join(launcher, "launcher.cpp"), os.path.join(launcher, "ui_text.cpp"),
-                    os.path.join(launcher, "sim", "sim_sysapp.cpp"), os.path.join(ROOT, "os", "system", "ui.cpp")]
+                    os.path.join(launcher, "sim", "sim_sysapp.cpp"), *sorted(glob.glob(os.path.join(ROOT, "os", "system", "*.cpp")))]
         sources += [os.path.join(ROOT, "os", "kernel", name) for name in ("sysapp.cpp", "app_bridge.cpp")]
         incs.append("-I" + os.path.join(ROOT, "os"))
-    if game_id == "launcher" or meta.get("kind") == "system":
-        sources.append(os.path.join(ROOT, "third_party", "qrcodegen", "qrcodegen.c"))
     if kind == "arduboy":
         lib = bg.prepare_arduboy2()
         incs += ["-I" + os.path.join(ROOT, "build", "toolchain", "sdk", "sdk", "arduino"), "-I" + lib, "-I" + os.path.join(ROOT, "build", "toolchain", "sdk", "sdk", "arduboytones")]

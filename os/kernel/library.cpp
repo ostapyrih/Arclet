@@ -115,7 +115,11 @@ void moveIcon(const std::string &id, bool fromCard) {
   src.remove(iconPath(id).c_str());
 }
 
+uint32_t g_revision = 0;
+uint32_t revision() { return g_revision; }
+
 void scan() {
+  ++g_revision;
   g_games.clear();
   for (const auto &e : kEmbeddedGames) {
     Game g;

@@ -96,45 +96,6 @@ void bind(uint32_t display) {
   engine::bind(platform);
 }
 
-// Render both the library and details, including a cache miss. The same
-// visible tile must not be reloaded every frame or on entering details.
-std::pair<uint32_t, uint32_t> libraryFrames(uint32_t display, bool artwork) {
-  struct LibraryHost : Host {
-    bool art = false;
-    int reads = 0;
-    uint32_t grid = 0;
-    int gameCount() override { return 1; }
-    launcher::GameEntry game(int) override {
-      launcher::GameEntry g;
-      g.id = "java-0100000000000000";
-      g.title = "Imported game";
-      return g;
-    }
-    std::vector<uint8_t> gameIcon(const std::string &id) override {
-      assert(id == "java-0100000000000000");
-      ++reads;
-      if (!art) return {};
-      std::vector<uint8_t> image(256);
-      for (int i = 0; i < 256; i++) image[i] = i % 16 < 8 ? 255 : 0;
-      return image;
-    }
-    uint32_t navigation() override {
-      ++ticks;
-      if (ticks == 3) return ARC_BTN_A;
-      if (ticks == 40) { grid = pixelHash; return ARC_BTN_A; }
-      return 0;
-    }
-  } host;
-  host.art = artwork;
-  bind(display);
-  resetCapture();
-  engine::beginGame();
-  assert(launcher::run(&engine::api(), host) == "online-clock");
-  engine::endGame();
-  assert(host.reads == 1 && host.grid && pixelHash);
-  return {host.grid, pixelHash};
-}
-
 void check(uint32_t display, bool exercise, bool metricsOnly) {
   bind(display);
   resetCapture();
@@ -171,9 +132,6 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
 int main(int argc, char **argv) {
   const bool metricsOnly = argc > 1 && strcmp(argv[1], "--metrics-only") == 0;
   for (uint32_t display : {ARC_DISPLAY_MONO, ARC_DISPLAY_COLOR}) {
-    const auto fallback = libraryFrames(display, false);
-    const auto art = libraryFrames(display, true);
-    assert(art.first != fallback.first && art.second != fallback.second);
     check(display, false, metricsOnly);
     check(display, true, metricsOnly);
   }

@@ -131,8 +131,8 @@ void aboutRow(void *, int i, ui::Row &r) {
       else r.value = info.storage_pending ? "..." : "-";
       break;
     case CARD: r.label = "SD", usedText(info.card_used, info.card_total, r.text, sizeof r.text); break;
-    case RAM: r.label = tr("Free int. RAM", "Вільна SRAM"), sizeText(info.ram_free, r.text, sizeof r.text); break;
-    case PSRAM: r.label = tr("Free PSRAM", "Вільна PSRAM"), sizeText(info.psram_free, r.text, sizeof r.text); break;
+    case RAM: r.label = tr("Free int. RAM", "Вільна SRAM"), ui::sizeText(info.ram_free, r.text, sizeof r.text); break;
+    case PSRAM: r.label = tr("Free PSRAM", "Вільна PSRAM"), ui::sizeText(info.psram_free, r.text, sizeof r.text); break;
     case LICENSE: r.label = tr("Open source: GPL-3.0", "Вільне ПЗ: GPL-3.0"), r.value = nullptr; break;
     case ABOUT_BACK: r.label = kBackLabel(), r.value = nullptr; break;
   }

@@ -153,10 +153,10 @@ script = os.path.join(tmp, "launcher_input.txt")
 first = "20 RIGHT\n22 -\n30 A\n32 -\n"
 to_settings = "50 RIGHT\n52 -\n56 RIGHT\n58 -\n62 RIGHT\n64 -\n70 A\n72 -\n"
 for display in ("color", "mono"):
-    def launcher(keys, frames, **more):
+    def launcher(keys, frames, saves=tmp, **more):
         open(script, "w").write(keys)
         return subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display, "--frames", str(frames),
-                               "--saves", tmp, "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
+                               "--saves", saves, "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
                               env=dict(env, **more))
 
     r = launcher(first + to_settings + "90 A\n92 -\n", 110)
@@ -168,53 +168,46 @@ for display in ("color", "mono"):
     # Settings do not start: Wi-Fi, the update and another try are still there.
     keys = "RIGHT RIGHT RIGHT A A".split() + ["-"] * 8 + "UP A A".split()         # Wi-Fi: search, then Back
     broken = "".join(f"{10 + 8*i} {key}\n{12 + 8*i} -\n" for i, key in enumerate(keys))
-    r = launcher(broken, 110, ARCLET_SIM_LANG="0", ARCLET_SIM_SETTINGS="broken")
+    r = launcher(broken, 110, ARCLET_SIM_LANG="0", ARCLET_SIM_BROKEN="settings")
     keys = "RIGHT RIGHT RIGHT A DOWN A".split() + ["-"] * 7 + ["A"]
     update = "".join(f"{10 + 8*i} {key}\n{12 + 8*i} -\n" for i, key in enumerate(keys))
-    u = launcher(update, 320, ARCLET_SIM_LANG="0", ARCLET_SIM_SETTINGS="broken")
+    u = launcher(update, 320, ARCLET_SIM_LANG="0", ARCLET_SIM_BROKEN="settings")
     again = "".join(f"{10 + 8*i} {key}\n{12 + 8*i} -\n" for i, key in enumerate("RIGHT RIGHT RIGHT A DOWN DOWN A".split()))
-    t = launcher(again, 80, ARCLET_SIM_LANG="0", ARCLET_SIM_SETTINGS="broken")
+    t = launcher(again, 80, ARCLET_SIM_LANG="0", ARCLET_SIM_BROKEN="settings")
     ok = ("wifi scan" in r.stdout and "start settings" not in r.stdout + u.stdout and "update install 0.2.0" in u.stdout
           and "restart into 0.2.0" in u.stdout and "start settings" in t.stdout)
     print(f"{'ok  ' if ok else 'FAIL'} launcher without Settings ({display})")
     fails += not ok
 
-    # Create "q" from Players, switch back, then choose q at the next boot.
-    def players(keys, expected):
-        profile_script = os.path.join(tmp, "profile_input.txt")
-        with open(profile_script, "w") as f:
-            for i, key in enumerate(keys.split()):
-                f.write(f"{10 + 5*i} {key}\n{12 + 5*i} -\n")
-        result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,
-                                 "--frames", "160", "--input", profile_script, "--saves", os.path.join(tmp, display)],
-                                capture_output=True, text=True, timeout=60, cwd=ROOT,
-                                env=dict(env, ARCLET_SIM_LANG="0", ARCLET_SIM_LAST=""))
-        return result.returncode == 0 and all("[launcher] player " + line in result.stdout for line in expected)
+    def home(keys, saves="home", **more):
+        r = launcher("".join(f"{10 + 7*i} {key}\n{12 + 7*i} -\n" for i, key in enumerate(keys.split())),
+                     30 + 7 * len(keys.split()), os.path.join(tmp, saves + display), ARCLET_SIM_LANG="0", ARCLET_SIM_LAST="", **more)
+        if r.returncode:
+            return [r.stderr]
+        return [x.split("] ", 1)[1] for x in r.stdout.splitlines() if x.startswith(("[launcher] start", "[launcher] player"))]
 
-    menu = "RIGHT RIGHT RIGHT RIGHT A "
-    ok = (players(menu + "DOWN A A UP UP LEFT A " + menu + "UP A", ["2 q", "1 Player 1"])
-          and players("DOWN A " + menu + "DOWN DOWN DOWN A RIGHT A UP UP LEFT A", ["2 q", "2 w"])
-          and players("DOWN A", ["2 w"])
-          # Delete the first profile and reboot. The second keeps its slot.
-          and players("A " + menu + "UP A RIGHT A", ["1 Player 1"])
-          and players(menu + "A", ["2 w"])
-          and players(menu + "DOWN A A UP UP LEFT A", ["1 q"]))
-    print(f"{'ok  ' if ok else 'FAIL'} launcher profile creation, switching and reboot ({display})")
+    # Every card opens its app and is there again afterwards. Friends and Chat come with Arclet ID.
+    ok = (home("A A RIGHT RIGHT A A RIGHT A A RIGHT A A") ==
+          [f"start {app}" for app in ("games", "games", "arclet-id", "arclet-id", "settings", "settings", "players", "players")]
+          and home("RIGHT RIGHT RIGHT A RIGHT A A LEFT A", ARCLET_SIM_ID="Olena", ARCLET_SIM_NETWORK="online") ==
+          ["start friends", "start chat", "start chat", "start friends"])
+    print(f"{'ok  ' if ok else 'FAIL'} the home screen's cards ({display})")
     fails += not ok
 
-    # Confirm a web pairing from the Network card's QR screen and check the nickname.
-    id_script = os.path.join(tmp, "id_input.txt")
-    with open(id_script, "w") as f:
-        for i, key in enumerate("RIGHT RIGHT A A A LEFT A A".split()):
-            f.write(f"{10 + 9*i} {key}\n{12 + 9*i} -\n")
-    for mode in ("unavailable", "online"):
-        result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--display", display,
-                                 "--frames", "120", "--input", id_script, "--saves", os.path.join(tmp, "id-" + display)],
-                                capture_output=True, text=True, timeout=60, cwd=ROOT,
-                                env=dict(env, ARCLET_SIM_LANG="0", ARCLET_SIM_NETWORK=mode, ARCLET_SIM_LAST=""))
-        ok = result.returncode == 0 and result.stdout.count("Arclet ID linked to player 1") == int(mode == "online")
-        print(f"{'ok  ' if ok else 'FAIL'} Arclet ID {mode} ({display})")
-        fails += not ok
+    # An app that failed is started again only when the player says so.
+    ok = home("A A A RIGHT A", ARCLET_SIM_BROKEN="games") == ["start games"]
+    print(f"{'ok  ' if ok else 'FAIL'} another try for a failed app ({display})")
+    fails += not ok
+
+    # A second player, made by the Players app, can be chosen at boot.
+    keys = "DOWN A A DOWN DOWN DOWN RIGHT RIGHT RIGHT RIGHT A".split()
+    open(script, "w").write("".join(f"{10 + 6*i} {key}\n{12 + 6*i} -\n" for i, key in enumerate(keys)))
+    subprocess.run([os.path.join(ROOT, "build", "sim", "players"), "--display", display, "--frames", "120", "--saves",
+                    os.path.join(tmp, "two" + display), "--input", script], check=True, capture_output=True, timeout=60,
+                   cwd=ROOT, env=dict(env, ARCLET_SIM_LANG="0"))
+    ok = home("DOWN A", "two") == ["player 2 q"] and home("A A", "two") == ["player 1 Player 1", "start games"]
+    print(f"{'ok  ' if ok else 'FAIL'} choosing the player at boot ({display})")
+    fails += not ok
 
     # Refresh the Java runtime before launch. A accepts, B keeps the installed copy.
     for mode, button in (("update", "A"), ("update", "B"), ("missing", "A"), ("current", "A"),

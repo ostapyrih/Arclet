@@ -148,7 +148,7 @@ for under the name "system" or "store" (`loader::systemTrusted`); the catalog li
 ids in Arclet-Store's `system_apps`.
 
 `game.json` of a system app names its `"permissions"` (`store`, `launch`, `wifi`, `java`,
-`settings`, `gamepad`, `update`, `storage`, `reset`) and
+`settings`, `gamepad`, `update`, `storage`, `reset`, `games`, `players`, `account`, `social`) and
 the oldest OS it runs on (`"min_system"`). Both are packed behind `ArcManifest`, so the
 signature covers them, and are checked at installation and at every start
 (`loader::checkSystem`). An app that needs a newer OS, or a permission this OS does not know,
@@ -171,6 +171,22 @@ Wi-Fi, gamepad, system update, storage, About and the factory reset.
 `python3 os/tests/run_settings.py` goes through its screens in the simulator. If it is missing
 or failed, the Settings card opens the firmware's recovery screen instead: Wi-Fi, the system
 update and another try.
+
+The other built-in apps:
+
+| App | Permissions | What it does |
+| --- | --- | --- |
+| [`games`](../apps/games) | games, launch | The library: a grid of tiles, a game's page, deleting a game or its saves, Play. |
+| [`players`](../apps/players) | players, launch | Profiles, achievements, deleting a profile (detached from Arclet ID first). A profile signed in to Arclet ID carries the account's nick as its name and cannot be renamed until it signs out. |
+| [`arclet-id`](../apps/arclet-id) | account, players | Signing in through the browser (QR code) or the keyboard, registering, recovering, the owner's Store requests, signing out. |
+| [`friends`](../apps/friends) | social, launch | Own profile and status, finding a nick, requests, blocking, reports, recent games. |
+| [`chat`](../apps/chat) | social, launch | Conversations with friends. Friends opens it on one friend with `launch_with("chat", nick)`. |
+
+Questions to Arclet Network go through the kernel one at a time. The app never sees the
+session token or the browser sign-in ticket, the kernel refuses social actions it does not
+list (an app cannot report play time), and passwords are wiped once sent. `os/system/ask.h`
+shows the waiting screen and the errors. `python3 os/tests/run_apps.py` goes through these apps
+in the simulator over a made-up library and network.
 
 Firmware keeps what the console needs offline: loader, drivers, saves, the home screen, the
 first run and that recovery screen.

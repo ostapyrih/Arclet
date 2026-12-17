@@ -281,7 +281,7 @@ KINDS = {"game": 0, "system": 1}
 
 # System apps (os/system/system_app.h): what each may do, signed with the module.
 PERMISSIONS = {"store": 1, "launch": 2, "wifi": 4, "java": 8, "settings": 16, "gamepad": 32, "update": 64,
-               "storage": 128, "reset": 256}
+               "storage": 128, "reset": 256, "games": 512, "players": 1024, "account": 2048, "social": 4096}
 ARC_SYSTEM_MANIFEST_MAGIC, SYSTEM_FMT = 0x50535241, "<IHHII"
 
 

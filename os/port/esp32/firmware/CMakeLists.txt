@@ -8,7 +8,6 @@ file(GLOB_RECURSE SRCS ${TRACK_SOURCE_FILES}
      "${ROOT}/os/kernel/*.cpp" "${ROOT}/os/launcher/*.cpp" "${ROOT}/os/drivers/*.cpp" "${ROOT}/os/boards/*.cpp"
      "${ROOT}/os/port/esp32/*.cpp" "${ROOT}/engine/*.cpp")
 list(FILTER SRCS EXCLUDE REGEX "/os/launcher/sim/")
-list(APPEND SRCS "${ROOT}/third_party/qrcodegen/qrcodegen.c")
 # Only package decompression and the RGB332 display adapter are used by the OS.
 list(APPEND SRCS "${ROOT}/apps/j2me/vm/inflate.cpp" "${ROOT}/apps/j2me/midp/natives.cpp")
 idf_component_register(

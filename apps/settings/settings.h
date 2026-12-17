@@ -21,7 +21,6 @@ inline const char *tr(const char *en, const char *uk) { return ui::tr(en, uk); }
 inline const char *kBackLabel() { return tr("Back", "Назад"); }
 inline const char *kWifiLabel() { return "Wi-Fi"; }
 
-const char *sizeText(uint32_t bytes, char *out, size_t n);                    // "12 KB", "1.5 MB"
 const char *usedText(uint64_t used, uint64_t total, char *out, size_t n);     // "12/960 KB"
 
 // A list whose rows come and go: add() them in order, ask at() which one was chosen.

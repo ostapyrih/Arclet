@@ -31,6 +31,7 @@ std::vector<uint8_t> icon(const std::string &id);
 void moveIcon(const std::string &id, bool fromCard);
 
 void scan();  // after hal::fsBegin(); again after installs / deletes
+uint32_t revision();  // counts scans
 const std::vector<Game> &games();
 const Game *find(const char *id);
 

@@ -113,6 +113,7 @@ class LauncherHost {
     }
     return {};
   }
+  virtual uint32_t gamesRevision() { return 0; }  // changes when the library was read again
   virtual bool deleteGame(const std::string &id) = 0;
   virtual bool deleteSaves(const std::string &id) = 0;
   // A notice for the player (a game crashed, could not load...); shown once, then cleared.
@@ -130,6 +131,7 @@ class LauncherHost {
   // Only the launcher, between games, may change the active player.
   virtual int unread() { return 0; }
   virtual bool idLinked() { return false; }
+  virtual bool playerLinked(int slot) { return profiles() && slot == profiles()->active && idLinked(); }
   virtual CompanionDownload companion() { return {}; }
   virtual bool idSubmit(const identity::Request &) { return false; }
   virtual bool idTake(identity::Reply &) { return false; }

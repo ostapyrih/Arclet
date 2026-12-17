@@ -29,7 +29,7 @@ extern "C" {
    does nothing. An app that asks for a bit this OS does not know needs a newer OS. */
 enum {
   ARC_PERM_STORE = 1u << 0,   /* browse the catalog, install */
-  ARC_PERM_LAUNCH = 1u << 1,  /* start a game after the app */
+  ARC_PERM_LAUNCH = 1u << 1,  /* start a game or another app after this one */
   ARC_PERM_WIFI = 1u << 2,    /* look for, join and forget networks */
   ARC_PERM_JAVA = 1u << 3,    /* run a Java ME game (java_host) */
   ARC_PERM_SETTINGS = 1u << 4, /* language, sound, screen, the console's name and details */
@@ -37,7 +37,11 @@ enum {
   ARC_PERM_UPDATE = 1u << 6,   /* look for a new system and install it */
   ARC_PERM_STORAGE = 1u << 7,  /* move and delete files, format the card */
   ARC_PERM_RESET = 1u << 8,    /* factory reset */
-  ARC_PERM_ALL = (1u << 9) - 1,
+  ARC_PERM_GAMES = 1u << 9,    /* the library: list and delete games, erase saves */
+  ARC_PERM_PLAYERS = 1u << 10, /* player profiles and their achievements */
+  ARC_PERM_ACCOUNT = 1u << 11, /* Arclet ID: sign in and out, requests from the web Store */
+  ARC_PERM_SOCIAL = 1u << 12,  /* Arclet ID: friends and chat */
+  ARC_PERM_ALL = (1u << 13) - 1,
   /* Apps published before permissions existed: the Store and Java ME. Fixed. */
   ARC_PERM_LEGACY = ARC_PERM_STORE | ARC_PERM_LAUNCH | ARC_PERM_WIFI | ARC_PERM_JAVA,
 };
@@ -223,6 +227,71 @@ typedef struct ArcConsoleName {
   const char *name;   /* DONE, 200: the current name */
 } ArcConsoleName;
 
+/* ---------------- the library ---------------- */
+#define ARC_GAMES_PAGE 12u
+typedef struct ArcGame {
+  const char *id, *title, *author;  /* title in the system language */
+  const char *missing;              /* "" = playable here, else what this console lacks */
+  const uint8_t *icon;              /* 16x16 RGB332, or NULL */
+  uint32_t version;                 /* major << 16 | minor << 8 | patch */
+  uint32_t size, save_bytes;
+} ArcGame;
+
+/* ---------------- player profiles ---------------- */
+#define ARC_PLAYERS_MAX 4u
+#define ARC_PLAYER_NAME_MAX 12u
+typedef struct ArcPlayers {
+  uint8_t count, active;  /* active: a slot */
+  uint8_t linked;         /* bit per slot: signed in with Arclet ID, which gives it its name */
+  uint8_t attached;       /* the active one may still be linked on the server: detach it before erasing */
+  const char *names[ARC_PLAYERS_MAX]; /* by slot; "" = a free slot */
+} ArcPlayers;
+typedef struct ArcAward {
+  const char *game, *title;
+  uint32_t progress, goal;
+} ArcAward;
+
+/* ---------------- Arclet ID ----------------
+   One question to Arclet Network at a time, for the active player. The session, the ticket
+   of a browser sign-in and the number of a Store request stay in the kernel. */
+enum {
+  ARC_ID_ME = 0,           /* ACCOUNT: nick, owner */
+  ARC_ID_LOGIN = 1,        /* nick, password */
+  ARC_ID_REGISTER = 2,     /* nick, password, email or NULL; answers with a recovery code */
+  ARC_ID_RECOVER = 3,      /* nick, password (the new one), recovery; answers with a new code */
+  ARC_ID_BROWSER = 4,      /* answers with a code to enter on the site */
+  ARC_ID_BROWSER_CHECK = 5, /* nick is "" until somebody entered it */
+  ARC_ID_BROWSER_FINISH = 6, /* signs in the nick of the last check */
+  ARC_ID_LOGOUT = 7,
+  ARC_ID_PENDING = 8,      /* the owner's next Store request: waiting, requester, operation, game */
+  ARC_ID_ACCEPT = 9,       /* the request of the last ARC_ID_PENDING */
+  ARC_ID_REJECT = 10,
+  ARC_ID_LINKS = 11,       /* PLAYERS: nick, owner, and who else is linked to this console (items) */
+  ARC_ID_DETACH = 12,      /* nick: the new owner, or NULL */
+  ARC_ID_SOCIAL = 13,      /* SOCIAL: action, nick, text, cursor; answers with items, next, unread */
+  ARC_ID_COUNT
+};
+typedef struct ArcIdRequest {
+  uint32_t op;
+  const char *nick, *password, *email, *recovery, *action, *text; /* NULL = "" */
+  uint64_t cursor;
+} ArcIdRequest;
+enum { ARC_ID_IDLE = 0, ARC_ID_WAITING = 1, ARC_ID_DONE = 2 };
+typedef struct ArcIdAnswer {
+  uint8_t state;   /* ARC_ID_IDLE ... */
+  uint8_t linked;  /* the active player is signed in */
+  uint8_t owner, waiting;
+  int32_t status;  /* like HTTP; 0 = no connection */
+  uint32_t items, unread;
+  uint64_t next;   /* cursor of the next page, 0 = none */
+  const char *nick, *code, *recovery, *requester, *operation, *game;
+} ArcIdAnswer;
+typedef struct ArcIdItem {
+  uint64_t id;
+  uint32_t unread;
+  const char *nick, *state, *status, *avatar, *game, *text, *at;
+} ArcIdItem;
+
 typedef struct ArcSystemApi {
   uint16_t size; /* sizeof(ArcSystemApi) */
   uint16_t reserved;
@@ -276,6 +345,29 @@ typedef struct ArcSystemApi {
 
   uint32_t (*taps)(void);                             /* ARC_BTN_*: presses since the last next_frame(),
                                                          also those that ended during a slow frame */
+
+  uint32_t (*games)(uint32_t *revision);              /* GAMES: how many; revision changes with the library */
+  uint32_t (*games_load)(uint32_t first);             /* reads up to ARC_GAMES_PAGE of them; how many */
+  int (*game)(uint32_t i, ArcGame *out);              /* i counts from 0 in the library; 0 = not loaded */
+  int (*game_delete)(const char *id);
+  int (*game_erase_saves)(const char *id);            /* the active player's */
+
+  void (*players)(ArcPlayers *out);                   /* PLAYERS */
+  int (*player_select)(uint32_t slot);
+  int (*player_add)(const char *name);                /* and selects it */
+  int (*player_rename)(const char *name);             /* the active one; 0 = taken, or Arclet ID names it */
+  int (*player_can_erase)(void);                      /* 0 = the card with its saves is out */
+  int (*player_erase)(void);                          /* the active one, with its data */
+  uint32_t (*awards_load)(void);                      /* the active player's achievements: how many */
+  int (*award)(uint32_t i, ArcAward *out);
+
+  int (*id_request)(const ArcIdRequest *request);     /* ACCOUNT, SOCIAL, PLAYERS: 1 = asked */
+  void (*id_answer)(ArcIdAnswer *out);
+  int (*id_item)(uint32_t i, ArcIdItem *out);
+
+  /* Like launch_after, with a word for another system app: launch_argument() there. */
+  void (*launch_with)(const char *id, const char *argument);
+  const char *(*launch_argument)(void);               /* "" = opened from the home screen */
 } ArcSystemApi;
 
 #ifdef __cplusplus

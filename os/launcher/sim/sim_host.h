@@ -25,7 +25,7 @@ class SimHost : public LauncherHost {
  public:
   std::vector<std::pair<ArcManifest, uint32_t>> games;
   std::map<std::string, int> s{{"lang", 0}, {"lang_set", 0}, {"volume", 7}, {"bright", 3}, {"theme", 0}};
-  std::string last, msg, saved = "ardubreakout";
+  std::string last, msg, saved = getenv("ARCLET_SIM_SAVED") ? getenv("ARCLET_SIM_SAVED") : "ardubreakout";
 
   SimHost() {
     const char *dir = getenv("ARCLET_SIM_GAMES");
@@ -115,11 +115,15 @@ class SimHost : public LauncherHost {
     return false;
   }
 
-  // Built into the firmware; ARCLET_SIM_SETTINGS=broken: it does not start.
-  bool hasApp(const std::string &id) override { return id == "settings" || appInstalled(id); }
+  // The built-in apps; ARCLET_SIM_BROKEN=<id>: this one does not start.
+  bool hasApp(const std::string &id) override {
+    for (const char *app : {"settings", "games", "players", "arclet-id", "friends", "chat"})
+      if (id == app) return true;
+    return appInstalled(id);
+  }
   bool canRun(const std::string &id) override {
-    const char *mode = getenv("ARCLET_SIM_SETTINGS");
-    return hasApp(id) && !(id == "settings" && mode && !strcmp(mode, "broken"));
+    const char *broken = getenv("ARCLET_SIM_BROKEN");
+    return hasApp(id) && !(broken && id == broken);
   }
 
   uint32_t navigation() override {

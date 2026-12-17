@@ -174,7 +174,7 @@ def main():
         incs.append("-I" + os.path.join(ROOT, "os"))
     java_runtime = os.path.realpath(game_dir) == os.path.join(ROOT, "apps", "j2me")
     if meta.get("kind") == "system" and not java_runtime:
-        sources.append(os.path.join(ROOT, "os", "system", "ui.cpp"))
+        sources += sorted(glob.glob(os.path.join(ROOT, "os", "system", "*.cpp")))
     # A resource file is a byte range; the game defines its block format and index.
     flash = meta.get("flash_xip", False) or "resources" in meta
     assembly = None

@@ -13,7 +13,6 @@
 #include "game_icon.h"
 #include "engine/api.h"
 #include "launcher/ui_text.h"
-#include "third_party/qrcodegen/qrcodegen.h"
 
 namespace arclet::launcher {
 
@@ -169,12 +168,6 @@ int list(const std::function<std::string()> &title, const std::function<void(std
   }
 }
 
-std::string versionText(uint32_t v) {
-  char b[16];
-  snprintf(b, sizeof b, "%u.%u.%u", unsigned(v >> 16), unsigned(v >> 8 & 0xFF), unsigned(v & 0xFF));
-  return b;
-}
-
 std::string kb(uint32_t bytes) {
   char b[16];
   if (bytes >= 1024 * 1024) snprintf(b, sizeof b, "%u.%u MB", unsigned(bytes >> 20), unsigned((bytes >> 20) ? (bytes % (1 << 20)) * 10 >> 20 : 0));
@@ -292,7 +285,7 @@ void statusBar(const std::string &title, const StatusBarState &state) {
   int titleWidth = std::min(L.w * 2 / 3, indicators - L.pad - 2);
   if (clockLeft >= L.pad && clockLeft + clockWidth + 2 <= indicators) {
     S->text_draw(clock, L.w / 2, y, ink, ARC_ALIGN_CENTER);
-    titleWidth = clockLeft - L.pad - 2;
+    titleWidth = clockLeft - L.pad - 4;
   }
   if (titleWidth >= S->text_width("..")) {
     S->text_draw(fit(title, titleWidth).c_str(), L.pad, y, ink, ARC_ALIGN_LEFT);
@@ -305,7 +298,7 @@ void statusBar(const std::string &title) { statusBar(title, statusBarState(S->mi
 
 // ---- icons, drawn with primitives so they scale to any screen
 
-enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_PLAYER };
+enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_PLAYER, I_CHAT };
 
 void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
   cx += OX;
@@ -360,6 +353,14 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
         S->gfx_fill_rect(cx - half, cy + s / 20 + y, half * 2 + 1, 1, c);
       }
       break;
+    case I_CHAT: {  // a speech bubble with three dots
+      const int w = s * 4 / 5, h = s / 2, top = cy - h * 3 / 5, dot = s / 16 + 1;
+      OX = OY = 0;
+      rbox(cx - w / 2, top, w, h, h / 3, c);
+      for (int k = 0; k < s / 5; k++) S->gfx_fill_rect(cx - w / 4, top + h + k, s / 5 - k, 1, c);
+      for (int k = -1; k <= 1; k++) S->gfx_fill_circle(cx + k * w / 4, top + h / 2, dot, bg);
+      break;
+    }
     case I_SETTINGS: {  // a gear
       const int ro = s * 2 / 5, tooth = s / 6 + 1;
       for (int k = 0; k < 8; k++) {
@@ -454,22 +455,6 @@ bool monoIcon(std::vector<uint8_t> &icon) {
   for (uint8_t &px : icon) px = px > level ? 7 : 0;
   return true;
 }
-
-// Scoped to the visible grid (+ one scrolling row), never to the entire library.
-// Cache misses too: missing media must not cause a filesystem lookup every frame.
-struct LibraryTile {
-  std::string id;
-  std::vector<uint8_t> pixels;
-  const std::vector<uint8_t> &get(const GameEntry &g) {
-    if (id != g.id) {
-      id = g.id;
-      pixels = H->gameIcon(id);
-      if (pixels.empty()) pixels = game_icon::decode(g.icon_base64);
-      if (pixels.size() != 256 || (L.mono && !monoIcon(pixels))) pixels.clear();
-    }
-    return pixels;
-  }
-};
 
 void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const std::vector<uint8_t> &icon) {
   const int r = size / 6;
@@ -776,161 +761,6 @@ std::string countText(int n) {
     s = S_GAME_ONE;
   }
   return std::to_string(n) + " " + T(s);
-}
-
-// A game's page: big tile, title, details, actions. Returns the id to launch or "".
-std::string gameScreen(const std::string &id, LibraryTile &tile) {
-  int sel = 0;
-  enum { PLAY, SAVES, DELETE, BACK };
-  Enter enter;
-  for (;;) {
-    S->next_frame();
-    const uint32_t nav = H->navigation();
-    if ((nav & ARC_BTN_B) || !H->launchRequest().empty()) return "";
-    const GameEntry g = H->gameById(id);
-    if (g.id.empty()) return "";
-    constexpr Str labels[] = {S_PLAY, S_ERASE_SAVES, S_DELETE_GAME, S_BACK};
-    const int actions[] = {PLAY, SAVES, DELETE, BACK};
-    const int with_no_saves[] = {PLAY, DELETE, BACK};
-    const int *acts = g.save_bytes ? actions : with_no_saves;
-    const int n = g.save_bytes ? 4 : 3;
-    if (sel >= n) sel = n - 1;
-
-    if (nav & ARC_BTN_UP) sel = (sel + n - 1) % n;
-    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % n;
-    if (nav & ARC_BTN_A) {
-      const int a = acts[sel];
-      if (a == BACK) return "";
-      if (a == PLAY && g.missing.empty()) return g.id;
-      if (a == SAVES && confirm(g.title, S_CONFIRM_DELETE_SAVES)) H->deleteSaves(g.id);
-      if (a == DELETE && confirm(g.title, S_CONFIRM_DELETE_GAME)) {
-        H->deleteGame(g.id);
-        return "";
-      }
-      enter = Enter();
-    }
-
-    S->gfx_clear(L.bg);
-    statusBar(T(S_GAMES));
-    enter.step();
-    const int ts = L.compact ? 30 : 52, tx = L.compact ? 2 : 8, ty = L.bar_h + (L.compact ? 1 : 6);
-    gameTile(g, tx, ty, ts, !L.mono, tile.get(g));
-    const int rx = tx + ts + (L.compact ? 5 : 8), rw = L.w - rx - 3;
-    S->text_font(L.font);
-    text(fit(g.title, rw), rx, ty, 7);
-    S->text_font(L.small);
-    std::string meta = g.version ? versionText(g.version) : "";
-    if (!g.author.empty()) meta += (meta.empty() ? "" : " ") + std::string(T(S_BY)) + " " + g.author;
-    if (!L.compact) {
-      text(fit(meta, rw), rx, ty + L.font->h + 2, 6);
-      text(kb(g.size) + (g.save_bytes ? std::string(", ") + T(S_SAVES) + " " + kb(g.save_bytes) : ""), rx,
-           ty + L.font->h + 2 + L.small->h + 2, 6);
-    }
-    if (!g.missing.empty()) {
-      const int my = L.compact ? ty + ts - L.small->h : ty + ts + 6;
-      const int mx = L.compact ? rx : tx;
-      text(fit(std::string(T(S_NEEDS)) + ": " + g.missing, L.w - mx - 3), mx, my, L.mono ? 7 : 8);
-    }
-    S->text_font(L.font);
-    // actions
-    const int ay = L.compact ? ty + 11 : ty + ts + (g.missing.empty() ? 8 : 16);
-    const int ax = L.compact ? rx : tx, aw = L.compact ? rw : L.w - 2 * tx, rh = L.font->h + (L.compact ? 1 : 3);
-    const int rows = (L.h - ay) / rh;
-    const int top = sel >= rows ? sel - rows + 1 : 0;
-    for (int i = top; i < n && i - top < rows; i++) {
-      const int y = ay + (i - top) * rh;
-      const bool on = i == sel;
-      const bool enabled = acts[i] != PLAY || g.missing.empty();
-      if (on) rbox(ax - 2, y - 1, aw + 2, rh, L.mono ? 2 : 4, L.mono ? 7 : 12);
-      text(fit(T(labels[acts[i]]), aw - 4), ax + 2, y + (L.mono ? 0 : 1), on && L.mono ? 0 : (enabled ? 7 : 13));
-    }
-    OY = 0;
-    S->gfx_end_frame();
-  }
-}
-
-// The game grid. Returns the id to launch or "".
-std::string library() {
-  const int cols = L.compact ? 4 : 3, vis_rows = L.compact ? 1 : 2;
-  std::vector<LibraryTile> tiles(cols * (vis_rows + 1));
-  int sel = 0;
-  float cur_x = -1, cur_y = -1, scroll = 0;
-  Enter enter;
-  for (;;) {
-    S->next_frame();
-    if (!H->launchRequest().empty()) return "";
-    const int n = H->gameCount();
-    const int ts = L.compact ? 26 : 40, gap = L.compact ? 5 : 8;
-    const int pitch = ts + gap, x0 = (L.w - (cols * ts + (cols - 1) * gap)) / 2;
-    const int y0 = L.bar_h + (L.compact ? 1 : 4);
-    if (sel >= n) sel = n - 1;
-    if (sel < 0) sel = 0;
-
-    const uint32_t nav = H->navigation();
-    if (n) {
-      if ((nav & ARC_BTN_RIGHT) && sel < n - 1) sel++;
-      if ((nav & ARC_BTN_LEFT) && sel > 0) sel--;
-      if ((nav & ARC_BTN_DOWN) && sel + cols < n) sel += cols;
-      else if ((nav & ARC_BTN_DOWN) && sel / cols < (n - 1) / cols) sel = n - 1;
-      if ((nav & ARC_BTN_UP) && sel - cols >= 0) sel -= cols;
-    }
-    if (nav & ARC_BTN_B) return "";
-    if ((nav & ARC_BTN_A) && n) {
-      const std::string id = gameScreen(H->game(sel).id, tiles[sel % tiles.size()]);
-      if (!id.empty() || !H->launchRequest().empty()) return id;
-      enter = Enter();
-      continue;
-    }
-
-    const int row = n ? sel / cols : 0;
-    const float target_scroll = float(row >= vis_rows ? row - vis_rows + 1 : 0);
-    scroll = approach(scroll, target_scroll, 0.2f);
-    const float tx = float(x0 + (sel % cols) * pitch), ty = float(y0 + row * pitch) - scroll * pitch;
-    if (cur_x < 0) cur_x = tx, cur_y = ty;
-    cur_x = approach(cur_x, tx, 0.23f);
-    cur_y = approach(cur_y, ty, 0.23f);
-
-    S->gfx_clear(L.bg);
-    statusBar(std::string(T(S_GAMES)) + (n ? "  " + std::to_string(sel + 1) + "/" + std::to_string(n) : ""));
-    enter.step();
-    if (!n) {
-      icon(I_GAMES, L.w / 2, L.h / 2 - 6, L.compact ? 22 : 40, L.mono ? 7 : 5, L.bg);
-      text(T(S_NO_GAMES), L.w / 2, L.h / 2 + (L.compact ? 10 : 20), 7, ARC_ALIGN_CENTER);
-    }
-    const int area_bottom = y0 + vis_rows * pitch - gap + 3;
-    S->gfx_clip(0, L.bar_h, L.w, area_bottom - L.bar_h);
-    // the cursor: a ring that glides from tile to tile
-    if (n) {
-      const int ring = L.mono ? 2 : 3;
-      rbox(int(cur_x) - ring, int(cur_y) - ring + (L.mono ? 0 : -2), ts + 2 * ring, ts + 2 * ring, ts / 6 + ring,
-           L.mono ? 7 : 7);
-    }
-    for (int i = 0; i < n; i++) {
-      const int x = x0 + (i % cols) * pitch;
-      const int y = y0 + (i / cols) * pitch - int(scroll * pitch + 0.5f);
-      if (y + ts < L.bar_h || y > area_bottom) continue;
-      const bool on = i == sel;
-      if (L.mono && on) rbox(x - 1, y - 1, ts + 2, ts + 2, ts / 6, 0);  // gap inside the ring
-      const auto game = H->game(i);
-      gameTile(game, x, y - (on && !L.mono ? 2 : 0), ts, on, tiles[i % tiles.size()].get(game));
-    }
-    S->gfx_clip(0, 0, 0, 0);
-    // the selected game's name
-    if (n) {
-      const GameEntry g = H->game(sel);
-      S->text_font(L.font);
-      const int ny = L.compact ? L.h - L.font->h - 1 : area_bottom + 2;
-      text(fit(g.title, L.w - 8), L.w / 2, ny, 7, ARC_ALIGN_CENTER);
-      if (!L.compact) {
-        S->text_font(L.small);
-        const std::string sub = g.missing.empty() ? g.author : std::string(T(S_NEEDS)) + ": " + g.missing;
-        text(fit(sub, L.w - 8), L.w / 2, ny + L.font->h + 1, g.missing.empty() ? 6 : 8, ARC_ALIGN_CENTER);
-        S->text_font(L.font);
-      }
-    }
-    OY = 0;
-    S->gfx_end_frame();
-  }
 }
 
 std::string fmt(Str s, const std::string &arg) {
@@ -1364,280 +1194,44 @@ std::string recovery() {
   }
 }
 
-void drawQrModules(const uint8_t *qr, int x, int y, int scale) {
-  const int modules = qrcodegen_getSize(qr);
-  for (int row = 0; row < modules; row++)
-    for (int col = 0; col < modules; col++)
-      if (qrcodegen_getModule(qr, col, row))
-        S->gfx_fill_rect(x + col * scale, y + row * scale, scale, scale, 0);
-}
-
-bool idCall(const identity::Request &q, identity::Reply &reply, bool background = false) {
-  const bool ua = lang() == ARC_LANG_UK;
-  reply = {};
-  if (H->idSubmit(q)) {
-    while (!H->idTake(reply)) {
-      S->next_frame();
-      showText(S, *H, "Arclet ID", ua ? "Зачекай..." : "Connecting...");
-    }
-  }
-  if (reply.recovery.size() == 32) {
-    // Eight characters per line even on the 128x64 display.
-    for (size_t i = 0; i < 32; i += 16) {
-      auto code = reply.recovery.substr(i, 8) + "\n" + reply.recovery.substr(i + 8, 8);
-      notice(std::string(ua ? "Запиши код " : "Save code ") + (i ? "2/2" : "1/2"), code);
-    }
-  }
-  if (reply.status == 200) return true;
-  if (background && (!reply.status || reply.status >= 500)) return false;
-  if (q.op == identity::Op::Lobby && reply.status == 409) {
-    notice("Arclet ID", ua ? "Перевір код, місце й версію гри" : "Check code, seats and version");
-    return false;
-  }
-  if (q.op == identity::Op::Social && (reply.status == 401 || reply.status == 409)) {
-    notice("Arclet ID", ua ? "Дія недоступна" : "Action unavailable");
-    return false;
-  }
-  if (q.op == identity::Op::ConsoleName && (reply.status == 401 || reply.status == 409)) {
-    notice("Arclet ID", reply.status == 401 ? (ua ? "Лише власник" : "Owner only")
-                                            : (ua ? "Неприпустима назва" : "Invalid name"));
-    return false;
-  }
-  const char *error = ua ? "Немає зв'язку" : "Service offline";
-  switch (reply.status) {
-    case 401: error = ua ? "Перевір дані або код" : "Check login or code"; break;
-    case 409: error = ua ? "Нік чи профіль зайнято" : "Nick or profile taken"; break;
-    case 429: error = ua ? "Спробуй за хвилину" : "Try in one minute"; break;
-    case 507: error = ua ? "Помилка запису" : "Session write failed"; break;
-  }
-  notice("Arclet ID", error);
-  return false;
-}
-
-bool browserPairingScreen(const std::string &code, bool ua) {
-  constexpr char url[] = "https://arclet.ostapyrih.com/id/";
-  uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(2)], work[sizeof qr];
-  if (!qrcodegen_encodeText(url, work, qr, qrcodegen_Ecc_LOW, 1, 2, qrcodegen_Mask_AUTO, false)) {
-    notice("Arclet ID", url + strlen("https://"));
-    return dialog("Arclet ID", code, {ua ? "Перевірити" : "Check", T(S_BACK)}, 0) == 0;
-  }
-
-  // Keep four white modules on all sides, even on a 64-pixel-tall panel.
-  constexpr int quiet = 4, text_w = 60;
-  const int qr_area_w = L.w - text_w;
-  const int cells = qrcodegen_getSize(qr) + 2 * quiet;
-  const int scale = std::min(qr_area_w, L.h) / cells;
-  const int size = cells * scale;
-  const int x = (qr_area_w - size) / 2, y = (L.h - size) / 2;
-  const int tx = qr_area_w + text_w / 2, cy = L.h / 2;
-  for (;;) {
-    S->next_frame();
-    const uint32_t nav = H->navigation();
-    if (!H->launchRequest().empty() || (nav & ARC_BTN_B)) return false;
-    if (nav & ARC_BTN_A) return true;
-    S->gfx_clear(L.bg);
-    S->gfx_fill_rect(x, y, size, size, 7);
-    drawQrModules(qr, x + quiet * scale, y + quiet * scale, scale);
-    S->text_font(L.font);
-    S->text_draw("Arclet ID", tx, cy - 18, L.fg, ARC_ALIGN_CENTER);
-    S->text_draw(code.c_str(), tx, cy - 5, L.fg, ARC_ALIGN_CENTER);
-    S->text_font(L.small);
-    S->text_draw(ua ? "A: Перевір" : "A: Check", tx, cy + 8, L.fg, ARC_ALIGN_CENTER);
-    S->text_draw(ua ? "B: Назад" : "B: Back", tx, cy + 17, L.fg, ARC_ALIGN_CENTER);
-    S->gfx_end_frame();
-  }
-}
-
-#include "social.inc"
-
-void accountMenu() {
-  using identity::Op;
-  const bool ua = lang() == ARC_LANG_UK;
-  const auto *players = H->profiles();
-  if (!players) return;
-  const auto title = "ID - " + players->names[players->active];
-  identity::Reply reply;
-  int sel = 0;
-  if (H->idLinked()) {
-    if (!idCall(identity::Request(Op::Me), reply)) return;
-    int action = 1;
-    int pick = list([&] { return title; }, [&](std::vector<Item> &rows) {
-      rows.push_back({reply.nick, reply.owner ? (ua ? "Власник" : "Owner") : "", false, true});
-      rows.push_back({ua ? "Друзі та чат" : "Friends and chat", ">"});
-      if (reply.owner) rows.push_back({ua ? "Запити Store" : "Store requests", ">"});
-      rows.push_back({ua ? "Вийти з ID" : "Sign out", ""});
-      rows.push_back({T(S_BACK), ""});
-    }, action);
-    if (pick == 1) return social::menu();
-    if (reply.owner && pick == 2) {
-      if (!idCall(identity::Request(Op::Pending), reply)) return;
-      if (!reply.job) return notice(title, ua ? "Немає запитів" : "No requests");
-      const auto label = reply.operation == "import" ? "Java ME" : reply.operation == "remove" ? (ua ? "Видалити" : "Remove") :
-                         reply.operation == "update" ? (ua ? "Оновити" : "Update") : (ua ? "Встановити" : "Install");
-      int choice = dialog(reply.requester, std::string(label) + "\n" + reply.game + "?",
-                          {ua ? "Схвалити" : "Accept", ua ? "Відхилити" : "Reject", T(S_BACK)}, 2);
-      if (choice == 0 || choice == 1) {
-        identity::Request q(choice ? Op::Reject : Op::Accept);
-        q.job = reply.job;
-        if (idCall(q, reply)) notice(title, ua ? "Готово" : "Done");
-      }
-      return;
-    }
-    if (pick == (reply.owner ? 3 : 2) && dialog(title, ua ? "Вийти з ID?" : "Sign out?", {T(S_YES), T(S_NO)}, 1) == 0)
-      idCall(identity::Request(Op::Logout), reply);
-    return;
-  }
-  int choice = list([&] { return title; }, [&](std::vector<Item> &rows) {
-    rows.push_back({ua ? "Через браузер" : "Use browser", ">"});
-    rows.push_back({ua ? "Увійти" : "Sign in", ">"});
-    rows.push_back({ua ? "Реєстрація" : "Register", ">"});
-    rows.push_back({ua ? "Відновлення" : "Recover", ">"});
-    rows.push_back({T(S_BACK), ""});
-  }, sel);
-  if (choice < 0 || choice >= 4) return;
-  if (choice == 0) {
-    if (!idCall(identity::Request(Op::Start), reply)) return;
-    identity::Request poll(Op::Poll);
-    poll.ticket = reply.ticket;
-    const auto code = reply.code;
-    do {
-      if (!browserPairingScreen(code, ua)) return;
-      if (!idCall(poll, reply)) return;
-      if (reply.nick.empty()) notice("Arclet ID", ua ? "Введи код на сайті" : "Enter code on site");
-    } while (reply.nick.empty());
-    if (dialog(title, reply.nick + "?", {T(S_YES), T(S_NO)}, 1) != 0) return;
-    poll.nick = reply.nick;
-    poll.op = Op::Finish;
-    if (!idCall(poll, reply)) return;
-  } else {
-    identity::Request q(choice == 1 ? Op::Login : choice == 2 ? Op::Register : Op::Recover);
-    if (!keyboard(title, ua ? "Нік" : "Nick", q.nick, 20)) return;
-    if (q.nick.size() < 3 || q.nick.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) {
-      notice(title, "3-20: A-Z a-z 0-9 _");
-      return;
-    }
-    if (choice == 3 && !keyboard(title, ua ? "Код" : "Code", q.recovery, 32, true)) return;
-    if (!keyboard(title, choice == 3 ? (ua ? "Новий" : "New") : T(S_PASSWORD), q.password, 63, true)) return;
-    if (q.password.size() < 10) {
-      notice(title, ua ? "Пароль: 10+ знаків" : "Password: 10+ chars");
-      return;
-    }
-    if (choice != 1) {
-      std::string confirm;
-      if (!keyboard(title, ua ? "Повтори" : "Repeat", confirm, 63, true)) return;
-      if (confirm != q.password) {
-        notice(title, ua ? "Паролі різні" : "Passwords differ");
-        return;
-      }
-    }
-    if (choice == 2 && dialog(title, ua ? "Додати пошту?" : "Add email?", {T(S_YES), T(S_NO)}, 1) == 0 &&
-        !keyboard(title, "Email", q.email, 96)) return;
-    if (dialog(title, q.nick + "?", {T(S_YES), T(S_NO)}, 1) != 0) return;
-    if (!idCall(q, reply)) return;
-  }
-  notice(reply.owner ? (ua ? "Власник" : "Owner") : "Arclet ID", reply.nick);
-}
-
-void playerMenu(Profiles &players, bool boot) {
-  const bool ua = lang() == ARC_LANG_UK;
-  const char *awards = ua ? "Досягнення" : "Achievements";
-  const char *erase = ua ? "Видалити профіль" : "Delete profile";
+// At boot, when the console has more than one player. Everything else about players is in
+// the Players app.
+void choosePlayer(const Profiles &players) {
   int sel = 0;
   while (sel < players.count && players.slotAt(sel) != players.active) ++sel;
-  for (;;) {
-    const int r = list(
-        [] { return std::string(T(S_PLAYERS)); },
-        [&](std::vector<Item> &items) {
-          for (int i = 0; i < Profiles::limit; ++i) if (!players.names[i].empty())
-            items.push_back({players.names[i], !boot && i == players.active ? "*" : ""});
-          if (players.count < Profiles::limit) items.push_back({T(S_ADD_PLAYER), ""});
-          if (!boot) items.push_back({"Arclet ID", ">"});
-          if (!boot) {
-            items.push_back({T(S_RENAME_PLAYER), ""});
-            items.push_back({awards, ">"});
-            items.push_back({erase, players.names[players.active]});
-          }
-        }, sel, nullptr, !boot);
-    if (r < 0) return;
-    if (!boot && r == players.count + int(players.count < Profiles::limit)) {
-      accountMenu();
-      continue;
-    }
-    const int account = players.count + int(players.count < Profiles::limit);
-    if (!boot && r == account + 2) {
-      auto rows = H->achievements();
-      std::vector<std::string> labels;
-      for (auto &a : rows)
-        labels.push_back(std::to_string(a.progress) + "/" + std::to_string(a.goal) + " " + a.title);
-      if (rows.empty()) notice(awards, ua ? "Поки порожньо" : "No achievements yet");
-      while (!rows.empty()) {
-        int i = social::choose(awards, labels);
-        if (i < 0 || i >= int(rows.size())) break;
-        notice(rows[i].game, labels[i]);
-      }
-      continue;
-    }
-    if (!boot && r == account + 3) {
-      using identity::Op;
-      const auto name = players.names[players.active];
-      if (!H->canErasePlayer()) {
-        notice(erase, ua ? "Встав SD із сейвами" : "Insert save SD card");
-        continue;
-      }
-      identity::Reply links;
-      identity::Request detach(Op::Detach);
-      if (H->checkLink()) {
-        if (!idCall(identity::Request(Op::Links), links)) {
-          if (links.status == 401) notice(erase, ua ? "Увійди в Arclet ID" : "Sign in to Arclet ID");
-          continue;
-        }
-        if (links.owner && !links.items.empty()) {
-          std::vector<std::string> names;
-          for (auto &item : links.items) names.push_back(item.nick);
-          int i = social::choose(ua ? "Новий власник" : "New owner", names);
-          if (i < 0 || i >= int(names.size())) continue;
-          detach.nick = names[i];
-        }
-      }
-      if (!detach.nick.empty() && dialog(detach.nick, ua ? "Передати консоль?" : "Transfer ownership?",
-                                         {T(S_NO), T(S_YES)}, 0) != 1) continue;
-      if (dialog(name, ua ? "Стерти профіль і всі локальні дані?" : "Erase profile and all local data?",
-                 {T(S_NO), T(S_YES)}, 0) != 1) continue;
-      if (!links.nick.empty() && !idCall(detach, links)) continue;
-      if (H->erasePlayer()) return;
-      notice(erase, T(S_PLAYER_FAILED));
-      continue;
-    }
-    int slot = players.slotAt(r);
-    if (r >= players.count) {
-      const bool add = r == players.count && r < Profiles::limit;
-      slot = add ? players.vacant() : players.active;
-      std::string name;
-      if (!keyboard(add ? T(S_ADD_PLAYER) : players.names[slot], T(S_NAME), name,
-                    Profiles::nameLimit)) continue;
-      if (!players.available(slot, name)) {
-        notice(T(S_PLAYERS), T(S_INVALID_PLAYER));
-        continue;
-      }
-      if (!H->saveName(slot, name)) {
-        notice(T(S_PLAYERS), T(S_PLAYER_FAILED));
-        continue;
-      }
-      players.names[slot] = name;
-      if (add) ++players.count;
-    }
-    H->selectPlayer(slot);
-    return;
-  }
+  const int r = list([] { return std::string(T(S_PLAYERS)); },
+                     [&](std::vector<Item> &items) {
+                       for (const auto &name : players.names)
+                         if (!name.empty()) items.push_back({name, ""});
+                     }, sel, nullptr, false);
+  if (r >= 0) H->selectPlayer(players.slotAt(r));
 }
 
-bool g_back_to_settings = false;  // the launcher starts anew after an app
+enum Tag { CONTINUE, GAMES, STORE, NETWORK, FRIENDS, CHAT, SETTINGS, PLAYERS };
+int g_opened = -1;  // the card of the app that was open: the launcher starts anew after it
+
+// The app behind a card, or "" when it cannot run.
+std::string openCard(int tag) {
+  static const struct { int tag; const char *id; Str title; } apps[] = {
+      {GAMES, "games", S_GAMES}, {NETWORK, "arclet-id", S_NETWORK}, {FRIENDS, "friends", S_FRIENDS},
+      {CHAT, "chat", S_CHAT}, {SETTINGS, "settings", S_SETTINGS}, {PLAYERS, "players", S_PLAYERS}};
+  if (tag == STORE) return openSystemApp("store", T(S_STORE));
+  for (const auto &app : apps) {
+    if (app.tag != tag) continue;
+    if (H->canRun(app.id)) return app.id;
+    if (tag == SETTINGS) return recovery();
+    // Not started since it failed: the player may try again, or update the system in Settings.
+    if (H->hasApp(app.id) && confirm(T(app.title), S_APP_RETRY)) return app.id;
+    if (!H->hasApp(app.id)) notice(T(app.title), T(S_APP_MISSING));
+  }
+  return "";
+}
 
 std::string home() {
   int sel = 0, want = -1;  // want: keep the cursor on this card when the set changes
-  enum { CONTINUE, GAMES, STORE, NETWORK, SETTINGS, PLAYERS };
-  if (g_back_to_settings) want = SETTINGS;
-  g_back_to_settings = false;
+  // One app may open another, and its card waits for the way back.
+  if (!H->launchRequest().empty() && H->hasApp(H->launchRequest())) return H->launchRequest();
+  std::swap(want, g_opened);
   for (;;) {
     std::vector<int> tags;
     GameEntry last;
@@ -1672,9 +1266,14 @@ std::string home() {
                 updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
             if (!games) v.back().sub = T(S_STORE_TEXT);
           }
-          const int unread = H->unread();
-          add(NETWORK, S_NETWORK, I_NETWORK, 3, unread ? "Chat: " + std::to_string(unread) : "Arclet ID");
-          if (L.compact && unread) v.back().title += " (" + std::to_string(unread) + ")";
+          const bool linked = H->idLinked();
+          add(NETWORK, S_NETWORK, I_NETWORK, 3, linked ? "" : T(S_SIGN_IN));
+          if (linked) {
+            const int unread = H->unread();
+            add(FRIENDS, S_FRIENDS, I_PLAYER, 14, "");
+            add(CHAT, S_CHAT, I_CHAT, 10, unread ? std::to_string(unread) + " " + T(S_UNREAD) : "");
+            if (L.compact && unread) v.back().title += " (" + std::to_string(unread) + ")";
+          }
           add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
               H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
           if (auto *p = H->profiles()) add(PLAYERS, S_PLAYERS, I_PLAYER, 11, p->names[p->active]);
@@ -1687,38 +1286,13 @@ std::string home() {
     if (!H->launchRequest().empty()) return H->launchRequest();
     if (r < 0) continue;
     want = tags[r];
-    switch (tags[r]) {
-      case CONTINUE: return last.id;
-      case GAMES: {
-        const std::string id = library();
-        if (!id.empty()) return id;
-        break;
-      }
-      case STORE: {
-        const std::string id = openSystemApp("store", T(S_STORE));
-        if (!id.empty()) return id;
-        break;
-      }
-      case NETWORK: {
-        accountMenu();
-        break;
-      }
-      case PLAYERS:
-        playerMenu(*H->profiles(), false);
-        sel = 0;
-        want = -1;
-        break;
-      case SETTINGS: {
-        const std::string id = H->canRun("settings") ? "settings" : recovery();
-        if (!H->launchRequest().empty()) return H->launchRequest();
-        if (id.empty()) break;
-        g_back_to_settings = true;
-        return id;
-      }
-    }
+    const std::string id = want == CONTINUE ? last.id : openCard(want);
+    if (!H->launchRequest().empty()) return H->launchRequest();
+    if (id.empty()) continue;
+    if (want != CONTINUE && want != STORE) g_opened = want;
+    return id;
   }
 }
-
 
 // ---------------- widgets for system apps (system/system_app.h)
 
@@ -1854,7 +1428,7 @@ std::string run(const SystemApi *sys, LauncherHost &host) {
   if (!H->setting("lang_set")) firstRun();
   if (auto *p = H->profiles(); p && p->chooseAtBoot) {
     p->chooseAtBoot = false;
-    if (p->count > 1) playerMenu(*p, true);
+    if (p->count > 1) choosePlayer(*p);
   }
   const std::string msg = H->message();
   if (!msg.empty()) {

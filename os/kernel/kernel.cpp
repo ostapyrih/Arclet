@@ -153,6 +153,7 @@ class FirmwareHost : public launcher::LauncherHost {
     const auto *g = library::find(id.c_str());
     return g && g->manifest.kind != ARC_KIND_SYSTEM ? gameEntry(*g) : launcher::GameEntry{};
   }
+  uint32_t gamesRevision() override { return library::revision(); }
   bool deleteGame(const std::string &id) override {
     if (!library::remove(id.c_str())) return false;
     online::eraseContent(id.c_str());
@@ -234,10 +235,8 @@ class FirmwareHost : public launcher::LauncherHost {
     return q;
   }
 
-  bool idLinked() override {
-    auto key = Profiles::key("aid_token", settings::get().players.active);
-    return !hal::kv::getStr(key.c_str(), "").empty();
-  }
+  bool playerLinked(int slot) override { return !hal::kv::getStr(Profiles::key("aid_token", slot).c_str(), "").empty(); }
+  bool idLinked() override { return playerLinked(settings::get().players.active); }
   bool keepUnread = false;
   identity::Op pendingIdentityOp = identity::Op::Me;
   int pendingIdentitySlot = -1;
@@ -257,6 +256,12 @@ class FirmwareHost : public launcher::LauncherHost {
     if (!keepUnread) service().unread[slot] = r.unread;
     if (r.playScope == "off" || (r.status == 200 && pendingIdentityOp == identity::Op::Logout))
       playtime::forget(slot);
+    // Arclet ID names the profile: Players does not let anyone rename it until it signs out.
+    using identity::Op;
+    const bool own = pendingIdentityOp == Op::Login || pendingIdentityOp == Op::Register ||
+                     pendingIdentityOp == Op::Recover || pendingIdentityOp == Op::Finish || pendingIdentityOp == Op::Me;
+    if (own && r.status == 200 && !r.nick.empty() && playerLinked(slot) && profiles()->names[slot] != r.nick &&
+        saveName(slot, r.nick)) profiles()->names[slot] = r.nick;
     return true;
   }
   void idAbandon() override {

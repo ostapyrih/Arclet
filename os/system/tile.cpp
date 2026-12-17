@@ -1,10 +1,9 @@
-#include "tile.h"
+#include "system/ui.h"
 
 #include <string.h>
 
-namespace games {
+namespace arc::ui {
 namespace {
-namespace ui = arc::ui;
 
 int channel(int value, int levels) { return value * 255 / levels; }
 
@@ -84,39 +83,38 @@ int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v
 
 }  // namespace
 
-void tile(const ArcGame &g, int x, int y, int size, bool selected) {
-  const SystemApi &s = ui::system();
-  const auto &look = ui::look();
+void tile(const char *id, const char *title, const uint8_t *icon, bool playable, int x, int y, int size, bool selected) {
+  const SystemApi &s = system();
+  const Look &look = ui::look();
   const int r = size / 6;
-  const bool playable = !*g.missing;
-  const int level = g.icon && look.mono ? threshold(g.icon) : 0;
-  if (g.icon && level >= 0) {
+  const int level = icon && look.mono ? threshold(icon) : 0;
+  if (icon && level >= 0) {
     // The border clears the tile, so draw it first and keep the icon inside it.
     const int border = look.mono && !selected ? 1 : 2;
-    ui::box(x, y, size, size, r, look.mono ? 7 : color(g.id));
-    ui::box(x + border, y + border, size - 2 * border, size - 2 * border, r - border, 0);
+    box(x, y, size, size, r, look.mono ? 7 : color(id));
+    box(x + border, y + border, size - 2 * border, size - 2 * border, r - border, 0);
     constexpr int inset = 2;
     const int inner = size - 2 * inset, round = r > inset ? r - inset : 0;
     for (int sy = 0; sy < inner; sy++) {
       for (int sx = 0; sx < inner; sx++) {
         const int dx = sx - clamp(sx, round, inner - 1 - round), dy = sy - clamp(sy, round, inner - 1 - round);
         if (dx * dx + dy * dy > round * round) continue;
-        const uint8_t px = g.icon[sy * 16 / inner * 16 + sx * 16 / inner];
+        const uint8_t px = icon[sy * 16 / inner * 16 + sx * 16 / inner];
         s.gfx_pixel(x + inset + sx, y + inset + sy, !look.mono ? palette(px) : brightness(px) > level ? 7 : 0);
       }
     }
   } else {
     char letters[9];
-    initials(g.title, letters);
+    initials(title, letters);
     const ArcFont *font = size >= 36 ? s.font_builtin(ARC_FONT_LARGE) : look.font;
     s.text_font(font);
     const int cx = x + size / 2, ty = y + (size - font->h) / 2 + 1;
     if (look.mono) {
-      if (selected) ui::box(x, y, size, size, r, 7);
-      else ui::outline(x, y, size, size, r, 7, 0);
+      if (selected) box(x, y, size, size, r, 7);
+      else outline(x, y, size, size, r, 7, 0);
       s.text_draw(letters, cx, ty, selected ? 0 : 7, ARC_ALIGN_CENTER);
     } else {
-      ui::box(x, y, size, size, r, playable ? color(g.id) : 5);
+      box(x, y, size, size, r, playable ? color(id) : 5);
       s.gfx_fill_rect(x + r, y + 1, size - 2 * r, 1, 7);  // a lighter band on top for some depth
       s.text_draw(letters, cx + 1, ty + 1, 0, ARC_ALIGN_CENTER);
       s.text_draw(letters, cx, ty, 7, ARC_ALIGN_CENTER);
@@ -131,4 +129,4 @@ void tile(const ArcGame &g, int x, int y, int size, bool selected) {
   }
 }
 
-}  // namespace games
+}  // namespace arc::ui

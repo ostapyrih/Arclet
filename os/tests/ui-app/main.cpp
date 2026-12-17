@@ -1,5 +1,4 @@
-// Every arc::ui screen, and the same list and dialog drawn by the launcher's own widgets,
-// for os/tests/run_system_ui.py. Not shipped: only tests and emulator checks build it.
+// Every arc::ui screen, for os/tests/run_system_ui.py. Not shipped: only tests and emulator checks build it.
 #include <stdio.h>
 #include <string.h>
 
@@ -21,9 +20,9 @@ void say(const char *line) { S->log(line); }
 
 char name[24] = "Олена";
 
-enum { OWN, THEIRS, CONFIRM, KEYBOARD, PASSWORD, WORK, NETWORK, VOLUME, CLOSED, INFO, LAST };
+enum { OWN, TILES, CONFIRM, KEYBOARD, PASSWORD, WORK, NETWORK, VOLUME, CLOSED, INFO, LAST };
 const char *const kLabels[LAST] = {
-    "Own list", "Launcher's list", "Confirm", "Keyboard", "Password", "Progress", "Wi-Fi", "Volume", "Not now",
+    "Own list", "Tiles", "Confirm", "Keyboard", "Password", "Progress", "Wi-Fi", "Volume", "Not now",
     "A line to read"};
 
 int count(void *) { return LAST; }
@@ -52,15 +51,21 @@ void longRow(void *, int i, ui::Row &r) {
   r.enabled = i % 5 != 4;
   r.info = i % 10 == 2;
 }
-uint32_t fill(void *, ArcUiItem *items, uint32_t max, const char **above) {
-  static char text[30][16];
-  *above = message(nullptr);
-  for (uint32_t i = 0; i < 30 && i < max; i++) {
-    snprintf(text[i], sizeof text[i], "Row %d", int(i));
-    items[i] = ArcUiItem{text[i], i % 3 ? "value" : "a value that is far too long for its row",
-                         uint8_t(i % 5 != 4), uint8_t(i % 10 == 2), {}};
+// Tiles until B: initials, an icon, and a game that cannot be played here.
+void tiles() {
+  static uint8_t icon[256];
+  for (int i = 0; i < 256; i++) icon[i] = uint8_t((i / 16) << 5 | (i % 16) / 2 << 2 | (i / 64));
+  const ui::Look &L = ui::look();
+  while (!ui::closing()) {
+    S->next_frame();
+    if (ui::navigation() & ARC_BTN_B) return;
+    ui::frame("Tiles");
+    const int size = L.compact ? 24 : 40, y = L.bar_h + 4;
+    ui::tile("tiny-dungeon", "Tiny Dungeon", nullptr, true, 4, y, size, false);
+    ui::tile("microcity", "MicroCity", icon, true, 8 + size, y, size, true);
+    ui::tile("ardubreakout", "ArduBreakout", nullptr, false, 12 + 2 * size, y, size, false);
+    S->gfx_end_frame();
   }
-  return 30;
 }
 }  // namespace
 
@@ -92,15 +97,10 @@ extern "C" int game_main(const SystemApi *sys) {
         say("[ui] own dialog %d\n", ui::dialog("Dialog", "Some words that need more than one line here", buttons, 2));
         break;
       }
-      case THEIRS: {
-        const ArcUi *u = ui::api().ui;
-        u->begin();
-        const int r = u->list("Same list", fill, nullptr, &at);
-        say("[ui] launcher %d\n", r);
-        const char *buttons[] = {"One", "Two"};
-        say("[ui] launcher dialog %d\n", u->dialog("Dialog", "Some words that need more than one line here", buttons, 2, 0));
+      case TILES:
+        tiles();
+        say("[ui] tiles\n");
         break;
-      }
       case CONFIRM: say("[ui] confirm %d\n", ui::confirm("Sure?", "Delete everything?")); break;
       case KEYBOARD: {
         const bool ok = ui::keyboard("Name", "Name", name, sizeof name, ui::kCyrillic | ui::kKeep);
@@ -119,7 +119,7 @@ extern "C" int game_main(const SystemApi *sys) {
           ui::working("Installing", "Дуже довга назва того, що встановлюється", i);
         }
         break;
-      case NETWORK: ui::api().ui->wifi_settings(); break;
+      case NETWORK: ui::wifi(); break;
     }
   }
   say("[ui] done, closing %d\n", ui::closing());

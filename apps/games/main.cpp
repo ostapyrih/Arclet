@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "tile.h"
+#include "system/ui.h"
 
 namespace games {
 namespace {
@@ -97,7 +97,7 @@ bool gamePage(int index) {
     ui::frame(gamesTitle());
     const bool compact = look.compact;
     const int ts = compact ? 30 : 52, tx = compact ? 2 : 8, ty = look.bar_h + (compact ? 1 : 6);
-    tile(g, tx, ty, ts, !look.mono);
+    ui::tile(g.id, g.title, g.icon, !*g.missing, tx, ty, ts, !look.mono);
     const int rx = tx + ts + (compact ? 5 : 8), rw = look.w - rx - 3;
     text(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, 7);
     sys().text_font(look.small);
@@ -196,7 +196,7 @@ void grid() {
       if (y > bottom || !api().game(uint32_t(i), &g)) continue;
       const bool on = i == sel;
       if (look.mono && on) ui::box(x - 1, y - 1, ts + 2, ts + 2, ts / 6, 0);  // gap inside the ring
-      tile(g, x, y - (on && !look.mono ? 2 : 0), ts, on);
+      ui::tile(g.id, g.title, g.icon, !*g.missing, x, y - (on && !look.mono ? 2 : 0), ts, on);
     }
     sys().gfx_clip(0, 0, 0, 0);
     if (api().game(uint32_t(sel), &g)) {  // not while a long jump still scrolls

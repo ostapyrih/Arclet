@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """arc::ui (os/system/ui.h) in the simulator: every screen on colour and mono displays, by
-controller; its list and dialog must match the launcher's own widgets pixel for pixel."""
+controller."""
 import sys
 
 import sim_script
@@ -15,24 +15,18 @@ def Script():
 
 DOWN = "DOWN "
 for display in ("color", "mono"):
-    # Twin lists and dialogs: the same presses, the same pictures.
+    # A long list scrolls both ways; a dialog moves between its buttons; tiles draw.
     s = Script().snap().press("A").wait(6)
-    for twin in range(2):
-        s.snap().press(DOWN * 3).snap().press("UP " * 5).snap().press("A").wait(40).snap().press("RIGHT").snap().press("A")
-        if not twin:
-            s.press("DOWN A").wait(6)
+    s.snap().press(DOWN * 3).snap().press("UP " * 5).snap().press("A").wait(40).snap().press("RIGHT").snap().press("A")
+    s.press("DOWN A").wait(6).snap().press("B")
     said, pictures = s.press("B").run(display)
-    check(f"{display}: both lists and dialogs answer alike", said[1:],
-          ["fit 'Прив..'", "chose 0", "own 28", "own dialog 1", "chose 1", "launcher 28",
-           "launcher dialog 1", "done, closing 0"])
-    own, theirs = pictures[1:6], pictures[6:11]
-    for name, a, b in zip(("top", "moved", "bottom", "dialog", "second button"), own, theirs):
-        if a != b:
-            (tmp / "own.png").write_bytes(a), (tmp / "launcher.png").write_bytes(b)
-            sys.exit(f"FAIL {display}: {name} differs from the launcher: {tmp}/own.png {tmp}/launcher.png")
-    if len(set(own)) != 5:
-        sys.exit(f"FAIL {display}: the screens did not change")
-    print(f"ok   {display}: list and dialog match the launcher's pixel for pixel")
+    check(f"{display}: list, dialog and tiles", said[1:],
+          ["fit 'Прив..'", "chose 0", "own 28", "own dialog 1", "chose 1", "tiles", "done, closing 0"])
+    if len(set(pictures[1:7])) != 6:
+        (tmp / "tiles.png").write_bytes(pictures[6])
+        sys.exit(f"FAIL {display}: a screen did not change")
+    (tmp / f"tiles-{display}.png").write_bytes(pictures[6])
+    print(f"ok   {display}: the list scrolled, the dialog moved, the tiles drew ({tmp}/tiles-{display}.png)")
 
     # Confirm starts on "No"; the disabled row does nothing; the read-only one is skipped;
     # LEFT/RIGHT and A change a value in place.

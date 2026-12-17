@@ -9,7 +9,6 @@ namespace settings {
 
 namespace ui = arc::ui;
 
-void wifiScreen();
 void gamepadScreen();
 void updateScreen();
 void storageScreen();
@@ -19,7 +18,6 @@ inline const ArcSystemApi &api() { return ui::api(); }
 inline const char *tr(const char *en, const char *uk) { return ui::tr(en, uk); }
 
 inline const char *kBackLabel() { return tr("Back", "Назад"); }
-inline const char *kWifiLabel() { return "Wi-Fi"; }
 
 const char *usedText(uint64_t used, uint64_t total, char *out, size_t n);     // "12/960 KB"
 

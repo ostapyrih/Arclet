@@ -29,7 +29,7 @@ void actionRow(void *, int i, ui::Row &r) {
     case FORGET: r.label = tr("Forget gamepad", "Забути геймпад"); break;
     case CHECK: r.label = tr("Check again", "Перевірити ще раз"); break;
     case INSTALL: r.label = tr("Install", "Встановити"); break;
-    case WIFI: r.label = kWifiLabel(); break;
+    case WIFI: r.label = "Wi-Fi"; break;
     case BACK: r.label = kBackLabel(); break;
   }
 }
@@ -205,7 +205,7 @@ void updateScreen() {
     switch (rows.at(choice)) {
       case CHECK: api().update_check(); break;
       case INSTALL: install(); break;
-      case WIFI: wifiScreen(); break;
+      case WIFI: ui::wifi(); break;
       case BACK: return;
     }
   }

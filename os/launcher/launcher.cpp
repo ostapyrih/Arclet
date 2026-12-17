@@ -1294,114 +1294,6 @@ std::string home() {
   }
 }
 
-// ---------------- widgets for system apps (system/system_app.h)
-
-namespace kit {
-LauncherHost *app_host = nullptr;
-void begin() {
-  engine::CriticalGameCall guard;
-  H = app_host;
-  OX = OY = 0;
-  setupLook();
-}
-int mono() { return L.mono; }
-uint32_t color(uint32_t role) {
-  switch (role) {
-    case ARC_UI_BG: return L.bg;
-    case ARC_UI_FG: return L.fg;
-    case ARC_UI_DIM: return L.mono ? 7 : 6;
-    case ARC_UI_SEL_BG: return L.sel_bg;
-    case ARC_UI_SEL_FG: return L.sel_fg;
-    case ARC_UI_WARN: return L.warn;
-    case ARC_UI_PANEL: return L.mono ? 0 : 1;
-    case ARC_UI_ACCENT: return L.mono ? 7 : 9;
-  }
-  return L.fg;
-}
-int metric(uint32_t which) { return which == ARC_UI_BAR_H ? L.bar_h : which == ARC_UI_ROW_H ? L.row_h : L.pad; }
-uint32_t navigation() {
-  engine::CriticalGameCall guard;
-  return H->navigation();
-}
-void status(const char *title) {
-  engine::CriticalGameCall guard;
-  statusBar(title ? title : "");
-}
-void box(int x, int y, int w, int h, int r, uint32_t c) { rbox(x, y, w, h, r, c); }
-void frame(int x, int y, int w, int h, int r, int t, uint32_t c, uint32_t inside) { rframe(x, y, w, h, r, t, c, inside); }
-const char *fitText(const char *utf8, int max_w, char *out, uint32_t n) {
-  engine::CriticalGameCall guard;
-  if (!out || !n) return "";
-  snprintf(out, n, "%s", fit(utf8 ? utf8 : "", max_w).c_str());
-  return out;
-}
-void tile(const char *id, const char *title, const char *icon_base64, int x, int y, int size, int selected, int unavailable) {
-  engine::CriticalGameCall guard;
-  GameEntry e;
-  e.id = id ? id : "";
-  e.title = title ? title : "";
-  e.icon_base64 = icon_base64 ? icon_base64 : "";
-  if (unavailable) e.missing = "-";
-  auto icon = game_icon::decode(e.icon_base64);
-  if (L.mono && !icon.empty() && !monoIcon(icon)) icon.clear();
-  gameTile(e, x, y, size, selected != 0, icon);
-}
-
-void progress(int x, int y, int w, int pct) {
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
-  const int bh = L.mono ? 7 : 10;
-  if (L.mono) rframe(x, y, w, bh, 3, 1, 7, 0);
-  else rbox(x, y, w, bh, 5, 5);
-  if (pct > 0) rbox(x + 2, y + 2, (w - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
-  char b[8];
-  snprintf(b, sizeof b, "%d%%", pct);
-  S->text_font(L.small);
-  S->text_draw(b, x + w / 2, y + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-  S->text_font(L.font);
-}
-int appList(const char *title, ArcUiListFill fill, void *ctx, int *selected) {
-  engine::CriticalGameCall guard;
-  constexpr uint32_t kMax = 64;
-  static ArcUiItem buf[kMax];
-  std::string msg;
-  int sel = selected ? *selected : 0;
-  const int r = list(
-      [&] { return std::string(title ? title : ""); },
-      [&](std::vector<Item> &v) {
-        const char *m = nullptr;
-        uint32_t n = fill ? fill(ctx, buf, kMax, &m) : 0;
-        if (n > kMax) n = kMax;
-        msg = m ? m : "";
-        for (uint32_t i = 0; i < n; i++) {
-          Item it{buf[i].label ? buf[i].label : "", buf[i].value ? buf[i].value : ""};
-          it.enabled = buf[i].enabled != 0;
-          it.info = buf[i].info != 0;
-          v.push_back(it);
-        }
-      },
-      sel, [&] { return msg; });
-  if (selected) *selected = sel;
-  return r;
-}
-int appDialog(const char *title, const char *message, const char *const *buttons, uint32_t count, int selected) {
-  engine::CriticalGameCall guard;
-  std::vector<std::string> b;
-  for (uint32_t i = 0; i < count && i < 3; i++) b.push_back(buttons[i] ? buttons[i] : "");
-  if (b.empty()) b.push_back(T(S_OK));
-  return dialog(title ? title : "", message ? message : "", b, selected);
-}
-void wifi() {
-  engine::CriticalGameCall guard;
-  begin();  // an app that draws with arc::ui has not called it
-  wifiScreen();
-}
-
-const ArcUi kUi = {
-    sizeof(ArcUi), 0, begin, mono, color, metric, navigation, status, box, frame, fitText, tile, progress,
-    appList, appDialog, wifi,
-};
-}  // namespace kit
 }  // namespace
 
 int localMinutes(int64_t unix_time, int language) {
@@ -1584,12 +1476,6 @@ bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
     storeInstallScreen(update);
   }
   return H->appInstalled("j2me");
-}
-
-const ArcUi *appUi(const SystemApi *sys, LauncherHost &host) {
-  S = sys;
-  H = kit::app_host = &host;
-  return &kit::kUi;
 }
 
 }  // namespace arclet::launcher

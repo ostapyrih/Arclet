@@ -32,36 +32,6 @@ AppBridge &bridge(bool one_task = false) {
   return b;
 }
 
-// The system's widgets while an app runs them: the app's own input, HOME ends a screen,
-// everything else goes through the bridge.
-class AppHost : public launcher::LauncherHost {
- public:
-  uint32_t navigation() override { return taps(); }
-  std::string launchRequest() override { return engine::exitRequested() ? "exit" : ""; }
-  int setting(const char *key) override { return strcmp(key, "lang") ? 0 : bridge().state().language; }
-  int battery() override { return bridge().state().battery; }
-  int clock() override { return bridge().state().clock; }
-  launcher::NetInfo::State netState() override { return launcher::NetInfo::State(bridge().state().wifi); }
-  launcher::NetInfo net() override { return *bridge().net(); }
-  void netScan() override { bridge().post(Op::WifiScan); }
-  void netJoin(const std::string &ssid, const std::string &pass) override { bridge().post(Op::WifiJoin, ssid, pass); }
-  void netForget() override { bridge().post(Op::WifiForget); }
-
-  // Not for apps: the kernel's own screens use the kernel's host.
-  int gameCount() override { return 0; }
-  launcher::GameEntry game(int) override { return {}; }
-  bool deleteGame(const std::string &) override { return false; }
-  bool deleteSaves(const std::string &) override { return false; }
-  std::string message() override { return ""; }
-  void clearMessage() override {}
-  void setSetting(const char *, int) override {}
-  int themeCount() override { return 0; }
-  const char *themeName(int) override { return ""; }
-  std::string lastGame() override { return ""; }
-  void factoryReset() override {}
-  launcher::SystemInfo info() override { return {}; }
-} g_app_host;
-
 void request(Op op, const char *text = "", uint32_t number = 0) {
   engine::CriticalGameCall guard;
   if (!bridge().post(op, text ? text : "", "", number))
@@ -377,7 +347,6 @@ void open(uint32_t permissions) {
   g_next_argument.clear();
   g_api = ArcSystemApi{};
   g_api.size = sizeof(ArcSystemApi);
-  g_api.ui = launcher::appUi(&engine::api(), g_app_host);
   g_api.store_status = storeStatus;
   g_api.store_game = storeGame;
   g_api.store_refresh = storeRefresh;

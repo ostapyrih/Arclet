@@ -42,6 +42,11 @@ const char *fit(const char *text, int max_w, char *out, size_t size);
 void progress(int x, int y, int w, int percent);
 const char *sizeText(uint32_t bytes, char *out, size_t size);  // "12 KB", "1.5 MB"
 
+// A game's tile: its 16x16 RGB332 icon, or a coloured square with its initials. A game
+// that cannot be played here gets a red dot.
+void tile(const char *id, const char *title, const uint8_t *icon, bool playable, int x, int y, int size,
+          bool selected);
+
 // ---- whole screens
 struct Row {
   const char *label = "";
@@ -77,6 +82,10 @@ enum KeyboardFlags : uint32_t {
 };
 // Types into text (size bytes with the final 0). False = cancelled, text is unchanged.
 bool keyboard(const char *title, const char *prompt, char *text, size_t size, uint32_t flags = 0);
+
+// The system's Wi-Fi screen: networks nearby, a password, joining, forgetting. Needs the
+// wifi permission.
+void wifi();
 
 // One frame of a job: a title, what is being done and 0..100 with a hint below. Below 0 =
 // no bar; the message may then take several lines.

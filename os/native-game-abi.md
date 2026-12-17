@@ -55,8 +55,8 @@ minimum OS and permissions, in an `ArcSystemManifest` behind `ArcManifest`
 format, signature/trust, minimum ABI, display and capabilities remain
 separate. Native slices of one package agree on ABI. The public
 `system_app` slot returns a borrowed optional privileged interface which
-is unavailable to ordinary games. `ArcSystemApi`, `ArcUi` and `ArcJavaHost`
-are separate layout contracts; privileged consumers check that the size
+is unavailable to ordinary games. `ArcSystemApi` and `ArcJavaHost`
+are separate layout contracts (the retired `ArcUi` slot stays, always NULL); privileged consumers check that the size
 covers their last mandatory member and check bounds before optional
 members. Their privilege checks and signature requirements do not change
 when the game ABI grows.

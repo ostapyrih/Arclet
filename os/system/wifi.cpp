@@ -1,9 +1,23 @@
 #include <string.h>
 
-#include "settings.h"
+#include <stdio.h>
 
-namespace settings {
+#include "system/ui.h"
+
+namespace arc::ui {
 namespace {
+
+const char *kWifi = "Wi-Fi";
+
+// The rows that are there now: networks by number, then the actions.
+struct Rows {
+  static constexpr int kMax = 16;
+  uint8_t tags[kMax];
+  int count = 0;
+  void clear() { count = 0; }
+  void add(int tag) { if (count < kMax) tags[count++] = uint8_t(tag); }
+  int at(int i) const { return i >= 0 && i < count ? tags[i] : -1; }
+};
 
 constexpr int kNetworks = 12;  // shown: the strongest ones
 enum { SEARCH = 100, FORGET, BACK };
@@ -24,7 +38,7 @@ int count(void *) {
   return rows.count;
 }
 
-void row(void *, int i, ui::Row &r) {
+void row(void *, int i, Row &r) {
   static char signal[8];
   const int tag = rows.at(i);
   ArcNetwork found;
@@ -41,10 +55,10 @@ void row(void *, int i, ui::Row &r) {
   }
   if (tag == SEARCH) r.label = tr("Search again", "Шукати знову");
   if (tag == FORGET) r.label = tr("Forget network", "Забути мережу");
-  if (tag == BACK) r.label = kBackLabel();
+  if (tag == BACK) r.label = tr("Back", "Назад");
 }
 
-const char *state() {
+const char *stateLine() {
   switch (net.state) {
     case ARC_WIFI_CONNECTED:
       snprintf(line, sizeof line, "%s %s\n%s", tr("Connected to", "Підключено до"), net.ssid, net.ip);
@@ -59,7 +73,7 @@ const char *state() {
 }
 
 const char *message(void *) {
-  state();
+  stateLine();
   const size_t n = strlen(line);
   if (net.scanning) snprintf(line + n, sizeof line - n, "\n%s", tr("Searching for networks...", "Шукаю мережі..."));
   else if (!net.count) snprintf(line + n, sizeof line - n, "\n%s", tr("No networks found.", "Мереж не знайдено."));
@@ -69,47 +83,47 @@ const char *message(void *) {
 // After a network was chosen: wait for the result, then say how it went. B goes back, and
 // the console keeps connecting.
 void join(const char *ssid) {
-  const SystemApi &s = ui::system();
-  while (!ui::closing()) {
+  const SystemApi &s = system();
+  while (!closing()) {
     s.next_frame();
-    if (ui::navigation() & ARC_BTN_B) return;
+    if (navigation() & ARC_BTN_B) return;
     api().net_status(&net);
-    if (net.state == ARC_WIFI_CONNECTED && !strcmp(net.ssid, ssid)) return ui::notice(kWifiLabel(), state());
+    if (net.state == ARC_WIFI_CONNECTED && !strcmp(net.ssid, ssid)) return notice(kWifi, stateLine());
     if (net.state == ARC_WIFI_FAILED) {
       snprintf(line, sizeof line, "%s %s.\n%s", tr("Could not connect to", "Не вдалося підключитися до"), ssid,
                tr("Check the password and try again.", "Перевір пароль і спробуй ще раз."));
-      return ui::notice(kWifiLabel(), line);
+      return notice(kWifi, line);
     }
     snprintf(line, sizeof line, "%s %s...", tr("Connecting to", "Підключаюсь до"), ssid);
-    ui::working(kWifiLabel(), line, -1);
+    working(kWifi, line, -1);
   }
 }
 
 }  // namespace
 
-void wifiScreen() {
+void wifi() {
   int selected = 0;
   api().net_scan();
   for (;;) {
-    const int choice = ui::list({kWifiLabel(), nullptr, count, row, nullptr, message}, selected);
+    const int choice = list({kWifi, nullptr, count, row, nullptr, message}, selected);
     const int tag = rows.at(choice);
-    if (choice == ui::kBack || tag == BACK) return;
+    if (choice == kBack || tag == BACK) return;
     if (tag == SEARCH) {
       api().net_scan();
     } else if (tag == FORGET) {
-      if (ui::confirm(kWifiLabel(), tr("Forget this network?", "Забути цю мережу?"))) api().net_forget();
+      if (confirm(kWifi, tr("Forget this network?", "Забути цю мережу?"))) api().net_forget();
     } else {
       ArcNetwork found;
       if (!api().net_network(uint32_t(tag), &found)) continue;
       char ssid[40], password[65] = "";
       snprintf(ssid, sizeof ssid, "%s", found.ssid);
-      if (!found.open && !ui::keyboard(ssid, tr("Password", "Пароль"), password, 64)) continue;
+      if (!found.open && !keyboard(ssid, tr("Password", "Пароль"), password, 64)) continue;
       api().net_join(ssid, password);
-      ui::wipe(password, sizeof password);
+      wipe(password, sizeof password);
       join(ssid);
       selected = 0;
     }
   }
 }
 
-}  // namespace settings
+}  // namespace arc::ui

@@ -43,7 +43,7 @@ void row(void *, int i, ui::Row &r) {
     case BRIGHTNESS: r.label = tr("Brightness", "Яскравість"), number(m.now.brightness); break;
     case THEME: r.label = tr("Theme", "Тема"), r.value = m.now.theme_name; break;
     case WIFI:
-      r.label = kWifiLabel();
+      r.label = "Wi-Fi";
       r.value = m.net.state == ARC_WIFI_CONNECTED ? m.net.ssid : m.net.state == ARC_WIFI_CONNECTING ? "..." : "-";
       break;
     case GAMEPAD:
@@ -89,7 +89,7 @@ void run() {
     const int choice = ui::list({tr("Settings", "Налаштування"), nullptr, count, row, adjust}, selected);
     if (choice == ui::kBack) return;
     switch (m.rows.at(choice)) {
-      case WIFI: wifiScreen(); break;
+      case WIFI: ui::wifi(); break;
       case GAMEPAD: gamepadScreen(); break;
       case UPDATE: updateScreen(); break;
       case STORAGE: storageScreen(); break;

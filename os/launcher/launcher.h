@@ -209,9 +209,6 @@ bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &titl
 
 const char *uiText(int lang, int id);
 
-// The launcher's widgets for a system app (system/system_app.h): its look, lists, dialogs
-// and the Wi-Fi screen, drawn with `sys` while the app runs.
-const ArcUi *appUi(const SystemApi *sys, LauncherHost &host);  // launcher strings for the kernel (Str ids from ui_text.h)
 bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host);
 
 }  // namespace arclet::launcher

@@ -139,7 +139,9 @@ without a yes the game sees `ARC_NET_DENIED`. Such a game keeps the radio while 
 The Store app is not in the firmware: it is a module in [`apps/store`](../apps/store) with
 `"kind": "system"` in `game.json`, published in the catalog like a game. The launcher's Store
 card offers to install it when missing or update it from signed system metadata when obsolete.
-Store does not appear in the games list.
+Store does not appear in the games list. Store 0.2 draws with `arc::ui` and needs OS 0.1.43:
+the launcher's own widgets for apps (`ArcUi`) are gone, and its slot in `ArcSystemApi` is
+always NULL, so Store 0.1.x stops at once on a newer OS and the Store card offers the update.
 
 A system app gets `system_app()`: the System API ([`os/system/system_app.h`](system/system_app.h)),
 a contract inside this repository that the public SDK does not contain. The kernel starts a
@@ -159,7 +161,8 @@ queues its requests for the main task and gives it snapshots of the state; a rea
 request already shows the result of that request.
 
 `arc::ui` ([`os/system/ui.h`](system/ui.h)) is the library such an app draws with: status bar,
-list, dialog, on-screen keyboard, progress, on colour and mono displays, without a heap.
+list, dialog, on-screen keyboard, progress, a game's tile and the Wi-Fi screen, on colour and
+mono displays, without a heap.
 `os/tests/ui-app` shows every screen; `python3 os/tests/run_system_ui.py` runs it in the
 simulator. Games have their own kit, `arc::game_ui`, in the SDK.
 

@@ -3,6 +3,8 @@
 #include "kernel/network.h"
 #include "kernel/library.h"
 #include "kernel/arclet_network.h"
+#include "kernel/cloud_database_wire.h"
+#include "profiles.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -437,7 +439,63 @@ void doInstallGame(const std::string &id) {
 
 // ---- the task
 
+// Protected queue/control live under g_lock. The network task is the sole
+// owner of the cached launch lease. Testers use this worker exclusively so no
+// general identity/lobby, Store requests, or radio management are admitted.
+cloud_database::Queue database;
+cloud_database::Lease dataLease;
+bool hadScopedDatabase = false;
+
+bool stepDatabase() {
+  using namespace cloud_database;
+  Work work;
+  bool only = false;
+  {
+    Locked lock;
+    if (dataLease.expiresUs && dataLease.launch != database.launch()) dataLease.clear();
+    only = database.scopedOnly();
+    if (hadScopedDatabase != only) {
+      hadScopedDatabase = only;
+      if (only) service.suspend();
+      else service.resume(hal::millis());
+    }
+    if (!database.take(work)) return only;
+  }
+  struct Context {
+    const Work &work;
+    uint64_t deadline;
+  } ctx{work, hal::micros64()+7000000};
+  const auto current = +[](void *opaque) {
+    const auto &q = *static_cast<Context *>(opaque);
+    const auto now = hal::micros64();
+    Locked lock;
+    return !g_paused && now < q.deadline && database.current(q.work) && database.validAt(now);
+  };
+  const Transport wire{+[](void *opaque, const Request &req, char *out, size_t cap) -> Response {
+      return hal::net::cloudDatabaseHttp(req, out, cap, +[](void *inner) {
+        const auto &q = *static_cast<Context *>(inner);
+        const auto now = hal::micros64();
+        Locked lock;
+        return !g_paused && now < q.deadline && database.current(q.work) && database.validAt(now);
+      }, opaque);
+    }, current, +[](void *) -> uint64_t { return hal::micros64(); }, &ctx};
+  auto device = hal::kv::getStr("aid_device", "");
+  auto paired = hal::kv::getStr(Profiles::key("aid_token", work.scope.slot).c_str(),"");
+  // Use the same persisted session as Arclet ID sync. The server verifies
+  // its device, slot, account and current game grant on each lease request.
+  // aid_link controls automatic re-pairing, not whether a current session exists.
+  const auto got = transact(work, device, paired, dataLease, wire);
+  for (auto *secret : {&device, &paired}) {
+    volatile char *p = secret->data();
+    for (size_t i=0;i<secret->size();++i) p[i]=0;
+  }
+  Locked lock;
+  database.finish(work,got.status,{got.revision,got.schema,got.length,0});
+  return true;
+}
+
 void step() {
+  if (stepDatabase()) return;
   bool identityJob = false, syncJob = false;
   {
     Locked l;
@@ -885,6 +943,51 @@ void resume() {
   Locked l;
   g_paused = false;
 }
+bool startDatabase(const cloud_database::Scope &scope) {
+  if (!g_lock || !g_step_lock || !scope.active() || scope.slot >= Profiles::limit)
+    return false;
+  auto device = hal::kv::getStr("aid_device", "");
+  auto paired = hal::kv::getStr(Profiles::key("aid_token",scope.slot).c_str(),"");
+  const bool session = cloud_database::hex(device, 64) && cloud_database::hex(paired, 64);
+  for (auto *secret : {&device, &paired}) {
+    volatile char *p = secret->data();
+    for (size_t i=0;i<secret->size();++i) p[i]=0;
+  }
+  if (!session) return false;
+  // Wait only on the supervisor during launch, not on any render-thread call.
+  // Stop admitting normal background jobs before a scoped Testers game runs.
+  {
+    Locked lock;
+    if (g_paused || database.active()) return false;
+    database.start(scope);
+  }
+  if (scope.job) {
+    hal::semTake(g_step_lock, hal::kForever);
+    hal::semGive(g_step_lock);
+  }
+  return true;
+}
+
+void stopDatabase() {
+  if (!g_lock) return;
+  Locked lock;
+  database.stop();
+}
+
+bool databaseAvailable() {
+  if (!g_lock) return false;
+  Locked lock;
+  return !g_paused && database.validAt(hal::micros64());
+}
+
+int32_t databaseCall(int32_t op, uint32_t arg, ArcLocal *message) {
+  if (!g_lock || !message) return ARC_DATABASE_UNAVAILABLE;
+  const bool online = hal::net::state() == hal::net::State::Connected && hal::net::timeValid();
+  Locked lock;
+  if (g_paused || !database.validAt(hal::micros64())) return ARC_DATABASE_UNAVAILABLE;
+  return database.call(op,arg,*message,online);
+}
+
 void checkUpdate() {
   Locked l;
   g_want_check = true;

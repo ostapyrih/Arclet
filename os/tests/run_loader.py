@@ -114,9 +114,13 @@ def test_permit(end=expires, game=b"test", seed=test_seed, data=module(), magic=
     wire = struct.pack("<4sQQ64s32s", magic, issued, end, hashlib.sha512(data).digest(), game)
     return (wire + ed25519.sign(seed, wire)).hex()
 
+testers_database = bytearray(module())
+struct.pack_into("<II", testers_database, struct.calcsize(arcpack.HEADER_FMT) + 24, 512, 512 | 256 | 2)
+case("testers_database", bytes(testers_database), UNSIGNED)
+
 with open(os.path.join(tmp, "test_permits.h"), "w") as f:
     for label, permit in (
-        ("validPermit", test_permit()), ("overlong", test_permit(expires+1)),
+        ("validPermit", test_permit()), ("databasePermit", test_permit(data=bytes(testers_database))), ("overlong", test_permit(expires+1)),
         ("emptyRange", test_permit(issued)), ("reverseRange", test_permit(issued-1)),
         ("storeSigner", test_permit(seed=root)), ("otherGame", test_permit(game=b"other")),
         ("wrongPadding", test_permit(game=b"test\0x")), ("wrongData", test_permit(data=b"other")),

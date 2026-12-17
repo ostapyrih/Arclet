@@ -255,6 +255,8 @@ int sessionControl(int op, ArcLocal &msg) {
 }
 
 int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
+  if (op >= ARC_CLOUD_DATABASE_BEGIN && op <= ARC_CLOUD_DATABASE_CANCEL)
+    return network::databaseCall(op,arg,info);
   if (op == ARC_SESSION_BEGIN || op == ARC_SESSION_RESULT) return sessionControl(op,*info);
   if (op == ARC_MATCH_POLL || op == ARC_MATCH_SEND) return match.poll(op, *info, hal::millis());
   if (match.active()) return -1;
@@ -277,7 +279,18 @@ int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
 
 int pLanguage() { return settings::get().language; }
 int pBattery() { return hal::batteryPercent(); }
-const ArcCaps *pCaps() { return &caps::current(); }
+const ArcCaps *pCaps() {
+  const auto &base = caps::current();
+#ifndef ARCLET_STUDIO_QEMU
+  if (network::databaseAvailable()) {
+    static ArcCaps withDatabase;
+    withDatabase = base;
+    withDatabase.flags |= ARC_CAP_CLOUD_DATABASE;
+    return &withDatabase;
+  }
+#endif
+  return &base;
+}
 
 }  // namespace
 

@@ -9,7 +9,12 @@
 #include <string>
 #include <vector>
 
+namespace arclet::cloud_database { struct Request; struct Response; }
+
 namespace arclet::hal::net {
+
+cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &, char *, size_t,
+                                          bool (*stillActive)(void *), void *ctx);
 
 enum class State : uint8_t { Off, Connecting, Connected, Failed };
 

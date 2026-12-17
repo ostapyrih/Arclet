@@ -6,6 +6,7 @@
 #pragma once
 #include <stdint.h>
 #include "identity.h"
+#include "kernel/cloud_database.h"
 
 #include <memory>
 #include <string>
@@ -62,6 +63,12 @@ void forget();                                             // forget the saved n
 void pause();         // radio off (a game is about to run)
 bool tryPause();      // the same without waiting; false: work is still going on, call again or resume()
 void resume();        // back in the launcher
+
+// Only the kernel may create a launch scope; games see bounded dispatcher ops.
+bool startDatabase(const cloud_database::Scope &scope);
+void stopDatabase();
+bool databaseAvailable();
+int32_t databaseCall(int32_t operation, uint32_t arg, ArcLocal *message);
 
 void checkUpdate();
 void installUpdate();  // after a check found one; reboots when done

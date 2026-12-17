@@ -62,7 +62,19 @@ bool Service::takeNotice(TestNotice &notice) {
 
 bool Service::takeTest(uint64_t &job) {
   if (!test_job_) return false;
-  job = std::exchange(test_job_, 0);
+  const auto pending = std::exchange(test_job_, 0);
+  // Persist the failure recovery receipt before handing execution to a native game.
+  // Normal exit replaces it. If the device resets in a test, its next home sync
+  // closes this job rather than asking to run it again. Keep the server lease
+  // running during execution so an authenticated Testers game can use Database.
+  const auto interrupted = std::to_string(pending) + ":test interrupted by restart";
+  env_.setReceipt(interrupted);
+  if (env_.receipt() != interrupted) {
+    env_.dropTest();
+    notice_ = {command_.game, 507};
+    return false;
+  }
+  job = pending;
   return true;
 }
 

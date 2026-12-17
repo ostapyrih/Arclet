@@ -77,6 +77,7 @@ std::string missingText(const ArcManifest &m) {
   if (miss.features & ARC_FEAT_SD) add("microSD");
   if (miss.features & ARC_FEAT_LOCAL) add("local");
   if (miss.features & ARC_FEAT_RUMBLE) add("rumble");
+  if (miss.features & ARC_FEAT_CLOUD_DATABASE) add("Cloud Database");
   return s;
 }
 
@@ -200,6 +201,7 @@ class FirmwareHost : public launcher::LauncherHost {
   std::string consoleName() override { return hal::kv::getStr("console_name", "Arclet"); }
   std::unique_ptr<loader::TestGrant> testGrant;
   uint64_t testJob = 0;
+  int testSlot = -1;
   int unread() override { return service().unread[settings::get().players.active]; }
 
   // The home screen's frame: one step of background work, then what it has to show or ask.
@@ -715,6 +717,7 @@ class BackgroundEnv final : public background::Env {
                           : loader::Error::BadSignature;
     if (err != loader::Error::None) return err == loader::Error::TestExpired ? 410 : 403;
     g_host.testGrant = std::move(grant);
+    g_host.testSlot = settings::get().players.active;
     return 0;
   }
   bool testValid() override {
@@ -722,6 +725,7 @@ class BackgroundEnv final : public background::Env {
   }
   void dropTest() override {
     g_host.testGrant.reset();
+    g_host.testSlot = -1;
     hal::fsStorage().remove("/.test.arc");
   }
 };
@@ -961,24 +965,68 @@ void devCommand(int c) {
   }
 }
 
+#ifndef ARCLET_STUDIO_QEMU
+bool cloudStoreScope(cloud_database::Scope &scope, const loader::Module &m, FILE *file, size_t size) {
+  const auto &a = m.info.manifest;
+  if (!file || !size || a.kind != ARC_KIND_GAME || !((a.needs|a.uses)&ARC_FEAT_CLOUD_DATABASE) ||
+      !m.info.signer || strcmp(m.info.cert_name,"store") || !g_host.idLinked()) return false;
+  if (fseek(file,0,SEEK_SET)) return false;
+  Sha512 sha;
+  sha.init();
+  uint8_t bytes[512];
+  while (size) {
+    const auto n = std::min(size,sizeof bytes);
+    if (fread(bytes,1,n,file) != n) return false;
+    sha.update(bytes,n); size -= n;
+  }
+  sha.final(scope.digest);
+  memcpy(scope.game,a.id,sizeof scope.game);
+  scope.version = a.game_version;
+  scope.slot = settings::get().players.active;
+  return scope.active();
+}
+#endif
+
 int launch(const std::string &id) {
   g_host.beginWait();
   struct HideWait { ~HideWait() { g_host.hideWait(); } } hideWait;
   if (id==":test" && g_host.testGrant) {
-    network::pause();
     loader::Module test;
     auto &flash=hal::fsStorage();
     FILE *file=flash.openRead("/.test.arc");
     auto err=loader::loadTest(file,*g_host.testGrant,test,caps::displayModes(),
-                             hal::micros64(),hal::net::unixTimeMillis()/1000);
+                             hal::micros64(),hal::net::unixTimeMillis()/1000,
+        +[](const loader::Module &verified) {
+#ifndef ARCLET_STUDIO_QEMU
+          if (verified.databaseGame[0] && g_host.testJob &&
+              g_host.testSlot == settings::get().players.active) {
+            cloud_database::Scope scope;
+            memcpy(scope.game,verified.databaseGame,sizeof scope.game);
+            memcpy(scope.digest,verified.databaseDigest,sizeof scope.digest);
+            scope.version = verified.info.manifest.game_version;
+            scope.job = g_host.testJob;
+            scope.deadlineUs = verified.testDeadlineUs;
+            scope.slot = g_host.testSlot;
+            if (network::startDatabase(scope)) return;
+          }
+#else
+          (void)verified;
+#endif
+          network::pause();
+        });
     g_host.testGrant.reset();
+    g_host.testSlot = -1;
     int result=-1;
     if (err==loader::Error::None) {
       result=runner::run(test);
+      network::stopDatabase();
       if (test.testExpired(hal::micros64()))
         g_message=settings::get().language == ARC_LANG_UK ? "Строк тесту минув" : "Test expired";
       loader::unload(test);
-    } else g_message=loader::errorName(err);
+    } else {
+      network::stopDatabase();
+      g_message=loader::errorName(err);
+    }
     if (file) fclose(file);
     flash.remove("/.test.arc");
     auto receipt=std::to_string(g_host.testJob)+":"+(result<0?"test failed":"");
@@ -1050,13 +1098,15 @@ int launch(const std::string &id) {
   // A system app (the Store) keeps the radio and asks nothing: it uses the store's own calls.
   const bool app = g->manifest.kind == ARC_KIND_SYSTEM;
   const bool multiplayer = (g->manifest.uses & (ARC_FEAT_MATCH | ARC_FEAT_WORLD | ARC_FEAT_SESSIONS)) != 0;
-  bool online_game = app || multiplayer;
+  const bool needsDatabaseRadio = !app && g_host.idLinked() &&
+      ((g->manifest.uses|g->manifest.needs)&ARC_FEAT_CLOUD_DATABASE);
+  bool online_game = app || multiplayer || needsDatabaseRadio;
   if (!app && online::wantsNet(g->manifest)) {
     const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));
     g_host.hideWait();
     if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::api(), g_host, title, hosts))
       online::setAllowed(id.c_str(), true);
-    online_game = multiplayer || online::allowed(id.c_str());
+    online_game = multiplayer || needsDatabaseRadio || online::allowed(id.c_str());
   }
   if (!app && !announce()) return -1;
   if (!online_game && !g_host.pauseNetwork()) return -1;
@@ -1067,11 +1117,16 @@ int launch(const std::string &id) {
   const size_t size = g->size;
   loader::Error err = loader::Error::Truncated;
   std::unique_ptr<FILE, decltype(&fclose)> file(nullptr, fclose);
+  cloud_database::Scope databaseScope{};
   if (g->builtin) {
     err = loader::load(g->image, size, m, caps::displayModes());
   } else {
     file.reset(volumes::disk(g->card).openRead(g->path.c_str()));
     if (file) err = loader::loadNativeFile(file.get(), size, caps::displayModes(), m);
+#ifndef ARCLET_STUDIO_QEMU
+    if (err == loader::Error::None && needsDatabaseRadio)
+      cloudStoreScope(databaseScope,m,file.get(),size);
+#endif
     if (!m.resource_file) file.reset();
   }
   const uint32_t t1 = hal::micros();
@@ -1120,7 +1175,9 @@ int launch(const std::string &id) {
     g_open_app = id;
     background = [] { g_host.runBackground(g_open_app); };
   }
+  if (databaseScope.active()) network::startDatabase(databaseScope);
   const int code = runner::run(m, runner::kNativeGameStackBytes, -1, &launch, background);
+  network::stopDatabase();
   if (!app) playtime::finish();
   if (launch.error == runner::LaunchStatus::TaskMemory)
     g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для задачі або стека гри" : "Not enough RAM for the game task or stack";

@@ -193,6 +193,20 @@ int main() {
   auto result=network::runIdentity(0,lobby);
   assert(result.next==4 && result.value=="01ef" && result.code=="0123456789ab");
   assert(sent["public"].b && sent["job"].num==3 && sent["detail"].str=="slot");
+  identity::Request runtime(Op::Lobby);
+  runtime.game = "multiplayer-canary";
+  runtime.version = 256;
+  runtime.text = "pilot";
+  runtime.detail = "-128,-128";
+  answer = R"({"instance":{"id":37,"state":"ready"}})";
+  for (const char *action : {"instancePrepare", "instanceJoin", "instanceTransfer"}) {
+    runtime.action = action;
+    if (runtime.action == "instanceTransfer") runtime.code = "0123456789ab";
+    const auto admission = network::runIdentity(0, runtime);
+    assert(sent["detail"].str == runtime.detail && sent["text"].str == runtime.text);
+    assert(sent["action"].str == action && sent["code"].str == runtime.code);
+    assert(sent["limit"].asNumber() == 0 && admission.status == 200 && admission.next == 37);
+  }
   identity::Request cloudPart(Op::Lobby);
   cloudPart.game = "snake";
   cloudPart.action = "cloudPart";

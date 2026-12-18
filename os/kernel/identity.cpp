@@ -105,8 +105,9 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
       body += ",\"limit\":" + std::to_string(q.sessionLimit);
       body += (q.sessionFlags&1) ? ",\"public\":true" : ",\"public\":false";
       body += (q.sessionFlags&2) ? ",\"late\":true" : ",\"late\":false";
-      field(body,"detail",q.detail);
     }
+    // Runtime sends the instance key even when no session limit is supplied.
+    field(body, "detail", q.detail);
     field(body, "game", q.game);
     body += ",\"version\":" + std::to_string(q.version);
   }

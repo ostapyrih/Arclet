@@ -24,9 +24,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev zlib1g-dev clang lld && pip install pillow
       - name: Build the WASM example
         run: clang++ --target=wasm32 -Oz -nostdlib -Ibuild/toolchain/sdk/sdk/include -Wl,--no-entry,--strip-all,--max-memory=262144 build/toolchain/sdk/sdk/examples/online-race/server/race.cpp -o /tmp/race.wasm
-      - name: Build the Sessions checkpoint example
+      - name: Build the Sessions server example
         run: |
-          clang++ --target=wasm32 -mbulk-memory -Oz -nostdlib -Ibuild/toolchain/sdk/sdk/include -Wl,--no-entry,--export=arc_world,--strip-all,--max-memory=262144 build/toolchain/sdk/sdk/examples/session-lab/server/count.cpp -o /tmp/session-lab.wasm
+          clang++ --target=wasm32 -mbulk-memory -Oz -nostdlib -Ibuild/toolchain/sdk/sdk/include -fno-exceptions -fno-rtti -Wl,--no-entry,--strip-all,--max-memory=262144 build/toolchain/sdk/sdk/examples/session-lab/server/count.cpp -o /tmp/session-lab.wasm
       - name: Run host tests
         run: ./arclet test
 
@@ -74,8 +74,8 @@ jobs:
           from arclet_compat import inspect
           artifact = Path("canary/multiplayer-canary.arc")
           metadata = inspect(artifact, required=True)
-          assert metadata["sdk"] == "0.1.8"
-          assert metadata["os_floor"] == "0.1.50"
+          assert metadata["sdk"] == "0.1.10"
+          assert metadata["os_floor"] == "0.1.52"
           assert metadata["wasm"]
           Path("canary/compatibility.json").write_text(json.dumps(metadata, indent=2) + "\n")
           PYTHON

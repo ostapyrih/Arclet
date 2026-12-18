@@ -1,0 +1,247 @@
+// Software render backend: indexed canvases in RAM (PLAN 2.7), and the
+// conversion of their frames for displays (declared in gfx.h).
+#include <stdlib.h>
+#include <string.h>
+#include <algorithm>
+
+#include "engine/gfx.h"
+#include "engine/render_backend.h"
+
+namespace arclet::engine {
+
+struct Surface {
+  int w = 0, h = 0, bpp = 8, stride = 0, buffers = 1, back = 0;
+  uint8_t *buf[2] = {nullptr, nullptr};
+  void (*release)(void *) = nullptr;
+};
+
+namespace {
+
+inline uint8_t get(const uint8_t *b, int stride, int bpp, int x, int y) {
+  if (bpp == 8) return b[y * stride + x];
+  const uint8_t p = b[y * stride + (x >> 1)];
+  return (x & 1) ? (p & 0x0F) : (p >> 4);
+}
+
+class Software final : public RenderBackend {
+ public:
+  Surface *createSurface(int w, int h, int bpp, int buffers, void *(*allocate)(size_t),
+                         void (*release)(void *)) override {
+    auto *s = static_cast<Surface *>(calloc(1, sizeof(Surface)));
+    if (!s) return nullptr;
+    s->w = w; s->h = h; s->bpp = bpp; s->stride = bpp == 8 ? w : (w + 1) / 2;
+    s->buffers = buffers < 2 ? 1 : 2;
+    s->release = release;
+    const size_t bytes = size_t(s->stride) * h;
+    for (int i = 0; i < s->buffers; i++) {
+      s->buf[i] = static_cast<uint8_t *>(allocate ? allocate(bytes) : calloc(1, bytes));
+      if (!s->buf[i]) { destroySurface(s); return nullptr; }
+      if (allocate) memset(s->buf[i], 0, bytes);
+    }
+    return s;
+  }
+
+  void destroySurface(Surface *s) override {
+    if (!s) return;
+    if (s == t_) t_ = nullptr;
+    for (auto *b : s->buf)
+      if (b) (s->release ? s->release : free)(b);
+    free(s);
+  }
+
+  void bind(Surface *s) override {
+    t_ = s;
+    if (s) { b_ = s->buf[s->back]; cx0_ = cy0_ = 0; cx1_ = s->w; cy1_ = s->h; }
+  }
+  void clip(int x0, int y0, int x1, int y1) override { cx0_ = x0; cy0_ = y0; cx1_ = x1; cy1_ = y1; }
+
+  void clear(uint8_t v) override {
+    if (!t_) return;
+    memset(b_, t_->bpp == 8 ? v : uint8_t((v & 15) * 0x11), size_t(t_->stride) * t_->h);
+  }
+  void pixel(int x, int y, uint8_t c) override { plot(x, y, c); }
+
+  void line(int x0, int y0, int x1, int y1, uint8_t c) override {
+    if (y0 == y1) return hline(x0, x1, y0, c);
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1, err = dx + dy;
+    for (;;) {
+      plot(x0, y0, c);
+      if (x0 == x1 && y0 == y1) break;
+      const int e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+
+  void rect(int x, int y, int w, int h, uint8_t c) override {
+    if (w <= 0 || h <= 0) return;
+    hline(x, x + w - 1, y, c);
+    hline(x, x + w - 1, y + h - 1, c);
+    for (int i = y + 1; i < y + h - 1; i++) { plot(x, i, c); plot(x + w - 1, i, c); }
+  }
+
+  void fillRect(int x, int y, int w, int h, uint8_t c) override {
+    for (int i = 0; i < h; i++) hline(x, x + w - 1, y + i, c);
+  }
+
+  void circle(int x0, int y0, int r, uint8_t c) override {
+    int x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+      plot(x0 + x, y0 + y, c); plot(x0 - x, y0 + y, c); plot(x0 + x, y0 - y, c); plot(x0 - x, y0 - y, c);
+      plot(x0 + y, y0 + x, c); plot(x0 - y, y0 + x, c); plot(x0 + y, y0 - x, c); plot(x0 - y, y0 - x, c);
+      y++;
+      if (err < 0) err += 2 * y + 1;
+      else { x--; err += 2 * (y - x) + 1; }
+    }
+  }
+
+  void fillCircle(int x0, int y0, int r, uint8_t c) override {
+    int x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+      hline(x0 - x, x0 + x, y0 + y, c); hline(x0 - x, x0 + x, y0 - y, c);
+      hline(x0 - y, x0 + y, y0 + x, c); hline(x0 - y, x0 + y, y0 - x, c);
+      y++;
+      if (err < 0) err += 2 * y + 1;
+      else { x--; err += 2 * (y - x) + 1; }
+    }
+  }
+
+  void sprite(const ArcSprite &s, uint32_t frame, int x, int y, uint32_t flags,
+              const uint8_t remap[256]) override {
+    if (!t_) return;
+    if (x >= cx1_ || y >= cy1_ || x + s.w <= cx0_ || y + s.h <= cy0_) return;
+    const int stride = s.bpp == 8 ? s.w : (s.w + 1) / 2;
+    const uint8_t *base = s.data + size_t(frame) * stride * s.h;
+    const int ys = y < cy0_ ? cy0_ - y : 0, ye = y + s.h > cy1_ ? cy1_ - y : s.h;
+    const int xs = x < cx0_ ? cx0_ - x : 0, xe = x + s.w > cx1_ ? cx1_ - x : s.w;
+    for (int j = ys; j < ye; j++) {
+      const int sy = (flags & ARC_FLIP_Y) ? s.h - 1 - j : j;
+      for (int i = xs; i < xe; i++) {
+        const int sx = (flags & ARC_FLIP_X) ? s.w - 1 - i : i;
+        const uint8_t c = get(base, stride, s.bpp, sx, sy);
+        if (c != s.transparent) put(x + i, y + j, remap[c]);
+      }
+    }
+  }
+
+  void glyph(const ArcFont &f, int index, int x, int y, uint8_t c) override {
+    const int rb = (f.w + 7) / 8;
+    const uint8_t *bits = f.bitmaps + size_t(index) * rb * f.h;
+    for (int r = 0; r < f.h; r++)
+      for (int col = 0; col < f.w; col++)
+        if (bits[r * rb + col / 8] & (0x80 >> (col & 7))) plot(x + col, y + r, c);
+  }
+
+  uint8_t readPixel(int x, int y) override { return t_ ? get(b_, t_->stride, t_->bpp, x, y) : 0; }
+
+  SurfacePixels finish() override {
+    SurfacePixels p;
+    if (!t_) return p;
+    p.pixels = b_; p.w = t_->w; p.h = t_->h; p.bpp = t_->bpp;
+    return p;
+  }
+
+  void flip(bool keep_image) override {
+    if (!t_ || t_->buffers < 2) return;
+    const uint8_t *front = b_;
+    t_->back ^= 1;
+    b_ = t_->buf[t_->back];
+    if (keep_image) memcpy(b_, front, size_t(t_->stride) * t_->h);
+  }
+
+ private:
+  Surface *t_ = nullptr;
+  uint8_t *b_ = nullptr;  // back buffer of t_
+  int cx0_ = 0, cy0_ = 0, cx1_ = 0, cy1_ = 0;
+
+  inline void put(int x, int y, uint8_t c) {
+    if (t_->bpp == 8) {
+      b_[y * t_->stride + x] = c;
+    } else {
+      uint8_t &p = b_[y * t_->stride + (x >> 1)];
+      p = (x & 1) ? uint8_t((p & 0xF0) | (c & 0x0F)) : uint8_t((p & 0x0F) | (c << 4));
+    }
+  }
+  inline void plot(int x, int y, uint8_t c) {
+    if (t_ && x >= cx0_ && x < cx1_ && y >= cy0_ && y < cy1_) put(x, y, c);
+  }
+  void hline(int x0, int x1, int y, uint8_t c) {  // inclusive
+    if (!t_ || y < cy0_ || y >= cy1_) return;
+    if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+    if (x0 < cx0_) x0 = cx0_;
+    if (x1 >= cx1_) x1 = cx1_ - 1;
+    for (int x = x0; x <= x1; x++) put(x, y, c);
+  }
+};
+
+Software s_software;
+
+}  // namespace
+
+RenderBackend &softwareBackend() { return s_software; }
+
+// ---------------- conversions for displays ----------------
+namespace {
+const uint8_t kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+}
+
+void frameToMono(const FrameRef &f, uint8_t out[1024]) {
+  memset(out, 0, 1024);
+  const int stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
+  const int w = f.w < 128 ? f.w : 128, h = f.h < 64 ? f.h : 64;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const uint8_t level = f.mono_levels[get(f.pixels, stride, f.bpp, x, y)];
+      if (level > kBayer[y & 3][x & 3]) out[(y >> 3) * 128 + x] |= uint8_t(1 << (y & 7));
+    }
+}
+
+int fitScale(int src_w, int src_h, int out_w, int out_h) {
+  int s = 1;
+  while (src_w * (s + 1) <= out_w && src_h * (s + 1) <= out_h) s++;
+  return s;
+}
+
+void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
+                    uint16_t *row) {
+  if (f.fit_to_panel || f.w > out_w || f.h > out_h) {
+    const int w = std::max(1, std::min(out_w, f.w * out_h / f.h));
+    const int h = std::max(1, std::min(out_h, f.h * out_w / f.w));
+    const int left = (out_w - w) / 2, y = out_y - (out_h - h) / 2;
+    std::fill_n(row, out_w, border);
+    if (y >= 0 && y < h) {
+      const int sy = y * f.h / h, stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
+      for (int x = 0; x < w; x++)
+        row[left + x] = f.palette[get(f.pixels, stride, f.bpp, x * f.w / w, sy)];
+    }
+    return;
+  }
+  const int ox = (out_w - f.w * scale) / 2, oy = (out_h - f.h * scale) / 2;
+  const int sy = (out_y - oy);
+  if (sy < 0 || sy >= f.h * scale) { for (int x = 0; x < out_w; x++) row[x] = border; return; }
+  const int y = sy / scale, stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
+  int x = 0;
+  for (; x < ox; x++) row[x] = border;
+  for (int i = 0; i < f.w; i++) {
+    const uint16_t c = f.palette[get(f.pixels, stride, f.bpp, i, y)];
+    for (int k = 0; k < scale; k++) row[x++] = c;
+  }
+  for (; x < out_w; x++) row[x] = border;
+}
+
+void monoRowRgb565(const uint8_t *frame, int out_y, int out_w, int out_h, int scale, uint16_t fg,
+                   uint16_t bg, uint16_t border, uint16_t *row) {
+  const int ox = (out_w - 128 * scale) / 2, oy = (out_h - 64 * scale) / 2;
+  const int sy = out_y - oy;
+  if (sy < 0 || sy >= 64 * scale) { for (int x = 0; x < out_w; x++) row[x] = border; return; }
+  const int y = sy / scale;
+  int x = 0;
+  for (; x < ox; x++) row[x] = border;
+  for (int i = 0; i < 128; i++) {
+    const uint16_t c = (frame[(y >> 3) * 128 + i] >> (y & 7)) & 1 ? fg : bg;
+    for (int k = 0; k < scale; k++) row[x++] = c;
+  }
+  for (; x < out_w; x++) row[x] = border;
+}
+
+}  // namespace arclet::engine

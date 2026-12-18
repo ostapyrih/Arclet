@@ -1,5 +1,5 @@
 #include "engine/api.h"
-#include "engine/native_abi_0_1.h"
+#include "engine/native_abi_layout.h"
 
 #include <atomic>
 #include <string.h>
@@ -176,12 +176,17 @@ void aMusicPlay(const ArcSong *s) { CriticalGameCall guard; mixer::musicPlay(s);
 void aMusicStop() { CriticalGameCall guard; mixer::musicStop(); }
 int aMusicPlaying() { CriticalGameCall guard; return mixer::musicPlaying() ? 1 : 0; }
 const ArcCaps *aCaps() {
-  static ArcCaps fallback;  // a platform without caps: the Arduboy-class minimum
-  if (P.caps) return P.caps();
-  fallback.size = sizeof(ArcCaps);
-  fallback.display_class = uint8_t(P.display_class);
-  fallback.buttons = ARC_BTN_CORE;
-  return &fallback;
+  static ArcCaps c;
+  if (P.caps) {
+    c = *P.caps();
+  } else {  // a platform without caps: the Arduboy-class minimum
+    c = ArcCaps{};
+    c.display_class = uint8_t(P.display_class);
+    c.buttons = ARC_BTN_CORE;
+  }
+  c.size = sizeof(ArcCaps);
+  gfxRenderCaps(c);  // the engine knows how frames are drawn
+  return &c;
 }
 
 int aNetStatus() { return P.net_status ? P.net_status() : ARC_NET_OFF; }
@@ -282,17 +287,24 @@ constexpr SystemApi makeGameApi() {
   api.gfx_clip = gfxClip;
   api.gfx_clear = gfxClear;
   api.gfx_pixel = gfxPixel;
-  api.gfx_get_pixel = gfxGetPixel;
   api.gfx_line = gfxLine;
   api.gfx_rect = gfxRect;
   api.gfx_fill_rect = gfxFillRect;
   api.gfx_circle = gfxCircle;
   api.gfx_fill_circle = gfxFillCircle;
-  api.gfx_sprite = gfxSprite;
+  api.gfx_image = gfxImage;
+  api.gfx_surface = gfxSurface;
+  api.gfx_touch = gfxTouch;
+  api.gfx_release = gfxRelease;
+  api.gfx_draw = gfxDraw;
   api.gfx_tilemap = gfxTilemap;
+  api.gfx_effect = gfxEffect;
+  api.gfx_tag = gfxTag;
+  api.gfx_pick = gfxPick;
   api.gfx_end_frame = aEndFrame;
-  api.font_builtin = fontBuiltin;
-  api.text_font = textFont;
+  api.gfx_font = gfxFont;
+  api.font_data = fontData;
+  api.text_font = textFontHandle;
   api.text_draw = textDraw;
   api.text_width = textWidth;
   api.text_box = textBox;

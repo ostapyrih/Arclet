@@ -14,6 +14,8 @@ struct FrameRef {
   const uint16_t *palette = nullptr;   // 256 RGB565 entries
   const uint8_t *mono_levels = nullptr;  // 256 brightness levels 0..16
   bool fit_to_panel = false;  // virtual handset frames can require fractional scaling
+  uint8_t scanlines = 0;      // ARC_FX_SCANLINES strength, 0 = off (colour panels)
+  uint8_t pixelate = 0;       // ARC_FX_PIXELATE block size, 0 = off
 };
 
 // Lifecycle (system side)
@@ -46,17 +48,31 @@ void gfxCamera(int x, int y);
 void gfxClip(int x, int y, int w, int h);
 void gfxClear(uint32_t c);
 void gfxPixel(int x, int y, uint32_t c);
-uint32_t gfxGetPixel(int x, int y);
 void gfxLine(int x0, int y0, int x1, int y1, uint32_t c);
 void gfxRect(int x, int y, int w, int h, uint32_t c);
 void gfxFillRect(int x, int y, int w, int h, uint32_t c);
 void gfxCircle(int x, int y, int r, uint32_t c);
 void gfxFillCircle(int x, int y, int r, uint32_t c);
+// Resources and the frame API (SystemApi, PLAN 2.7)
+int32_t gfxImage(const ArcSprite *s);
+int32_t gfxSurface(uint32_t w, uint32_t h, uint32_t format, uint32_t transparent, uint8_t **pixels);
+void gfxTouch(int32_t image);
+void gfxRelease(int32_t image);
+void gfxDraw(int32_t image, uint32_t frame, int x, int y, uint32_t flags);
+void gfxTilemap(int32_t tiles, const ArcTilemap *m, int x, int y);
+int32_t gfxEffect(uint32_t effect, uint32_t strength);
+void gfxTag(uint32_t tag);
+uint32_t gfxPick(int x, int y);
+// The render fields of ArcCaps for this display class.
+void gfxRenderCaps(ArcCaps &c);
+// Firmware screens draw sprite data directly, without registering it.
 void gfxSprite(const ArcSprite *s, uint32_t frame, int x, int y, uint32_t flags);
-void gfxTilemap(const ArcTilemap *m, int x, int y);
 
 // Text
-const ArcFont *fontBuiltin(uint32_t id);
+int32_t gfxFont(const ArcFont *f);         // register; returns a handle
+const ArcFont *fontData(int32_t font);     // handle -> font, NULL if none
+void textFontHandle(int32_t font);         // SystemApi text_font
+const ArcFont *fontBuiltin(uint32_t id);   // ARC_FONT_*, for firmware screens
 void textFont(const ArcFont *f);
 int textDraw(const char *utf8, int x, int y, uint32_t c, uint32_t align);
 int textWidth(const char *utf8);

@@ -48,12 +48,12 @@ class RenderBackend {
   // opaque source pixel to its palette index.
   virtual void sprite(const ArcSprite &s, uint32_t frame, int x, int y, uint32_t flags,
                       const uint8_t remap[256]) = 0;
+  // A w x h RGB565 image at target position x, y. `lut` maps a colour's
+  // top 4 bits per channel (r << 8 | g << 4 | b) to a palette index.
+  virtual void rgb565(const uint16_t *pixels, int w, int h, int x, int y, uint32_t flags,
+                      const uint8_t lut[4096]) = 0;
   // Glyph `index` of a checked font with its top-left corner at x, y.
   virtual void glyph(const ArcFont &f, int index, int x, int y, uint8_t c) = 0;
-
-  // Reads the back buffer. Kept only until the frame API replaces
-  // gfx_get_pixel (PLAN 2.7): on a GPU this has to wait for the frame.
-  virtual uint8_t readPixel(int x, int y) = 0;
 
   // End of frame on the bound surface: finish() hands out the back buffer,
   // flip() then draws into the other one. With keep_image the new back buffer

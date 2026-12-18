@@ -128,7 +128,8 @@ int main(int argc, char **argv) {
                !store::systemMisfit(*s3, ARC_ARCH_XTENSA_ESP32S3, sys),
            "fit: no code for this chip");
     expect(fut && !strcmp(store::systemMisfit(*fut, ARC_ARCH_XTENSA_ESP32, sys), "system"), "fit: needs a newer system");
-    static_assert(arclet::native_abi::accepts(0, 1, 0, 2));
+    static_assert(arclet::native_abi::accepts(0, 2, 0, 2));
+    static_assert(!arclet::native_abi::accepts(0, 1, 0, 2));  // before 1.0 only the same minor runs
     static_assert(!arclet::native_abi::accepts(0, 2, 0, 1));
     static_assert(!arclet::native_abi::accepts(0, 0, 0, 2));
     static_assert(!arclet::native_abi::accepts(1, 0, 0, 2));

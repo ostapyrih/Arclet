@@ -79,7 +79,7 @@ extern "C" int game_main(const SystemApi *sys) {
   say("[ui] permissions %u wifi %d language %d\n", unsigned(ui::api().permissions), st.wifi, st.language);
 
   char cut[12];
-  sys->text_font(ui::look().font);
+  sys->text_font(sys->gfx_font(ui::look().font));
   say("[ui] fit '%s'\n", ui::fit("Привіт, світе", 1000, cut, sizeof cut));
 
   int sel = 0;

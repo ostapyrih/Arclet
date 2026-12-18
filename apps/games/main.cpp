@@ -100,7 +100,7 @@ bool gamePage(int index) {
     ui::tile(g.id, g.title, g.icon, !*g.missing, tx, ty, ts, !look.mono);
     const int rx = tx + ts + (compact ? 5 : 8), rw = look.w - rx - 3;
     text(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, 7);
-    sys().text_font(look.small);
+    sys().text_font(sys().gfx_font(look.small));
     if (!compact) {
       int used = 0;
       if (g.version)
@@ -120,7 +120,7 @@ bool gamePage(int index) {
       snprintf(line, sizeof line, "%s: %s", tr("Needs", "Потрібно"), g.missing);
       text(ui::fit(line, look.w - mx - 3, fitted, sizeof fitted), mx, my, look.mono ? 7 : 8);
     }
-    sys().text_font(look.font);
+    sys().text_font(sys().gfx_font(look.font));
     const int ay = compact ? ty + 11 : ty + ts + (*g.missing ? 16 : 8);
     const int ax = compact ? rx : tx, aw = compact ? rw : look.w - 2 * tx, rh = look.font->h + (compact ? 1 : 3);
     const int rows = (look.h - ay) / rh, top = sel >= rows ? sel - rows + 1 : 0;
@@ -203,12 +203,12 @@ void grid() {
       const int ny = compact ? look.h - look.font->h - 1 : bottom + 1;
       text(ui::fit(g.title, look.w - 8, fitted, sizeof fitted), look.w / 2, ny, 7, ARC_ALIGN_CENTER);
       if (!compact) {
-        sys().text_font(look.small);
+        sys().text_font(sys().gfx_font(look.small));
         snprintf(line, sizeof line, *g.missing ? "%s: %s" : "%s%s", *g.missing ? tr("Needs", "Потрібно") : "",
                  *g.missing ? g.missing : g.author);
         text(ui::fit(line, look.w - 8, fitted, sizeof fitted), look.w / 2, ny + look.font->h + 1, *g.missing ? 8 : 6,
              ARC_ALIGN_CENTER);
-        sys().text_font(look.font);
+        sys().text_font(sys().gfx_font(look.font));
       }
     }
     sys().gfx_end_frame();

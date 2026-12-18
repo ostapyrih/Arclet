@@ -40,7 +40,7 @@
         "sdk/arduino/src/Print.cpp": "074f4ed0bd304aa784421d54e410e390b29d4832a97666d94fa351a0ea60cd99",
         "sdk/arduino/src/arduino_core.cpp": "884b8cc0130b04e88fea474510f2318d6e3cc68eab05c19f263cc8e13fa54bcb",
         "sdk/arduino/src/sketch_main.cpp": "26dbda9da33bfb095d80b5ec8cd09b0950a595567f4aecb93e3eb26c437f69dd",
-        "sdk/compatibility.json": "f74119685491b595da0089a804540dc3e33120e1902b6af905a09068a8907942",
+        "sdk/compatibility.json": "7dd9f7179f571a83e0557356dac94ff4aa26bcb5f92aa4e925af17c3262bc2e4",
         "sdk/docs/compatibility-wire.md": "de8223df0cf00fd4e2528c7623499b997a57c238ddeea60a160da8a5a07f76d6",
         "sdk/docs/en/2d.md": "1eddedfe4aba485cf74559076d600922c165b3d53f5f2b08101b873fcd87adf7",
         "sdk/docs/en/README.md": "351a41dbf3657e92ee9d9b70ce265bdb736911031a363bf25dd3e00f378929fb",
@@ -187,7 +187,7 @@
         "third_party/jet/src/TrigLUT.cpp": "1d9d12d0da0467b2f76cb03f0e6ef396a5cd0a36feedd1d8ca7a415000749102",
         "third_party/jet/src/TrigLUT.hpp": "76dfbff18fe43b622205bdbba101f5bd0da8ec2ba9c1d8cf9ee20d372cb484b0"
       },
-      "sha256": "b0c7dcb1806edef48cf315bf11f3c57e7bc3d1a45e6a31a75d6bb5dce69f0015",
+      "sha256": "24e4071653e581be72a5a283db542453680f10b52219e8dbe7eb9303d6f43c38",
       "tag": "v0.1.10",
       "url": "https://github.com/ostapyrih/Arclet-SDK/releases/download/v0.1.10/arclet-sdk-0.1.10.zip"
     },

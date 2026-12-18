@@ -1,3 +1,5 @@
+#include "queue_wire.h"
+#include "instance_wire.h"
 #include <atomic>
 #include "engine/match.h"
 #include "kernel/arclet_network.h"
@@ -167,15 +169,32 @@ void requestRadio(Radio op) {
 }
 
 uint8_t pendingSession = 0;
+#ifndef ARCLET_STUDIO_QEMU
+Match runtimeCandidate;
+#endif
+bool runtimeConnecting=false;
+uint32_t runtimeStart=0;
+ArcInstanceResult runtimeAdmission{};
+
+void cancelRuntimeAdmission() {
+#ifndef ARCLET_STUDIO_QEMU
+  runtimeCandidate.finish();
+#endif
+  runtimeConnecting=false;
+}
 int sessionControl(int op, ArcLocal &msg) {
   if (!manifest || localActive) return -1;
   if (op == ARC_SESSION_BEGIN) {
     ArcSessionRequest r{};
     memcpy(&r,msg.data,sizeof r);
-    if (pendingSession || !r.action || r.action>ARC_WORLD_JOIN || retiredDataOp(r.action) || r.limit>128 || r.mode>2 ||
+    if (pendingSession || !r.action || r.action>ARC_INSTANCE_TRANSFER || retiredDataOp(r.action) || r.limit>128 || r.mode>2 ||
         r.tag[24] || r.save[24] || r.code[12] || r.nick[20]) return -1;
-    if (r.action>=ARC_WORLD_LIST) {
-      if (!(manifest->uses & ARC_FEAT_WORLD)) return -1;
+    const bool runtime = r.action>=ARC_INSTANCE_PREPARE;
+    const bool autoQueue = r.action>=ARC_QUEUE_JOIN && !runtime;
+    if (runtime || autoQueue) {
+      if (!(manifest->uses & ARC_FEAT_SESSIONS)) return -1;
+    } else if (r.action>=ARC_WORLD_LIST) {
+      return 410;
     } else if (r.action>=ARC_ROOM_CURRENT) {
       if (!(manifest->uses & ARC_FEAT_MATCH) || (manifest->uses & (ARC_FEAT_WORLD|ARC_FEAT_SESSIONS))) return -1;
     } else if (!(manifest->uses & ARC_FEAT_SESSIONS)) return -1;
@@ -183,13 +202,24 @@ int sessionControl(int op, ArcLocal &msg) {
                                   "sessionStart","sessionInvite","sessionLeave",
                                   nullptr,nullptr,nullptr,nullptr,"gameRPC",
                                   "current","create","quick","join","ready","start","ticket","leave",
-                                  "worldList","worldCreate","worldJoin"};
+                                  nullptr,nullptr,nullptr,"queueJoin","queuePoll","queueCancel","instancePrepare","instanceJoin","instanceTransfer"};
     identity::Request q(identity::Op::Lobby);
     q.action=actions[r.action]; q.game=manifest->id; q.version=manifest->game_version;
     q.code=r.code; q.nick=r.nick; q.text=r.tag; q.detail=r.save; q.cursor=r.cursor;
     q.sessionLimit=r.limit; q.sessionFlags=r.flags;
     q.operation=r.mode==2?"wasm":r.mode==1?"relay":"";
-    if (r.action>=ARC_ROOM_CURRENT) {
+    if (runtime) {
+      const char *key=reinterpret_cast<const char *>(msg.data+sizeof r);
+      if (!key[0] || key[64]) return -1;
+      q.detail=key;
+    } else if (autoQueue) {
+      if (r.action!=ARC_QUEUE_JOIN) {
+        const char *ticket = reinterpret_cast<const char *>(msg.data + sizeof r);
+        if (ticket[64] != 0) return -1;
+        q.code.assign(ticket, 64);
+        if (q.code.find_first_not_of("0123456789abcdef") != std::string::npos) return -1;
+      }
+    } else if (r.action>=ARC_ROOM_CURRENT) {
       q.operation.clear();
       if (r.action==ARC_ROOM_TICKET) q.operation=(manifest->uses & ARC_FEAT_SERVER)?"wasm":"relay";
     } else if (r.action==ARC_GAME_RPC) {
@@ -206,13 +236,75 @@ int sessionControl(int op, ArcLocal &msg) {
     return 0;
   }
   if (!pendingSession) return -1;
+#ifndef ARCLET_STUDIO_QEMU
+  if (runtimeConnecting) {
+    ArcLocal response{};
+    const uint32_t now=hal::millis();
+    runtimeCandidate.poll(ARC_MATCH_POLL,response,now);
+    if (response.state==ARC_LOCAL_PLAYING) {
+      // Only after authenticated acknowledgment from the destination.
+      match.take(runtimeCandidate);
+      runtimeConnecting=false;
+      pendingSession=0;
+      memcpy(msg.data,&runtimeAdmission,sizeof runtimeAdmission);
+      return 200;
+    }
+    if (response.state==ARC_LOCAL_LOST||now-runtimeStart>=3500) {
+      cancelRuntimeAdmission();
+      pendingSession=0;
+      return -1;
+    }
+    return 0;
+  }
+#endif
   identity::Reply reply;
   if (!network::takeIdentity(reply)) return 0;
   auto action=pendingSession;
   pendingSession=0;
   if (reply.status!=200) return reply.status ? reply.status : -1;
+  if (action>=ARC_INSTANCE_PREPARE) {
+    ArcInstanceResult r{};
+    r.id=reply.next;
+    if (!r.id) return -1;
+    if (action==ARC_INSTANCE_PREPARE) {
+      memcpy(msg.data,&r,sizeof r);
+      return 200;
+    }
+#ifndef ARCLET_STUDIO_QEMU
+    if (reply.code.size()!=12) return -1;
+    snprintf(r.code,sizeof r.code,"%s",reply.code.c_str());
+    const std::string url=ARCLET_NETWORK_URL;
+    const auto host=reply.matchHost.empty()?url.substr(8,url.find_first_of(":/",8)-8):reply.matchHost;
+    if (match.hasAdmission(reply.ticket.c_str())) {
+      memcpy(msg.data,&r,sizeof r);
+      return 200;
+    }
+    runtimeStart=hal::millis();
+    if (!runtimeCandidate.open(host.c_str(),reply.ticket.c_str(),runtimeStart)) return -1;
+    runtimeConnecting=true;
+    runtimeAdmission=r;
+    pendingSession=action;
+    return 0;
+#else
+    return -1;
+#endif
+  }
+  if (action>=ARC_QUEUE_JOIN) {
+    ArcQueueResult q{};
+    const char *states[] = {"","waiting","assigned","cancelled","disabled","expired","ended"};
+    for (unsigned i=1;i<sizeof(states)/sizeof(*states);i++) {
+      if (reply.operation == states[i]) { q.state=i; break; }
+    }
+    if (!q.state) return -1;
+    if (q.state==ARC_QUEUE_ASSIGNED && action!=ARC_QUEUE_CANCEL &&
+        !connectMatch(reply.ticket.c_str(),reply.matchHost)) return -1;
+    snprintf(q.code,sizeof q.code,"%s",reply.code.c_str());
+    snprintf(q.ticket,sizeof q.ticket,"%s",reply.value.c_str());
+    memcpy(msg.data,&q,sizeof q);
+    return 200;
+  }
   if (action==ARC_SESSION_CREATE || action==ARC_SESSION_JOIN || action==ARC_SESSION_RESUME ||
-      action==ARC_ROOM_TICKET || action==ARC_WORLD_JOIN) {
+      action==ARC_ROOM_TICKET) {
     if (!connectMatch(reply.ticket.c_str(),reply.matchHost)) return -1;
   }
   if (action==ARC_SESSION_LEAVE || action==ARC_ROOM_LEAVE) match.finish();
@@ -234,13 +326,6 @@ int sessionControl(int op, ArcLocal &msg) {
   } else for (auto &row:reply.items) {
     if (result.count==4) break;
     auto &e=result.entries[result.count++];
-    if (action==ARC_WORLD_LIST) {
-      snprintf(e.code,sizeof e.code,"%u",unsigned(row.id));
-      snprintf(e.tag,sizeof e.tag,"%.24s",row.nick.empty()?"Official":row.text.c_str());
-      e.count=row.online; e.limit=reply.capacity;
-      if (result.count==4 && reply.items.size()>4) result.next=row.id;
-      continue;
-    }
     if (action>=ARC_ROOM_CURRENT) {
       snprintf(e.tag,sizeof e.tag,"%.20s",row.nick.c_str());
       e.count=row.state=="ready";
@@ -306,6 +391,7 @@ bool connectMatch(const char *ticket, const std::string &host) {
 #endif
 }
 void closeMatch() {
+  cancelRuntimeAdmission();
 #ifndef ARCLET_STUDIO_QEMU
   match.finish();
 #endif
@@ -544,6 +630,12 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
 #ifndef ARCLET_STUDIO_QEMU
   radio.store(Radio::Idle);
   leaveLocal();
+  if (runtimeConnecting) {
+    // The HTTP result was already consumed. HOME during UDP admission must
+    // close only the tentative socket, not wait for a nonexistent reply.
+    cancelRuntimeAdmission();
+    pendingSession=0;
+  }
   if (pendingSession) {
     identity::Reply unused;
     while (!network::takeIdentity(unused)) hal::delayMs(5);

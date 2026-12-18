@@ -3,6 +3,7 @@
 #include "kernel/loader/sha512.h"
 #include <cstring>
 #include <cstdio>
+#include <utility>
 #ifdef ESP_PLATFORM
 #include <lwip/netdb.h>
 #include <lwip/sockets.h>
@@ -55,14 +56,31 @@ class Match {
   }
  public:
   bool active() const { return fd >= 0; }
-  bool open(const char *host, const char *ticket, uint32_t now) {
+  bool hasAdmission(const char *ticket) const {
+    if (!active() || lost || !ticket || strlen(ticket)!=64) return false;
+    const char *hex="0123456789abcdef";
+    for (unsigned i=0;i<32;++i) {
+      if (ticket[i*2]!=hex[key[i]>>4] || ticket[i*2+1]!=hex[key[i]&15]) return false;
+    }
+    return true;
+  }
+  void take(Match &candidate) {
+    if (this==&candidate) return;
     finish();
+    *this=std::move(candidate);
+    candidate=Match{};
+  }
+  bool open(const char *host, const char *ticket, uint32_t now) {
     if (!ticket || strlen(ticket) != 64) return false;
+    uint8_t admission[32];
     for (int i=0;i<32;++i) {
       unsigned v;
       if (sscanf(ticket+2*i, "%2x", &v) != 1) return false;
-      key[i] = v;
+      admission[i] = static_cast<uint8_t>(v);
     }
+    if (active() && !lost && memcmp(key,admission,sizeof admission)==0) return true;
+    finish();
+    memcpy(key,admission,sizeof admission);
     Sha512 h;
     uint8_t hash[64];
     h.init(); h.update(key,32); h.final(hash);

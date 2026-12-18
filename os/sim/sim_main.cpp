@@ -4,6 +4,8 @@
 //            WAV audio, frame hashes on stdout. Deterministic.
 //   window   (--window, needs SDL2): real time, keyboard, sound.
 // See the Arclet SDK simulator documentation for the options.
+#include "../kernel/queue_wire.h"
+#include "../kernel/instance_wire.h"
 #include <arclet/system_api.h>
 #ifdef ARCLET_SIM_MATCH
 #include "engine/match.h"
@@ -581,18 +583,39 @@ const void *(*arclet_sim_system_app)() = nullptr;
 #include "kernel/legacy_service_ops.h"
 static int sessionFD = -1;
 static int controlAction;
+static arclet::Match runtimeCandidate;
+static bool runtimeWaiting;
+static uint32_t runtimeStart;
+static ArcInstanceResult runtimeAdmission;
 static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
   if (op==ARC_MATCH_POLL || op==ARC_MATCH_SEND) return onlineMatch.poll(op,*msg,pMillis());
   if (op==ARC_SESSION_BEGIN && !controlAction) {
     ArcSessionRequest req;
     memcpy(&req,msg->data,sizeof req);
-    if (req.limit>128 || !req.action || req.action>ARC_WORLD_JOIN || arclet::retiredDataOp(req.action)) return -1;
-    int bytes=sizeof req+(req.action==ARC_GAME_RPC ? req.limit : 0);
+    if (req.limit>128 || !req.action || req.action>ARC_INSTANCE_TRANSFER || (req.action>=ARC_WORLD_LIST && req.action<=ARC_WORLD_JOIN) || arclet::retiredDataOp(req.action)) return -1;
+    int bytes=sizeof req+(req.action==ARC_GAME_RPC ? req.limit : req.action>=ARC_QUEUE_JOIN ? 65 : 0);
     if (send(sessionFD,msg->data,bytes,MSG_DONTWAIT)!=bytes) return -1;
     controlAction=req.action;
     return 0;
   }
   if (op!=ARC_SESSION_RESULT || !controlAction) return -1;
+  if (runtimeWaiting) {
+    ArcLocal packet{};
+    uint32_t now=pMillis();
+    runtimeCandidate.poll(ARC_MATCH_POLL,packet,now);
+    if (packet.state==ARC_LOCAL_PLAYING) {
+      onlineMatch.take(runtimeCandidate);
+      memcpy(msg->data,&runtimeAdmission,sizeof runtimeAdmission);
+      runtimeWaiting=false;controlAction=0;
+      return 200;
+    }
+    if (packet.state==ARC_LOCAL_LOST||now-runtimeStart>=3500) {
+      runtimeCandidate.finish();
+      runtimeWaiting=false;controlAction=0;
+      return -1;
+    }
+    return 0;
+  }
   struct Response {int32_t status; ArcSessionResult result; char ticket[65],host[256];} reply{};
   static_assert(sizeof(ArcSessionResult)==184 && sizeof(ArcSessionRequest)==92);
   int n=recv(sessionFD,&reply,sizeof reply,MSG_DONTWAIT);
@@ -601,6 +624,22 @@ static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
   controlAction=0;
   if (n<4) return -1;
   if (reply.status!=200) return reply.status;
+  if (action>=ARC_INSTANCE_PREPARE) {
+    memcpy(&runtimeAdmission,&reply.result,sizeof runtimeAdmission);
+    if (!runtimeAdmission.id) return -1;
+    if (action==ARC_INSTANCE_PREPARE) {
+      memcpy(msg->data,&runtimeAdmission,sizeof runtimeAdmission);
+      return 200;
+    }
+    if (onlineMatch.hasAdmission(reply.ticket)) {
+      memcpy(msg->data,&runtimeAdmission,sizeof runtimeAdmission);
+      return 200;
+    }
+    runtimeStart=pMillis();
+    if (!runtimeCandidate.open(reply.host,reply.ticket,runtimeStart)) return -1;
+    runtimeWaiting=true;controlAction=action;
+    return 0;
+  }
   if (reply.ticket[0] && !onlineMatch.open(reply.host,reply.ticket,pMillis())) return -1;
   if (action==ARC_SESSION_LEAVE || action==ARC_ROOM_LEAVE) onlineMatch.finish();
   memcpy(msg->data,&reply.result,sizeof reply.result);

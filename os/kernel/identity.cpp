@@ -240,7 +240,18 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
       out.started = room["started"].b;
       out.ticket = result["ticket"].asString();
       out.matchHost = result["matchHost"].asString();
-      if ((q.action == "ticket" || q.action == "worldJoin") && out.ticket.size() != 64) return {};
+      if (q.action == "ticket" && out.ticket.size() != 64) return {};
+      if (q.action=="instancePrepare" || q.action=="instanceJoin" || q.action=="instanceTransfer") {
+        out.next = uint64_t(result["instance"]["id"].asNumber());
+        return out;
+      }
+      if (q.action == "queueJoin" || q.action == "queuePoll" || q.action == "queueCancel") {
+        const auto &queue = result["queue"];
+        out.value = queue["ticket"].asString();
+        out.operation = queue["state"].asString();
+        if (!out.value.empty() && (out.value.size() != 64 ||
+            out.value.find_first_not_of("0123456789abcdef") != std::string::npos)) return {};
+      }
     }
     out.next = uint64_t(result["next"].asNumber());
     for (auto &row : result["items"].items) {

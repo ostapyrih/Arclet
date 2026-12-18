@@ -78,7 +78,7 @@ def main():
         sys.path.insert(0, str(ROOT / "os/tools"))
         import local_project
         assert local_project.bundled(ROOT / "apps/store")
-        assert local_project.bundled(ROOT / "build/toolchain/sdk/sdk/examples/pixel-yard")
+        assert local_project.bundled(ROOT / "build/toolchain/sdk/sdk/examples/session-lab")
         local_project.ROOT = tmp / "os"
         game = local_project.ROOT / "games/demo"
         game.mkdir(parents=True)

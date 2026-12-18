@@ -51,7 +51,7 @@ Missing check(const ArcManifest &m) {
   uint32_t have = 0;
   if (c.audio) have |= ARC_FEAT_AUDIO;
   if (c.flags & ARC_CAP_NET) have |= ARC_FEAT_NET;
-  if (c.flags & ARC_CAP_MATCH) have |= ARC_FEAT_MATCH | ARC_FEAT_SERVER | ARC_FEAT_WORLD | ARC_FEAT_SESSIONS;
+  if (c.flags & ARC_CAP_MATCH) have |= ARC_FEAT_MATCH | ARC_FEAT_SERVER | ARC_FEAT_SESSIONS;
 #ifndef ARCLET_STUDIO_QEMU
   // The runtime flag is per trusted launch; installation can advertise support
   // without pre-authorizing a game or requiring the console to be online.

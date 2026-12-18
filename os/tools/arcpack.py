@@ -317,10 +317,12 @@ def manifest_with_policy(name, meta_path, ram):
     f_use = bits(uses.get("features", []), FEATURES, "feature") | f_req
     if meta.get("server"):
         f_use |= FEATURES["match"] | FEATURES["server"]
+    if "world" in meta:
+        die("Worlds is retired; use sessions and Cloud Database")
     if "sessions" in meta:
         policy = meta["sessions"]
         flags = {"player_create", "relay", "wasm", "save"}
-        if ("world" in meta or not isinstance(policy, dict)
+        if (not isinstance(policy, dict)
                 or set(policy) != flags | {"max_players"}
                 or any(type(policy[k]) is not bool for k in flags)
                 or type(policy["max_players"]) is not int or not 1 <= policy["max_players"] <= 32
@@ -329,15 +331,6 @@ def manifest_with_policy(name, meta_path, ram):
             die("invalid sessions policy or incompatible server")
         f_req |= 256
         f_use |= 256 | FEATURES["match"]
-    if "world" in meta:
-        world = meta["world"]
-        if (not meta.get("server") or not isinstance(world, dict)
-                or set(world) != {"max_players", "player_servers"}
-                or type(world["max_players"]) is not int or not 1 <= world["max_players"] <= 32
-                or type(world["player_servers"]) is not bool):
-            die("world requires server, max_players (1..32) and player_servers (boolean)")
-        f_req |= 128
-        f_use |= 128
     a_req = int(req.get("axes", 0))
     a_use = max(int(uses.get("axes", 0)), a_req)
     titles = meta.get("name", {})
@@ -352,6 +345,8 @@ def manifest_with_policy(name, meta_path, ram):
     ram_min = int(meta.get("ram", ram))
     ram_wanted = int(meta.get("ram_wanted", ram_min))
     encoded = 0
+    if "world" in meta:
+        die("Worlds is retired; use sessions and Cloud Database")
     if "sessions" in meta:
         encoded = 0x53010000 | (policy["max_players"] << 8)
         for i, key in enumerate(("player_create", "relay", "wasm", "save")):

@@ -60,30 +60,50 @@ def sessions(base, session, meta, args):
         request = dict(session, action=name, game=meta["id"], version=version,
                        limit=limit, public=bool(flags & 1), late=bool(flags & 2), cursor=cursor,
                        operation=modes[mode], code=string(code), text=string(tag), detail=string(save), nick=string(nick))
-        if action>=13:
+        if action>=27:
+            if len(data)!=157 or data[-1]!=0:
+                raise ValueError("Invalid Runtime instance frame")
+            instance_key=data[92:].split(b"\0",1)[0].decode("utf-8")
+            if not instance_key:
+                raise ValueError("Empty instance key")
+            request.update(detail=instance_key)
+        elif action>=24:
+            if len(data)!=157:
+                raise ValueError("Invalid matchmaking frame")
+            queue_id = string(data[92:])
+            if action!=24 and not re.fullmatch("[a-f0-9]{64}",queue_id):
+                raise ValueError("Invalid matchmaking ticket")
+            request.update(code=queue_id)
+        elif action>=13:
             request.update(operation=("wasm" if meta.get("server") else "relay") if action==19 else "")
         elif action==12:
             request.update(job=0, operation=data[92:].hex(), limit=1)
         page = api(base, "lobby", request)
+        if action>=27:
+            instance_id=page["instance"]["id"]
+            code=page.get("lobby",{}).get("code","")
+            packed=struct.pack("<Q13s3x",instance_id,code.encode())
+            host=page.get("matchHost") or urlparse(base).hostname
+            return struct.pack("<i184s65s256s",200,packed,page.get("ticket","").encode(),host.encode())
+        if action>=24:
+            q=page["queue"]
+            states=("","waiting","assigned","cancelled","disabled","expired","ended")
+            code=page.get("lobby",{}).get("code","")
+            packed=struct.pack("<B13s65s",states.index(q["state"]),code.encode(),q.get("ticket","").encode())
+            host=page.get("matchHost") or urlparse(base).hostname
+            return struct.pack("<i184s65s256s",200,packed,page.get("ticket","").encode(),host.encode())
         items = page.get("items", [])[:4]
         next_value,code=page.get("next",0),page.get("code","")
         if 13<=action<=20:
             room=page.get("lobby",{})
             next_value=int(room.get("host",False))+2*int(room.get("started",False))
             code=room.get("code","")
-        if action==21 and len(page.get("items",[]))>4:
-            next_value=items[-1]["id"]
         result = struct.pack("<I13sBB", next_value, code.encode(),
                              len(items), page.get("canCreate", False))
         if action==12:
             raw = bytes.fromhex(page.get("value", ""))
             result = struct.pack("<I13sBB", page.get("next", 0), b"", len(raw), 0)+raw
         for item in items:
-            if action==21:
-                title=item.get("text") if item.get("nick") else "Official"
-                result += struct.pack("<13s25sBBB", str(item["id"]).encode(), title.encode()[:24],
-                                      item.get("online",0),page["capacity"],0)
-                continue
             if 13<=action<=20:
                 result += struct.pack("<13s25sBBB", b"", item["nick"].encode(),item["state"]=="ready",0,0)
                 continue
@@ -115,30 +135,6 @@ def sessions(base, session, meta, args):
                 except OSError:
                     break
             return proc.wait()
-
-
-def world(base, session, meta, args, server=None, create=None, listing=False):
-    major, minor, patch = map(int, meta["version"].split("."))
-    def call(action, **fields):
-        return api(base, "lobby", dict(session, action=action, game=meta["id"],
-                                      version=major << 16 | minor << 8 | patch, **fields))
-
-    if create:
-        server = call("worldCreate", text=create)["next"]
-    if not server:
-        cursor = 0
-        while True:
-            page = call("worldList", cursor=cursor)
-            for item in page["items"]:
-                print(item["id"], item.get("online", 0), "/", page["capacity"],
-                      item["text"], item.get("nick", "Arclet"))
-            cursor = page.get("next")
-            if not cursor or not listing:
-                break
-        if listing:
-            return 0
-        server = input("Server ID: ")
-    return launch(base, meta["id"], call("worldJoin", code=str(server)), args)
 
 
 def play(base, session, meta, mode, count, args):
@@ -188,13 +184,10 @@ def parse_args(argv=None):
     parser.add_argument("--players", type=int, choices=[2, 3, 4], default=2)
     parser.add_argument("--network", default="https://arclet.ostapyrih.com")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--in-game",action="store_true",help="Let the game manage rooms or worlds")
+    group.add_argument("--in-game",action="store_true",help="Let the game manage its Sessions")
     group.add_argument("--host", action="store_const", const="create", dest="mode")
     group.add_argument("--join", dest="mode", metavar="CODE")
     group.add_argument("--resume", action="store_const", const="resume", dest="mode")
-    group.add_argument("--servers", action="store_true")
-    group.add_argument("--server", type=int)
-    group.add_argument("--create-server")
     return parser, parser.parse_args(argv)
 
 
@@ -220,11 +213,6 @@ def main():
     if not args.cloud and not meta.get("sessions") and not meta.get("server") and not any("match" in meta.get(k, {}).get("features", [])
                                           for k in ("requires", "uses")):
         parser.error("This game has no match support")
-    if meta.get("world") and args.mode:
-        parser.error("Use --servers, --server ID or --create-server NAME")
-    if not meta.get("world") and (args.servers or args.server or args.create_server):
-        parser.error("This game has no persistent servers")
-    subprocess.run([sys.executable, ROOT / "os/tools/sim_build.py", args.game], check=True)
     folder = Path.home() / ".arclet" / "os/tools"
     if base!="https://arclet.ostapyrih.com":
         folder /= sha256(base.encode()).hexdigest()[:16]
@@ -232,10 +220,8 @@ def main():
 
     def launch_client(client):
         session, cloud, params = client
-        if meta.get("sessions") or args.in_game or (meta["id"] in ("online-race","pixel-yard","tap-race") and not (args.mode or args.server or args.servers or args.create_server)):
+        if meta.get("sessions") or args.in_game or (meta["id"] in ("online-race","tap-race") and not args.mode):
             status = sessions(base,session,meta,params)
-        elif meta.get("world"):
-            status = world(base,session,meta,params,args.server,args.create_server,args.servers)
         elif meta.get("server") or any("match" in meta.get(k,{}).get("features",[]) for k in ("requires","uses")):
             status = play(base,session,meta,args.mode or "quick",args.players,params)
         else:

@@ -70,7 +70,7 @@ def case(name, blob, expect, system=""):
 
 
 case("root_signed", sign(module(), root), OK, "s")
-case("pre_frozen_abi", sign(module(abi=(major, 0)), root), BAD_ABI)
+case("older_abi", sign(module(abi=(major, minor - 1)), root), BAD_ABI)
 case("newer_abi", sign(module(abi=(major, minor + 1)), root), BAD_ABI)
 case("different_abi_family", sign(module(abi=(major + 1, minor)), root), BAD_ABI)
 resource = b"map!" + bytes(128 * 1024 - 4) + b"end"
@@ -182,27 +182,35 @@ L = os.path.join(ROOT, "os", "kernel", "loader")
 include = Path(ROOT) / "build/toolchain/sdk/engine/include"
 
 
-def build_loader(output, api_include, signer=True):
+def build_loader(output, api_include, signer=True, layout=True):
     flags = [f'-DARCLET_TEST_SIGNER_HEX="{test_pub.hex()}"'] if signer else []
+    if layout:  # the checked-in layout describes the pinned SDK only
+        flags += ["-include", "engine/native_abi_layout.h"]
     subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", '-DARCLET_VERSION="0.1.41"', *flags, "-I", tmp, "-I", os.path.join(ROOT, "os"),
-                    "-I", str(api_include), "-I", ROOT, "-include", "engine/native_abi_0_1.h",
+                    "-I", str(api_include), "-I", ROOT,
                     os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
                     os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", output], check=True)
 
 
 def check_fixture(loader):
+    # A correctly signed game built for ABI 0.1 is refused: until 1.0 games are
+    # rebuilt for each ABI minor instead of being kept compatible.
     for arch in ("esp32", "esp32s3"):
-        print(f"Frozen signed ABI 0.1 package on {arch}", flush=True)
-        subprocess.run([loader, str(fixture_arc), "0"],
+        print(f"Signed ABI 0.1 package on {arch} is refused", flush=True)
+        subprocess.run([loader, str(fixture_arc), str(BAD_ABI)],
                        env=dict(os.environ, ARCLET_LOADER_TEST_ARCH=arch), check=True)
 
 
 build_loader(exe, include)
 subprocess.run([exe] + cases, check=True)
 check_fixture(exe)
+# A firmware without a configured test signer refuses private tests.
+unconfigured_exe = os.path.join(tmp, "unconfigured_loader_test")
+build_loader(unconfigured_exe, include, signer=False)
+subprocess.run([unconfigured_exe, os.path.join(tmp, "unsigned.arc"), str(UNSIGNED)], check=True)
 
 # In this test only, model a future SDK minor whose sole change is an appended
-# slot. Run the actual production loader over exactly the same signed file.
+# slot. A module built for the current minor does not run there either.
 future_include = Path(tmp) / "future-sdk"
 shutil.copytree(include, future_include)
 header = future_include / "arclet/system_api.h"
@@ -212,6 +220,8 @@ new = new.replace("} SystemApi;", "  void (*test_only_future_append)(void);\n} S
 assert new != old and f"#define ARCLET_ABI_MINOR {minor + 1}" in new
 header.write_text(new)
 future_exe = os.path.join(tmp, "future_loader_test")
-build_loader(future_exe, future_include, signer=False)
-subprocess.run([future_exe, os.path.join(tmp, "unsigned.arc"), str(UNSIGNED)], check=True)
+build_loader(future_exe, future_include, signer=False, layout=False)
+current_minor = os.path.join(tmp, "current_minor.arc")
+shutil.copyfile(os.path.join(tmp, "root_signed.arc"), current_minor)
+subprocess.run([future_exe, current_minor, str(BAD_ABI)], check=True)
 check_fixture(future_exe)

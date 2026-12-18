@@ -15,9 +15,9 @@ const SystemApi *arc_sys;
 int main() {
   SystemApi api{};
   arc_sys = &api;
-  api.gfx_sprite = [](const ArcSprite *sprite, uint32_t frame, int x, int y, uint32_t flags) {
+  api.gfx_draw = [](int32_t image, uint32_t frame, int x, int y, uint32_t flags) {
     assert(calls_count < 4);
-    calls[calls_count++] = {sprite, frame, x, y, 0, flags};
+    calls[calls_count++] = {image, frame, x, y, 0, flags};
   };
   api.gfx_camera = [](int x, int y) { camera_call = {x, y}; };
   Animation a{3, 100};
@@ -42,7 +42,7 @@ int main() {
                                0, 0, ARC_NO_COLOR, 0, 0,
                                0, 0, 0, 0, 0};
   constexpr ArcSprite tile{8, 6, 4, ARC_NO_COLOR, 2, nullptr};
-  const ArcTilemap map{&tile, 5, 4, cells};
+  const ArcTilemap map{5, 4, tile.w, tile.h, cells};
   auto wall = [](uint8_t id) { assert(id != ARC_NO_COLOR); return id == 1; };
   Rect body{0, 0, 5, 8};
   assert(move(map, body, 33, 6, wall) && body.x == 11 && body.y == 6);
@@ -70,7 +70,7 @@ int main() {
   camera = follow(map, {32, 18, 8, 6}, 128, 64);
   assert(camera.x == 0 && camera.y == 0);
 
-  const ArcTilemap outdoors{&tile, 32, 32, nullptr};
+  const ArcTilemap outdoors{32, 32, tile.w, tile.h, nullptr};
   follow(outdoors, {120, 80, 8, 8}, 128, 64).apply();
   assert(camera_call.x == 60 && camera_call.y == 52);
   follow(outdoors, {120, 80, 8, 8}, 160, 120).apply();
@@ -81,17 +81,17 @@ int main() {
   assert(camera_call.x == 96 && camera_call.y == 72);
 
   ActorSprite batch[] = {
-      {&tile, 1, 21, 4, 17, ARC_FLIP_X}, {&tile, 0, 9, 7, 9},
-      {&tile, 0, 15, 2, 17}, {nullptr, 0, 99, 99, 0},
+      {5, 1, 21, 4, 17, ARC_FLIP_X}, {5, 0, 9, 7, 9},
+      {5, 0, 15, 2, 17}, {0, 0, 99, 99, 0},
   };
   drawActors(nullptr, 0);
   drawActors(batch, 4);
   assert(calls_count == 3 && calls[0].x == 9 && calls[1].x == 21 && calls[2].x == 15);
-  assert(calls[1].sprite == &tile && calls[1].frame == 1 && calls[1].y == 4 && calls[1].flags == ARC_FLIP_X);
+  assert(calls[1].image == 5 && calls[1].frame == 1 && calls[1].y == 4 && calls[1].flags == ARC_FLIP_X);
 
   // Subpixel movement agrees when a frame is split, including signed deltas.
   constexpr uint8_t open_cells[20] = {};
-  const ArcTilemap open{&tile, 5, 4, open_cells};
+  const ArcTilemap open{5, 4, tile.w, tile.h, open_cells};
   Rect fast{10, 10, 4, 4}, split = fast;
   Motion one_step, many_steps;
   assert(one_step.step(open, fast, 60, -35, 100, wall));
@@ -163,7 +163,7 @@ int main() {
                                           0, 0, 0, 0, 0,
                                           0, 0, 0, 0, 0};
   const ArcSprite square{8, 8, 4, ARC_NO_COLOR, 2, nullptr};
-  const ArcTilemap platform{&square, 5, 5, platform_cells};
+  const ArcTilemap platform{5, 5, square.w, square.h, platform_cells};
   body = {12, 12, 4, 4};
   assert(!grounded(platform, body, wall));  // Only right/bottom corner touches.
   ++body.x;

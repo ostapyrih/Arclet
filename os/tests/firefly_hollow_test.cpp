@@ -37,8 +37,9 @@ void play(bool mono_display, uint32_t tail) {
   api.buttons_pressed = []() -> uint16_t { return 0; };
   api.frame_count = []() -> uint32_t { return index; };
   api.gfx_camera = [](int, int) {};
-  api.gfx_tilemap = [](const ArcTilemap *, int, int) {};
-  api.gfx_sprite = [](const ArcSprite *, uint32_t, int, int, uint32_t) {};
+  api.gfx_image = [](const ArcSprite *) -> int32_t { return 1; };
+  api.gfx_tilemap = [](int32_t, const ArcTilemap *, int, int) {};
+  api.gfx_draw = [](int32_t, uint32_t, int, int, uint32_t) {};
   api.gfx_fill_rect = [](int, int, int, int, uint32_t) {};
   api.text_draw = [](const char *text, int, int, uint32_t, uint32_t) { score = text[0] - '0'; return 0; };
   api.gfx_end_frame = [] {};

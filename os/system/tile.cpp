@@ -106,8 +106,8 @@ void tile(const char *id, const char *title, const uint8_t *icon, bool playable,
   } else {
     char letters[9];
     initials(title, letters);
-    const ArcFont *font = size >= 36 ? s.font_builtin(ARC_FONT_LARGE) : look.font;
-    s.text_font(font);
+    const ArcFont *font = size >= 36 ? s.font_data(ARC_FONT_LARGE) : look.font;
+    s.text_font(s.gfx_font(font));
     const int cx = x + size / 2, ty = y + (size - font->h) / 2 + 1;
     if (look.mono) {
       if (selected) box(x, y, size, size, r, 7);
@@ -119,7 +119,7 @@ void tile(const char *id, const char *title, const uint8_t *icon, bool playable,
       s.text_draw(letters, cx + 1, ty + 1, 0, ARC_ALIGN_CENTER);
       s.text_draw(letters, cx, ty, 7, ARC_ALIGN_CENTER);
     }
-    s.text_font(look.font);
+    s.text_font(s.gfx_font(look.font));
   }
   if (!playable) {
     const int br = size >= 30 ? 4 : 3;

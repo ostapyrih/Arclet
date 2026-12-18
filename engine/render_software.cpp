@@ -124,6 +124,21 @@ class Software final : public RenderBackend {
     }
   }
 
+  void rgb565(const uint16_t *px, int w, int h, int x, int y, uint32_t flags,
+              const uint8_t lut[4096]) override {
+    if (!t_) return;
+    if (x >= cx1_ || y >= cy1_ || x + w <= cx0_ || y + h <= cy0_) return;
+    const int ys = y < cy0_ ? cy0_ - y : 0, ye = y + h > cy1_ ? cy1_ - y : h;
+    const int xs = x < cx0_ ? cx0_ - x : 0, xe = x + w > cx1_ ? cx1_ - x : w;
+    for (int j = ys; j < ye; j++) {
+      const uint16_t *row = px + size_t((flags & ARC_FLIP_Y) ? h - 1 - j : j) * w;
+      for (int i = xs; i < xe; i++) {
+        const uint16_t c = row[(flags & ARC_FLIP_X) ? w - 1 - i : i];
+        put(x + i, y + j, lut[((c >> 4) & 0xF00) | ((c >> 3) & 0xF0) | ((c >> 1) & 0xF)]);
+      }
+    }
+  }
+
   void glyph(const ArcFont &f, int index, int x, int y, uint8_t c) override {
     const int rb = (f.w + 7) / 8;
     const uint8_t *bits = f.bitmaps + size_t(index) * rb * f.h;
@@ -131,8 +146,6 @@ class Software final : public RenderBackend {
       for (int col = 0; col < f.w; col++)
         if (bits[r * rb + col / 8] & (0x80 >> (col & 7))) plot(x + col, y + r, c);
   }
-
-  uint8_t readPixel(int x, int y) override { return t_ ? get(b_, t_->stride, t_->bpp, x, y) : 0; }
 
   SurfacePixels finish() override {
     SurfacePixels p;
@@ -185,13 +198,17 @@ namespace {
 const uint8_t kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 }
 
+// ARC_FX_PIXELATE: every pixel of a block shows the block's top-left one.
+inline int block(int v, int n) { return n > 1 ? v - v % n : v; }
+
 void frameToMono(const FrameRef &f, uint8_t out[1024]) {
   memset(out, 0, 1024);
   const int stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
   const int w = f.w < 128 ? f.w : 128, h = f.h < 64 ? f.h : 64;
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
-      const uint8_t level = f.mono_levels[get(f.pixels, stride, f.bpp, x, y)];
+      const uint8_t level =
+          f.mono_levels[get(f.pixels, stride, f.bpp, block(x, f.pixelate), block(y, f.pixelate))];
       if (level > kBayer[y & 3][x & 3]) out[(y >> 3) * 128 + x] |= uint8_t(1 << (y & 7));
     }
 }
@@ -202,8 +219,31 @@ int fitScale(int src_w, int src_h, int out_w, int out_h) {
   return s;
 }
 
+namespace {
+// ARC_FX_SCANLINES: darken a panel row by strength/256.
+void darken(uint16_t *row, int n, int strength) {
+  const int keep = 256 - strength;
+  for (int i = 0; i < n; i++) {
+    const uint16_t c = row[i];
+    row[i] = uint16_t(((((c >> 11) * keep) >> 8) << 11) | (((((c >> 5) & 63) * keep) >> 8) << 5) |
+                      (((c & 31) * keep) >> 8));
+  }
+}
+void rowWithoutEffects(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
+                       uint16_t *row);
+}  // namespace
+
 void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
                     uint16_t *row) {
+  rowWithoutEffects(f, out_y, out_w, out_h, scale, border, row);
+  // Darken the last panel row of each canvas row, or every other row when not scaled.
+  if (f.scanlines && (scale > 1 ? out_y % scale == scale - 1 : out_y & 1)) darken(row, out_w, f.scanlines);
+}
+
+namespace {
+void rowWithoutEffects(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
+                       uint16_t *row) {
+  const int n = f.pixelate;
   if (f.fit_to_panel || f.w > out_w || f.h > out_h) {
     const int w = std::max(1, std::min(out_w, f.w * out_h / f.h));
     const int h = std::max(1, std::min(out_h, f.h * out_w / f.w));
@@ -212,7 +252,7 @@ void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scal
     if (y >= 0 && y < h) {
       const int sy = y * f.h / h, stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
       for (int x = 0; x < w; x++)
-        row[left + x] = f.palette[get(f.pixels, stride, f.bpp, x * f.w / w, sy)];
+        row[left + x] = f.palette[get(f.pixels, stride, f.bpp, block(x * f.w / w, n), block(sy, n))];
     }
     return;
   }
@@ -223,11 +263,12 @@ void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scal
   int x = 0;
   for (; x < ox; x++) row[x] = border;
   for (int i = 0; i < f.w; i++) {
-    const uint16_t c = f.palette[get(f.pixels, stride, f.bpp, i, y)];
+    const uint16_t c = f.palette[get(f.pixels, stride, f.bpp, block(i, n), block(y, n))];
     for (int k = 0; k < scale; k++) row[x++] = c;
   }
   for (; x < out_w; x++) row[x] = border;
 }
+}  // namespace
 
 void monoRowRgb565(const uint8_t *frame, int out_y, int out_w, int out_h, int scale, uint16_t fg,
                    uint16_t bg, uint16_t border, uint16_t *row) {

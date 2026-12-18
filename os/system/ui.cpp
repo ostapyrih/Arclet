@@ -35,7 +35,7 @@ void statusBar(const char *title) {
   const uint32_t ink = L.mono ? 7 : 6;
   const int y = L.compact ? 1 : 3;
   if (!L.mono) fill(0, 0, L.w, L.bar_h, 0);
-  S->text_font(L.small);
+  S->text_font(S->gfx_font(L.small));
 
   // battery
   char b[16];
@@ -84,7 +84,7 @@ void statusBar(const char *title) {
   char name[96];
   if (room >= S->text_width("..")) text(fit(title, room, name, sizeof name), L.pad, y, ink);
   if (L.mono) fill(0, L.bar_h - 2, L.w, 1, 7);
-  S->text_font(L.font);
+  S->text_font(S->gfx_font(L.font));
 }
 
 void pill(const char *label, int cx, int y, bool on) {
@@ -104,8 +104,8 @@ bool begin(const SystemApi *sys) {
   L.h = S->gfx_height();
   L.mono = S->display_class() != ARC_DISPLAY_COLOR;
   L.compact = L.w < 160 || L.h < 120;
-  L.font = S->font_builtin(ARC_FONT_MAIN);
-  L.small = S->font_builtin(ARC_FONT_SMALL);
+  L.font = S->font_data(ARC_FONT_MAIN);
+  L.small = S->font_data(ARC_FONT_SMALL);
   L.pad = 3;
   L.bg = 0, L.fg = 7;
   if (L.mono) {
@@ -198,9 +198,9 @@ void progress(int x, int y, int w, int percent) {
   if (percent) box(x + 2, y + 2, (w - 4) * percent / 100, h - 4, L.mono ? 1 : 3, L.accent);
   char b[8];
   snprintf(b, sizeof b, "%d%%", percent);
-  S->text_font(L.small);
+  S->text_font(S->gfx_font(L.small));
   text(b, x + w / 2, y + h + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-  S->text_font(L.font);
+  S->text_font(S->gfx_font(L.font));
 }
 
 // ---------------- whole screens
@@ -423,10 +423,10 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
     // the field: prompt, then the end of the text with a blinking cursor
     const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
     if (!L.mono) box(2, fy, L.w - 4, fh, 4, 1);
-    S->text_font(L.small);
+    S->text_font(S->gfx_font(L.small));
     const int pw = S->text_width(prompt) + 4;
     text(prompt, 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6);
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     char stars[kMax];
     const char *shown = typed;
     if (hidden) {
@@ -475,9 +475,9 @@ void working(const char *title, const char *message, int percent, const char *hi
     text(fit(message, L.w - 8, fitted, sizeof fitted), L.w / 2, cy - L.font->h - 4, L.fg, ARC_ALIGN_CENTER);
     progress((L.w - w) / 2, cy, w, percent);
     if (hint) {
-      S->text_font(L.small);
+      S->text_font(S->gfx_font(L.small));
       S->text_box(hint, 4, cy + (L.mono ? 7 : 10) + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-      S->text_font(L.font);
+      S->text_font(S->gfx_font(L.font));
     }
   }
   S->gfx_end_frame();

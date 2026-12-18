@@ -2,17 +2,14 @@
 #include <arclet/system_api.h>
 
 namespace arclet::native_abi {
-// 0.1 is the first frozen native table. Do not silently include older
-// experimental layouts. A major change needs a separate compatibility policy.
-inline constexpr uint16_t kFrozenMajor = 0;
-inline constexpr uint16_t kFirstFrozenMinor = 1;
-static_assert(ARCLET_ABI_MAJOR == kFrozenMajor, "A new major needs its own compatibility policy");
-static_assert(ARCLET_ABI_MINOR >= kFirstFrozenMinor);
+// Until 1.0 the native table changes freely between minors (slots are added,
+// removed and reordered), so a module runs only on the minor it was built for.
+// Games and apps are rebuilt with each SDK instead of being kept compatible.
+static_assert(ARCLET_ABI_MAJOR == 0, "1.0 needs a compatibility policy");
 
 constexpr bool accepts(uint16_t major, uint16_t required_minor,
                        uint16_t available_major = ARCLET_ABI_MAJOR,
                        uint16_t available_minor = ARCLET_ABI_MINOR) {
-  return major == available_major && available_major == kFrozenMajor &&
-         required_minor >= kFirstFrozenMinor && required_minor <= available_minor;
+  return major == available_major && required_minor == available_minor;
 }
 }  // namespace arclet::native_abi

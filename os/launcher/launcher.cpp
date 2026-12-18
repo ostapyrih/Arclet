@@ -44,9 +44,9 @@ void setupLook() {
   L.w = S->gfx_width();
   L.h = S->gfx_height();
   L.compact = L.w < 160 || L.h < 120;
-  L.font = S->font_builtin(ARC_FONT_MAIN);
-  L.small = S->font_builtin(ARC_FONT_SMALL);
-  L.large = S->font_builtin(ARC_FONT_LARGE);
+  L.font = S->font_data(ARC_FONT_MAIN);
+  L.small = S->font_data(ARC_FONT_SMALL);
+  L.large = S->font_data(ARC_FONT_LARGE);
   L.pad = 3;
   if (L.mono) {
     L.bar_h = L.small->h + 3;
@@ -264,7 +264,7 @@ int battery(int right, int y, int reading, bool power) {
   char b[8];
   if (unknown) snprintf(b, sizeof b, "--");
   else snprintf(b, sizeof b, "%d%%", bat);
-  S->text_font(L.small);
+  S->text_font(S->gfx_font(L.small));
   S->text_draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
   const int left = x - 3 - S->text_width(b);
   return power ? boltIcon(left - 2, y, L.mono ? 7 : 6) : left;
@@ -288,7 +288,7 @@ int wifiIcon(int right, int y, NetInfo::State state, bool blink) {
 void statusBar(const std::string &title, const StatusBarState &state) {
   // Not offset: the bar stays put while the screen below slides in.
   if (!L.mono) S->gfx_fill_rect(0, 0, L.w, L.bar_h, 0);
-  S->text_font(L.small);
+  S->text_font(S->gfx_font(L.small));
   const int y = L.compact ? 1 : 3;
   const int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery, state.power) - 4, y, state.wifi, state.blink);
   char clock[6] = "--:--";
@@ -305,7 +305,7 @@ void statusBar(const std::string &title, const StatusBarState &state) {
     S->text_draw(fit(title, titleWidth).c_str(), L.pad, y, ink, ARC_ALIGN_LEFT);
   }
   if (L.mono) S->gfx_fill_rect(0, L.bar_h - 2, L.w, 1, 7);
-  S->text_font(L.font);
+  S->text_font(S->gfx_font(L.font));
 }
 
 void statusBar(const std::string &title) { statusBar(title, statusBarState(S->millis())); }
@@ -474,7 +474,7 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const s
   const int r = size / 6;
   const std::string ini = initials(g.title);
   const ArcFont *f = size >= 36 ? L.large : L.font;
-  S->text_font(f);
+  S->text_font(S->gfx_font(f));
   const int ty = y + (size - f->h) / 2 + 1;
 
   const bool drawIcon = size > 4 && icon.size() == 256;
@@ -520,7 +520,7 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const s
     if (L.mono) S->gfx_circle(x + size - br + OX, y + br + OY, br, 7);
     fill(x + size - br, y + 2, 1, br - 1, 7);
   }
-  S->text_font(L.font);
+  S->text_font(S->gfx_font(L.font));
 }
 
 // ---- pills and dialogs
@@ -560,7 +560,7 @@ int dialog(const std::string &title, const std::string &message, const std::vect
     const int bx = m, by = L.bar_h + (L.compact ? 1 : 6), bw = L.w - 2 * m, bh = L.h - by - (L.compact ? 1 : 8);
     if (L.mono) rframe(bx, by, bw, bh, 4, 1, 7, 0);
     else rbox(bx, by, bw, bh, 6, 1);
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     S->text_box(message.c_str(), bx + 6 + OX, by + (L.compact ? 3 : 8) + OY, bw - 12, 7, ARC_ALIGN_CENTER);
     const int py = by + bh - L.font->h - (L.compact ? 5 : 9);
     for (int i = 0; i < n; i++) pill(buttons[i], bx + bw * (2 * i + 1) / (2 * n), py, i == sel);
@@ -596,13 +596,13 @@ void drawCompanionDownload(const CompanionDownload &download, uint32_t now) {
   const int barX = x + 7, barY = y + h - barHeight - 6, barWidth = w - 14;
   rframe(x, y, w, h, 5, 1, 7, L.mono ? 0 : 5);
 
-  S->text_font(L.font);
+  S->text_font(S->gfx_font(L.font));
   std::string title = download.title;
   for (char &c : title)
     if (uint8_t(c) < 32 || c == 127) c = ' ';
   if (!title.empty()) text(fit(title, w - 12), L.w / 2, y + 5, 7, ARC_ALIGN_CENTER);
 
-  S->text_font(L.small);
+  S->text_font(S->gfx_font(L.small));
   const int labelY = barY - L.small->h - 2;
   text(T(S_DOWNLOADING), barX, labelY, 7);
   rframe(barX, barY, barWidth, barHeight, 2, 1, 7, 0);
@@ -617,7 +617,7 @@ void drawCompanionDownload(const CompanionDownload &download, uint32_t now) {
     const int tick = (now / 16) % (2 * travel);
     fill(barX + 2 + std::min(tick, 2 * travel - tick), barY + 2, span, barHeight - 4, L.mono ? 7 : 9);
   }
-  S->text_font(L.font);
+  S->text_font(S->gfx_font(L.font));
 }
 
 int carousel(const std::string &head, const std::function<std::vector<Card>()> &build, int &sel,
@@ -707,7 +707,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
         fill(x + 8, cy0 - grow + 1, cw - 16, 1, 7);
         fg = 7;
       }
-      S->text_font(L.font);
+      S->text_font(S->gfx_font(L.font));
       const int label_w = cw - 8;
       std::string first, last = c.title;
       if (S->text_width(c.title.c_str()) > label_w) {
@@ -723,19 +723,19 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
       }
       const int icy = cy0 + (L.compact ? 16 : 32) + (on ? bob : 0) - (first.empty() ? 0 : L.font->h / 2);
       if (!c.glyph.empty()) {
-        S->text_font(L.large);
+        S->text_font(S->gfx_font(L.large));
         text(c.glyph, x + cw / 2, icy - L.large->h / 2, fg, ARC_ALIGN_CENTER);
       } else {
         icon(c.icon, x + cw / 2 + OX, icy, isz, fg, L.mono ? (focus ? 7 : 0) : (focus ? c.color : 5));
       }
-      S->text_font(L.font);
+      S->text_font(S->gfx_font(L.font));
       const int ty = cy0 + ch - (L.compact ? 12 : (c.sub.empty() ? 20 : 25));
       if (!first.empty()) text(first, x + cw / 2, ty - L.font->h - 1, fg, ARC_ALIGN_CENTER);
       text(fit(last, label_w), x + cw / 2, ty, fg, ARC_ALIGN_CENTER);
       if (!c.sub.empty() && !L.compact) {
-        S->text_font(L.small);
+        S->text_font(S->gfx_font(L.small));
         text(fit(c.sub, cw - 8), x + cw / 2, ty + L.font->h + 2, 6, ARC_ALIGN_CENTER);
-        S->text_font(L.font);
+        S->text_font(S->gfx_font(L.font));
       }
     }
     // page dots
@@ -863,10 +863,10 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     // the field: prompt, then the end of the text with a blinking cursor
     const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
     if (!L.mono) rbox(2, fy, L.w - 4, fh, 4, 1);
-    S->text_font(L.small);
+    S->text_font(S->gfx_font(L.small));
     const int pw = S->text_width(prompt.c_str()) + 4;
     S->text_draw(prompt.c_str(), 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     std::string shown = hidden ? std::string(text_.size(), '*') : text_;
     const int room = L.w - 10 - pw - 6;
     while (!shown.empty() && S->text_width(shown.c_str()) > room) {
@@ -879,7 +879,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     if ((S->millis() / 400) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
     if (L.mono) S->gfx_fill_rect(0, fy + fh, L.w, 1, 7);
     // the keys
-    S->text_font(kf);
+    S->text_font(S->gfx_font(kf));
     const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kh = L.compact ? 9 : 13;
     const int kx = (L.w - kw * 10) / 2;
     for (int r = 0; r < 5; r++) {
@@ -900,7 +900,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
                      ARC_ALIGN_CENTER);
       }
     }
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     S->gfx_end_frame();
   }
 }
@@ -923,7 +923,7 @@ void joinScreen(const std::string &ssid) {
     const int bob = L.mono ? 0 : int(sinf(float(S->millis() % 1400) * (6.2831853f / 1400)) * 2.0f);
     if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 12 : 22, 3);
     icon(I_NETWORK, L.w / 2, cy + bob, L.compact ? 18 : 28, 7, L.mono ? 0 : 3);
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     S->text_box((std::string(T(S_CONNECTING)) + " " + ssid + "...").c_str(), 4 + OX, (L.compact ? 40 : 76) + OY, L.w - 8, 7,
                 ARC_ALIGN_CENTER);
     OY = 0;
@@ -999,7 +999,7 @@ void installScreen() {
     }
     S->gfx_clear(L.bg);
     statusBar(T(S_SYSTEM_UPDATE));
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     const bool restarting = u.state == UpdateInfo::RESTARTING;
     const int cy = L.h / 2 - (L.mono ? 6 : 10);
     S->text_draw(restarting ? T(S_RESTARTING) : (std::string(T(S_DOWNLOADING)) + " " + u.version).c_str(), L.w / 2,
@@ -1011,10 +1011,10 @@ void installScreen() {
     if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 11);
     char b[8];
     snprintf(b, sizeof b, "%d%%", pct);
-    S->text_font(L.small);
+    S->text_font(S->gfx_font(L.small));
     S->text_draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
     S->text_box(T(S_DONT_POWER_OFF), 4, cy + bh + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     S->gfx_end_frame();
   }
 }
@@ -1084,7 +1084,7 @@ bool storeInstallScreen(const StoreGame &g) {
     }
     S->gfx_clear(L.bg);
     statusBar(T(S_STORE));
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     const int cy = L.h / 2 - (L.mono ? 4 : 8);
     S->text_draw(fit(std::string(T(S_INSTALLING)) + " " + g.title, L.w - 8).c_str(), L.w / 2, cy - L.font->h - 4,
                  L.fg, ARC_ALIGN_CENTER);
@@ -1095,9 +1095,9 @@ bool storeInstallScreen(const StoreGame &g) {
     if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
     char b[8];
     snprintf(b, sizeof b, "%d%%", pct);
-    S->text_font(L.small);
+    S->text_font(S->gfx_font(L.small));
     S->text_draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     S->gfx_end_frame();
   }
 }
@@ -1164,7 +1164,7 @@ std::string openSystemApp(const char *id, const char *title) {
     lastDrawAt = now;
     S->gfx_clear(L.bg);
     statusBar(T(S_STORE));
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     S->text_draw(T(S_LOADING_STORE), L.w / 2, L.h / 2 - L.font->h / 2, L.fg, ARC_ALIGN_CENTER);
     S->gfx_end_frame();
   }
@@ -1359,7 +1359,7 @@ void showBoot(const SystemApi *sys) {
   for (int y = 0; y < 8; ++y)
     for (int x = 0; x < 10; ++x)
       if (mark[y][x] == '#') sys->gfx_fill_rect(49 + x * scale, 11 + y * scale, scale, scale, 7);
-  sys->text_font(sys->font_builtin(ARC_FONT_LARGE));
+  sys->text_font(ARC_FONT_LARGE);
   sys->text_draw("Arclet", 64, 41, 7, ARC_ALIGN_CENTER);
   uint8_t mono[128 * 64 / 8];
   engine::frameToMono(engine::gfxSwap(), mono);
@@ -1479,7 +1479,7 @@ bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
     if (H->navigation() & ARC_BTN_B) return true;
     S->gfx_clear(L.bg);
     statusBar("Java ME");
-    S->text_font(L.font);
+    S->text_font(S->gfx_font(L.font));
     S->text_box(T(S_CHECKING), L.pad, L.h / 2, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
     S->gfx_end_frame();
   }

@@ -69,7 +69,7 @@ def read_arc(path):
                 not f_req & 256 or not policy & 6 or bool(policy & 4) != server or policy & 8 and not server):
             sys.exit(f"invalid sessions header in {path}")
         extra["sessions"] = dict(max_players=capacity, player_create=bool(policy & 1),
-                                 relay=bool(policy & 2), wasm=server, save=bool(policy & 8))
+                                 relay=bool(policy & 2), wasm=server)
     return {
         **extra,
         "id": gid.rstrip(b"\0").decode(), "version": f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
@@ -127,9 +127,13 @@ def entry(game_dir, arc_path, base_url, out):
          "source_url": meta.get("source_url", ""), "min_system": meta.get("min_system", "0.0.0")}
     e.update(arc)
     if "sessions" in meta:
-        if "sessions" in arc and arc["sessions"] != meta["sessions"]:
+        if not isinstance(meta["sessions"], dict):
+            sys.exit("invalid sessions policy metadata")
+        # Strip retired metadata before comparing or emitting the active policy.
+        sessions = {k: v for k, v in meta["sessions"].items() if k != "save"}
+        if "sessions" in arc and arc["sessions"] != sessions:
             sys.exit("sessions policy differs from package")
-        e["sessions"] = meta["sessions"]
+        e["sessions"] = sessions
     if "world" in meta:
         if not arc.get("server"):
             sys.exit("world requires a server segment")

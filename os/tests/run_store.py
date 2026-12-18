@@ -39,15 +39,15 @@ def cert(root, name):
     return out
 
 
-def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0), kind=0):
+def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0), kind=0, policy=0):
     """Header, manifest and segment table: all the catalog reads from a module."""
     m = struct.pack(arccatalog.MANIFEST_FMT, 0x4D435241, 0, struct.calcsize(arccatalog.MANIFEST_FMT),
-                    version[0] << 16 | version[1] << 8 | version[2], 1, modes, 0, 0, buttons, buttons, 0, 2, 9000,
+                    version[0] << 16 | version[1] << 8 | version[2], 1, modes, 0, 0, buttons, buttons, 256 if policy else 0, 2 | (256 if policy else 0), 9000,
                     9000, 0, 0, 0, gid.encode(), gid.encode(), gid.encode(), b"Tester", b"example.org", kind)
     hs, ss = struct.calcsize(arccatalog.HEADER_FMT), struct.calcsize(arccatalog.SEGMENT_FMT)
     major, minor = arcpack.read_abi()
     segs = b"".join(struct.pack(arccatalog.SEGMENT_FMT, a, major, minor, 0, 4, 0, 0, 0, 0) for a in archs)
-    h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 0, hs, hs, len(m), hs + len(m), len(archs), 0)
+    h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 0, hs, hs, len(m), hs + len(m), len(archs), policy)
     return h + m + segs + os.urandom(500)
 
 
@@ -57,6 +57,8 @@ def game(gid, **kw):
     meta = {"id": gid, "name": {"en": gid.title(), "uk": "Гра " + gid}, "description": {"en": "A test"},
             "genre": "test", "license": "MIT", "min_system": kw.pop("min_system", "0.1.0"),
             "per_arch_download": gid == "store"}
+    if "sessions" in kw:
+        meta["sessions"] = kw.pop("sessions")
     if kw.pop("icon", False):
         open(os.path.join(d, "icon.png"), "wb").write(base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC"))
@@ -70,7 +72,11 @@ def game(gid, **kw):
     return d, os.path.join(d, gid + ".arc")
 
 
-GAMES = [game("bounce", icon=True), game("s3only", archs=(2,)), game("future", min_system="9.0.0"), game("store", kind=1)]
+relay_policy = dict(max_players=4, player_create=True, relay=True, wasm=False)
+GAMES = [game("bounce", icon=True),
+         game("s3only", archs=(2,), policy=0x53010403, sessions=relay_policy),
+         game("future", min_system="9.0.0"), game("store", kind=1)]
+
 cases = []
 
 
@@ -94,6 +100,26 @@ def case(name, cat, expect, games=0, mode="-"):
 good = catalog("good")
 bounce = next(g for g in json.load(open(os.path.join(good, "catalog.json")))["games"] if g["id"] == "bounce")
 assert base64.b64decode(bounce["icon_base64"]) == bytes([0xE0]) * 256, "icon should be 16x16 RGB332"
+sessions = next(g["sessions"] for g in json.load(open(os.path.join(good, "catalog.json")))["games"] if g["id"] == "s3only")
+assert sessions == relay_policy, "the signed Store catalog contains only active Sessions policy"
+relay_out = os.path.join(tmp, "sessions-only")
+relay_dir, relay_arc = GAMES[1]
+relay_meta = os.path.join(relay_dir, "game.json")
+with open(relay_meta) as source:
+    manifest = json.load(source)
+with open(relay_meta, "w") as target:
+    json.dump(dict(manifest, sessions=dict(relay_policy, save=True)), target)
+assert arccatalog.make(relay_out, os.path.join(tmp, "project.key"), None, "2026-12-12", [GAMES[1]])[0]["sessions"] == relay_policy
+with open(relay_meta, "w") as target:
+    json.dump(dict(manifest, sessions=dict(relay_policy, max_players=5)), target)
+try:
+    arccatalog.entry(relay_dir, relay_arc, "", relay_out)
+except SystemExit as error:
+    assert str(error) == "sessions policy differs from package"
+else:
+    raise AssertionError("unsigned metadata changed the signed Sessions capacity")
+with open(relay_meta, "w") as target:
+    json.dump(manifest, target)
 case("signed_by_project", good, OK, 4, os.path.join(good, "games", "bounce-0.1.0.arc"))
 case("store_key_with_cert", catalog("store", key="store", cert_path=cert("project", "store")), OK, 4)
 case("cert_for_other_name", catalog("acme", key="store", cert_path=cert("project", "acme")), UNTRUSTED)

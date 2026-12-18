@@ -556,7 +556,7 @@ Arclet CI збирає прошивку й приклади та запуска�
 
 - [`os/`](os/) — ядро, лаунчер, HAL, драйвери, плати й розділи флешу.
 - [`engine/`](engine/) — реалізація рушія; заголовки системного API — в Arclet-SDK.
-- [`hardware/`](hardware/) — плата й корпус Arclet H1.
+- [Arclet-Hardware](https://github.com/ostapyrih/Arclet-Hardware) — плата й корпус Arclet H1 (окремий репозиторій).
 - [`apps/`](apps/) — системні застосунки; [`games/`](games/) — локальні ігри й демо.
 
 SDK, CLI, Studio Core й документація живуть в окремих репозиторіях: [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK), [Arclet-CLI](https://github.com/ostapyrih/Arclet-CLI), [Arclet-Studio](https://github.com/ostapyrih/Arclet-Studio), [Arclet-Docs](https://github.com/ostapyrih/Arclet-Docs). Решта зовнішніх репозиторіїв описана в §7.4.

@@ -47,8 +47,10 @@ An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 Also in the repository: [`games/`](games/) (first-party and ported games), [`apps/`](apps/) (system
 apps on the internal System API and `arc::ui`: Settings, Games, Players, Arclet ID, Friends and Chat are
 built into the firmware, the Store and the Java ME runtime come from the catalog),
-[`third_party/`](third_party/) (firmware’s upstream dependencies), `hardware/` (board design work),
+[`third_party/`](third_party/) (firmware’s upstream dependencies),
 `keys/` (your local signing key, never committed).
+Board design (schematics, PCB, case briefs) lives in its own repository,
+[Arclet-Hardware](https://github.com/ostapyrih/Arclet-Hardware).
 
 ## Developing a game
 

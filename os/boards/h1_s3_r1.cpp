@@ -1,4 +1,4 @@
-// Arclet H1, board rev 1 (hardware/arclet_h1_spec.md): ESP32-S3-WROOM-1-N16R8,
+// Arclet H1, board rev 1 (Arclet-Hardware repo, consoles/h1/s3/docs/arclet_h1_spec.md): ESP32-S3-WROOM-1-N16R8,
 // 320x240 IPS SPI display, all 16 game buttons on a PCA9555 plus a direct HOME
 // button, two Hall-effect analog sticks, I2S amplifier. Class "Full".
 // Not yet built: pins follow the rev 1 pin map draft. `pio run -e h1-s3-r1`.

@@ -42,7 +42,8 @@ Arclet — відкрита портативна ігрова консоль н�
 ```
 
 Ще в репозиторії: [`games/`](games/) (власні й портовані ігри), [`apps/`](apps/) (системні застосунки на внутрішньому System API та `arc::ui`: Settings, Games, Players, Arclet ID, Friends і Chat вшиті в прошивку, Store і Java ME ставляться з каталогу), [`third_party/`](third_party/)
-(сторонній код прошивки), `hardware/` (робота над платою), `keys/` (локальний ключ підпису, не в git).
+(сторонній код прошивки), `keys/` (локальний ключ підпису, не в git).
+Дизайн плат (схеми, PCB, завдання на корпуси) — в окремому репозиторії [Arclet-Hardware](https://github.com/ostapyrih/Arclet-Hardware).
 
 ## Розробка гри
 

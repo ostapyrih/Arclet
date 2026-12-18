@@ -1,5 +1,0 @@
-(sym_lib_table
-  (version 7)
-  (lib (name "arclet")(type "KiCad")(uri "${KIPRJMOD}/max17048.kicad_sym")(options "")(descr ""))
-  (lib (name "arclet_conn")(type "KiCad")(uri "${KIPRJMOD}/arclet_conn.kicad_sym")(options "")(descr ""))
-)

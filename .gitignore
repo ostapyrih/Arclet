@@ -28,8 +28,7 @@ __pycache__/
 /vendor/.sdk-*/
 /vendor/.studio-*/
 
-# KiCad lock files, local history and tool backups
-*.lck
-hardware/kicad/.history/
-hardware/kicad/.mcp-backups/
 *-backups/
+
+# Board designs moved to https://github.com/ostapyrih/Arclet-Hardware; keep a stray local copy out of this repo
+/hardware/

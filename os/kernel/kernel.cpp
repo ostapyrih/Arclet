@@ -348,6 +348,9 @@ class FirmwareHost : public launcher::LauncherHost {
         g.state = have->manifest.game_version < e.version ? launcher::StoreGame::UPDATE : launcher::StoreGame::INSTALLED;
       const char *misfit = store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()));
       if (misfit && !strcmp(misfit, "system")) g.missing = uk ? "новіша система" : "a newer system";
+      else if (misfit && !strcmp(misfit, "abi"))  // built for another ABI minor: older games need a rebuild
+        g.missing = e.abi_minor > ARCLET_ABI_MINOR ? (uk ? "новіша система" : "a newer system")
+                                                   : (uk ? "новіша збірка гри" : "a newer build of the game");
       else if (misfit) g.missing = uk ? "версія для цього чипа" : "a version for this chip";
       else g.missing = missingText(store::manifestOf(e));
       return g;

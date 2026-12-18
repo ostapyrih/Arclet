@@ -118,10 +118,10 @@ void portrait(const Person &p) {
     }
     char line[80], fitted[80];
     snprintf(line, sizeof line, "%s %s", label(p.status), p.game);
-    s.text_font(look.small);
+    s.text_font(s.gfx_font(look.small));
     s.text_draw(ui::fit(line, look.w - 4, fitted, sizeof fitted), look.w / 2, look.h - look.small->h - 1, look.fg,
                 ARC_ALIGN_CENTER);
-    s.text_font(look.font);
+    s.text_font(s.gfx_font(look.font));
     s.gfx_end_frame();
   }
 }

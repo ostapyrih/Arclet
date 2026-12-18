@@ -1,50 +1,38 @@
 # Native game ABI
 
 Arclet publishes separate versions for OS firmware, the game SDK, the
-`.arc` container and the native game function table. The first frozen
-native ABI is **0.1**; it is not the firmware version. An ABI family may
-grow only by appending to `SystemApi`. The loader and Store use the same
-inclusive minor range within that family. The frozen floor is 0.1, not 0.0.
-A package requiring a newer minor is not allowed to start, even if its
-firmware minimum and board capabilities otherwise match.
+`.arc` container and the native game function table. The native ABI is
+**0.2** (SDK 0.1.10); it is not the firmware version. Until 1.0 the ABI is
+not frozen: a new minor may add, remove and reorder `SystemApi` slots and
+change payloads, so a package runs only on firmware with exactly its ABI
+minor. The loader and Store apply the same rule. Games and apps are rebuilt
+with each SDK instead of being kept compatible.
 
-## Stable prefix and data
+## Layout and data
 
-- Existing names, indices, function signatures, calling convention and
-  payload fields cannot move or change meaning. The initial prefix is 85
-  slots with size 344 bytes and alignment 4 on supported Xtensa targets
-  (with two 16-bit version fields). Host pointers are a different size;
+- `engine/native_abi_layout.h` records every slot's index and signature and
+  the payload sizes of the current minor as independent assertions, so a
+  header change cannot move a slot by accident. When a new SDK minor is
+  pinned, regenerate the slot list with `python3 os/tools/abi_layout.py` and
+  review the payload checks by hand. Host pointers are a different size;
   a host simulator is not a native binary-compatibility test.
-- Code may call a newly appended slot only after checking the relevant
-  minimum ABI minor. Whether the platform supports or permits the
-  service is separate; query its capability/status when applicable.
-  Code that needs a new slot must be built and packaged with that
-  minimum minor. Do not infer this from `system_version()`, which returns
-  the firmware build version as an OS-owned string.
 - Return values, numeric mode/button/capability values, and the negative
-  errors declared per API retain their meanings. Prefer additive,
-  independently negotiated functions over changing meanings. `ArcCaps`
-  is a borrowed OS snapshot; check its size before using newly appended
-  fields and do not cache it across frames. Do not widen its existing
-  flags field. Caller-owned `ArcSaveEntry`, `ArcMemoryStats` and
-  `ArcLocal` must not grow in place: use a new structure and function
-  with a size argument if a real need arises.
-- `ArcStrings` 0.1 has exactly two rows, English then Ukrainian, and
+  errors declared per API keep their meanings within a minor. `ArcCaps`
+  is a borrowed OS snapshot; do not cache it across frames.
+- `ArcStrings` has exactly two rows, English then Ukrainian, and
   unknown languages or missing translations fall back to English.
-  A language setting change must not change the shape of an installed
-  game's strings table. Future multi-language assets need their own
-  versioned format, not a larger legacy table.
 - These entrypoints are for the game task, not IRQs or detached threads.
   Asset/sample/song pointers can remain in use after the call; keep data
-  stable for the operation (for sound, until stopped or finished).
-  Borrowed package resource maps and managed game memory expire on game
+  stable for the operation (for sound, until stopped or finished; for a
+  registered image or font, until the game exits). Borrowed package resource
+  maps, managed game memory, image, surface and font numbers expire on game
   exit, including forced HOME. Copy borrowed metadata if it must remain
-  stable and return from `game_main` when exiting. For frame buffers use
-  the existing present/return contract and do not reuse a buffer the OS
-  can still be reading.
-- Game-specific rendering, sprites/tilemaps/physics helpers, SDK 2D
-  helpers and Jet may evolve independently. They do not imply putting
-  their C++ types or internal rendering methods in the OS game table.
+  stable and return from `game_main` when exiting.
+- Rendering follows PLAN 2.7: a game describes what to draw and never reads
+  the finished frame. Sprites are registered once (`gfx_image`) and drawn by
+  number; per-pixel work goes into a game surface (`gfx_surface`); effects are
+  requested by name (`gfx_effect`); `gfx_pick` answers what is under a point.
+  SDK 2D helpers and Jet may evolve independently of the table.
 
 ## Separate compatibility gates
 
@@ -63,17 +51,12 @@ when the game ABI grows.
 
 ## Release checklist
 
-Check the compiled attributes of every frozen slot and the data
-contracts, not just `sizeof`. CI checks the independently recorded 0.1
-prefix in `engine/native_abi_0_1.h`; the host loader regression also
-accepts the immutable signed SDK 0.1 package from both native slices,
-against today's loader and a test-only future ABI with one appended
-slot. Do not rebuild its package under test, re-sign release packages
-to change their ABI number, or change the old parser's architecture or
-signature rules. When intentionally extending the ABI, verify old signed
-packages on native ESP32/S3 (physical boards or real firmware emulation),
-verify newer requirements are refused by older firmware, and check
-listing/installation, normal game exit, save handling and system apps.
-A new major/family requires a deliberate release decision and explicit
-compatibility plan. Partially supported future functionality must remain
-optional, not masquerade as an existing capability.
+CI checks `engine/native_abi_layout.h` against the pinned SDK headers. The
+host loader regression refuses the immutable signed SDK 0.1 package
+(`os/tests/fixtures/native-abi-0.1`) on both native slices, and checks that
+a test-only next minor refuses packages built for the current one. Do not
+rebuild or re-sign that package. When changing the ABI, raise
+`ARCLET_ABI_MINOR`, rebuild every game and system app, check listing,
+installation, normal game exit, save handling and system apps on a board,
+and release the SDK and the OS together. 1.0 freezes the ABI and needs a
+written compatibility policy first.

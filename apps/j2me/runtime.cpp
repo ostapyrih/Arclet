@@ -79,7 +79,7 @@ extern "C" int game_main(const SystemApi *api) {
   midp.width = midp.color ? std::min<int>(240, caps.display_w) : 128;
   midp.height = midp.color ? std::min<int>(240, caps.display_h) : 64;
   midp.configureDisplay(program);
-  midp.font = [](int s) { return sys->font_builtin(s == 0 ? ARC_FONT_SMALL : s == 2 ? ARC_FONT_LARGE : ARC_FONT_MAIN); };
+  midp.font = [](int s) { return sys->font_data(s == 0 ? ARC_FONT_SMALL : s == 2 ? ARC_FONT_LARGE : ARC_FONT_MAIN); };
   midp.next_event = host->next_event;
   midp.buttons = host->buttons;
   midp.should_exit = [] { return sys->should_exit() != 0; };

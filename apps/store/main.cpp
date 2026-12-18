@@ -166,9 +166,9 @@ void gameScreen(const char *id) {
     const int ts = L.compact ? 28 : 44, tx = L.compact ? 3 : 6, ty = L.bar_h + (L.compact ? 2 : 5);
     tile(g, tx, ty, ts, false);
     const int rx = tx + ts + (L.compact ? 5 : 8), rw = L.w - rx - 3;
-    s.text_font(L.font);
+    s.text_font(s.gfx_font(L.font));
     s.text_draw(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, L.fg, ARC_ALIGN_LEFT);
-    s.text_font(L.small);
+    s.text_font(s.gfx_font(L.small));
     char size[16];
     snprintf(buf, sizeof buf, "v%s  /  %s", g.version, ui::sizeText(g.size, size, sizeof size));
     int line = ty + L.font->h + 2;
@@ -182,7 +182,7 @@ void gameScreen(const char *id) {
       s.text_draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line + L.small->h + 2, L.dim, ARC_ALIGN_LEFT);
     }
     const int button = L.font->h + (L.compact ? 5 : 9), ay = L.h - button - 2;
-    s.text_font(L.font);
+    s.text_font(s.gfx_font(L.font));
     if (!L.compact && *g.description) {
       const int y = ty + ts + 5;
       const int step = L.font->h + L.font->line_gap;
@@ -218,9 +218,9 @@ void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
 
   const int top = y + (h - L.font->h - L.small->h - 2) / 2;
   char fit[96], bytes[16];
-  s.text_font(L.font);
+  s.text_font(s.gfx_font(L.font));
   s.text_draw(ui::fit(g.title, w - x - 15, fit, sizeof fit), x, top, fg, ARC_ALIGN_LEFT);
-  s.text_font(L.small);
+  s.text_font(s.gfx_font(L.small));
   ui::sizeText(g.size, bytes, sizeof bytes);
   const int sy = top + L.font->h + 2, right = w - 7;
   s.text_draw(bytes, right, sy, sub, ARC_ALIGN_RIGHT);
@@ -231,7 +231,7 @@ void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
     s.gfx_line(right - 3, mid - 3, right, mid, fg);
     s.gfx_line(right, mid, right - 3, mid + 3, fg);
   }
-  s.text_font(L.font);
+  s.text_font(s.gfx_font(L.font));
 }
 
 // A snapshot owns every string until the next store_status call: only visible games are
@@ -313,9 +313,9 @@ void catalog() {
     snprintf(title, sizeof title, "%s  %u/%u", kStore(), unsigned(page), unsigned(pages ? pages : 1));
     ui::frame(sel < games ? title : kStore());
     if (*msg) {
-      s.text_font(L.small);
+      s.text_font(s.gfx_font(L.small));
       s.text_draw(ui::fit(msg, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
-      s.text_font(L.font);
+      s.text_font(s.gfx_font(L.font));
     }
     const int width = L.w - (visible < count ? 4 : 0);
     for (int i = top; i < count && i < top + visible; ++i) {

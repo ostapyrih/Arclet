@@ -59,13 +59,13 @@ bool pairingScreen(const char *code) {
       for (int col = 0; col < kQrSize; col++)
         if (kQr[row] >> (kQrSize - 1 - col) & 1)
           s.gfx_fill_rect(x + (quiet + col) * scale, y + (quiet + row) * scale, scale, scale, 0);
-    s.text_font(look.font);
+    s.text_font(s.gfx_font(look.font));
     s.text_draw(kName, tx, cy - 18, look.fg, ARC_ALIGN_CENTER);
     s.text_draw(code, tx, cy - 5, look.fg, ARC_ALIGN_CENTER);
-    s.text_font(look.small);
+    s.text_font(s.gfx_font(look.small));
     s.text_draw(tr("A: Check", "A: Перевір"), tx, cy + 8, look.fg, ARC_ALIGN_CENTER);
     s.text_draw(tr("B: Back", "B: Назад"), tx, cy + 17, look.fg, ARC_ALIGN_CENTER);
-    s.text_font(look.font);
+    s.text_font(s.gfx_font(look.font));
     s.gfx_end_frame();
   }
   return false;

@@ -141,16 +141,16 @@ void awardDetails(uint32_t index, const ArcAward &a) {
         sys.gfx_pixel(x + i%iconSize, y + i/iconSize, ink);
       }
     } else {
-      sys.text_font(look.font);
+      sys.text_font(sys.gfx_font(look.font));
       sys.text_draw(hidden ? "?" : earned ? "+" : "-", x + iconSize / 2,
                     y + (iconSize - look.font->h) / 2, look.fg, ARC_ALIGN_CENTER);
     }
     const int tx = x + iconSize + 6;
     char fitted[96];
-    sys.text_font(look.font);
+    sys.text_font(sys.gfx_font(look.font));
     sys.text_draw(ui::fit(hidden ? tr("Locked achievement", "Нездобуте досягнення") : a.title,
                           look.w - tx - look.pad, fitted, sizeof fitted), tx, y, look.fg, ARC_ALIGN_LEFT);
-    sys.text_font(look.small);
+    sys.text_font(sys.gfx_font(look.small));
     if (!hidden) sys.text_draw(progress, tx, y + look.font->h + 3, look.fg, ARC_ALIGN_LEFT);
     else if (pending) sys.text_draw(tr("Loading…", "Зачекай…"), tx, y + look.font->h + 3, look.dim, ARC_ALIGN_LEFT);
     sys.gfx_end_frame();

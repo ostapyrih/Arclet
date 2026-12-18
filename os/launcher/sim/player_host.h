@@ -161,6 +161,12 @@ struct PlayerHost : SimHost {
       case Op::Start: result.code = "0123-ABCD", result.ticket = "test"; break;
       case Op::Poll: result.nick = "Studio"; break;
       case Op::Me: result.nick = nickOf(players.active); break;
+      case Op::AwardArt:
+        printf("[launcher] award-art %s %s %s\n",q.game.c_str(),q.code.c_str(),q.operation.c_str());
+        result.operation = q.code == "apples" ? "hidden" : "visible";
+        if (result.operation == "visible")
+          result.code.assign(q.operation == "mono" ? 64 : 1024, 'f');
+        break;
       case Op::Social: social(q); break;
       case Op::Pending:
         result.job = 7, result.operation = "install", result.game = "snake", result.requester = "Olena";
@@ -200,8 +206,8 @@ struct PlayerHost : SimHost {
   std::vector<Achievement> achievements() override {
     if (!getenv("ARCLET_SIM_AWARDS")) return {};
     Achievement a, b;
-    a.game = "snake", a.title = "Ten apples", a.goal = 10, a.progress = 4;
-    b.game = "ardubreakout", b.title = "All bricks", b.goal = 1, b.progress = 1;
+    a.game = "snake", a.code = "apples", a.title = "Ten apples", a.goal = 10, a.progress = 4;
+    b.game = "ardubreakout", b.code = "all_bricks", b.title = "All bricks", b.goal = 1, b.progress = 1;
     return {a, b};
   }
 

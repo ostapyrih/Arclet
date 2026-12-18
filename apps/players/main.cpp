@@ -68,10 +68,95 @@ void awardRow(void *, int i, ui::Row &r) {
     r.label = tr("Back", "Назад");
     return;
   }
+  // An unearned local record does not carry its current Store visibility.
+  // Show its title/progress only in details after the service says it is visible.
+  if (a.progress < a.goal) {
+    r.label = tr("Locked achievement", "Нездобуте досягнення");
+    return;
+  }
   r.label = a.title;
   snprintf(r.text, sizeof r.text, "%u/%u", unsigned(a.progress), unsigned(a.goal));
   r.value = r.text;
 }
+
+int hexNibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+bool decodeBadge(const char *text, uint8_t *out, size_t count) {
+  if (!text || strlen(text) != 2 * count) return false;
+  for (size_t i = 0; i < count; ++i) {
+    const int hi = hexNibble(text[2*i]), lo = hexNibble(text[2*i+1]);
+    if (hi < 0 || lo < 0) return false;
+    out[i] = uint8_t((hi << 4) | lo);
+  }
+  return true;
+}
+
+void awardDetails(uint32_t index, const ArcAward &a) {
+  const auto &look = ui::look();
+  const auto &sys = ui::system();
+  const bool earned = a.progress >= a.goal;
+  const int iconSize = look.mono ? 16 : 32;
+  uint8_t bitmap[512];   // one selected Color badge (Mono uses 32 bytes)
+  bool drawn = false, hidden = !earned, pending = false;
+  ArcPlayers profiles{};
+  api().players(&profiles);
+  if ((profiles.linked & (1u << profiles.active)) && ui::state().wifi == ARC_WIFI_CONNECTED) {
+    ArcIdRequest q{};
+    q.op = ARC_ID_AWARD_ART;
+    q.cursor = index;
+    pending = api().id_request(&q) != 0;
+  }
+  char progress[26];
+  snprintf(progress, sizeof progress, "%u/%u", unsigned(a.progress), unsigned(a.goal));
+  while (!ui::closing()) {
+    sys.next_frame();
+    if (ui::closing() || (ui::navigation() & (ARC_BTN_A | ARC_BTN_B))) return;
+    if (pending) {
+      ArcIdAnswer response{};
+      api().id_answer(&response);
+      if (response.state == ARC_ID_DONE) {
+        pending = false;
+        if (response.status == 200) {
+          if (!strcmp(response.operation, "visible")) {
+            hidden = false;
+            drawn = decodeBadge(response.code, bitmap, look.mono ? 32 : 512);
+          } else if (!strcmp(response.operation, "hidden")) hidden = true;
+        }
+      }
+    }
+    ui::frame(a.game);
+    const int x = look.pad + 1, y = look.bar_h + 5;
+    ui::outline(x - 1, y - 1, iconSize + 2, iconSize + 2, 2, look.dim, look.bg);
+    if (drawn && !hidden) {
+      // Locked non-secret Color badges use the same bitmap with a gray palette.
+      static constexpr uint8_t gray[16] = {0,5,5,5,5,5,6,7,5,6,7,6,6,6,6,7};
+      for (int i = 0; i < iconSize * iconSize; ++i) {
+        uint8_t ink = look.mono ? ((bitmap[i/8] >> (7-i%8)) & 1 ? 7 : 0)
+                               : (bitmap[i/2] >> (4*(1-i%2))) & 15;
+        if (!look.mono && !earned) ink = gray[ink];
+        sys.gfx_pixel(x + i%iconSize, y + i/iconSize, ink);
+      }
+    } else {
+      sys.text_font(look.font);
+      sys.text_draw(hidden ? "?" : earned ? "+" : "-", x + iconSize / 2,
+                    y + (iconSize - look.font->h) / 2, look.fg, ARC_ALIGN_CENTER);
+    }
+    const int tx = x + iconSize + 6;
+    char fitted[96];
+    sys.text_font(look.font);
+    sys.text_draw(ui::fit(hidden ? tr("Locked achievement", "Нездобуте досягнення") : a.title,
+                          look.w - tx - look.pad, fitted, sizeof fitted), tx, y, look.fg, ARC_ALIGN_LEFT);
+    sys.text_font(look.small);
+    if (!hidden) sys.text_draw(progress, tx, y + look.font->h + 3, look.fg, ARC_ALIGN_LEFT);
+    else if (pending) sys.text_draw(tr("Loading…", "Зачекай…"), tx, y + look.font->h + 3, look.dim, ARC_ALIGN_LEFT);
+    sys.gfx_end_frame();
+  }
+}
+
 void awardsScreen() {
   const char *name = tr("Achievements", "Досягнення");
   awards = int(api().awards_load());
@@ -81,9 +166,7 @@ void awardsScreen() {
     const int i = ui::list({name, nullptr, awardCount, awardRow}, selected);
     ArcAward a;
     if (i == ui::kBack || !api().award(uint32_t(i), &a)) return;
-    char text[96];
-    snprintf(text, sizeof text, "%s\n%u/%u", a.title, unsigned(a.progress), unsigned(a.goal));
-    ui::notice(a.game, text);
+    awardDetails(uint32_t(i), a);
   }
 }
 

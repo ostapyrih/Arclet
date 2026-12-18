@@ -65,7 +65,8 @@ uint32_t permissionFor(identity::Op op) {
     case identity::Op::Accept:
     case identity::Op::Reject: return ARC_PERM_ACCOUNT;
     case identity::Op::Links:
-    case identity::Op::Detach: return ARC_PERM_PLAYERS;
+    case identity::Op::Detach:
+    case identity::Op::AwardArt: return ARC_PERM_PLAYERS;
     case identity::Op::Social: return ARC_PERM_SOCIAL;
     default: return ~0u;  // the kernel's own
   }
@@ -359,6 +360,7 @@ int AppBridge::askId(Request &r) {
       session = true;
       break;
     }
+    case Id::AwardArt:
     case Id::Me:
     case Id::Logout:
     case Id::Pending: session = true; break;

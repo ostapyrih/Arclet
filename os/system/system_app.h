@@ -213,6 +213,7 @@ enum {
   ARC_ID_LINKS = 11,       /* PLAYERS: nick, owner, and who else is linked to this console (items) */
   ARC_ID_DETACH = 12,      /* nick: the new owner, or NULL */
   ARC_ID_SOCIAL = 13,      /* SOCIAL: action, nick, text, cursor; answers with items, next, unread */
+  ARC_ID_AWARD_ART = 14,   /* PLAYERS: cursor is local award index; answer operation=visible/hidden, code=packed-art hex */
   ARC_ID_COUNT
 };
 typedef struct ArcIdRequest {

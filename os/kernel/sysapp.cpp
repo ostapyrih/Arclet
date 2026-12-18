@@ -291,11 +291,19 @@ std::shared_ptr<const AppBridge::Answer> g_answer;
 int idRequest(const ArcIdRequest *r) {
   using Id = identity::Op;
   static const Id ops[] = {Id::Me, Id::Login, Id::Register, Id::Recover, Id::Start, Id::Poll, Id::Finish,
-                           Id::Logout, Id::Pending, Id::Accept, Id::Reject, Id::Links, Id::Detach, Id::Social};
+                           Id::Logout, Id::Pending, Id::Accept, Id::Reject, Id::Links, Id::Detach, Id::Social, Id::AwardArt};
   static_assert(sizeof ops / sizeof ops[0] == ARC_ID_COUNT);
   if (!r || r->op >= ARC_ID_COUNT) return 0;
   engine::CriticalGameCall guard;
   auto q = std::make_unique<identity::Request>(ops[r->op]);
+  if (r->op == ARC_ID_AWARD_ART) {
+    if (!g_awards || r->cursor >= g_awards->size()) return 0;
+    const auto &a = (*g_awards)[size_t(r->cursor)];
+    q->game = a.game;
+    q->code = a.code;
+    q->operation = engine::api().caps()->display_class == ARC_DISPLAY_COLOR ? "color" : "mono";
+    return bridge().ask(std::move(q));
+  }
   const auto set = [](std::string &to, const char *from) { if (from) to = from; };
   set(q->nick, r->nick), set(q->password, r->password), set(q->email, r->email), set(q->recovery, r->recovery);
   set(q->action, r->action), set(q->text, r->text);

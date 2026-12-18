@@ -96,6 +96,13 @@ for display in ("color", "mono"):
     check(f"{display}: on to Arclet ID", run(s, "account", display)[0], ["next: arclet-id"])
     s = open_("players").press("UP UP UP A").wait(5).snap().press("A").snap().press("A B B")
     run(s, "awards", display, ARCLET_SIM_AWARDS="1")
+    art = open_("players").press("UP UP UP A").wait(6).press("A").wait(10).snap()
+    art.press("B DOWN A").wait(10).snap().press("B B B")
+    said, pics = run(art, "award-art", display, ARCLET_SIM_AWARDS="1", **signed)
+    check(f"{display}: ask for at most one native icon per selected award", said,
+          [f"award-art snake apples {display}", f"award-art ardubreakout all_bricks {display}"])
+    # The hidden placeholder and the visible badge render differently.
+    assert pics[0] != pics[1]
 
     # A profile named by Arclet ID keeps that name until it signs out.
     s = open_("players").snap().press("DOWN DOWN DOWN A").wait(5).snap().press("A B")

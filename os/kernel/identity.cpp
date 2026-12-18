@@ -111,7 +111,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     body += ",\"version\":" + std::to_string(q.version);
   }
   if (q.op==Op::Social && q.version) body += ",\"version\":"+std::to_string(q.version);
-  if (q.op==Op::Package && q.operation=="test") field(body,"game",q.game);
+  if ((q.op==Op::Package && q.operation=="test") || q.op==Op::AwardArt) field(body,"game",q.game);
   field(body, "text", q.text);
   if (q.cursor) body += ",\"cursor\":" + std::to_string(q.cursor);
   field(body, "password", q.password);
@@ -160,7 +160,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", credential);
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name", "award-art"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   // Do not claim tests at all without a pinned public key. Ordinary Java,
@@ -183,6 +183,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   constexpr size_t javaSyncReply = 1280;
   size_t replyLimit = q.op == Op::Sync ? javaSyncReply : 0;
   if (q.action == "cloudPart") replyLimit = cloudPartReply;
+  if (q.op == Op::AwardArt) replyLimit = 1400; // 512 packed bytes in hex + envelope
 #ifdef ARCLET_TEST_SIGNER_HEX
   const bool pullsTests = q.op == Op::Sync && q.action == "home";
   if (pullsTests) replyLimit = 1536; // normal 768-byte cap + signed permit, time and envelope
@@ -221,6 +222,11 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     if (!out.value.empty() && out.value.size() <= 48 && out.value != hal::kv::getStr("console_name", ""))
       hal::kv::setStr("console_name", out.value.c_str());
     if (q.op == Op::ConsoleName) return out;
+  }
+  if (q.op == Op::AwardArt) {
+    out.operation = result["code"].asString();
+    out.code = result["value"].asString();
+    return out;
   }
   if (q.op == Op::Social || q.op == Op::Links || q.op == Op::Lobby) {
     if (q.op == Op::Lobby) {

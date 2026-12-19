@@ -1347,6 +1347,13 @@ std::string run(const ArcSys *sys, LauncherHost &host) {
 void showBoot(const ArcSys *sys) {
   if (engine::gfxBegin(128, 64, 4, 1) != 0) return;
   sys->gfx->clear(0);
+  // Match the web mark's #bcfa75, quantized to RGB565, for this boot frame only.
+  ArcDisplayInfo panel{};
+  sys->display->info(&panel);
+  constexpr uint32_t white = 7, brandIndex = 11;
+  constexpr uint16_t brandGreen = 0xbfce;
+  const uint32_t markInk = panel.panel == ARC_PANEL_MONO ? white : brandIndex;
+  if (markInk == brandIndex) engine::gfxPalette(brandIndex, 1, &brandGreen);
   // The same pixel A as the Arclet web wordmark.
   constexpr const char *mark[] = {
       "...####...", "..######..", "..######..", ".###..###.",
@@ -1355,9 +1362,9 @@ void showBoot(const ArcSys *sys) {
   constexpr int scale = 3;
   for (int y = 0; y < 8; ++y)
     for (int x = 0; x < 10; ++x)
-      if (mark[y][x] == '#') sys->gfx->fill_rect(49 + x * scale, 11 + y * scale, scale, scale, 7);
+      if (mark[y][x] == '#') sys->gfx->fill_rect(49 + x * scale, 11 + y * scale, scale, scale, markInk);
   sys->text->use(ARC_FONT_LARGE);
-  sys->text->draw("Arclet", 64, 41, 7, ARC_ALIGN_CENTER);
+  sys->text->draw("Arclet", 64, 41, white, ARC_ALIGN_CENTER);
   sys->gfx->end_frame();
   engine::gfxShutdown();
 }

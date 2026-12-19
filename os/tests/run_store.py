@@ -12,6 +12,7 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "os", "tools"))
 import arccatalog  # noqa: E402
+from arccatalog import arclet_compat  # noqa: E402
 import arckeys  # noqa: E402
 import arcpack  # noqa: E402
 import arcrelease  # noqa: E402
@@ -39,21 +40,32 @@ def cert(root, name):
     return out
 
 
-def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0), kind=0, policy=0):
+def fake_arc(gid, archs=(1, 2), panels=("mono", "color"), version=(0, 1, 0), kind=0, policy=0, min_os=(0, 2, 0)):
     """Header, manifest and segment table: all the catalog reads from a module."""
-    m = struct.pack(arccatalog.MANIFEST_FMT, 0x4D435241, 0, struct.calcsize(arccatalog.MANIFEST_FMT),
-                    version[0] << 16 | version[1] << 8 | version[2], 1, modes, 0, 0, buttons, buttons, 256 if policy else 0, 2 | (256 if policy else 0), 9000,
-                    9000, 0, 0, 0, gid.encode(), gid.encode(), gid.encode(), b"Tester", b"example.org", kind)
+    kinds = {0: "game", 1: "system", 2: "driver"}
+    interfaces = {"core": ((1, 0), True), "gfx": ((1, 0), True)}
+    if policy:
+        interfaces["online"] = ((1, 0), True)
+    if kind == 1:
+        interfaces["system"] = ((1, 0), True)
+    m = arclet_compat.pack_manifest({
+        "kind": kinds[kind], "version": version, "sdk": (0, 2, 0), "min_os": min_os, "os_floor": (0, 2, 0),
+        "panels": list(panels), "canvas": {"min": (128, 64), "formats": ["index4"]},
+        "requires": {"actions": [], "buttons": ["up"], "axes": 0, "hardware": []},
+        "uses": {"actions": [], "buttons": ["up", "a", "b"], "axes": 0, "hardware": []},
+        "pointer": "none", "interfaces": interfaces, "permissions": ["net"] if policy else [],
+        "ram": 9000, "ram_wanted": 9000, "preview": (0, 0, 0),
+        "id": gid, "title_en": gid, "title_uk": gid, "author": "Tester", "net_hosts": ["example.org"]})
     hs, ss = struct.calcsize(arccatalog.HEADER_FMT), struct.calcsize(arccatalog.SEGMENT_FMT)
     major, minor = arcpack.read_abi()
     segs = b"".join(struct.pack(arccatalog.SEGMENT_FMT, a, major, minor, 0, 4, 0, 0, 0, 0) for a in archs)
     if kind:  # system apps and drivers: ArcSystemManifest, then a driver's ArcDriverManifest
         m += struct.pack(arcpack.SYSTEM_FMT, arcpack.ARC_SYSTEM_MANIFEST_MAGIC, struct.calcsize(arcpack.SYSTEM_FMT), 0,
-                         0, 0x000136)
+                         0, 0x000200)
     if kind == 2:
         m += struct.pack(arcpack.DRIVER_FMT, arcpack.ARC_DRIVER_MANIFEST_MAGIC, struct.calcsize(arcpack.DRIVER_FMT),
                          1, 1, 1, 0, 0)
-    h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 0, hs, hs, len(m), hs + len(m), len(archs), policy)
+    h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 1, hs, hs, len(m), hs + len(m), len(archs), policy)
     return h + m + segs + os.urandom(500)
 
 
@@ -61,7 +73,7 @@ def game(gid, **kw):
     d = os.path.join(tmp, "src", gid)
     os.makedirs(d, exist_ok=True)
     meta = {"id": gid, "name": {"en": gid.title(), "uk": "Гра " + gid}, "description": {"en": "A test"},
-            "genre": "test", "license": "MIT", "min_system": kw.pop("min_system", "0.1.0"),
+            "genre": "test", "license": "MIT",
             "per_arch_download": gid == "store"}
     if "sessions" in kw:
         meta["sessions"] = kw.pop("sessions")
@@ -81,8 +93,8 @@ def game(gid, **kw):
 relay_policy = dict(max_players=4, player_create=True, relay=True, wasm=False)
 GAMES = [game("bounce", icon=True),
          game("s3only", archs=(2,), policy=0x53010403, sessions=relay_policy),
-         game("future", min_system="9.0.0"), game("store", kind=1)]
-DRIVER = game("soft3d", kind=2, modes=2)
+         game("future", min_os=(9, 0, 0)), game("store", kind=1)]
+DRIVER = game("soft3d", kind=2, panels=("color",))
 
 cases = []
 
@@ -141,8 +153,8 @@ case("no_signature", nosig, UNSIGNED)
 case("not_json", catalog("notjson", tamper=lambda b: b[:-9], resign=True), BAD_CATALOG)
 case("unknown_format", catalog("fmt", tamper=lambda b: b.replace(b'"format": 0', b'"format": 1'), resign=True),
      BAD_CATALOG)
-case("unknown_button_skips_game",
-     catalog("btn", tamper=lambda b: b.replace(b'"up"', b'"jump"', 1), resign=True), OK, 3)
+case("bad_manifest_skips_game",
+     catalog("btn", tamper=lambda b: b.replace(b'"manifest": "', b'"manifest": "zz', 1), resign=True), OK, 3)
 case("bad_hash_skips_game", catalog("hash", tamper=lambda b: b.replace(b'"sha512": "', b'"sha512": "zz', 1),
                                     resign=True), OK, 3)
 

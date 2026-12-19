@@ -1,6 +1,7 @@
 // The real launcher and engine on a deterministic clock, with a recording display.
 #include "engine/api.h"
 #include "launcher/sim/sim_host.h"
+#include "system/install_wait.h"
 
 #include <cassert>
 #include <cstdio>
@@ -128,9 +129,29 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
     assert(!engine::gfxActive());                 // no launcher buffers stay in the game budget
   }
 }
+void checkInstallWait() {
+  using Result = InstallWait::Result;
+  constexpr uint32_t idle = InstallWait::kIdleMs;
+  constexpr uint32_t start = UINT32_MAX - 1000;  // wrap as a real monotonic ms clock can
+  InstallWait still(start);
+  assert(still.poll(start + 1, true, false, false, 0, false) == Result::Waiting);
+  assert(still.poll(start + idle - 1, false, true, false, 100, false) == Result::Waiting);
+  assert(still.poll(start + idle, false, false, true, 100, false) == Result::TimedOut);
+  assert(still.poll(start + idle, true, true, false, 100, true) == Result::Done);
+  assert(still.poll(start + idle, true, false, true, 0, true) == Result::Failed);
+  assert(still.poll(start + idle, false, true, false, 100, true) == Result::Back);
+
+  InstallWait moving(0);
+  assert(moving.poll(1, true, false, false, 1, false) == Result::Progress);
+  assert(moving.poll(idle, true, false, false, 50, false) == Result::Progress);
+  assert(moving.poll(idle + 1, true, false, false, 5, false) == Result::Progress);
+  assert(moving.poll(2 * idle - 1, true, false, false, 50, false) == Result::Progress);
+  assert(moving.poll(2 * idle, true, false, false, 50, false) == Result::TimedOut);
+}
 } // namespace
 
 int main(int argc, char **argv) {
+  checkInstallWait();
   const bool metricsOnly = argc > 1 && strcmp(argv[1], "--metrics-only") == 0;
   for (uint32_t display : {ARC_PANEL_MONO, ARC_PANEL_COLOR}) {
     check(display, false, metricsOnly);

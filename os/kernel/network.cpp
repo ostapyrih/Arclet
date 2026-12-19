@@ -362,7 +362,9 @@ struct GameDownload {
   FILE *file;
   Sha512 hash;
   bool write_failed = false;
-  GameDownload(hal::Fs &volume, uint32_t size) : fs(volume), total(size), file(fs.openStage(kGameStage)) {
+  const bool report_progress;
+  GameDownload(hal::Fs &volume, uint32_t size, bool report)
+      : fs(volume), total(size), file(fs.openStage(kGameStage)), report_progress(report) {
     hash.init();
   }
   ~GameDownload() {
@@ -384,27 +386,25 @@ bool toGame(void *ctx, const uint8_t *d, size_t n) {
   }
   g->hash.update(d, n);
   g->got += uint32_t(n);
-  const int pct = int(uint64_t(g->got) * 100 / g->total);
-  edit([&](Status &s) { s.job_progress = pct; });
+  if (g->report_progress) {
+    const int pct = int(uint64_t(g->got) * 100 / g->total);
+    edit([&](Status &s) { s.job_progress = pct; });
+  }
   return true;
 }
 
-void doInstallGame(const std::string &id) {
-  edit([&](Status &s) {
-    s.job = Job::Downloading;
-    s.job_id = id;
-    s.job_progress = 0;
-    s.job_error.clear();
-  });
-  if (hal::net::state() != hal::net::State::Connected || !waitForTime()) return jobFail("no Wi-Fi or network time");
+// Only the top-level request owns the visible job. A required driver may
+// fail that request, but must never publish an unrelated ID or completion.
+std::string installEntry(const std::string &id, bool primary) {
+  if (hal::net::state() != hal::net::State::Connected || !waitForTime()) return "no Wi-Fi or network time";
   const auto st = status();
   store::Entry fetched;
   const store::Entry *e = st.catalog ? st.catalog->find(id) : nullptr;
   if (!e && st.detail && st.detail->id == id) e = st.detail.get();
   if (!e && st.remote_detail && st.remote_detail->id == id) e = st.remote_detail.get();
   if (!e && fetchDetail(id, fetched)) e = &fetched;
-  if (!e) return jobFail("not in the catalog");
-  if (store::systemMisfit(*e, uint8_t(hal::arch()), update::parseVersion(version()))) return jobFail("incompatible");
+  if (!e) return "not in the catalog";
+  if (store::systemMisfit(*e, uint8_t(hal::arch()), update::parseVersion(version()))) return "incompatible";
   // A 3D game brings the 3D driver (Store > Drivers) along, the first time.
   // The driver for this console's hardware, by the kernel's rule (driver_pick.h).
   if (!e->system && !e->driver && loader::lists(e->manifest, ARC_IF_R3D)) {
@@ -415,45 +415,56 @@ void doInstallGame(const std::string &id) {
     const std::string file = driver ? "/apps/" + driver->id + ".arc" : "";
     if (driver && !volumes::disk(false).exists(file.c_str()) && !volumes::disk(true).exists(file.c_str())) {
       hal::log("[store] %s draws in 3D: installing the driver %s first\n", id.c_str(), driver->id.c_str());
-      doInstallGame(driver->id);
-      if (status().job != Job::Installed && loader::needsInterface(e->manifest, ARC_IF_R3D)) return;  // its error stands
-      edit([&](Status &s) {
-        s.job = Job::Downloading;
-        s.job_id = id;
-        s.job_progress = 0;
-        s.job_error.clear();
-      });
+      const std::string error = installEntry(driver->id, false);
+      if (!error.empty()) {
+        if (loader::needsInterface(e->manifest, ARC_IF_R3D)) return "3D driver: " + error;
+        hal::log("[store] optional 3D driver install failed: %s\n", error.c_str());
+      }
     }
   }
   const bool app = e->system || e->driver;  // system apps and drivers live in /apps
   const std::string path = (app ? "/apps/" : "/games/") + id + ".arc";
   auto &fs = volumes::target(app ? volumes::Apps : volumes::Games, path);
-  if (!fs.mounted()) return jobFail("SD unavailable");
+  if (!fs.mounted()) return "SD unavailable";
   // An update needs room for the staged copy alongside the installed version.
-  if (!e->size || uint64_t(fs.usedBytes()) + e->size + 8192 > fs.totalBytes()) return jobFail("no room");
-  GameDownload g(fs, e->size);
-  if (!g.file) return jobFail("could not create the download file");
+  if (!e->size || uint64_t(fs.usedBytes()) + e->size + 8192 > fs.totalBytes()) return "no room";
+  GameDownload g(fs, e->size, primary);
+  if (!g.file) return "could not create the download file";
   hal::log("[store] downloading %s %s (%u B)\n", id.c_str(), e->version_text.c_str(), unsigned(e->size));
   const int http_status = hal::net::httpGet(e->url.c_str(), toGame, &g);
-  if (g.write_failed) return jobFail("could not write the game");
+  if (g.write_failed) return "could not write the game";
   if (http_status != 200 || g.got != g.total)
-    return jobFail("download: " + std::to_string(http_status) + ", " + std::to_string(g.got) + " of " + std::to_string(g.total));
+    return "download: " + std::to_string(http_status) + ", " + std::to_string(g.got) + " of " + std::to_string(g.total);
   uint8_t digest[64];
   g.hash.final(digest);
-  if (memcmp(digest, e->sha512, 64)) return jobFail("the download does not match the catalog (SHA-512)");
+  if (memcmp(digest, e->sha512, 64)) return "the download does not match the catalog (SHA-512)";
   loader::Info info;
-  if (fflush(g.file) != 0) return jobFail("could not write the game");
+  if (fflush(g.file) != 0) return "could not write the game";
   const loader::Error le = loader::verifyInstall(g.file, g.got, caps::console(), info);
-  if (le != loader::Error::None) return jobFail(loader::errorName(le));
-  if (id != info.manifest.id) return jobFail("the module is another game");
+  if (le != loader::Error::None) return loader::errorName(le);
+  if (id != info.manifest.id) return "the module is another game";
   const uint8_t kind = e->driver ? ARC_KIND_DRIVER : e->system ? ARC_KIND_SYSTEM : ARC_KIND_GAME;
-  if (info.manifest.kind != kind) return jobFail("the module is not what the catalog lists");
+  if (info.manifest.kind != kind) return "the module is not what the catalog lists";
   if (app && (!info.signer || !loader::systemTrusted(info)))
-    return jobFail(e->driver ? "not a trusted driver" : "not a trusted system app");
-  if (!g.close() || !fs.renameFile(kGameStage, path.c_str())) return jobFail("could not publish the game");
+    return e->driver ? "not a trusted driver" : "not a trusted system app";
+  if (!g.close() || !fs.renameFile(kGameStage, path.c_str())) return "could not publish the game";
   if (!app) library::cacheIcon(id, e->icon_base64);
   hal::log("[store] installed %s %s, signed by %s\n", id.c_str(), e->version_text.c_str(),
            info.signer ? info.signer : "unsigned");
+  // A dependency is installed even if the primary package fails afterwards.
+  if (!primary) edit([](Status &s) { ++s.installs; });
+  return {};
+}
+
+void doInstallGame(const std::string &id) {
+  edit([&](Status &s) {
+    s.job = Job::Downloading;
+    s.job_id = id;
+    s.job_progress = 0;
+    s.job_error.clear();
+  });
+  const std::string error = installEntry(id, true);
+  if (!error.empty()) return jobFail(error);
   edit([](Status &s) {
     s.job = Job::Installed;
     s.job_progress = 100;

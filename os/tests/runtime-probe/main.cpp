@@ -7,7 +7,7 @@ extern "C" int game_main(const ArcSys *s) {
   arc::saveRead("runs", run);
   ++run;
   if (!arc::saveWrite("runs", run)) return 2;
-  if (s->gfx_begin(s->display_class()==ARC_DISPLAY_MONO ? ARC_GFX_MONO : ARC_GFX_COLOR16)) return 3;
+  if (arc::openCanvas()) return 3;
   arc::frameRate(60);
   for (int i=0; i<10; ++i) {
     auto t = s->core->micros();

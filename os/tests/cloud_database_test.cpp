@@ -39,7 +39,7 @@ struct Cloud {
     const auto *bytes = static_cast<const uint8_t *>(data);
     for (uint32_t done = 0; done < size;) {
       ArcLocal msg{};
-      const uint32_t n = size - done < ARC_LOCAL_MAX ? size - done : ARC_LOCAL_MAX;
+      const uint32_t n = size - done < uint32_t(ARC_LOCAL_MAX) ? size - done : uint32_t(ARC_LOCAL_MAX);
       memcpy(msg.data, bytes + done, n);
       msg.size = uint8_t(n);
       if (const int32_t status = dispatch(Base + 1, offset + done, &msg)) return status;
@@ -55,7 +55,7 @@ struct Cloud {
   }
   static int32_t read(uint32_t offset, void *buf, uint32_t capacity) {
     ArcLocal msg{};
-    msg.size = uint8_t(capacity < ARC_LOCAL_MAX ? capacity : ARC_LOCAL_MAX);
+    msg.size = uint8_t(capacity < uint32_t(ARC_LOCAL_MAX) ? capacity : uint32_t(ARC_LOCAL_MAX));
     const int32_t n = dispatch(Base + 3, offset, &msg);
     if (n > 0) memcpy(buf, msg.data, size_t(n));
     return n;

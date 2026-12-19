@@ -7,7 +7,7 @@
 struct View { unsigned score, zone; };
 enum Screen { Menu, Queue, Match, Opening, Instance, Preparing, Transferring, Leaving };
 extern "C" int game_main(const ArcSys *sys) {
-  if (sys->gfx_begin(sys->display_class()==ARC_DISPLAY_MONO ? ARC_GFX_MONO : ARC_GFX_COLOR16)) return -1;
+  if (arc::openCanvas()) return -1;
   arc::frameRate(30); arc::font(ARC_FONT_SMALL);
   arc::Matchmaking search;
   arc::RuntimeInstances runtime;

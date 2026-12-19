@@ -1,6 +1,6 @@
 // Phase 2 experiment. The cache owns immutable sprites, not general allocations.
 #include <arclet/block_codec.h>
-#include <arclet/system_api.h>
+#include <arclet/arclet.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -124,10 +124,8 @@ class SpriteCache {
 }
 
 extern "C" int game_main(const ArcSys *sys) {
-  constexpr unsigned caps = ARC_CAP_PACKAGE_RESOURCES | ARC_CAP_GAME_MEMORY;
-  if ((sys->core->caps()->flags & caps) != caps || sys->resources->size() != kRawBytes) return -2;
-  if (sys->gfx_begin(sys->display_class() == ARC_DISPLAY_MONO ? ARC_GFX_MONO : ARC_GFX_COLOR16))
-    return -3;
+  if (!sys->resources || !sys->memory || sys->resources->size() != kRawBytes) return -2;
+  if (arc::openCanvas()) return -3;
   ArcMemoryStats before, loaded;
   sys->memory->stats(&before);
   uint32_t access[kFrames], draw[kFrames];

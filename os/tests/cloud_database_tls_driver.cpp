@@ -17,7 +17,7 @@ std::string base, ca, device, paired;
 int launchStatus = 0;
 const ArcCaps *caps() {
   static ArcCaps c{};
-  c.flags = queue.active() ? ARC_CAP_CLOUD_DATABASE : 0;
+  c.services = queue.active() ? ARC_SERVICE_CLOUD_DATABASE : 0;
   return &c;
 }
 int32_t dispatch(int32_t op, uint32_t arg, ArcLocal *m) {

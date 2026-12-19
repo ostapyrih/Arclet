@@ -5,6 +5,7 @@
 #include <random>
 #include <sys/socket.h>
 #include <unistd.h>
+#include "engine/service_ops.h"
 
 namespace {
 int fd = -1;

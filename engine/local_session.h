@@ -1,6 +1,7 @@
 #pragma once
 #include <arclet/local.h>
 #include <string.h>
+#include "engine/service_ops.h"
 
 namespace arclet::local {
 // Wire v1, little endian. One broadcast domain per game/protocol. No user identity.

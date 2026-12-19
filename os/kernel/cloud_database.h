@@ -1,6 +1,9 @@
 #pragma once
 #include <arclet/database_abi.h>
 #include <arclet/files_abi.h>
+#include <arclet/local.h>
+
+#include "engine/service_ops.h"
 #include <memory>
 #include <string_view>
 

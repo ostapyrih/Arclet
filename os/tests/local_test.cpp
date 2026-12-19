@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <deque>
 #include <vector>
+#include "engine/service_ops.h"
 
 using namespace arclet::local;
 using Bytes = std::vector<uint8_t>;

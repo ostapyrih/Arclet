@@ -341,7 +341,7 @@ class FirmwareHost : public launcher::LauncherHost {
       const char *misfit = store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()));
       if (misfit && !strcmp(misfit, "system")) g.missing = uk ? "новіша система" : "a newer system";
       else if (misfit && !strcmp(misfit, "abi"))  // built for another ABI minor: older games need a rebuild
-        g.missing = e.abi_minor > ARCLET_ABI_MINOR ? (uk ? "новіша система" : "a newer system")
+        g.missing = e.abi_minor > ARC_ABI_MINOR ? (uk ? "новіша система" : "a newer system")
                                                    : (uk ? "новіша збірка гри" : "a newer build of the game");
       else if (misfit) g.missing = uk ? "версія для цього чипа" : "a version for this chip";
       else g.missing = missingText(store::manifestOf(e));
@@ -917,7 +917,7 @@ bool probeLoader() {
   const loader::Error e = loader::load(kSelfTestModule, sizeof kSelfTestModule, m, caps::console());
   int result = -1;
   if (e == loader::Error::None) {
-    result = m.entry(&engine::sys());
+    result = m.entry(&engine::host());
     loader::unload(m);
   }
   hal::log("[update] self-check: module load %s, result %d\n", loader::errorName(e), result);
@@ -1252,7 +1252,7 @@ int launch(const std::string &id) {
   // A 3D game draws through a render3d driver, a module of its own loaded next to it.
   loader::Module driver;
   if (!app && loader::lists(g->manifest, ARC_IF_R3D)) {
-    const bool required = loader::requires(g->manifest, ARC_IF_R3D);
+    const bool required = loader::needsInterface(g->manifest, ARC_IF_R3D);
     // The driver for this console's hardware (driver_pick.h): an accelerator's, else software.
     const library::Game *d = library::driver(ARC_DRIVER_RENDER3D, ARC_R3D_VERSION, caps::hardware());
     loader::Error derr = loader::Error::Truncated;
@@ -1422,9 +1422,10 @@ void setup() {
   printMemory("boot");
   if (hal::consoleEnabled()) {
     const ArcCaps &profile = caps::current();
+    const loader::Console console = caps::console();
     hal::log("[caps] %s: %s %ux%u, buttons %04x, axes %u, free PSRAM %u B\n",
              d.name, caps::color() ? "colour" : "mono",
-             profile.display_w, profile.display_h, unsigned(profile.buttons), profile.axes,
+             console.width, console.height, unsigned(console.buttons), console.axes,
              unsigned(profile.psram_free));
     hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
   }

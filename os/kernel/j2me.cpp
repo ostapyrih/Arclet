@@ -167,7 +167,7 @@ uint16_t *g_palette;
 uint8_t *g_levels;
 const uint8_t *g_image = nullptr;
 size_t g_image_size = 0;
-GameMainFn g_runtime = nullptr;
+ArcEntryFn g_runtime = nullptr;
 jmp_buf g_failed;
 
 void javaLog(const char *format, ...) {
@@ -194,7 +194,8 @@ void poll() {
   g_last_buttons = b;
 }
 
-int gameMain(const ArcSys *api) {
+int gameMain(const ArcHost *) {
+  const ArcSys *api = &engine::sys();
   using Kind = engine::GameMemory::Kind;
   static bool decoding;
   decoding = false;
@@ -311,7 +312,7 @@ int gameMain(const ArcSys *api) {
   h.fail_memory = [] { longjmp(g_failed, 2); };
   sysapp::setJavaHost(&h);
   switch (setjmp(g_failed)) {
-    case 0: return g_runtime(api);
+    case 0: return g_runtime(&engine::host());
     case 2: {
       ArcMemoryStats memory;
       runner::memoryStats(&memory);

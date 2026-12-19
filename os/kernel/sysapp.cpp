@@ -435,7 +435,7 @@ void close() {
 }
 
 void setJavaHost(const ArcJavaHost *host) {
-  g_java.size = sizeof(g_java);
+  g_java.hdr = {ARC_IF_SYSTEM, ARC_SYSTEM_VERSION, sizeof(g_java)};
   g_java.java_host = host;
 }
 

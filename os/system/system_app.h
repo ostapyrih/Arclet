@@ -239,6 +239,9 @@ typedef struct ArcIdItem {
 } ArcIdItem;
 
 #define ARC_SYSTEM_VERSION ARC_VERSION(1, 0)
+#ifndef ARC_BTN_CORE
+#define ARC_BTN_CORE (ARC_BTN_DPAD | ARC_BTN_A | ARC_BTN_B) /* the six buttons every board has */
+#endif
 typedef struct ArcSystemApi {
   ArcInterface hdr; /* ARC_IF_SYSTEM, ARC_SYSTEM_VERSION, sizeof(ArcSystemApi) */
 

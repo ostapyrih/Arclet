@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include "engine/service_ops.h"
 
 using namespace arclet::cloud_database;
 const ArcSys *arc_sys;

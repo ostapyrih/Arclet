@@ -416,7 +416,7 @@ void doInstallGame(const std::string &id) {
     if (driver && !volumes::disk(false).exists(file.c_str()) && !volumes::disk(true).exists(file.c_str())) {
       hal::log("[store] %s draws in 3D: installing the driver %s first\n", id.c_str(), driver->id.c_str());
       doInstallGame(driver->id);
-      if (status().job != Job::Installed && loader::requires(e->manifest, ARC_IF_R3D)) return;  // its error stands
+      if (status().job != Job::Installed && loader::needsInterface(e->manifest, ARC_IF_R3D)) return;  // its error stands
       edit([&](Status &s) {
         s.job = Job::Downloading;
         s.job_id = id;

@@ -7,6 +7,10 @@
 #include "engine/gfx.h"
 #include "engine/service_ops.h"
 
+#ifndef ARC_BTN_CORE
+#define ARC_BTN_CORE (ARC_BTN_DPAD | ARC_BTN_A | ARC_BTN_B) /* the six buttons every board has */
+#endif
+
 namespace arclet::engine {
 
 struct Platform {

@@ -79,7 +79,7 @@ inline bool lists(const ArcManifest &m, uint16_t id) {
   return false;
 }
 
-inline bool requires(const ArcManifest &m, uint16_t id) {
+inline bool needsInterface(const ArcManifest &m, uint16_t id) {
   for (uint32_t i = 0; i < m.interface_count && i < ARC_MANIFEST_INTERFACES; ++i)
     if (m.interfaces[i].id == (id | ARC_REQ_REQUIRED)) return true;
   return false;

@@ -1,6 +1,7 @@
 #pragma once
 #include <arclet/local.h>
 #include "kernel/loader/sha512.h"
+#include "engine/service_ops.h"
 #include <cstring>
 #include <cstdio>
 #include <utility>
@@ -15,6 +16,7 @@
 
 #ifdef ARCLET_SIM_MATCH
 #include "link.h"
+#include "engine/service_ops.h"
 #endif
 namespace arclet {
 // UDP wire v1. A key is used for one match seat only. Opposite directions

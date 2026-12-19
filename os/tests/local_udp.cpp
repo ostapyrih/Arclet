@@ -2,6 +2,7 @@
 #include <chrono>
 #include <thread>
 #include <cstdio>
+#include "engine/service_ops.h"
 
 int32_t simLocal(int32_t, uint32_t, ArcLocal *);
 int main(int argc, char **) {

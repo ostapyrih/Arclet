@@ -3,6 +3,7 @@
 #include <cstring>
 #include <new>
 #include <utility>
+#include "engine/service_ops.h"
 
 namespace arclet::cloud_database {
 static_assert(sizeof(ArcDatabaseRequest) <= ARC_LOCAL_MAX);

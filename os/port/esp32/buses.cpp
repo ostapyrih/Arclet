@@ -54,7 +54,10 @@ bool backlightPwmBegin(int pin, uint32_t hz) {
 
 void backlightPwmWrite(uint8_t level) {
   const uint32_t duty = level == 255 ? 256 : level;
-  ledc_set_duty_and_update(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty, 0);
+  // ledc_set_duty_and_update() is part of the fade service (ledc_fade_func_install) and
+  // does nothing without it: set and latch the duty directly.
+  ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty);
+  ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
 }
 
 namespace {

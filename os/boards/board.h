@@ -88,6 +88,7 @@ struct Sticks {
   bool invert_y;  // ADC grows upwards on this board (Arclet sticks: y negative = up)
   bool left_as_dpad = false;
   uint16_t initial_span = 1200;  // initial reach on either side of center, in ADC counts
+  bool invert_x = false;  // stick mounted turned: X grows to the left
 };
 
 struct BoardDesc {

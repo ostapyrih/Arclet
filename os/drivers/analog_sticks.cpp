@@ -59,6 +59,7 @@ int16_t AnalogSticks::sampleAxis(int i) {
   // Rescale outside the dead zone so small moves still start at 0.
   out = out > 0 ? (out - kDeadZone) * 32767 / (32767 - kDeadZone) : (out + kDeadZone) * 32767 / (32767 - kDeadZone);
   if (cfg_.invert_y && (i & 1)) out = -out;
+  if (cfg_.invert_x && !(i & 1)) out = -out;
   return int16_t(out);
 }
 

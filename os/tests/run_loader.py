@@ -73,6 +73,21 @@ case("root_signed", sign(module(), root), OK, "s")
 case("older_abi", sign(module(abi=(major, minor - 1)), root), BAD_ABI)
 case("newer_abi", sign(module(abi=(major, minor + 1)), root), BAD_ABI)
 case("different_abi_family", sign(module(abi=(major + 1, minor)), root), BAD_ABI)
+
+
+def acmp(blob, minimum, sdk=(0, 1, 10)):
+    """The SDK's compatibility record (sdk/docs/compatibility-wire.md) after the last segment."""
+    head = b"ACMP" + struct.pack("<HH3H3H3HH", 1, 60, *sdk, *minimum, *minimum, 0)
+    return blob + head + hashlib.sha256(blob + head).digest()
+
+
+# The test loader is built as Arclet OS 0.1.41 (see build_loader).
+case("acmp_older_os", sign(acmp(module(), (0, 1, 36)), root), OK, "s")
+case("acmp_same_os", sign(acmp(module(), (0, 1, 41)), root), OK, "s")
+case("acmp_newer_os", sign(acmp(module(), (0, 1, 42)), root), NEEDS_SYSTEM)
+case("acmp_newer_os_publisher", sign(acmp(module(), (0, 2, 0)) + cert(root, pk["pub"]), pub), NEEDS_SYSTEM)
+case("acmp_wrong_abi_first", sign(acmp(module(abi=(major, minor + 1)), (0, 1, 42)), root), BAD_ABI)
+case("acmp_other_chip_first", sign(acmp(module(arch=2), (0, 1, 42)), root), WRONG_ARCH)
 resource = b"map!" + bytes(128 * 1024 - 4) + b"end"
 ram_start = (16 + len(resource) + 15) & ~15
 body = bytearray(module())

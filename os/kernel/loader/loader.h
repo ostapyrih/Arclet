@@ -10,6 +10,7 @@
 #include <arclet/arc_format.h>
 #include <arclet/system_api.h>
 
+#include "kernel/loader/fit.h"
 #include "system/system_app.h"
 
 namespace arclet::loader {
@@ -30,9 +31,10 @@ enum class Error {
   WrongArch,      // no code for this chip in the module
   NoDataBlock,    // enough DRAM in total, but no single block large enough
   TestExpired,    // missing time, not yet valid or expired private-test permit
-  NeedsSystem,    // a system app for a newer OS: its version, or a permission unknown here
+  NeedsSystem,    // needs a newer OS: its ACMP minimum or system manifest, or a permission unknown here
 };
 const char *errorName(Error e);
+uint32_t systemVersion();  // this firmware's Arclet OS version, as fit() compares it
 
 struct Info {
   ArcManifest manifest = {};
@@ -42,6 +44,7 @@ struct Info {
   char signer_buf[40] = {};
   char cert_name[24] = {};       // signed through a publisher certificate: its name; "" = by a root itself
   uint32_t permissions = 0;      // a system app: ARC_PERM_*
+  uint32_t min_system = 0;       // ACMP minimum Arclet OS (0x00MMmmpp); 0 = no record
 };
 
 // The system app's own part of the manifest (system_app.h): what it may do and the OS it

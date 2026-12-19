@@ -146,6 +146,7 @@ bool hasManifest(const ArcHeader &header, size_t size) {
   return header.magic == ARC_MAGIC && header.manifest_offset + sizeof(ArcManifest) <= size;
 }
 bool checkManifest(ArcManifest &manifest) { return manifest.magic == ARC_MANIFEST_MAGIC; }
+uint32_t systemVersion() { return 0x000134; }  // the real one: loader_test
 Error checkSystem(const uint8_t *block, size_t size, uint32_t &) {  // the real one: loader_test
   return size && block[0] ? Error::NeedsSystem : Error::None;
 }

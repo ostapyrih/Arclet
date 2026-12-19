@@ -36,10 +36,17 @@ with each SDK instead of being kept compatible.
 
 ## Separate compatibility gates
 
-`min_system` belongs to the signed catalogue; it is not part of an
-installed native package's `ArcManifest`. Only a system app carries its own
-minimum OS and permissions, in an `ArcSystemManifest` behind `ArcManifest`
-(`os/system/system_app.h`); `manifest_size` covers both. Architecture, container
+One rule decides whether a package runs here: `os/kernel/loader/fit.h`.
+It needs a segment for this chip, exactly this ABI minor, and an Arclet OS
+no older than the package's minimum. A game's minimum is the signed ACMP
+record the SDK writes after the last segment (`min_system` there, never below
+the SDK's floor); a package without ACMP has no minimum of its own. The
+loader applies the rule to every launch and install (Store, Developer
+Console builds, USB and Studio test launches), the library lists only what
+passes it, and the Store applies it to the catalogue's `abi` and
+`min_system`, which the publisher reads from the same bytes. A system app
+also carries its own minimum OS and permissions, in an `ArcSystemManifest`
+behind `ArcManifest` (`os/system/system_app.h`); `manifest_size` covers both. Architecture, container
 format, signature/trust, minimum ABI, display and capabilities remain
 separate. Native slices of one package agree on ABI. The public
 `system_app` slot returns a borrowed optional privileged interface which

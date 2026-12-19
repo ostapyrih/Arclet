@@ -16,7 +16,7 @@ bool readAt(FILE *f, uint32_t off, void *buf, size_t n) {
 
 Error loadMapped(FILE *f, uint32_t occupied, uint32_t ro, Module &m) {
   const ArcSegment &s = m.info.segment;
-  if (s.abi_minor != ARCLET_ABI_MINOR || s.abi_major != ARCLET_ABI_MAJOR) return Error::AbiMismatch;
+  if (!native_abi::accepts(s.abi_major, s.abi_minor)) return Error::AbiMismatch;
   if (!s.text_size || s.entry >= s.text_size || (s.entry & 3) || (s.text_size & 3)) return Error::BadHeader;
   const uint32_t rw = s.data_size - ro;
   const uint32_t slot = hal::ota::slotSize();

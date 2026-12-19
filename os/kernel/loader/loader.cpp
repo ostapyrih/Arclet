@@ -44,17 +44,18 @@ const char *errorName(Error e) {
 }
 
 namespace {
-// "1.2.3" -> 0x010203, as in the manifest.
-constexpr uint32_t packVersion(const char *s) {
-  uint32_t v = 0, part = 0;
-  for (; *s; ++s) {
-    if (*s == '.') v = v << 8 | part, part = 0;
-    else if (*s >= '0' && *s <= '9') part = part * 10 + uint32_t(*s - '0');
-    else break;
-  }
-  return v << 8 | part;
-}
 constexpr uint32_t kSystemVersion = packVersion(ARCLET_VERSION);
+
+Error misfitError(Misfit m) {
+  switch (m) {
+    case Misfit::None: return Error::None;
+    case Misfit::Truncated: return Error::Truncated;
+    case Misfit::WrongArch: return Error::WrongArch;
+    case Misfit::Abi: return Error::AbiMismatch;
+    case Misfit::System: return Error::NeedsSystem;
+  }
+  return Error::BadHeader;
+}
 
 void sha512parts(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const uint8_t *c, size_t cn,
                  uint8_t out[64]) {
@@ -127,6 +128,8 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
   memcpy(&m, image + h.manifest_offset, sizeof(m));
   return checkManifest(m);
 }
+
+uint32_t systemVersion() { return kSystemVersion; }
 
 Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions) {
   permissions = ARC_PERM_LEGACY;
@@ -216,16 +219,12 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   }
 
   // ---- the code segment for this chip
-  if (h.segment_count > 8 || !in(h.segment_offset, h.segment_count * sizeof(ArcSegment), signed_len))
-    return Error::Truncated;
-  for (uint32_t i = 0; i < h.segment_count; i++) {
-    ArcSegment s;
-    if (!read(h.segment_offset + i * sizeof(s), &s, sizeof(s))) return Error::Truncated;
-    if (s.arch == hal::arch()) info.segment = s;
-  }
+  // The same rule as the library and the Store (fit.h): chip, exact ABI, ACMP minimum OS.
+  const Fit fitted = fit(h, signed_len, uint8_t(hal::arch()), kSystemVersion, read);
+  info.segment = fitted.segment;
+  info.min_system = fitted.min_system;
+  if (const Error e = misfitError(fitted.misfit); e != Error::None) return e;
   const ArcSegment &s = info.segment;
-  if (!s.arch) return Error::WrongArch;
-  if (!native_abi::accepts(s.abi_major, s.abi_minor)) return Error::AbiMismatch;
   const uint64_t body = uint64_t(s.text_size) + s.data_size + uint64_t(s.reloc_count) * 4;
   if (uint64_t(s.offset) + body > signed_len) return Error::Truncated;
   if (s.reserved[2] & ARC_SEGMENT_FLASH) {

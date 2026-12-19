@@ -21,17 +21,10 @@ bool hidden(const std::string &id) {
   return settings::get().hidden.find("," + id + ",") != std::string::npos;
 }
 
+// The loader's own rule (fit.h), so the library lists exactly what will launch.
 bool compatible(hal::Fs &fs, const char *path, const ArcHeader &header, uint32_t size) {
-  if (header.segment_count > 8 ||
-      uint64_t(header.segment_offset) + header.segment_count * sizeof(ArcSegment) > size) return false;
-  for (uint32_t i = 0; i < header.segment_count; ++i) {
-    ArcSegment segment;
-    const uint32_t offset = header.segment_offset + i * sizeof segment;
-    if (fs.readAt(path, offset, &segment, sizeof segment) != sizeof segment) return false;
-    if (segment.arch == hal::arch() && segment.abi_major == ARCLET_ABI_MAJOR &&
-        segment.abi_minor == ARCLET_ABI_MINOR) return true;
-  }
-  return false;
+  auto read = [&](size_t offset, void *out, size_t len) { return fs.readAt(path, offset, out, len) == int(len); };
+  return loader::fit(header, size, uint8_t(hal::arch()), loader::systemVersion(), read).misfit == loader::Misfit::None;
 }
 
 // An installed system app that this OS cannot run does not hide the built-in one, for

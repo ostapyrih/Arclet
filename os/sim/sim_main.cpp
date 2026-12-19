@@ -202,7 +202,11 @@ uint16_t pButtons() {
   const uint16_t b = it == g_script.begin() ? 0 : std::prev(it)->second;
   return O.full_buttons ? b : uint16_t(b & ARC_BTN_CORE);
 }
-uint32_t pSources() { return ARC_INPUT_BUTTONS; }
+void pInputInfo(ArcInputInfo *out) {
+  *out = ArcInputInfo{};
+  out->size = sizeof *out;
+  out->buttons = O.full_buttons ? 0xFFFFu : ARC_BTN_CORE;
+}
 int16_t pStick(uint32_t) { return 0; }
 int pNetStatus() {
   const char *mode = getenv("ARCLET_SIM_NETWORK");
@@ -216,21 +220,11 @@ const ArcCaps *pCaps() {
   static ArcCaps c;
   c.size = sizeof c;
   const char *mode = getenv("ARCLET_SIM_NETWORK");
-c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS | ARC_CAP_GAME_MEMORY | ARC_CAP_PACKAGE_RESOURCES;
-  c.flags |= ARC_CAP_NAMED_SAVES;
-  if (O.psram_bytes) c.flags |= ARC_CAP_PSRAM;
-#ifdef ARCLET_SIM_MATCH
-  c.flags |= ARC_CAP_MATCH | ARC_CAP_SESSIONS;
-#endif
-#ifdef ARCLET_LOCAL_GAME
-  c.flags |= ARC_CAP_LOCAL;
-#endif
-  if (mode && !strcmp(mode, "online")) c.flags |= ARC_CAP_ARCLET_NETWORK;
-  c.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
-  c.display_w = uint16_t(g_w);
-  c.display_h = uint16_t(g_h);
+  c = ArcCaps{};
+  c.size = sizeof c;
+  if (mode && !strcmp(mode, "online")) c.services |= ARC_SERVICE_ARCLET_NETWORK;
+  c.services |= ARC_SERVICE_CLOUD_DATABASE | ARC_SERVICE_CLOUD_FILES;
   c.audio = 4;
-  c.buttons = O.full_buttons ? 0xFFFFu : ARC_BTN_CORE;
   c.arch = 0x7F;  // host
   const auto memory = game_memory.stats();
   c.ram_free = uint32_t(memory.internal.largest);
@@ -584,7 +578,7 @@ size_t heapBytes(const std::string &arg) {
 
 // System apps: os/launcher/sim/sim_sysapp.cpp sets this when it is linked in (only for a
 // module with "kind": "system"); for games it stays NULL and system_app() returns NULL.
-const void *(*arclet_sim_system_app)() = nullptr;
+const ArcInterface *(*arclet_sim_system_app)() = nullptr;
 
 #ifdef ARCLET_SIM_MATCH
 #include "engine/service_ops.h"
@@ -703,26 +697,28 @@ int main(int argc, char **argv) {
   engine::Platform p = {};
 #ifdef ARCLET_LOCAL_GAME
   extern int32_t simLocal(int32_t, uint32_t, ArcLocal *);
-  p.local = simLocal;
+  p.service = simLocal;
 #endif
 #ifdef ARCLET_SIM_MATCH
   if (const char *fd = getenv("ARCLET_SESSION_FD")) {
     sessionFD=atoi(fd);
     unsetenv("ARCLET_SESSION_FD");
-    p.local=simSession;
+    p.service=simSession;
   } else if (const char *ticket = getenv("ARCLET_MATCH_TICKET")) {
     const char *host = getenv("ARCLET_MATCH_HOST");
     if (!onlineMatch.open(host ? host : "arclet.ostapyrih.com", ticket, pMillis())) return 1;
     unsetenv("ARCLET_MATCH_TICKET");
-    p.local = [](int32_t op, uint32_t, ArcLocal *info) -> int32_t {
+    p.service = [](int32_t op, uint32_t, ArcLocal *info) -> int32_t {
       return op == ARC_OP_MATCH_POLL || op == ARC_OP_MATCH_SEND ? onlineMatch.poll(op,*info,pMillis()) : -1;
     };
   }
 #endif
   p.version = ARCLET_VERSION;
-  p.display_class = O.color ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
+  p.panel = O.color ? ARC_PANEL_COLOR : ARC_PANEL_MONO;
+  p.panel_w = uint16_t(O.color ? g_w : 128);  // a mono panel is 128x64, shown scaled
+  p.panel_h = uint16_t(O.color ? g_h : 64);
   p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;
-  p.buttons = pButtons; p.input_sources = pSources; p.stick = pStick;
+  p.buttons = pButtons; p.input_info = pInputInfo; p.stick = pStick;
   p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
   p.named_save_read = pNamedRead; p.named_save_list = pNamedList; p.named_save_delete = pNamedDelete;
   p.named_save_begin = pNamedBegin; p.named_save_append = pNamedAppend; p.named_save_finish = pNamedFinish;
@@ -763,12 +759,15 @@ int main(int argc, char **argv) {
 #endif
   engine::bind(p);
   engine::beginGame();
-  arc_sys = &engine::sys();
 #ifdef ARCLET_SIM_R3D
   // A board loads the 3D driver module next to the game; here it is linked in.
-  if (p.display_class == ARC_DISPLAY_COLOR && !engine::render3dAttach(arc_driver_main))
+  if (p.panel == ARC_PANEL_COLOR && !engine::render3dAttach(arc_driver_main))
     fputs("[sim] the 3D driver refused to start\n", stderr);
 #endif
+  // The game's own view of the interfaces, bound after the driver (3D) is attached.
+  static ArcSys game_sys;
+  arc_sys_bind(&engine::host(), &game_sys);
+  arc_sys = &game_sys;
 #ifdef ARCLET_SIM_RAM_MIN
   const auto memory = game_memory.stats();
   if (uint64_t(memory.internal.limit) + memory.external.limit < ARCLET_SIM_RAM_MIN) {

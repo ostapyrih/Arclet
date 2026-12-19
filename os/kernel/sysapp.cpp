@@ -7,7 +7,6 @@
 
 #include "engine/api.h"
 #include "kernel/app_bridge.h"
-#include "kernel/caps.h"
 #include "launcher/launcher.h"
 #include "system/ui_api.h"
 
@@ -306,7 +305,9 @@ int idRequest(const ArcIdRequest *r) {
     const auto &a = (*g_awards)[size_t(r->cursor)];
     q->game = a.game;
     q->code = a.code;
-    q->operation = caps::color() ? "color" : "mono";
+    ArcDisplayInfo panel{};
+    engine::sys().display->info(&panel);
+    q->operation = panel.panel == ARC_PANEL_COLOR ? "color" : "mono";
     return bridge().ask(std::move(q));
   }
   const auto set = [](std::string &to, const char *from) { if (from) to = from; };

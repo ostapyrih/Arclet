@@ -30,7 +30,7 @@ class AppSimHost : public arclet::launcher::sim::PlayerHost {
 };
 }  // namespace
 
-extern const void *(*arclet_sim_system_app)();  // os/sim/sim_main.cpp
+extern const ArcInterface *(*arclet_sim_system_app)();  // os/sim/sim_main.cpp
 
 namespace {
 // The module's own "permissions" (sim_build.py), or fewer for a test.
@@ -39,7 +39,7 @@ uint32_t permissions() {
   return less ? uint32_t(atoi(less)) : uint32_t(ARCLET_SIM_APP_PERMISSIONS);
 }
 
-const void *systemApp() {
+const ArcInterface *systemApp() {
   static AppSimHost *host = nullptr;
   if (!host) {
     arclet::launcher::sim::g_sys = &arclet::engine::sys();
@@ -48,7 +48,7 @@ const void *systemApp() {
     // ARCLET_SIM_ARGUMENT: another app opened this one with launch_with().
     if (const char *argument = getenv("ARCLET_SIM_ARGUMENT")) {
       arclet::sysapp::open(ARC_PERM_LAUNCH);
-      static_cast<const ArcSystemApi *>(arclet::sysapp::api())->launch_with("", argument);
+      reinterpret_cast<const ArcSystemApi *>(arclet::sysapp::api())->launch_with("", argument);
       arclet::sysapp::close();
     }
     atexit([] {

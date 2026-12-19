@@ -102,7 +102,9 @@ bool begin(const ArcSys *sys) {
   A->canvas();
   L.w = S->gfx->width();
   L.h = S->gfx->height();
-  L.mono = S->display_class() != ARC_DISPLAY_COLOR;
+  ArcDisplayInfo panel{};
+  S->display->info(&panel);
+  L.mono = panel.panel == ARC_PANEL_MONO;
   L.compact = L.w < 160 || L.h < 120;
   L.font = S->text->font_data(ARC_FONT_MAIN);
   L.small = S->text->font_data(ARC_FONT_SMALL);

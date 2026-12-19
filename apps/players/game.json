@@ -1,6 +1,6 @@
 {
  "id": "players", "type": "native", "kind": "system", "embedded": true, "name": {"en": "Players", "uk": "Гравці"},
- "version": "0.1.4", "min_system": "0.1.54",
+ "version": "0.2.0", "min_system": "0.2.0",
  "permissions": ["players", "launch"],
  "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
  "genre": "system", "description": {"en": "Player profiles and achievements.", "uk": "Профілі гравців і досягнення."}

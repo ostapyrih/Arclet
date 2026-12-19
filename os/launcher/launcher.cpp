@@ -37,11 +37,7 @@ void setupLook() {
   ArcDisplayInfo panel{};
   S->display->info(&panel);
   L.mono = panel.panel == ARC_PANEL_MONO;
-  if (L.mono) {
-    engine::gfxBegin(128, 64, 4);
-  } else {
-    engine::beginUi(panel.w ? panel.w : 160, panel.h ? panel.h : 120);
-  }
+  engine::beginUi();
   L.w = S->gfx->width();
   L.h = S->gfx->height();
   L.compact = L.w < 160 || L.h < 120;
@@ -1349,7 +1345,7 @@ std::string run(const ArcSys *sys, LauncherHost &host) {
 }
 
 void showBoot(const ArcSys *sys) {
-  if (engine::gfxBegin(128, 64, 4) != 0) return;
+  if (engine::gfxBegin(128, 64, 4, 1) != 0) return;
   sys->gfx->clear(0);
   // The same pixel A as the Arclet web wordmark.
   constexpr const char *mark[] = {

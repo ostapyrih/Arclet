@@ -731,9 +731,16 @@ CriticalGameCall::~CriticalGameCall() {
 int beginUi(int w, int h) {
   if (P.wait_frame) P.wait_frame();
   CriticalGameCall guard;
-  if (managedCanvas()) return gfxBeginUi(w, h, allocateFrame, P.memory_free);
+  const bool managed = managedCanvas();
+  if (P.panel == ARC_PANEL_MONO)  // system screens on a mono panel: its 128x64, 16 levels
+    return managed ? gfxBegin(128, 64, 4, 1, allocateFrame, P.memory_free) : gfxBegin(128, 64, 4, 1);
+  if (managed) return gfxBeginUi(w, h, allocateFrame, P.memory_free);
   return gfxBeginUi(w, h);
 }
+void presentMono(const uint8_t *page) {
+  if (P.present_mono) P.present_mono(page);
+}
+int beginUi() { return beginUi(P.panel_w ? P.panel_w : 160, P.panel_h ? P.panel_h : 120); }
 
 void showSystemScreen(const char *title, const char *text) {
   // The overlay shares one palette between its two pixel buffers.

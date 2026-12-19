@@ -498,7 +498,7 @@ bool rememberInstalledGameServices(FILE *file, size_t size, Module &m, bool loca
   m.serviceLaunch = {};
   const auto &a = m.info.manifest;
   if (!file || !size || m.privateTest || a.kind != ARC_KIND_GAME ||
-      !(a.uses & ARC_FEAT_SESSIONS))
+      !lists(a, ARC_IF_ONLINE))
     return false;
   using Origin = GameServiceLaunch::Origin;
   const std::string_view signer = m.info.signer ? m.info.signer : "";
@@ -556,18 +556,18 @@ Error loadTest(FILE *file, const TestGrant &grant, Module &m, const Console &con
   if (e!=Error::None) return e;
   auto &a=m.info.manifest;
   if (a.kind!=ARC_KIND_GAME || strcmp(a.id,grant.game_)) return Error::BadHeader;
-  m.cloudFeatures = (a.uses | a.needs) & (ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES);
+  m.cloudFeatures = a.permissions & (ARC_PERMIT_CLOUD_DATABASE | ARC_PERMIT_CLOUD_FILES);
   if (m.cloudFeatures) {
     memcpy(m.databaseGame,a.id,sizeof m.databaseGame);
     memcpy(m.databaseDigest,digest,sizeof m.databaseDigest);
   }
-  if (a.uses & ARC_FEAT_SESSIONS) {
+  if (lists(a, ARC_IF_ONLINE)) {
     m.serviceLaunch.origin=GameServiceLaunch::Origin::Testers;
     m.serviceLaunch.version=a.game_version;
     memcpy(m.serviceLaunch.game,a.id,sizeof m.serviceLaunch.game);
     memcpy(m.serviceLaunch.digest,digest,sizeof m.serviceLaunch.digest);
   }
-  a.uses=a.needs=0;
+  a.permissions &= ~(ARC_PERMIT_CLOUD_DATABASE | ARC_PERMIT_CLOUD_FILES);  // granted through m, not the id
   m.privateTest=true;
   m.testDeadlineUs=grant.deadlineUs_;
   memcpy(a.id, "test_", 5);

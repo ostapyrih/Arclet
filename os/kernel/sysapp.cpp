@@ -7,6 +7,7 @@
 
 #include "engine/api.h"
 #include "kernel/app_bridge.h"
+#include "kernel/caps.h"
 #include "launcher/launcher.h"
 #include "system/ui_api.h"
 
@@ -305,7 +306,7 @@ int idRequest(const ArcIdRequest *r) {
     const auto &a = (*g_awards)[size_t(r->cursor)];
     q->game = a.game;
     q->code = a.code;
-    q->operation = engine::sys().core->caps()->display_class == ARC_DISPLAY_COLOR ? "color" : "mono";
+    q->operation = caps::color() ? "color" : "mono";
     return bridge().ask(std::move(q));
   }
   const auto set = [](std::string &to, const char *from) { if (from) to = from; };
@@ -338,9 +339,7 @@ void state(ArcSystemState *out) {
   *out = bridge().state();
 }
 void canvas() {
-  const ArcCaps *caps = engine::sys().core->caps();
-  if (caps->display_class != ARC_DISPLAY_COLOR) engine::sys().gfx_begin(ARC_GFX_MONO);
-  else engine::beginUi(caps->display_w ? caps->display_w : 160, caps->display_h ? caps->display_h : 120);
+  engine::beginUi();
 }
 
 ArcSystemApi g_api;

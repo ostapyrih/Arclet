@@ -74,10 +74,11 @@ extern "C" int game_main(const ArcSys *api) {
     return -1;
   }
   MidpHost midp;
-  const ArcCaps &caps = *sys->core->caps();
-  midp.color = caps.display_class == ARC_DISPLAY_COLOR;
-  midp.width = midp.color ? std::min<int>(240, caps.display_w) : 128;
-  midp.height = midp.color ? std::min<int>(240, caps.display_h) : 64;
+  ArcDisplayInfo panel{};
+  sys->display->info(&panel);
+  midp.color = panel.panel == ARC_PANEL_COLOR;
+  midp.width = midp.color ? std::min<int>(240, panel.w) : 128;
+  midp.height = midp.color ? std::min<int>(240, panel.h) : 64;
   midp.configureDisplay(program);
   midp.font = [](int s) { return sys->text->font_data(s == 0 ? ARC_FONT_SMALL : s == 2 ? ARC_FONT_LARGE : ARC_FONT_MAIN); };
   midp.next_event = host->next_event;
@@ -86,7 +87,7 @@ extern "C" int game_main(const ArcSys *api) {
   midp.present = host->present;
   if (host->size >= offsetof(ArcJavaHost, png_scratch) + sizeof(host->png_scratch))
     midp.png_scratch = host->png_scratch;
-  midp.vibrate = [](int ms) { if (sys->rumble) sys->input->rumble(ms); };
+  midp.vibrate = [](int ms) { if (sys->input->rumble) sys->input->rumble(ms); };
   midp.rms_capacity = kRmsCapacity;
   midp.rms_load = [](void *p, uint32_t n) {
     const auto result = sys->saves->read("rms", 0, p, n);
@@ -97,11 +98,11 @@ extern "C" int game_main(const ArcSys *api) {
     return result == 0 ? int32_t(n) : result;
   };
   Host h;
-  h.millis = sys->millis;
+  h.millis = sys->core->millis;
   if (host->size >= offsetof(ArcJavaHost, unix_time_ms) + sizeof(host->unix_time_ms))
     h.unix_time_ms = host->unix_time_ms;
-  h.idle = sys->delay_ms;
-  h.micros = sys->micros;
+  h.idle = sys->core->delay_ms;
+  h.micros = sys->core->micros;
   h.profileSession = host->profile_session;
   h.profileLog = host->log;
   h.out = [](int, uint8_t c) {

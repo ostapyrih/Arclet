@@ -1,49 +1,71 @@
-#include <arclet/files_abi.h>
 #include "kernel/caps.h"
-#include "kernel/network.h"
 
 #include "boards/board.h"
 #include "hal/hal.h"
 #include "hal/storage.h"
 #include "kernel/gamepad.h"
 #include "kernel/input.h"
+#include "kernel/loader/loader.h"
+#include "kernel/network.h"
+#include "system/system_app.h"
 
 namespace arclet::caps {
+namespace {
+uint8_t axes() {
+  uint8_t n = 0;
+  for (int i = 0; i < board().input_count; i++) n = uint8_t(n + board().inputs[i]->axesAvailable());
+  return n < gamepad::axes() ? uint8_t(gamepad::axes()) : n;
+}
+
+// The interface versions this firmware offers a game it admits. The 3D interface needs
+// a driver, which the Store installs with the game, so a colour panel offers it.
+uint16_t offered(uint16_t id) {
+  switch (id) {
+    case ARC_IF_CORE: case ARC_IF_DISPLAY: case ARC_IF_GFX: case ARC_IF_TEXT: case ARC_IF_INPUT:
+    case ARC_IF_AUDIO: case ARC_IF_SAVES: case ARC_IF_MEMORY: case ARC_IF_RESOURCES: case ARC_IF_NET:
+    case ARC_IF_DATABASE: case ARC_IF_FILES: case ARC_IF_ACHIEVEMENTS:
+      return ARC_VERSION(1, 0);
+#ifndef ARCLET_STUDIO_QEMU
+    case ARC_IF_LOCAL: case ARC_IF_ONLINE:
+      return ARC_VERSION(1, 0);
+#endif
+    case ARC_IF_R3D:
+      return color() ? ARC_VERSION(1, 0) : 0;
+    case ARC_IF_SYSTEM:
+      return ARC_SYSTEM_VERSION;
+    default:
+      return 0;
+  }
+}
+}  // namespace
+
+bool color() {
+  const auto *d = board().display;
+  return d && d->color();
+}
 
 const ArcCaps &current() {
   static ArcCaps c;
   const BoardDesc &d = boardDesc();
-  hal::DisplayDevice *disp = board().display;
+  c = ArcCaps{};
   c.size = sizeof(ArcCaps);
-  c.display_class = (disp && disp->color()) ? ARC_DISPLAY_COLOR : ARC_DISPLAY_MONO;
-  c.display_w = disp ? uint16_t(disp->width()) : 128;
-  c.display_h = disp ? uint16_t(disp->height()) : 64;
-  c.audio = d.audio.kind == hal::AudioKind::NONE ? 0 : d.audio.kind == hal::AudioKind::PIEZO ? 1 : 4;
-  c.buttons = input::available() & BTN_GAME_MASK;
-  c.axes = 0;
-  for (int i = 0; i < board().input_count; i++) c.axes = uint8_t(c.axes + board().inputs[i]->axesAvailable());
-  if (c.axes < gamepad::axes()) c.axes = gamepad::axes();
   c.arch = uint8_t(hal::arch());
-  c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS | ARC_CAP_GAME_MEMORY | ARC_CAP_PACKAGE_RESOURCES;
-  c.flags |= ARC_CAP_NAMED_SAVES;
+  c.audio = d.audio.kind == hal::AudioKind::NONE ? 0 : d.audio.kind == hal::AudioKind::PIEZO ? 1 : 4;
+  c.hardware = hardware();
+  if (network::serviceAvailable()) c.services |= ARC_SERVICE_ARCLET_NETWORK;
 #ifndef ARCLET_STUDIO_QEMU
-  c.flags |= ARC_CAP_LOCAL | ARC_CAP_MATCH | ARC_CAP_SESSIONS;
+  c.services |= ARC_SERVICE_CLOUD_DATABASE | ARC_SERVICE_CLOUD_FILES;
 #endif
-  if (hal::fsCard().mounted()) c.flags |= ARC_CAP_SD;
-  if (network::serviceAvailable()) c.flags |= ARC_CAP_ARCLET_NETWORK;
   const hal::MemInfo m = hal::memInfo();
   c.ram_free = m.data_largest;
   c.psram_free = m.psram_free;
-  if (m.psram_free) c.flags |= ARC_CAP_PSRAM;
-  c.hardware = hardware();
   return c;
 }
 
 uint32_t hardware() {
   const BoardDesc &d = boardDesc();
-  hal::DisplayDevice *disp = board().display;
   uint32_t h = d.hardware;
-  h |= (disp && disp->color()) ? ARC_HW_COLOR_DISPLAY : ARC_HW_MONO_DISPLAY;
+  h |= color() ? ARC_HW_COLOR_DISPLAY : ARC_HW_MONO_DISPLAY;
   if (d.audio.kind == hal::AudioKind::PIEZO) h |= ARC_HW_PIEZO;
   else if (d.audio.kind != hal::AudioKind::NONE) h |= ARC_HW_SPEAKER;
   if (hal::memInfo().psram_free) h |= ARC_HW_PSRAM;
@@ -55,33 +77,20 @@ uint32_t hardware() {
   return h;
 }
 
-uint32_t displayModes() {
-  const auto *display = board().display;
-  return display && display->color() ? ARC_MODE_COLOR | ARC_MODE_MONO : ARC_MODE_MONO;
-}
-
-Missing check(const ArcManifest &m) {
-  const ArcCaps &c = current();
-  Missing r;
-  r.buttons = m.buttons_required & ~c.buttons;
-  r.axes = m.axes_required > c.axes ? uint8_t(m.axes_required - c.axes) : 0;
-  uint32_t have = 0;
-  if (c.audio) have |= ARC_FEAT_AUDIO;
-  if (c.flags & ARC_CAP_NET) have |= ARC_FEAT_NET;
-  if (c.flags & ARC_CAP_MATCH) have |= ARC_FEAT_MATCH | ARC_FEAT_SERVER | ARC_FEAT_SESSIONS;
-#ifndef ARCLET_STUDIO_QEMU
-  // The runtime flag is per trusted launch; installation can advertise support
-  // without pre-authorizing a game or requiring the console to be online.
-  have |= ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES;
-#endif
-  if (c.flags & ARC_CAP_LOCAL) have |= ARC_FEAT_LOCAL;
-  if (c.flags & ARC_CAP_SD) have |= ARC_FEAT_SD;
-  if (c.flags & ARC_CAP_RUMBLE) have |= ARC_FEAT_RUMBLE;
-  // A colour console runs 3D through a driver; the Store installs it with the game.
-  if (displayModes() & ARC_MODE_COLOR) have |= ARC_FEAT_3D;
-  r.features = m.needs & ~have;
-  r.display = !(m.display_modes & displayModes());
-  return r;
+loader::Console console() {
+  loader::Console c;
+  const auto *d = board().display;
+  c.arch = uint8_t(hal::arch());
+  c.os = loader::systemVersion();
+  c.interface = offered;
+  c.panel = color() ? ARC_PANEL_COLOR : ARC_PANEL_MONO;
+  c.width = d ? uint16_t(d->width()) : 128;
+  c.height = d ? uint16_t(d->height()) : 64;
+  c.formats = 1u << ARC_CANVAS_INDEX4 | 1u << ARC_CANVAS_INDEX8;
+  c.buttons = uint16_t(input::available() & BTN_GAME_MASK);
+  c.axes = axes();
+  c.hardware = hardware();
+  return c;
 }
 
 }  // namespace arclet::caps

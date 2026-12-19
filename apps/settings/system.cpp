@@ -143,7 +143,7 @@ bool askName(const char *name, ArcConsoleName &answer) {
   const char *title = tr("Name", "Ім’я");
   api().console_name_request(name);
   for (;;) {
-    ui::system().next_frame();
+    ui::system().core->next_frame();
     if (ui::closing()) return false;
     api().console_name(&answer);
     if (answer.state == ARC_NAME_DONE) break;

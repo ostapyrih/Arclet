@@ -179,7 +179,7 @@ void javaLog(const char *format, ...) {
 }
 
 void poll() {
-  g_api->input_update();
+  g_api->input->update();
   const uint32_t b = g_api->input->held();
   const uint32_t changed = b ^ g_last_buttons;
   for (unsigned i = 0; i < 16; ++i) {
@@ -202,8 +202,7 @@ int gameMain(const ArcSys *api) {
   g_event_read = g_event_count = 0;
   g_last_buttons = 0;
   g_frames = 0;
-  const ArcCaps &caps = *api->core->caps();
-  const bool color = caps.display_class == ARC_DISPLAY_COLOR;
+  const bool color = caps::color();
   ArcJavaHost h{};
   h.size = sizeof(h);
   h.image = g_image;
@@ -296,7 +295,7 @@ int gameMain(const ArcSys *api) {
     }
     h.present = [](const uint8_t *px, int w, int h) {
       rgb332ToMono(px, w, h, g_mono);
-      g_api->present_mono(g_mono);
+      engine::presentMono(g_mono);
       g_frames++;
     };
   }
@@ -331,7 +330,9 @@ static void describe(const CacheHeader &h, library::Game &out) {
   out.java = true;
   ArcManifest &mf = out.manifest;
   mf.kind = ARC_KIND_GAME;
-  mf.display_modes = ARC_MODE_MONO | ARC_MODE_COLOR;
+  mf.panels = 1u << ARC_PANEL_MONO | 1u << ARC_PANEL_COLOR;
+  mf.canvas_formats = 1u << ARC_CANVAS_INDEX4 | 1u << ARC_CANVAS_INDEX8;
+  mf.canvas_min_w = mf.canvas_min_h = 1;
   out.id = gameId(h);
   snprintf(mf.id, sizeof mf.id, "%s", out.id.c_str());
   strncpy(mf.title_en, h.name[0] ? h.name : "Java game", sizeof mf.title_en - 1);
@@ -592,7 +593,7 @@ int run(const library::Game &g) {
   if (!runtime || runtime->manifest.kind != ARC_KIND_SYSTEM) return -1;
   FILE *file = volumes::disk(runtime->card).openRead(runtime->path.c_str());
   if (!file) return -1;
-  const auto error = loader::loadJavaRuntime(file, runtime->size, caps::displayModes(),
+  const auto error = loader::loadJavaRuntime(file, runtime->size, caps::console(),
                                             kCacheImageOffset + h.image_size, m);
   fclose(file);
   if (error != loader::Error::None) {

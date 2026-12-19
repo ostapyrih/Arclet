@@ -308,7 +308,9 @@ class SimHost : public LauncherHost {
     i.storage_used = 12 * 1024, i.storage_total = 960 * 1024;
     i.card_used = 40 * 1024, i.card_total = 8ULL << 30;
     i.ram_free = 180 * 1024;
-    i.color = g_sys->display_class() == ARC_DISPLAY_COLOR;
+    ArcDisplayInfo panel{};
+    g_sys->display->info(&panel);
+    i.color = panel.panel == ARC_PANEL_COLOR;
     return i;
   }
   int battery() override { return 87; }

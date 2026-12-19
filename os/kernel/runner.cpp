@@ -558,7 +558,7 @@ void gameTask(void *arg) {
       !(ctx->m->privateTest && ctx->m->testExpired(hal::micros64()))) {
     ctx->entry_ms = hal::millis();
     ctx->entered.store(true,std::memory_order_release);
-    ctx->result = ctx->m->entry(&engine::sys());
+    ctx->result = ctx->m->entry(&engine::host());
   }
   hal::semGive(ctx->done);
   hal::taskSuspendSelf();  // the runner deletes this task; never return from an RTOS task

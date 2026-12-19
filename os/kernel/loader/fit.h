@@ -79,6 +79,12 @@ inline bool lists(const ArcManifest &m, uint16_t id) {
   return false;
 }
 
+inline bool requires(const ArcManifest &m, uint16_t id) {
+  for (uint32_t i = 0; i < m.interface_count && i < ARC_MANIFEST_INTERFACES; ++i)
+    if (m.interfaces[i].id == (id | ARC_REQ_REQUIRED)) return true;
+  return false;
+}
+
 inline bool actionAvailable(uint8_t action, const Console &c) {
   switch (action) {
     case ARC_ACTION_CONFIRM: return (c.buttons & ARC_BTN_A) || c.pointer;
@@ -88,33 +94,10 @@ inline bool actionAvailable(uint8_t action, const Console &c) {
   return false;
 }
 
-inline Fit fit(const Needs &n, const Console &c) {
+// The checks that need only the signed manifest (a catalog entry carries the same bytes):
+// the OS, interfaces, display, input and hardware.
+inline Fit fitManifest(const ArcManifest &m, const Console &c) {
   Fit f;
-  const ArcManifest &m = *n.manifest;
-  if (m.magic != ARC_MANIFEST_MAGIC || m.version != ARC_FORMAT_VERSION || m.size != sizeof(ArcManifest) ||
-      m.interface_count > ARC_MANIFEST_INTERFACES) {
-    f.misfit = Misfit::Format;
-    return f;
-  }
-  bool major = false;
-  const ArcSegment *mine = nullptr;
-  for (uint32_t i = 0; i < n.segment_count; ++i) {
-    const ArcSegment &s = n.segments[i];
-    if (s.arch == ARC_ARCH_WASM) {
-      f.wasm = true;
-      continue;
-    }
-    if (s.abi_major == c.abi_major) major = true;
-    if (s.arch == c.arch) mine = &s;
-  }
-  if (!major) f.misfit = Misfit::Abi;
-  else if (!mine) f.misfit = Misfit::WrongArch;
-  if (f.misfit != Misfit::None) return f;
-  f.segment = *mine;
-  if (mine->abi_major != c.abi_major || mine->abi_minor > c.abi_minor) {
-    f.misfit = Misfit::AbiMinor;
-    return f;
-  }
   if (packVersion(m.min_os) > c.os) {
     f.misfit = Misfit::System;
     return f;
@@ -149,6 +132,39 @@ inline Fit fit(const Needs &n, const Console &c) {
     f.misfit = Misfit::Hardware;
     f.detail = m.hardware_required & ~c.hardware;
   }
+  return f;
+}
+
+inline Fit fit(const Needs &n, const Console &c) {
+  Fit f;
+  const ArcManifest &m = *n.manifest;
+  if (m.magic != ARC_MANIFEST_MAGIC || m.version != ARC_FORMAT_VERSION || m.size != sizeof(ArcManifest) ||
+      m.interface_count > ARC_MANIFEST_INTERFACES) {
+    f.misfit = Misfit::Format;
+    return f;
+  }
+  bool major = false;
+  const ArcSegment *mine = nullptr;
+  for (uint32_t i = 0; i < n.segment_count; ++i) {
+    const ArcSegment &s = n.segments[i];
+    if (s.arch == ARC_ARCH_WASM) {
+      f.wasm = true;
+      continue;
+    }
+    if (s.abi_major == c.abi_major) major = true;
+    if (s.arch == c.arch) mine = &s;
+  }
+  if (!major) f.misfit = Misfit::Abi;
+  else if (!mine) f.misfit = Misfit::WrongArch;
+  if (f.misfit != Misfit::None) return f;
+  f.segment = *mine;
+  if (mine->abi_major != c.abi_major || mine->abi_minor > c.abi_minor) {
+    f.misfit = Misfit::AbiMinor;
+    return f;
+  }
+  const Fit rest = fitManifest(m, c);
+  f.misfit = rest.misfit;
+  f.detail = rest.detail;
   return f;
 }
 

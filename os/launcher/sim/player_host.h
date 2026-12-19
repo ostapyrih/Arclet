@@ -15,7 +15,7 @@ struct PlayerHost : SimHost {
 
   static std::string read(const std::string &key) {
     char buf[64];
-    int n = g_sys->named_save_read(key.c_str(), 0, buf, sizeof buf);
+    int n = g_sys->saves->read(key.c_str(), 0, buf, sizeof buf);
     return n > 0 ? std::string(buf, n) : "";
   }
   static bool write(const std::string &key, const std::string &value) {

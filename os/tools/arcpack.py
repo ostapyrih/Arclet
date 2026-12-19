@@ -145,10 +145,10 @@ def pack_segment(elf_path):
 
 HEADER_FMT = "<IHHIIIII"                 # ArcHeader
 SEGMENT_FMT = "<B3xHHIIIIII"             # ArcSegment
-ARC_MAGIC, ARC_FORMAT, ARC_CERT_MAGIC = 0x304C4341, 0, 0x43435241
+ARC_MAGIC, ARC_FORMAT, ARC_CERT_MAGIC = 0x304C4341, 1, 0x43435241
 
 
-def report_memory(segs, flash, stream, ram_min, ram_wanted, modes):
+def report_memory(segs, flash, stream, ram_min, ram_wanted, canvas):
     print("Static module allocations (per target, before allocator overhead):")
     for arch, name, text, data, bss, _, _ in segs:
         if arch == 128:
@@ -168,12 +168,9 @@ def report_memory(segs, flash, stream, ram_min, ram_wanted, modes):
     print("Runtime budget (separate from the static module; excludes OS and allocator overhead):")
     print(f"  Game task stack: {stack} B reserved; actual usage depends on the game.")
     print(f"  Game heap: ram_min {ram_min} B required; ram_wanted {ram_wanted} B advisory.")
-    print("  Standard canvas estimates (two buffers, within the game heap when used):")
-    if modes & 1:
-        print("    Mono 128x64, 4 bpp: 8192 B (2 x 4096 B)")
-    if modes & 2:
-        print("    Color16 160x120, 4 bpp: 19200 B (2 x 9600 B)")
-        print("    Color256 160x120, 8 bpp: 38400 B (2 x 19200 B)")
+    w, h = canvas
+    print(f"  Smallest canvas {w}x{h} (two buffers, within the game heap): "
+          f"{w * h} B at 4 bpp, {2 * w * h} B at 8 bpp")
     print("  The build cannot predict the chosen canvas or other runtime allocations.")
 
 
@@ -251,19 +248,9 @@ def main():
         report_memory(segs, args.flash, args.stream_resources, *memory)
 
 
-ARC_MANIFEST_MAGIC, ARC_SIG_MAGIC = 0x4D435241, 0x47535241
-API_TYPES = {"native": 1, "arduboy": 2}
-BUTTONS = {"up": 1, "down": 2, "left": 4, "right": 8, "a": 16, "b": 32, "x": 64, "y": 128, "l1": 256, "r1": 512,
-           "l2": 1024, "r2": 2048, "start": 4096, "select": 8192, "l3": 16384, "r3": 32768,
-           "dpad": 15, "core": 63}
-FEATURES = {"audio": 1, "net": 2, "sd": 4, "rumble": 8, "local": 16, "match": 32, "server": 64, "cloud-database": 512, "cloud-files": 1024, "3d": 2048}
-
-
-def utf8_field(text, size):
-    b = text.encode()
-    if len(b) >= size:
-        die(f"{text!r} is longer than {size - 1} bytes in UTF-8")
-    return b
+ARC_SIG_MAGIC = 0x47535241
+SDK = Path(__file__).resolve().parents[2] / "build/toolchain/sdk"
+sys.path.insert(0, str(SDK / "sdk/tools"))
 
 
 def bits(names, table, what):
@@ -275,7 +262,7 @@ def bits(names, table, what):
     return v
 
 
-# ArcManifest.kind: a game, a system app (the Store) that gets the privileged API,
+# ArcManifest.kind: a game, a system app (the Store) that gets the system interface,
 # or a driver (render3d.h) that the OS loads next to the games that use it.
 KINDS = {"game": 0, "system": 1, "driver": 2}
 
@@ -328,75 +315,55 @@ def pack_manifest(name, meta_path, ram):
 
 
 def manifest_with_policy(name, meta_path, ram):
+    """The SDK's ABI 1.0 manifest (sdk/tools/arclet_compat) plus the system or driver block.
+    A system app or driver is built from this checkout: its "min_system" is its min_os."""
     import json
+    import arclet_compat
+    from compatibility import requirements
+    from arcpack import session_policy
     meta = json.load(open(meta_path)) if meta_path else {}
-    kind = meta.get("type", "native")
-    ver = [int(x) for x in str(meta.get("version", "0.0.0")).split(".")] + [0, 0]
-    modes = meta.get("display", ["mono"] if kind == "arduboy" else ["mono", "color"])
-    mode_bits = (1 if "mono" in modes else 0) | (2 if "color" in modes else 0)
-    # Arduboy sketches assume the six Arduboy buttons; native games say what they need.
-    req = meta.get("requires", {"buttons": ["core"]})
-    uses = meta.get("uses", {})
-    b_req = bits(req.get("buttons", []), BUTTONS, "button")
-    b_use = bits(uses.get("buttons", []), BUTTONS, "button") | b_req
-    f_req = bits(req.get("features", []), FEATURES, "feature")
-    f_use = bits(uses.get("features", []), FEATURES, "feature") | f_req
-    if meta.get("server"):
-        f_use |= FEATURES["match"] | FEATURES["server"]
-    if "world" in meta:
-        die("Worlds is retired; use sessions and Cloud Database")
-    if "sessions" in meta:
-        policy = meta["sessions"]
-        flags = {"player_create", "relay", "wasm", "save"}
-        if (not isinstance(policy, dict)
-                or set(policy) != flags | {"max_players"}
-                or any(type(policy[k]) is not bool for k in flags)
-                or type(policy["max_players"]) is not int or not 1 <= policy["max_players"] <= 32
-                or not (policy["relay"] or policy["wasm"]) or policy["wasm"] != bool(meta.get("server"))
-                or policy["save"] and not policy["wasm"]):
-            die("invalid sessions policy or incompatible server")
-        f_req |= 256
-        f_use |= 256 | FEATURES["match"]
-    a_req = int(req.get("axes", 0))
-    a_use = max(int(uses.get("axes", 0)), a_req)
+    kind = meta.get("kind", "game")
+    if kind not in KINDS:
+        die(f'unknown "kind" {kind!r} in game.json (one of {", ".join(KINDS)})')
+    try:
+        req = requirements(meta)
+        policy = session_policy(meta)
+    except ValueError as e:
+        die(str(e))
+    if kind == "system":
+        req["interfaces"]["system"] = ((1, 0), True)
+    if "ram" not in meta and ram:
+        req["ram"], req["ram_wanted"] = ram, max(ram, req["ram_wanted"])
+    sdk = arclet_compat.version(json.loads((SDK / "sdk.json").read_bytes())["version"], "SDK version", 65535)
+    floor = arclet_compat.version(json.loads((SDK / "sdk/compatibility.json").read_bytes())["base"], "base OS")
+    minimum = floor
+    if "min_system" in meta:
+        minimum = arclet_compat.version(meta["min_system"], "min_system in game.json")
+        if minimum < floor:
+            die(f"min_system {meta['min_system']} is below the ABI 1.0 floor {'.'.join(map(str, floor))}")
+    ver = tuple((list(map(int, str(meta.get("version", "0.0.0")).split("."))) + [0, 0])[:3])
     titles = meta.get("name", {})
-    hosts = ",".join(meta.get("net", {}).get("hosts", []))
-    if hosts and not f_use & FEATURES["net"]:
-        die('game.json lists "net" hosts but not the "net" feature (requires or uses)')
-    app_kind = meta.get("kind", "game")
-    if app_kind not in KINDS:
-        die(f'unknown "kind" {app_kind!r} in game.json (one of {", ".join(KINDS)})')
-    fmt = "<IHHIBBBBIIIIIIHHI28s32s48s32s64sI"
-    size = struct.calcsize(fmt)
-    ram_min = int(meta.get("ram", ram))
-    ram_wanted = int(meta.get("ram_wanted", ram_min))
-    encoded = 0
-    if "world" in meta:
-        die("Worlds is retired; use sessions and Cloud Database")
-    if "sessions" in meta:
-        encoded = 0x53010000 | (policy["max_players"] << 8)
-        for i, key in enumerate(("player_create", "relay", "wasm", "save")):
-            encoded |= policy[key] << i
-    block = system_block(meta) if app_kind in ("system", "driver") else b""
-    if app_kind == "driver":
+    fields = {**req, "kind": kind, "version": ver, "sdk": sdk, "min_os": minimum, "os_floor": floor,
+              "preview": (0, 0, 0), "id": name, "title_en": titles.get("en", name),
+              "title_uk": titles.get("uk", titles.get("en", name)), "author": meta.get("author", "")}
+    try:
+        manifest = arclet_compat.pack_manifest(fields)
+    except ValueError as e:
+        die(str(e))
+    block = system_block(meta) if kind in ("system", "driver") else b""
+    if kind == "driver":
         block += driver_block(meta)
     elif "driver" in meta:
         die('only a driver ("kind": "driver") has a "driver" block')
-    return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
-                       mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
-                       ram_wanted, 0, 0, 0, utf8_field(name, 28),
-                       utf8_field(titles.get("en", name), 32), utf8_field(titles.get("uk", titles.get("en", name)), 48),
-                       utf8_field(meta.get("author", ""), 32), utf8_field(hosts, 64), KINDS[app_kind]) + block, encoded, (
-                           ram_min, ram_wanted, mode_bits)
+    return manifest + block, policy, (req["ram"], req["ram_wanted"], req["canvas"]["min"])
 
 
 def read_abi():
     import os
     import re
-    hdr = os.path.join(os.path.dirname(__file__), "..", "..", "build/toolchain/sdk/engine/include/arclet/system_api.h")
-    text = open(hdr).read()
-    major = int(re.search(r"#define ARCLET_ABI_MAJOR (\d+)", text).group(1))
-    minor = int(re.search(r"#define ARCLET_ABI_MINOR (\d+)", text).group(1))
+    text = (SDK / "engine/include/arclet/abi.h").read_text()
+    major = int(re.search(r"#define ARC_ABI_MAJOR (\d+)", text).group(1))
+    minor = int(re.search(r"#define ARC_ABI_MINOR (\d+)", text).group(1))
     return major, minor
 
 

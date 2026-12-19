@@ -10,7 +10,7 @@ bool settled(ArcIdAnswer &answer) {
   for (;;) {
     api().id_answer(&answer);
     if (answer.state != ARC_ID_WAITING) return true;
-    system().next_frame();
+    system().core->next_frame();
     if (closing()) return false;
     working(kTitle, tr("Connecting...", "Зачекай..."), -1);
   }

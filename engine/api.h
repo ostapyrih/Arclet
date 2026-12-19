@@ -73,6 +73,8 @@ uint16_t interfaceVersionOffered(uint16_t id);
 void beginGame();       // fresh engine state before the module starts
 void endGame();         // free canvas, stop sound, after the game is gone
 int beginUi(int panel_w, int panel_h);  // canvas for the launcher or a system app
+int beginUi();
+void presentMono(const uint8_t *page);  // a 128x64 page-layout bitmap, straight to a mono panel                         // the same for this panel (128x64 on a mono one)
 // Keeps HOME from deleting the game task while a system call owns resources.
 struct CriticalGameCall {
   CriticalGameCall();

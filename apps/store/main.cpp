@@ -419,7 +419,7 @@ void catalog() {
 
 extern "C" int game_main(const ArcSys *sys) {
   namespace ui = arc::ui;
-  if (!ui::begin(sys) || ui::api().size < offsetof(ArcSystemApi, store_driver) + sizeof(ArcSystemApi::store_driver)) {
+  if (!ui::begin(sys) || ui::api().hdr.size < offsetof(ArcSystemApi, store_driver) + sizeof(ArcSystemApi::store_driver)) {
     sys->core->log("store: not running as a system app\n");
     return -1;
   }

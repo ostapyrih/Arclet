@@ -434,7 +434,7 @@ void AppBridge::publishState() {
   s.wifi = uint8_t(host_->netState());
   s.power = host_->externalPower() ? 1 : 0;
   s.language = uint8_t(host_->setting("lang"));
-  s.clock = int16_t(launcher::localMinutes(host_->unixTime(), s.language));
+  s.clock = int16_t(launcher::localMinutes(host_->unixTime(), s.core->language));
   std::lock_guard<std::mutex> lock(mutex_);
   state_ = s;
   state_at_ = env_.millis();

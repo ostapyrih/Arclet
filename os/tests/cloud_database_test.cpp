@@ -21,15 +21,56 @@ std::string stored;
 std::string device(64,'a'), paired(64,'b');
 std::string leaseToken = "cd1." + std::string(64,'c');
 
-const ArcCaps *caps() {
-  static ArcCaps c{};
-  c.flags = (queue.available(false) ? ARC_CAP_CLOUD_DATABASE : 0) | (queue.available(true) ? ARC_CAP_CLOUD_FILES : 0);
-  return &c;
-}
-
 int32_t dispatch(int32_t op, uint32_t arg, ArcLocal *m) {
   return m ? queue.call(op,arg,*m,connected) : ARC_DATABASE_INVALID;
 }
+
+// The interface tables as the engine builds them (engine/api.cpp): each call is one
+// service operation, so the kernel queue below sees the same wire as on a console.
+template <int32_t Base>
+struct Cloud {
+  static int32_t begin(const ArcDatabaseRequest *request) {
+    ArcLocal msg{};
+    memcpy(msg.data, request, sizeof *request);
+    msg.size = uint8_t(sizeof *request);
+    return dispatch(Base, 0, &msg);
+  }
+  static int32_t write(uint32_t offset, const void *data, uint32_t size) {
+    const auto *bytes = static_cast<const uint8_t *>(data);
+    for (uint32_t done = 0; done < size;) {
+      ArcLocal msg{};
+      const uint32_t n = size - done < ARC_LOCAL_MAX ? size - done : ARC_LOCAL_MAX;
+      memcpy(msg.data, bytes + done, n);
+      msg.size = uint8_t(n);
+      if (const int32_t status = dispatch(Base + 1, offset + done, &msg)) return status;
+      done += n;
+    }
+    return 0;
+  }
+  static int32_t poll(ArcDatabaseResult *result) {
+    ArcLocal msg{};
+    const int32_t status = dispatch(Base + 2, 0, &msg);
+    if (result && msg.size >= sizeof *result) memcpy(result, msg.data, sizeof *result);
+    return status;
+  }
+  static int32_t read(uint32_t offset, void *buf, uint32_t capacity) {
+    ArcLocal msg{};
+    msg.size = uint8_t(capacity < ARC_LOCAL_MAX ? capacity : ARC_LOCAL_MAX);
+    const int32_t n = dispatch(Base + 3, offset, &msg);
+    if (n > 0) memcpy(buf, msg.data, size_t(n));
+    return n;
+  }
+  static int32_t cancel() {
+    ArcLocal msg{};
+    return dispatch(Base + 4, 0, &msg);
+  }
+  static ArcCloudApi table(uint16_t id) {
+    ArcCloudApi t{};
+    t.hdr = {id, ARC_VERSION(1, 0), sizeof t};
+    t.begin = begin; t.write = write; t.poll = poll; t.read = read; t.cancel = cancel;
+    return t;
+  }
+};
 
 Response localServer(void *ctx, const Request &r, char *out, size_t cap) {
   const auto &work = *static_cast<const Work *>(ctx);
@@ -84,8 +125,10 @@ int main() {
   assert(installedRealm("system (via project)", "system", true) == InstalledRealm::None);
   assert(installedRealm("unknown", "", true) == InstalledRealm::None);
   ArcSys api{};
-  api.caps = caps;
-  api.local = dispatch;
+  static const ArcCloudApi database = Cloud<ARC_OP_DATABASE_BEGIN>::table(ARC_IF_DATABASE);
+  static const ArcCloudApi filesApi = Cloud<ARC_OP_FILES_BEGIN>::table(ARC_IF_FILES);
+  api.database = &database;
+  api.files = &filesApi;
   arc_sys = &api;
   arc::Database db, other;
   assert(db.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
@@ -156,7 +199,7 @@ int main() {
   pump();
   assert(db.poll() == 404 && launches == 4);  // new owner dev session, never reuse Store
   arc::Files files;
-  assert(!files.available() && files.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
+  assert(files.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
   queue.stop();
   scope.allowFiles = true;
   queue.start(scope);

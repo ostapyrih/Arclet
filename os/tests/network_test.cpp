@@ -15,10 +15,14 @@ int apiGet(const char *url, Sink sink, void *ctx) {
 }
 }
 int main() {
-  api.net_status = [] { return state; };
-  api.caps = []() -> const ArcCaps * { return &caps; };
+  static ArcNetApi net{};
+  net.status = [] { return state; };
+  static ArcCoreApi core{};
+  core.caps = []() -> const ArcCaps * { return &caps; };
+  api.net = &net;
+  api.core = &core;
   assert(arc::networkStatus() == ARC_NETWORK_UNAVAILABLE);
-  caps.flags |= ARC_CAP_ARCLET_NETWORK;
+  caps.services |= ARC_SERVICE_ARCLET_NETWORK;
   assert(arc::networkStatus() == ARC_NET_ONLINE);
   state = ARC_NET_DENIED;
   assert(arc::networkStatus() == ARC_NET_DENIED);

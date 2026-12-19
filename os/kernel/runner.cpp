@@ -429,8 +429,8 @@ bool connectMatch(const char *ticket, const std::string &host) {
 #endif
 }
 void closeMatch() {
-  cancelRuntimeAdmission();
 #ifndef ARCLET_STUDIO_QEMU
+  cancelRuntimeAdmission();
   match.finish();
 #endif
 }

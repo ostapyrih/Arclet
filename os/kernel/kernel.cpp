@@ -424,10 +424,14 @@ class FirmwareHost : public launcher::LauncherHost {
   bool canRun(const std::string &id) override { return id != g_failed_app && hasApp(id); }
   void storeRefresh() override { network::storeRefresh(); }
   void storeInstall(const std::string &id) override {
+    const auto st = network::status();
+    // Returning to an install is not a request to run it twice. Also preserve
+    // an already waiting player request if a stale UI tries to submit another.
+    if (playerInstallWaits || (st.job == network::Job::Downloading && st.job_id == id)) return;
     playerInstall = id;
     playerUpdate = library::find(id.c_str()) != nullptr;
     playerInstallEnded = 0;
-    playerInstallWaits = service().ownsInstall() || network::status().job == network::Job::Downloading;
+    playerInstallWaits = service().ownsInstall() || st.job == network::Job::Downloading;
     if (!playerInstallWaits) network::storeInstall(id);
   }
 

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "system/ui.h"
+#include "system/install_wait.h"
 
 namespace store {
 namespace {
@@ -68,26 +69,48 @@ bool online() {
   return st.online;
 }
 
-// ---- downloading a game: a progress bar, then what happened. True = installed.
+// Observe the request without making the Store unusable if the worker stalls.
 bool installScreen(const char *id, const char *title) {
-  api().store_install(id);
-  for (int frames = 0; !ui::closing(); frames++) {
+  ArcStoreStatus before{};
+  api().store_status(&before);
+  if (before.job == ARC_JOB_DOWNLOADING) {
+    if (!before.job_id || strcmp(before.job_id, id)) {
+      ui::notice(kStore(), tr("Another install is in progress.", "Вже йде інше встановлення."));
+      return false;
+    }
+  } else {
+    api().store_install(id);
+  }
+  arclet::InstallWait wait(sys().core->millis());
+  using Result = arclet::InstallWait::Result;
+  while (!ui::closing()) {
     sys().core->next_frame();
-    ui::navigation();
-    ArcStoreStatus st;
+    const uint32_t nav = ui::navigation();
+    ArcStoreStatus st{};
     api().store_status(&st);
     const bool mine = st.job_id && !strcmp(st.job_id, id);
-    char msg[160];
-    if (frames > 2 && mine && st.job == ARC_JOB_DONE) {
+    const Result result = wait.poll(sys().core->millis(), mine, st.job == ARC_JOB_DONE,
+                                    st.job == ARC_JOB_FAILED, st.progress, (nav & ARC_BTN_B) != 0);
+    if (result == Result::Done) {
+      char msg[160];
       snprintf(msg, sizeof msg, tr("%s is installed.", "%s встановлено."), title);
       ui::notice(kStore(), msg);
       return true;
     }
-    if (frames > 2 && mine && st.job == ARC_JOB_FAILED) {
+    if (result == Result::Failed) {
       ui::notice(tr("Not installed", "Не встановлено"), st.job_error);
       return false;
     }
-    ui::working(tr("Installing", "Встановлюю"), title, mine ? st.progress : 0);
+    if (result == Result::Back) return false;
+    if (result == Result::TimedOut) {
+      ui::notice(kStore(), tr("No progress for 2 minutes.\nThe install may still finish.",
+                              "2 хвилини без прогресу.\nВстановлення ще може завершитися."));
+      return false;
+    }
+    if (result == Result::Progress)
+      ui::working(tr("Installing", "Встановлюю"), title, st.progress, tr("B: Back", "B: Назад"));
+    else
+      ui::working(kStore(), tr("Waiting to download...\nB: Back", "Чекаю на завантаження...\nB: Назад"), -1);
   }
   return false;
 }
@@ -154,7 +177,9 @@ void gameScreen(const char *id) {
       }
       char title[64];
       snprintf(title, sizeof title, "%s", g.title);
-      if (installScreen(id, title)) sel = 0;
+      // Back or a timeout leaves the job running. Don't start a detail fetch behind it.
+      if (!installScreen(id, title)) return;
+      sel = 0;
       if (!gameDetail(id, g)) return;
       continue;
     }

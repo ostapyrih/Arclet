@@ -22,6 +22,8 @@ const char *const kEn[S_COUNT] = {
     "Not enough RAM for this Java game.", "Players", "The catalog took too long.\nCheck Wi-Fi and try again.",
     "One moment...\nB: cancel", "%s stopped with an error.\nUpdate the app or the system.", "Friends", "Chat", "new",
     "Sign in", "It stopped with an error.\nTry again?", "This app is missing.\nUpdate the system.",
+    "Waiting to download...", "No progress for 2 minutes.\nThe install may still finish.", "B: Back",
+    "Another install is in progress.",
 };
 const char *const kUk[S_COUNT] = {
     "Продовжити", "Налаштування", "Грати", "Назад", "Так", "Ні", "Гаразд", "Немає ігор",
@@ -40,6 +42,8 @@ const char *const kUk[S_COUNT] = {
     "Бракує RAM для цієї Java-гри.", "Гравці", "Каталог не відповів вчасно.\nПеревір Wi-Fi й спробуй ще раз.",
     "Зачекай...\nB: скасувати", "%s: помилка.\nОнови застосунок або систему.", "Друзі", "Чат", "нових", "Увійти",
     "Стався збій.\nСпробувати ще раз?", "Застосунку немає.\nОнови систему.",
+    "Чекаю на завантаження...", "2 хвилини без прогресу.\nВстановлення ще може завершитися.", "B: Назад",
+    "Вже йде інше встановлення.",
 };
 }  // namespace
 

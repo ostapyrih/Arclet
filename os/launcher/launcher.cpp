@@ -13,6 +13,7 @@
 #include "game_icon.h"
 #include "engine/api.h"
 #include "launcher/ui_text.h"
+#include "system/install_wait.h"
 
 namespace arclet::launcher {
 
@@ -1064,19 +1065,37 @@ void updateScreen() {
 
 // ---- Store (spec 7.1)
 
-// Downloading a game: a progress bar, then what happened. True if it is installed.
+// Observe until completion, or return to the menu without cancelling the worker.
 bool storeInstallScreen(const StoreGame &g) {
-  H->storeInstall(g.id);
-  for (int frames = 0;; frames++) {
+  const StoreInfo before = H->store();
+  if (before.job == StoreInfo::JOB_DOWNLOADING) {
+    if (before.job_id != g.id) {
+      notice(T(S_STORE), T(S_STORE_INSTALL_BUSY));
+      return false;
+    }
+  } else {
+    H->storeInstall(g.id);
+  }
+  InstallWait wait(S->core->millis());
+  using Result = InstallWait::Result;
+  for (;;) {
     S->core->next_frame();
-    H->navigation();
+    const uint32_t nav = H->navigation();
     const StoreInfo st = H->store();
-    if (frames > 2 && st.job_id == g.id && st.job == StoreInfo::JOB_DONE) {
+    const Result result = wait.poll(S->core->millis(), st.job_id == g.id, st.job == StoreInfo::JOB_DONE,
+                                    st.job == StoreInfo::JOB_FAILED, st.progress, (nav & ARC_BTN_B) != 0);
+    if (result == Result::Done) {
       notice(T(S_STORE), fmt(S_GAME_INSTALLED, g.title));
       return true;
     }
-    if (frames > 2 && st.job_id == g.id && st.job == StoreInfo::JOB_FAILED) {
+    if (result == Result::Failed) {
       notice(T(S_INSTALL_FAILED), st.job_error);
+      return false;
+    }
+    if (result == Result::Back) return false;
+    if (result == Result::TimedOut) {
+      S->core->log("[store] launcher left install screen after 2 minutes without progress\n");
+      notice(T(S_STORE), T(S_STORE_INSTALL_TIMEOUT));
       return false;
     }
     S->gfx->clear(L.bg);
@@ -1086,14 +1105,18 @@ bool storeInstallScreen(const StoreGame &g) {
     S->text->draw(fit(std::string(T(S_INSTALLING)) + " " + g.title, L.w - 8).c_str(), L.w / 2, cy - L.font->h - 4,
                  L.fg, ARC_ALIGN_CENTER);
     const int bw = L.w - (L.mono ? 16 : 30), bx = (L.w - bw) / 2, bh = L.mono ? 7 : 10;
-    const int pct = st.job_id == g.id ? st.progress : 0;
-    if (L.mono) rframe(bx, cy, bw, bh, 3, 1, 7, 0);
-    else rbox(bx, cy, bw, bh, 5, 5);
-    if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
-    char b[8];
-    snprintf(b, sizeof b, "%d%%", pct);
     S->text->use(S->text->font(L.small));
-    S->text->draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    if (result == Result::Progress) {
+      if (L.mono) rframe(bx, cy, bw, bh, 3, 1, 7, 0);
+      else rbox(bx, cy, bw, bh, 5, 5);
+      rbox(bx + 2, cy + 2, (bw - 4) * st.progress / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
+      char b[8];
+      snprintf(b, sizeof b, "%d%%", st.progress);
+      S->text->draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    } else {
+      S->text->draw(fit(T(S_STORE_WAIT_DOWNLOAD), L.w - 8).c_str(), L.w / 2, cy + 2, L.dim, ARC_ALIGN_CENTER);
+    }
+    S->text->draw(T(S_STORE_INSTALL_BACK), L.w / 2, L.h - L.small->h - 3, L.dim, ARC_ALIGN_CENTER);
     S->text->use(S->text->font(L.font));
     S->gfx->end_frame();
   }
@@ -1128,6 +1151,8 @@ std::string openSystemApp(const char *id, const char *title) {
     if (app) {
       if (app->state == StoreGame::INSTALLED) return id;
       const StoreGame g = *app;
+      if (st.job == StoreInfo::JOB_DOWNLOADING && st.job_id == g.id)
+        return storeInstallScreen(g) ? id : "";
       if (g.state == StoreGame::UPDATE) {
         const bool update = dialog(title, fmt(S_GET_STORE, kb(g.size)), {T(S_UPDATE_GAME), T(S_BACK)}, 0) == 0;
         return update && storeInstallScreen(g) ? id : "";

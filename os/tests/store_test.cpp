@@ -88,6 +88,42 @@ int main(int argc, char **argv) {
            system.find("store") && system.find("store")->system, "v1 separate signed system updates");
     expect(system.find("soft3d") && system.find("soft3d")->driver && !system.find("soft3d")->system &&
            !system.find("store")->driver, "v1 drivers come with the system list");
+    if (const store::Entry *d = system.find("soft3d"))
+      expect(d->facts.provides == ARC_DRIVER_RENDER3D && d->facts.version == 1 && d->facts.priority == 0 &&
+                 d->facts.hardware == ARC_HW_COLOR_DISPLAY,
+             "v1 a driver's catalog record says what it provides and needs");
+    {  // one rule for every console: provides, interface version, hardware, then priority and version
+      constexpr uint32_t kGpu = 1u << 16;
+      store::Catalog c;
+      auto add = [&](const char *id, uint8_t provides, uint8_t version, uint16_t priority, uint32_t hw,
+                     uint32_t game_version, uint32_t archs = 1u << ARC_ARCH_XTENSA_ESP32) {
+        store::Entry e;
+        e.id = id;
+        e.driver = true;
+        e.archs = archs;
+        e.abi_major = ARCLET_ABI_MAJOR;
+        e.abi_minor = ARCLET_ABI_MINOR;
+        e.version = game_version;
+        e.facts = {provides, version, priority, hw, game_version};
+        c.games.push_back(e);
+      };
+      add("soft3d", ARC_DRIVER_RENDER3D, 1, 0, ARC_HW_COLOR_DISPLAY, 0x000100);
+      add("soft3d-next", ARC_DRIVER_RENDER3D, 1, 0, ARC_HW_COLOR_DISPLAY, 0x000200);
+      add("gpu3d", ARC_DRIVER_RENDER3D, 1, 10, ARC_HW_COLOR_DISPLAY | kGpu, 0x000100);
+      add("gpu3d-s3", ARC_DRIVER_RENDER3D, 1, 20, ARC_HW_COLOR_DISPLAY | kGpu, 0x000100, 1u << ARC_ARCH_XTENSA_ESP32S3);
+      add("r3d-v2", ARC_DRIVER_RENDER3D, 2, 30, ARC_HW_COLOR_DISPLAY, 0x000100);
+      const uint32_t os = 0x00FFFF;
+      auto pick = [&](uint32_t hw) {
+        const store::Entry *e = store::pickDriver(c, ARC_DRIVER_RENDER3D, 1, hw, ARC_ARCH_XTENSA_ESP32, os);
+        return e ? e->id : std::string("-");
+      };
+      expect(pick(ARC_HW_COLOR_DISPLAY) == "soft3d-next", "drivers: the newest portable driver without an accelerator");
+      expect(pick(ARC_HW_COLOR_DISPLAY | kGpu) == "gpu3d", "drivers: the accelerator's driver where the board has it");
+      expect(pick(ARC_HW_MONO_DISPLAY | kGpu) == "-", "drivers: none when the hardware a driver needs is missing");
+      expect(!store::pickDriver(c, 2, 1, ~0u, ARC_ARCH_XTENSA_ESP32, os), "drivers: none for another interface");
+      expect(store::pickDriver(c, ARC_DRIVER_RENDER3D, 1, ARC_HW_COLOR_DISPLAY | kGpu, ARC_ARCH_XTENSA_ESP32S3, os)->id ==
+                 "gpu3d-s3", "drivers: the chip's own code decides among the rest");
+    }
     store::Catalog drivers;
     expect(store::parsePage(read("driverpage"), sig("driverpage"), index, 1, drivers, arch) == Check::BadCatalog,
            "v1 a games page cannot carry a driver");

@@ -35,7 +35,24 @@ const ArcCaps &current() {
   c.ram_free = m.data_largest;
   c.psram_free = m.psram_free;
   if (m.psram_free) c.flags |= ARC_CAP_PSRAM;
+  c.hardware = hardware();
   return c;
+}
+
+uint32_t hardware() {
+  const BoardDesc &d = boardDesc();
+  hal::DisplayDevice *disp = board().display;
+  uint32_t h = d.hardware;
+  h |= (disp && disp->color()) ? ARC_HW_COLOR_DISPLAY : ARC_HW_MONO_DISPLAY;
+  if (d.audio.kind == hal::AudioKind::PIEZO) h |= ARC_HW_PIEZO;
+  else if (d.audio.kind != hal::AudioKind::NONE) h |= ARC_HW_SPEAKER;
+  if (hal::memInfo().psram_free) h |= ARC_HW_PSRAM;
+  if (hal::fsCard().mounted()) h |= ARC_HW_SD;
+  if (gamepad::axes()) h |= ARC_HW_GAMEPAD;
+#ifndef ARCLET_STUDIO_QEMU
+  h |= ARC_HW_WIFI;
+#endif
+  return h;
 }
 
 uint32_t displayModes() {

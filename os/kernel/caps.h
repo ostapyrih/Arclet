@@ -8,6 +8,7 @@ namespace arclet::caps {
 
 const ArcCaps &current();  // refreshed on every call (gamepads come and go)
 uint32_t displayModes();   // ARC_MODE_* of this console
+uint32_t hardware();       // ARC_HW_* present now: the board's plus what is connected
 
 struct Missing {
   uint32_t buttons = 0;  // ARC_BTN_* the game requires and nobody can press

@@ -29,14 +29,16 @@ bool compatible(hal::Fs &fs, const char *path, const ArcHeader &header, uint32_t
 
 // An installed system app that this OS cannot run does not hide the built-in one, for
 // example after the console returned to an older system.
-bool systemFits(hal::Fs &fs, const char *path, const ArcHeader &header) {
-  uint8_t block[sizeof(ArcSystemManifest)];
+// A driver also brings what it provides and needs (driver_pick.h); one without is skipped.
+bool systemFits(hal::Fs &fs, const char *path, const ArcHeader &header, Game &g) {
+  uint8_t block[sizeof(ArcSystemManifest) + 64];
   if (header.manifest_size < sizeof(ArcManifest)) return false;
   const size_t extra = header.manifest_size - sizeof(ArcManifest);
   const size_t n = extra < sizeof block ? extra : sizeof block;
   uint32_t permissions;
   return (!n || fs.readAt(path, header.manifest_offset + sizeof(ArcManifest), block, n) == int(n)) &&
-         loader::checkSystem(block, extra, permissions) == loader::Error::None;
+         loader::checkSystem(block, extra, permissions) == loader::Error::None &&
+         (g.manifest.kind != ARC_KIND_DRIVER || loader::driverFacts(block, n, g.manifest.game_version, g.driver));
 }
 
 // Bind accidental corruption (including a sidecar copied to the wrong game)
@@ -139,7 +141,7 @@ void scan() {
         g.id = g.manifest.id;
         if (g.id + ".arc" != e.name || g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
             (g.manifest.kind != ARC_KIND_GAME) != (dir[1] == 'a') ||  // /apps: system apps and drivers
-            (dir[1] == 'a' && !systemFits(fs, g.path.c_str(), h))) continue;
+            (dir[1] == 'a' && !systemFits(fs, g.path.c_str(), h, g))) continue;
         g.size = e.size;
         // An installed copy replaces the built-in one with the same id, unless a system
         // update has brought a newer built-in version.
@@ -160,10 +162,13 @@ void scan() {
 
 const std::vector<Game> &games() { return g_games; }
 
-const Game *driver(uint32_t feature) {
-  for (auto &g : g_games)
-    if (g.manifest.kind == ARC_KIND_DRIVER && (g.manifest.uses & feature) && !g.path.empty()) return &g;
-  return nullptr;
+const Game *driver(uint8_t provides, uint8_t version, uint32_t hardware) {
+  // Installed drivers only: the scan kept those that fit the chip, the ABI and the OS.
+  const int i = loader::pickDriver(g_games.size(), provides, version, hardware, [](size_t i) {
+    const Game &g = g_games[i];
+    return g.manifest.kind == ARC_KIND_DRIVER && !g.path.empty() ? &g.driver : nullptr;
+  });
+  return i < 0 ? nullptr : &g_games[size_t(i)];
 }
 
 const Game *find(const char *id) {

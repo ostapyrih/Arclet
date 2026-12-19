@@ -10,6 +10,7 @@
 #include <arclet/arc_format.h>
 #include <arclet/system_api.h>
 
+#include "kernel/loader/driver_pick.h"
 #include "kernel/loader/fit.h"
 #include "system/system_app.h"
 
@@ -46,6 +47,7 @@ struct Info {
   char cert_name[24] = {};       // signed through a publisher certificate: its name; "" = by a root itself
   uint32_t permissions = 0;      // a system app: ARC_PERM_*
   uint32_t min_system = 0;       // ACMP minimum Arclet OS (0x00MMmmpp); 0 = no record
+  DriverFacts driver = {};       // a driver: what it provides and needs (driver_pick.h)
 };
 
 // The system app's own part of the manifest (system_app.h): what it may do and the OS it

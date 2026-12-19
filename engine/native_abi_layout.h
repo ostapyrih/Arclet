@@ -1,4 +1,5 @@
 #pragma once
+#include <arclet/arc_format.h>
 #include <arclet/system_api.h>
 #include <cstddef>
 #include <type_traits>
@@ -138,10 +139,13 @@ static_assert(sizeof(ArcFont) == (kPtr == 4 ? 20 : 32));
 static_assert(sizeof(ArcStrings) == 2 * kPtr);
 static_assert(sizeof(ArcSample) == kPtr + 8);
 static_assert(sizeof(ArcSong) == 8 + 2 * kPtr);
-static_assert(sizeof(ArcCaps) == 32 && offsetof(ArcCaps, flags) == 14);
+static_assert(sizeof(ArcCaps) == 36 && offsetof(ArcCaps, flags) == 14);
 static_assert(offsetof(ArcCaps, psram_free) == 20 && offsetof(ArcCaps, render) == 24);
 static_assert(offsetof(ArcCaps, effects) == 26);
 static_assert(offsetof(ArcCaps, render3d) == 28 && offsetof(ArcCaps, effects3d) == 30);
+static_assert(offsetof(ArcCaps, hardware) == 32);
+static_assert(sizeof(ArcDriverManifest) == 16 && offsetof(ArcDriverManifest, hardware) == 8 &&
+              offsetof(ArcDriverManifest, priority) == 12);
 // 3D payloads (render3d.h), and the driver interface of a render3d module.
 static_assert(sizeof(ArcPoint3) == 6 && sizeof(ArcPose3) == 12 && sizeof(ArcVertex3) == 16);
 static_assert(sizeof(ArcTexture3) == kPtr + 8 && offsetof(ArcTexture3, w) == kPtr);

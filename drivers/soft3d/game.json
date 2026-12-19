@@ -6,17 +6,19 @@
   },
   "version": "0.1.0",
   "kind": "driver",
-  "driver": "soft3d",
+  "driver": {
+    "provides": "render3d",
+    "version": 1,
+    "priority": 0,
+    "hardware": [
+      "color-display"
+    ]
+  },
   "permissions": [],
   "min_system": "0.1.54",
   "description": {
-    "en": "Software 3D renderer (Jet) for ESP32 and ESP32-S3 colour consoles.",
-    "uk": "Програмний 3D-рушій (Jet) для кольорових консолей на ESP32 і ESP32-S3."
-  },
-  "uses": {
-    "features": [
-      "3d"
-    ]
+    "en": "Software 3D renderer (Jet) for ESP32 and ESP32-S3 colour consoles: the fallback where no accelerated 3D driver fits.",
+    "uk": "Програмний 3D-рушій (Jet) для кольорових консолей на ESP32 і ESP32-S3: запасний, коли не підходить жоден 3D-драйвер для прискорювача."
   },
   "display": [
     "color"

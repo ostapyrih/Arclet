@@ -211,13 +211,14 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   if (m.kind > ARC_KIND_DRIVER) return Error::BadHeader;
   if (localUsbGame && m.kind != ARC_KIND_GAME) return Error::UntrustedKey;
   if (m.kind != ARC_KIND_GAME) {  // system apps and drivers carry permissions and a minimum OS
-    uint8_t block[sizeof(ArcSystemManifest)];
+    uint8_t block[sizeof(ArcSystemManifest) + 64];  // a driver's block follows (driver_pick.h)
     const size_t extra = h.manifest_size - sizeof(ArcManifest);
     const size_t n = extra < sizeof block ? extra : sizeof block;
     if (!in(h.manifest_offset, h.manifest_size, signed_len) ||
         (n && !read(h.manifest_offset + sizeof(ArcManifest), block, n))) return Error::Truncated;
     const Error e = checkSystem(block, extra, info.permissions);
     if (e != Error::None) return e;
+    if (m.kind == ARC_KIND_DRIVER && !driverFacts(block, n, m.game_version, info.driver)) return Error::BadHeader;
   }
 
   // ---- the code segment for this chip

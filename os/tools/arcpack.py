@@ -298,6 +298,31 @@ def system_block(meta):
                        bits(asked, PERMISSIONS, "permission"), major << 16 | minor << 8 | patch)
 
 
+# Drivers (arc_format.h ArcDriverManifest): what one provides and the hardware it needs.
+# The kernel, the Store and the publisher pick the driver by these (driver_pick.h).
+DRIVER_PROVIDES = {"render3d": 1}
+HARDWARE = {"color-display": 1, "mono-display": 2, "psram": 4, "sd": 8, "speaker": 16, "piezo": 32,
+            "wifi": 64, "gamepad": 128}
+ARC_DRIVER_MANIFEST_MAGIC, DRIVER_FMT = 0x56524441, "<IHBBIHH"
+
+
+def driver_block(meta):
+    d = meta.get("driver")
+    if not isinstance(d, dict) or set(d) - {"provides", "version", "priority", "hardware"}:
+        die('a driver says what it provides: "driver": {"provides": "render3d", "version": 1, '
+            '"priority": 0, "hardware": [...]}')
+    if d.get("provides") not in DRIVER_PROVIDES:
+        die(f'unknown driver interface {d.get("provides")!r} (one of {", ".join(DRIVER_PROVIDES)})')
+    version, priority = d.get("version"), d.get("priority", 0)
+    if type(version) is not int or not 1 <= version <= 255 or type(priority) is not int or not 0 <= priority <= 65535:
+        die('a driver names its interface "version" (1-255) and a "priority" (0-65535, 0 = the portable fallback)')
+    hardware = d.get("hardware", [])
+    if not isinstance(hardware, list) or len(set(hardware)) != len(hardware):
+        die('a driver lists the "hardware" it needs ([] = none)')
+    return struct.pack(DRIVER_FMT, ARC_DRIVER_MANIFEST_MAGIC, struct.calcsize(DRIVER_FMT), DRIVER_PROVIDES[d["provides"]],
+                       version, bits(hardware, HARDWARE, "hardware"), priority, 0)
+
+
 def pack_manifest(name, meta_path, ram):
     return manifest_with_policy(name, meta_path, ram)[0]
 
@@ -353,6 +378,10 @@ def manifest_with_policy(name, meta_path, ram):
         for i, key in enumerate(("player_create", "relay", "wasm", "save")):
             encoded |= policy[key] << i
     block = system_block(meta) if app_kind in ("system", "driver") else b""
+    if app_kind == "driver":
+        block += driver_block(meta)
+    elif "driver" in meta:
+        die('only a driver ("kind": "driver") has a "driver" block')
     return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
                        mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
                        ram_wanted, 0, 0, 0, utf8_field(name, 28),

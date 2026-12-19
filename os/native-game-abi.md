@@ -36,7 +36,7 @@ with each SDK instead of being kept compatible.
 - 3D (`r3d_*`, `engine/include/arclet/render3d.h`) goes to a render3d driver:
   a signed module of kind `ARC_KIND_DRIVER`, installed in `/apps` from the
   system catalog and loaded into RAM next to a game whose manifest lists the
-  `3d` feature, on a colour display. The engine checks the driver's function
+  `3d` feature. The engine checks the driver's function
   table (`engine/render3d.cpp`) and closes it before the game's memory goes;
   every driver buffer comes from the game's heap. Without a driver
   `caps()->render3d` is 0 and the calls return `ARC_GFX_EUNSUPPORTED`; a game
@@ -44,6 +44,18 @@ with each SDK instead of being kept compatible.
   drawn by handle; the game reads neither the 3D frame nor its depth and asks
   `r3d_pick` what is under a point. The driver table has its own version
   (`ARC_R3D_VERSION`), so a driver is updated apart from the OS.
+- Which driver: after `ArcSystemManifest` a driver carries an
+  `ArcDriverManifest` (`arc_format.h`): what it provides (`ARC_DRIVER_*`) at
+  which interface version, the `ARC_HW_*` hardware it needs, and a priority.
+  `caps()->hardware` is the board's own `BoardDesc.hardware` plus what the
+  kernel finds connected at the time (display, PSRAM, a mounted SD card,
+  audio, Wi-Fi, a gamepad). One rule (`os/kernel/loader/driver_pick.h`)
+  picks the driver in the kernel and in the Store's install of a 3D game (the
+  Drivers screen marks the rest incompatible): the interface and version the
+  engine speaks, code for
+  the chip, the ABI and the OS (like any package), all of its hardware; then
+  the highest priority and the newest version. The portable `soft3d` has
+  priority 0, so a driver for an accelerator replaces it where it fits.
 
 ## Separate compatibility gates
 

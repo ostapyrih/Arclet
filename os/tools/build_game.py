@@ -191,7 +191,7 @@ def main():
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
     driver = meta.get("kind") == "driver"
     if driver:  # a driver module has its own start-up code and no game_main
-        if meta.get("driver") != "soft3d":
+        if meta.get("id") != "soft3d":
             sys.exit("build_game: the only driver built here is soft3d")
         sources += driver_sources(incs) + [os.path.join(SDK, "sdk", "drivers", "runtime", "entry.cpp"),
                                            os.path.join(SDK, "sdk", "runtime", "mini_libc.c"), jet_notice(obj_dir)]

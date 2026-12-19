@@ -47,6 +47,12 @@ def fake_arc(gid, archs=(1, 2), buttons=63, modes=3, version=(0, 1, 0), kind=0, 
     hs, ss = struct.calcsize(arccatalog.HEADER_FMT), struct.calcsize(arccatalog.SEGMENT_FMT)
     major, minor = arcpack.read_abi()
     segs = b"".join(struct.pack(arccatalog.SEGMENT_FMT, a, major, minor, 0, 4, 0, 0, 0, 0) for a in archs)
+    if kind:  # system apps and drivers: ArcSystemManifest, then a driver's ArcDriverManifest
+        m += struct.pack(arcpack.SYSTEM_FMT, arcpack.ARC_SYSTEM_MANIFEST_MAGIC, struct.calcsize(arcpack.SYSTEM_FMT), 0,
+                         0, 0x000136)
+    if kind == 2:
+        m += struct.pack(arcpack.DRIVER_FMT, arcpack.ARC_DRIVER_MANIFEST_MAGIC, struct.calcsize(arcpack.DRIVER_FMT),
+                         1, 1, 1, 0, 0)
     h = struct.pack(arccatalog.HEADER_FMT, 0x304C4341, 0, hs, hs, len(m), hs + len(m), len(archs), policy)
     return h + m + segs + os.urandom(500)
 

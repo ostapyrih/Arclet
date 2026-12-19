@@ -46,6 +46,10 @@ const Name kFeatures[] = {{"audio", ARC_FEAT_AUDIO}, {"net", ARC_FEAT_NET}, {"sd
 const Name kArchs[] = {{"esp32", 1u << ARC_ARCH_XTENSA_ESP32}, {"esp32s3", 1u << ARC_ARCH_XTENSA_ESP32S3},
                        {"riscv32", 1u << ARC_ARCH_RISCV32}};
 const Name kDisplays[] = {{"mono", ARC_MODE_MONO}, {"color", ARC_MODE_COLOR}};
+const Name kHardware[] = {{"color-display", ARC_HW_COLOR_DISPLAY}, {"mono-display", ARC_HW_MONO_DISPLAY},
+                          {"psram", ARC_HW_PSRAM}, {"sd", ARC_HW_SD}, {"speaker", ARC_HW_SPEAKER},
+                          {"piezo", ARC_HW_PIEZO}, {"wifi", ARC_HW_WIFI}, {"gamepad", ARC_HW_GAMEPAD}};
+const Name kProvides[] = {{"render3d", ARC_DRIVER_RENDER3D}};
 
 // A list of names -> bits. An unknown name makes the entry unusable (ok = false):
 // a requirement this console does not even know about cannot be met.
@@ -104,6 +108,17 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   e.ram = uint32_t(g["ram"].asNumber(0));
   e.system = g["kind"].asString() == "system";
   e.driver = g["kind"].asString() == "driver";
+  if (e.driver) {  // an unknown interface or hardware name: a driver for a newer OS, skipped
+    const json::Value &d = g["driver"];
+    for (const auto &p : kProvides)
+      if (d["provides"].asString() == p.name) e.facts.provides = uint8_t(p.bits);
+    const double version = d["version"].asNumber(0), priority = d["priority"].asNumber(0);
+    ok &= e.facts.provides && version >= 1 && version <= 255 && priority >= 0 && priority <= 65535;
+    e.facts.version = uint8_t(version);
+    e.facts.priority = uint16_t(priority);
+    e.facts.hardware = bits(d["hardware"], kHardware, ok);
+    e.facts.game_version = e.version;
+  }
   if (summary) {
     const double size = g["size"].asNumber(0);
     if (!ok || size < 1 || size >= 16e6 || !e.version || !e.archs || !e.display_modes) return false;
@@ -254,6 +269,15 @@ const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version) 
   if (!native_abi::accepts(e.abi_major, e.abi_minor)) return "abi";
   if (e.min_system > system_version) return "system";
   return nullptr;
+}
+
+const Entry *pickDriver(const Catalog &c, uint8_t provides, uint8_t version, uint32_t hardware, uint8_t arch,
+                        uint32_t system_version) {
+  const int i = loader::pickDriver(c.games.size(), provides, version, hardware, [&](size_t i) {
+    const Entry &e = c.games[i];
+    return e.driver && !systemMisfit(e, arch, system_version) ? &e.facts : nullptr;
+  });
+  return i < 0 ? nullptr : &c.games[size_t(i)];
 }
 
 ArcManifest manifestOf(const Entry &e) {

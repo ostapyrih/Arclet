@@ -103,6 +103,9 @@ struct BoardDesc {
   hal::AudioOutput audio;
   I2cExpander expander;  // optional, more buttons (Arclet H1: all 16 game buttons)
   Sticks sticks;         // optional
+  // ARC_HW_* soldered on beyond what the kernel finds by itself (display, PSRAM, SD,
+  // audio, Wi-Fi, gamepads): accelerators and fixed add-on modules. Drivers are picked by it.
+  uint32_t hardware = 0;
 };
 
 // The board this firmware was built for (os/boards/<board>.cpp).

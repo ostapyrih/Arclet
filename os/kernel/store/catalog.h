@@ -22,6 +22,8 @@
 
 #include <arclet/arc_format.h>
 
+#include "kernel/loader/driver_pick.h"
+
 namespace arclet::store {
 
 struct Entry {
@@ -36,6 +38,9 @@ struct Entry {
   std::string url;
   bool system = false;  // "kind": "system": an app such as the Store, not a game
   bool driver = false;  // "kind": "driver": a driver such as soft3d (in the system list)
+  // A driver's "driver": {"provides": "render3d", "version": 1, "priority": 0,
+  // "hardware": ["color-display"]}, the facts of its ArcDriverManifest (driver_pick.h).
+  loader::DriverFacts facts;
   uint32_t size = 0;
   uint8_t sha512[64] = {};
 };
@@ -69,6 +74,10 @@ Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, cons
 // Why this console cannot install the game, before looking at buttons and display
 // (those go through caps::check with manifestOf). nullptr = fine.
 const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version);
+// The catalog driver to use for `provides` at `version` on this hardware: the same rule
+// as the kernel (driver_pick.h), among drivers that pass systemMisfit. nullptr if none.
+const Entry *pickDriver(const Catalog &c, uint8_t provides, uint8_t version, uint32_t hardware, uint8_t arch,
+                        uint32_t system_version);
 ArcManifest manifestOf(const Entry &e);
 
 // The online API (spec 7.4): may a game with these hosts ("a.org,b.net") fetch this url?

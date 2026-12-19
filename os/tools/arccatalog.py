@@ -46,7 +46,7 @@ def names(mask, table):
 def read_arc(path):
     """The manifest and segment fields the catalog repeats."""
     blob = Path(path).read_bytes()
-    magic, fmt, _, m_off, _, s_off, s_count, policy = struct.unpack_from(HEADER_FMT, blob)
+    magic, fmt, _, m_off, m_size, s_off, s_count, policy = struct.unpack_from(HEADER_FMT, blob)
     if magic != 0x304C4341:
         sys.exit(f"arccatalog: {path}: not an .arc module")
     (_, _, _, version, _, modes, a_req, _, b_req, _, f_req, f_use, ram, _, _, _, _, gid, _, _, author, hosts, kind) = \
@@ -82,8 +82,30 @@ def read_arc(path):
         "uses": {"features": names(f_use & ~f_req, FEATURES)}, "ram": ram,
         "net_hosts": [h for h in hosts.rstrip(b"\0").decode().split(",") if h],
         "size": len(blob), "sha512": hashlib.sha512(blob).hexdigest(), "blob": blob,
-        **({1: {"kind": "system"}, 2: {"kind": "driver"}}.get(kind, {})),
+        **({"kind": "system"} if kind == 1 else {}),
+        **({"kind": "driver", "driver": driver_facts(path, blob, m_off, m_size)} if kind == 2 else {}),
     }
+
+
+DRIVER_PROVIDES = {1: "render3d"}
+HARDWARE = ["color-display", "mono-display", "psram", "sd", "speaker", "piezo", "wifi", "gamepad"]
+
+
+def driver_facts(path, blob, m_off, m_size):
+    """A driver's ArcDriverManifest, after its ArcSystemManifest: what the Store picks it by."""
+    at = m_off + struct.calcsize(MANIFEST_FMT)
+    end = m_off + m_size
+    system_size = struct.unpack_from("<H", blob, at + 4)[0] if at + 8 <= end else 0
+    at += system_size
+    if not system_size or at + 16 > end:
+        sys.exit(f"arccatalog: {path}: a driver without its driver block")
+    magic, size, provides, version, hardware, priority, _ = struct.unpack_from("<IHBBIHH", blob, at)
+    if magic != 0x56524441 or size < 16 or provides not in DRIVER_PROVIDES or not version:
+        sys.exit(f"arccatalog: {path}: invalid driver block")
+    if hardware & ~((1 << len(HARDWARE)) - 1):
+        sys.exit(f"arccatalog: {path}: the driver needs hardware this catalog cannot name")
+    return {"provides": DRIVER_PROVIDES[provides], "version": version, "priority": priority,
+            "hardware": names(hardware, HARDWARE)}
 
 
 def encode_icon(source):

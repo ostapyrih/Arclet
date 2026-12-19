@@ -1,3 +1,4 @@
+#include <arclet/render3d.h>
 #include "kernel/volumes.h"
 #include "kernel/j2me.h"
 #include "kernel/network.h"
@@ -405,14 +406,12 @@ void doInstallGame(const std::string &id) {
   if (!e) return jobFail("not in the catalog");
   if (store::systemMisfit(*e, uint8_t(hal::arch()), update::parseVersion(version()))) return jobFail("incompatible");
   // A 3D game brings the 3D driver (Store > Drivers) along, the first time.
-  if (!e->system && !e->driver && ((e->needs | e->uses) & ARC_FEAT_3D) && (caps::displayModes() & ARC_MODE_COLOR)) {
-    const store::Entry *driver = nullptr;
-    if (st.catalog)
-      for (const auto &c : st.catalog->games)
-        if (c.driver && (c.uses & ARC_FEAT_3D) && !store::systemMisfit(c, uint8_t(hal::arch()), update::parseVersion(version()))) {
-          driver = &c;
-          break;
-        }
+  // The driver for this console's hardware, by the kernel's rule (driver_pick.h).
+  if (!e->system && !e->driver && ((e->needs | e->uses) & ARC_FEAT_3D)) {
+    const store::Entry *driver = st.catalog ? store::pickDriver(*st.catalog, ARC_DRIVER_RENDER3D, ARC_R3D_VERSION,
+                                                                caps::hardware(), uint8_t(hal::arch()),
+                                                                update::parseVersion(version()))
+                                            : nullptr;
     const std::string file = driver ? "/apps/" + driver->id + ".arc" : "";
     if (driver && !volumes::disk(false).exists(file.c_str()) && !volumes::disk(true).exists(file.c_str())) {
       hal::log("[store] %s draws in 3D: installing the driver %s first\n", id.c_str(), driver->id.c_str());

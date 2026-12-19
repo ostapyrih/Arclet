@@ -699,6 +699,10 @@ class BackgroundEnv final : public background::Env {
   std::string misfit(const store::Entry &entry) override {
     if (store::systemMisfit(entry, caps::current().arch, update::parseVersion(network::version())) ||
         !missingText(store::manifestOf(entry)).empty()) return "incompatible";
+    // A driver for an interface this OS does not speak, or for hardware this console lacks.
+    const uint8_t speaks = entry.facts.provides == ARC_DRIVER_RENDER3D ? ARC_R3D_VERSION : 0;
+    if (entry.driver && !loader::driverFits(entry.facts, entry.facts.provides, speaks, caps::hardware()))
+      return "incompatible";
     auto &fs = volumes::target(volumes::Games, "/games/" + entry.id + ".arc");
     if (!fs.mounted()) return "SD unavailable";
     const uint64_t need = uint64_t(fs.usedBytes()) + entry.size + 8192;
@@ -1260,16 +1264,17 @@ int launch(const std::string &id) {
   }
   // A 3D game draws through a render3d driver, a module of its own loaded next to it.
   loader::Module driver;
-  if (!app && ((g->manifest.needs | g->manifest.uses) & ARC_FEAT_3D) &&
-      caps::current().display_class == ARC_DISPLAY_COLOR) {
+  if (!app && ((g->manifest.needs | g->manifest.uses) & ARC_FEAT_3D)) {
     const bool required = g->manifest.needs & ARC_FEAT_3D;
-    const library::Game *d = library::driver(ARC_FEAT_3D);
+    // The driver for this console's hardware (driver_pick.h): an accelerator's, else software.
+    const library::Game *d = library::driver(ARC_DRIVER_RENDER3D, ARC_R3D_VERSION, caps::hardware());
     loader::Error derr = loader::Error::Truncated;
     if (d) {
       std::unique_ptr<FILE, decltype(&fclose)> df(volumes::disk(d->card).openRead(d->path.c_str()), fclose);
       if (df) derr = loader::loadFile(df.get(), d->size, driver, caps::displayModes());
       if (derr == loader::Error::None &&
-          (driver.info.manifest.kind != ARC_KIND_DRIVER || !loader::systemTrusted(driver.info))) {
+          (driver.info.manifest.kind != ARC_KIND_DRIVER || !loader::systemTrusted(driver.info) ||
+           !loader::driverFits(driver.info.driver, ARC_DRIVER_RENDER3D, ARC_R3D_VERSION, caps::hardware()))) {
         loader::unload(driver);
         derr = loader::Error::UntrustedKey;
       }

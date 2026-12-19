@@ -6,6 +6,7 @@
 // See the Arclet SDK simulator documentation for the options.
 #include "../kernel/queue_wire.h"
 #include "../kernel/instance_wire.h"
+#include <arclet/arc_format.h>
 #include <arclet/system_api.h>
 #include "engine/render3d.h"
 #ifdef ARCLET_SIM_MATCH
@@ -234,6 +235,8 @@ c.flags = ARC_CAP_NET | ARC_CAP_ACHIEVEMENTS | ARC_CAP_GAME_MEMORY | ARC_CAP_PAC
   const auto memory = game_memory.stats();
   c.ram_free = uint32_t(memory.internal.largest);
   c.psram_free = uint32_t(memory.external.available);
+  c.hardware = (O.color ? ARC_HW_COLOR_DISPLAY : ARC_HW_MONO_DISPLAY) | ARC_HW_SPEAKER | ARC_HW_WIFI;
+  if (O.psram_bytes) c.hardware |= ARC_HW_PSRAM;
   return &c;
 }
 

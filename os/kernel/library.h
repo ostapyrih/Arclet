@@ -9,6 +9,8 @@
 
 #include <arclet/arc_format.h>
 
+#include "kernel/loader/driver_pick.h"
+
 namespace arclet::library {
 
 struct Game {
@@ -22,6 +24,7 @@ struct Game {
   bool card = false;
   bool java = false;
   bool incompatible = false;  // installed for a different emulator image version
+  loader::DriverFacts driver;  // a driver: what it provides and needs
 };
 
 // Only signed Store metadata supplies pixels. These optional sidecars never
@@ -33,8 +36,9 @@ void moveIcon(const std::string &id, bool fromCard);
 void scan();  // after hal::fsBegin(); again after installs / deletes
 uint32_t revision();  // counts scans
 const std::vector<Game> &games();
-// An installed driver that provides `feature` (ARC_FEAT_3D), or nullptr.
-const Game *driver(uint32_t feature);
+// The installed driver to use for `provides` (ARC_DRIVER_*) at interface `version` on this
+// hardware (caps::hardware()), by the one rule of driver_pick.h; nullptr if none fits.
+const Game *driver(uint8_t provides, uint8_t version, uint32_t hardware);
 const Game *find(const char *id);
 
 // Image of a game, ready for the loader. Built-in: a pointer into flash;

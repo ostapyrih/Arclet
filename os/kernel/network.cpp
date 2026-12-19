@@ -691,7 +691,7 @@ void step() {
     return;
   }
 
-  const hal::net::State ns = hal::net::state();
+  const hal::net::State ns = hal::net::poll();
   if (ns != hal::net::State::Connected) {
     edit([](Status &s) {
       if (s.wifi != Wifi::Connected) return;

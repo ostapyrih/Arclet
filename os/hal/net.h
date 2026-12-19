@@ -21,6 +21,7 @@ enum class State : uint8_t { Off, Connecting, Connected, Failed };
 void connect(const char *ssid, const char *pass);  // starts joining, returns at once
 void stop();                                       // radio off, its RAM freed
 State state();
+State poll();  // network worker only: state(), and retries a join that failed
 bool localBegin();
 void localEnd();
 bool localSend(const void *, int);

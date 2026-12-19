@@ -84,6 +84,8 @@ void connect(const char *ssid, const char *) {
   }
   g_started = g_join = true;
 }
+
+State poll() { return state(); }
 #else
 
 // Events are delivered on a different task. They report the outcome; only the
@@ -91,13 +93,20 @@ void connect(const char *ssid, const char *) {
 // launched by a disconnect event while the driver is shutting down.
 std::atomic<State> g_state{State::Off};
 std::atomic<bool> g_station_started{false};
+std::atomic<uint8_t> g_reason{0};  // why the station last lost or failed its network
+// Owned by the network worker (connect() and poll()).
+bool g_joining = false;
+int g_attempts = 0;
+int64_t g_join_started = 0;
+constexpr int kJoinAttempts = 4;  // a weak signal often fails the first handshake
 
-void onEvent(void *, esp_event_base_t base, int32_t id, void *) {
+void onEvent(void *, esp_event_base_t base, int32_t id, void *data) {
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
     g_station_started = true;
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
     g_station_started = false;
   } else if (g_station_started && base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+    if (data) g_reason = static_cast<const wifi_event_sta_disconnected_t *>(data)->reason;
     auto expected = State::Connecting;
     if (!g_state.compare_exchange_strong(expected, State::Failed) && expected == State::Connected)
       g_state.compare_exchange_strong(expected, State::Failed);
@@ -158,13 +167,44 @@ void connect(const char *ssid, const char *pass) {
   c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;  // the strongest access point of that name
   c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
   g_state = State::Connecting;
+  g_reason = 0;
+  g_joining = true;
+  g_attempts = 1;
+  g_join_started = esp_timer_get_time();
   if (esp_wifi_set_config(WIFI_IF_STA, &c) != ESP_OK || esp_wifi_connect() != ESP_OK) g_state = State::Failed;
+}
+
+// A failed handshake is tried again on the running driver instead of a full radio
+// restart and the worker's retry pause.
+State poll() {
+  const State st = g_state;
+  if (!g_joining) return st;
+  const unsigned ms = unsigned((esp_timer_get_time() - g_join_started) / 1000);
+  if (st == State::Connected) {
+    g_joining = false;
+    hal::log("[net] joined in %u ms, attempt %d\n", ms, g_attempts);
+  } else if (st == State::Failed) {
+    const unsigned reason = g_reason;
+    const bool wrong_password = reason == WIFI_REASON_AUTH_FAIL;
+    if (g_attempts < kJoinAttempts && !wrong_password) {
+      hal::log("[net] join attempt %d failed after %u ms, reason %u; trying again\n", g_attempts, ms, reason);
+      ++g_attempts;
+      auto failed = State::Failed;
+      if (g_state.compare_exchange_strong(failed, State::Connecting) && esp_wifi_connect() != ESP_OK)
+        g_state = State::Failed;
+      return g_state;
+    }
+    g_joining = false;
+    hal::log("[net] join failed after %u ms and %d attempts, reason %u\n", ms, g_attempts, reason);
+  }
+  return st;
 }
 
 void stop() {
   apiRelease();
   g_state = State::Off;
   g_station_started = false;
+  g_joining = false;
   if (g_started) {  // off for real: a game gets the radio's memory back
     esp_wifi_stop();
     esp_netif_destroy_default_wifi(g_netif);

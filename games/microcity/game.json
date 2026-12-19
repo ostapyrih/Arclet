@@ -6,7 +6,6 @@
   },
   "type": "arduboy",
   "version": "1.1.0",
-  "min_system": "0.1.28",
   "author": "James Howard",
   "license": "GPL-3.0",
   "genre": "simulation",

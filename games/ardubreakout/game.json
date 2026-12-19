@@ -10,7 +10,6 @@
  },
  "license": "LGPL-2.1",
  "version": "0.1.1",
- "min_system": "0.1.28",
  "author": "Arduboy",
  "genre": "arcade",
  "source_url": "https://github.com/MLXXXp/Arduboy2/tree/master/examples/ArduBreakout",

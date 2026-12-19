@@ -6,7 +6,6 @@
  },
  "type": "arduboy",
  "version": "1.0.2",
- "min_system": "0.1.28",
  "author": "TEAM a.r.g.",
  "license": "MIT code; assets (c) TEAM a.r.g.",
  "genre": "rpg",

@@ -4,7 +4,7 @@
     "en": "3D driver",
     "uk": "3D-драйвер"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "driver",
   "driver": {
     "provides": "render3d",
@@ -15,7 +15,7 @@
     ]
   },
   "permissions": [],
-  "min_system": "0.1.54",
+  "min_system": "0.2.0",
   "description": {
     "en": "Software 3D renderer (Jet) for ESP32 and ESP32-S3 colour consoles: the fallback where no accelerated 3D driver fits.",
     "uk": "Програмний 3D-рушій (Jet) для кольорових консолей на ESP32 і ESP32-S3: запасний, коли не підходить жоден 3D-драйвер для прискорювача."

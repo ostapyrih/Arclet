@@ -59,6 +59,7 @@ void storeStatus(ArcStoreStatus *out) {
   out->error = info.error.c_str();
   out->job_id = info.job_id.c_str();
   out->job_error = info.job_error.c_str();
+  out->drivers = g_store.drivers ? uint32_t(g_store.drivers->size()) : 0;
 }
 
 int storeRow(const launcher::StoreGame &g, ArcStoreGame *out) {
@@ -80,6 +81,9 @@ int storeRow(const launcher::StoreGame &g, ArcStoreGame *out) {
 
 int storeGame(uint32_t i, ArcStoreGame *out) {
   return g_store.games && i < g_store.games->size() ? storeRow((*g_store.games)[i], out) : 0;
+}
+int storeDriver(uint32_t i, ArcStoreGame *out) {
+  return g_store.drivers && i < g_store.drivers->size() ? storeRow((*g_store.drivers)[i], out) : 0;
 }
 void storePage(uint32_t page) {
   if (!page) {
@@ -411,6 +415,7 @@ void open(uint32_t permissions) {
   g_api.launch_with = launchWith;
   g_api.launch_argument = launchArgument;
   g_api.ui = &arc::ui::firmwareApi();
+  g_api.store_driver = storeDriver;
   g_active = true;
 }
 

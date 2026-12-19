@@ -35,6 +35,7 @@ struct Entry {
   uint32_t buttons = 0, needs = 0, uses = 0, ram = 0;
   std::string url;
   bool system = false;  // "kind": "system": an app such as the Store, not a game
+  bool driver = false;  // "kind": "driver": a driver such as soft3d (in the system list)
   uint32_t size = 0;
   uint8_t sha512[64] = {};
 };

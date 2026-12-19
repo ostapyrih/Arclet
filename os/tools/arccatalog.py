@@ -82,7 +82,7 @@ def read_arc(path):
         "uses": {"features": names(f_use & ~f_req, FEATURES)}, "ram": ram,
         "net_hosts": [h for h in hosts.rstrip(b"\0").decode().split(",") if h],
         "size": len(blob), "sha512": hashlib.sha512(blob).hexdigest(), "blob": blob,
-        **({"kind": "system"} if kind == 1 else {}),
+        **({1: {"kind": "system"}, 2: {"kind": "driver"}}.get(kind, {})),
     }
 
 

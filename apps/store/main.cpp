@@ -234,6 +234,76 @@ void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
   s.text_font(s.gfx_font(L.font));
 }
 
+// ---- Drivers: what lets this console run more (the 3D driver). A game that needs one
+// brings it along; here they are listed, updated and installed by hand.
+void driverScreen(const char *id) {
+  ArcStoreGame d;
+  ArcStoreStatus st;
+  api().store_status(&st);
+  bool found = false;
+  for (uint32_t i = 0; i < st.drivers && !found; i++) found = api().store_driver(i, &d) && !strcmp(d.id, id);
+  if (!found) return;
+  char title[64], text[320];
+  snprintf(title, sizeof title, "%s", d.title);
+  snprintf(text, sizeof text, "v%s\n%s%s", d.version, *d.missing ? tr("Needs: ", "Потрібно: ") : "",
+           *d.missing ? d.missing : d.description);
+  const bool get = !*d.missing && d.state != ARC_GAME_INSTALLED;
+  const char *install[] = {d.state == ARC_GAME_UPDATE ? tr("Update", "Оновити") : tr("Install", "Встановити"),
+                           tr("Back", "Назад")};
+  const char *back[] = {tr("Back", "Назад")};
+  if (ui::dialog(title, text, get ? install : back, get ? 2 : 1) == 0 && get) installScreen(id, title);
+}
+
+void drivers() {
+  const ui::Look &L = ui::look();
+  const SystemApi &s = sys();
+  int sel = 0, top = 0;
+  while (!ui::closing()) {
+    s.next_frame();
+    ArcStoreStatus st{};
+    api().store_status(&st);
+    const int count = int(st.drivers) + 1;  // the drivers, Back
+    const uint32_t nav = ui::navigation();
+    if (nav & ARC_BTN_B) return;
+    if (sel >= count) sel = 0;
+    if (nav & ARC_BTN_UP) sel = (sel + count - 1) % count;
+    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % count;
+    if (nav & ARC_BTN_A) {
+      if (sel == count - 1) return;
+      ArcStoreGame d;
+      if (api().store_driver(uint32_t(sel), &d)) {
+        char id[32];
+        snprintf(id, sizeof id, "%s", d.id);
+        driverScreen(id);
+      }
+      continue;
+    }
+    const int start = L.bar_h + 1 + L.small->h + 3;
+    const int rows = (L.h - start) / (L.compact ? 22 : 33);
+    const int visible = rows > 0 ? rows : 1, pitch = (L.h - start) / visible;
+    if (sel < top) top = sel;
+    if (sel >= top + visible) top = sel - visible + 1;
+    char fit[160];
+    ui::frame(tr("Drivers", "Драйвери"));
+    s.text_font(s.gfx_font(L.small));
+    const char *note = st.drivers ? tr("Games that need one install it too", "Гра, якій потрібен драйвер, встановить його сама")
+                                  : tr("No drivers for this console", "Для цієї консолі драйверів немає");
+    s.text_draw(ui::fit(note, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
+    s.text_font(s.gfx_font(L.font));
+    for (int i = top; i < count && i < top + visible; ++i) {
+      const int y = start + (i - top) * pitch, height = pitch - (L.compact ? 1 : 3);
+      ArcStoreGame d;
+      if (i < count - 1) {
+        if (api().store_driver(uint32_t(i), &d)) card(d, y, L.w, height, sel == i);
+      } else {
+        if (sel == i) ui::box(1, y, L.w - 2, height, 4, L.sel_bg);
+        s.text_draw(tr("Back", "Назад"), L.w / 2, y + (height - L.font->h) / 2, sel == i ? L.sel_fg : L.dim, ARC_ALIGN_CENTER);
+      }
+    }
+    s.gfx_end_frame();
+  }
+}
+
 // A snapshot owns every string until the next store_status call: only visible games are
 // read, each frame.
 void catalog() {
@@ -265,7 +335,7 @@ void catalog() {
     }
     const int games = int(st.count);
     const bool loading = st.state == ARC_STORE_LOADING;
-    const int count = games + int(!loading) + 1;  // the games, Refresh, Back
+    const int count = games + 2 * int(!loading) + 1;  // the games, Refresh, Drivers, Back
     char msg[160] = {};
     if (loading) snprintf(msg, sizeof msg, "%s", tr("Loading...", "Завантажую..."));
     else if (st.error && *st.error) snprintf(msg, sizeof msg, "%s", st.error);
@@ -293,6 +363,8 @@ void catalog() {
       if (sel == games) {
         sel = top = 0;
         api().store_refresh();
+      } else if (sel == games + 1) {
+        drivers();
       } else {
         ArcStoreGame g;
         if (api().store_game(uint32_t(sel), &g)) {
@@ -326,7 +398,8 @@ void catalog() {
         if (api().store_game(uint32_t(i), &g)) card(g, y, width, height, sel == i);
       } else {
         if (sel == i) ui::box(1, y, width - 2, height, 4, L.sel_bg);
-        const char *label = i == count - 1 ? tr("Back", "Назад") : tr("Refresh", "Оновити список");
+        const char *label = i == count - 1 ? tr("Back", "Назад")
+                            : i == games ? tr("Refresh", "Оновити список") : tr("Drivers", "Драйвери");
         s.text_draw(ui::fit(label, width - 8, fit, sizeof fit), width / 2, y + (height - L.font->h) / 2,
                     sel == i ? L.sel_fg : L.dim, ARC_ALIGN_CENTER);
       }
@@ -346,7 +419,7 @@ void catalog() {
 
 extern "C" int game_main(const SystemApi *sys) {
   namespace ui = arc::ui;
-  if (!ui::begin(sys) || ui::api().size < offsetof(ArcSystemApi, launch_argument) + sizeof(ArcSystemApi::launch_argument)) {
+  if (!ui::begin(sys) || ui::api().size < offsetof(ArcSystemApi, store_driver) + sizeof(ArcSystemApi::store_driver)) {
     sys->log("store: not running as a system app\n");
     return -1;
   }

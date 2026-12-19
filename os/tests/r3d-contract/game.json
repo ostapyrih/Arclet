@@ -1,0 +1,11 @@
+{
+  "id": "r3d-contract",
+  "name": {"en": "3D driver checks", "uk": "Тести 3D-драйвера"},
+  "version": "0.1.0",
+  "type": "native",
+  "author": "Arclet",
+  "license": "MIT",
+  "display": ["color"],
+  "requires": {"features": ["3d"]},
+  "ram": 131072
+}

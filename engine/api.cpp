@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "engine/mixer.h"
+#include "engine/render3d.h"
 
 namespace arclet::engine {
 
@@ -186,8 +187,33 @@ const ArcCaps *aCaps() {
   }
   c.size = sizeof(ArcCaps);
   gfxRenderCaps(c);  // the engine knows how frames are drawn
+  const ArcRender3d *r3d = render3d();
+  c.render3d = r3d ? uint8_t(r3d->version) : 0;
+  c.effects3d = r3d ? r3d->effects : 0;
   return &c;
 }
+
+// 3D goes to the game's render3d driver (render3d.h), if one is attached.
+int32_t r3dTexture(const ArcTexture3 *t) { auto *d = render3d(); return d ? d->texture(t) : ARC_GFX_EUNSUPPORTED; }
+int32_t r3dMesh(const ArcMesh3 *m) { auto *d = render3d(); return d ? d->mesh(m) : ARC_GFX_EUNSUPPORTED; }
+void r3dTouch(int32_t h) { if (auto *d = render3d()) d->touch(h); }
+void r3dRelease(int32_t h) { if (auto *d = render3d()) d->release(h); }
+int32_t r3dBegin(const ArcView3 *v) { auto *d = render3d(); return d ? d->begin(v) : ARC_GFX_EUNSUPPORTED; }
+int32_t r3dDraw(int32_t mesh, const ArcDraw3 *dr) {
+  auto *d = render3d();
+  return d ? d->draw(mesh, dr) : ARC_GFX_EUNSUPPORTED;
+}
+int32_t r3dFace(const ArcVertex3 *v, const ArcMaterial3 *m) {
+  auto *d = render3d();
+  return d ? d->face(v, m) : ARC_GFX_EUNSUPPORTED;
+}
+int32_t r3dShadow(const ArcShadow3 *s) { auto *d = render3d(); return d ? d->shadow(s) : ARC_GFX_EUNSUPPORTED; }
+int32_t r3dEffect(uint32_t e, uint32_t strength) {
+  auto *d = render3d();
+  return d ? d->effect(e, strength) : ARC_GFX_EUNSUPPORTED;
+}
+int32_t r3dEnd(int x, int y) { auto *d = render3d(); return d ? d->end(x, y) : ARC_GFX_EUNSUPPORTED; }
+uint32_t r3dPick(int x, int y) { auto *d = render3d(); return d ? d->pick(x, y) : 0; }
 
 int aNetStatus() { return P.net_status ? P.net_status() : ARC_NET_OFF; }
 uint32_t aTimeUnix() { return P.time_unix ? P.time_unix() : 0; }
@@ -302,6 +328,17 @@ constexpr SystemApi makeGameApi() {
   api.gfx_tag = gfxTag;
   api.gfx_pick = gfxPick;
   api.gfx_end_frame = aEndFrame;
+  api.r3d_texture = r3dTexture;
+  api.r3d_mesh = r3dMesh;
+  api.r3d_touch = r3dTouch;
+  api.r3d_release = r3dRelease;
+  api.r3d_begin = r3dBegin;
+  api.r3d_draw = r3dDraw;
+  api.r3d_face = r3dFace;
+  api.r3d_shadow = r3dShadow;
+  api.r3d_effect = r3dEffect;
+  api.r3d_end = r3dEnd;
+  api.r3d_pick = r3dPick;
   api.gfx_font = gfxFont;
   api.font_data = fontData;
   api.text_font = textFontHandle;
@@ -362,6 +399,7 @@ void beginGame() {
 void endGame() {
   if (P.wait_frame) P.wait_frame();
   mixer::reset();
+  render3dDetach();  // before the canvas: the driver releases its surface
   gfxShutdown();
 }
 

@@ -1,0 +1,24 @@
+{
+  "id": "soft3d",
+  "name": {
+    "en": "3D driver",
+    "uk": "3D-драйвер"
+  },
+  "version": "0.1.0",
+  "kind": "driver",
+  "driver": "soft3d",
+  "permissions": [],
+  "min_system": "0.1.54",
+  "description": {
+    "en": "Software 3D renderer (Jet) for ESP32 and ESP32-S3 colour consoles.",
+    "uk": "Програмний 3D-рушій (Jet) для кольорових консолей на ESP32 і ESP32-S3."
+  },
+  "uses": {
+    "features": [
+      "3d"
+    ]
+  },
+  "display": [
+    "color"
+  ]
+}

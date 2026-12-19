@@ -342,7 +342,8 @@ void drawImage(const Image &im, uint32_t frame, int x, int y, uint32_t flags) {
   if (im.format == ARC_PIXELS_RGB565) {
     // Colours, not palette indexes: gfx_remap does not apply.
     const uint8_t *lut = paletteLut();
-    if (lut) backend().rgb565(reinterpret_cast<const uint16_t *>(im.own.data), im.own.w, im.own.h, x, y, flags, lut);
+    if (lut) backend().rgb565(reinterpret_cast<const uint16_t *>(im.own.data), im.own.w, im.own.h, x, y, flags, lut,
+                              im.own.transparent != ARC_NO_COLOR);
   } else {
     backend().sprite(*im.src, frame, x, y, flags, g.remap);
   }
@@ -390,8 +391,9 @@ int32_t gfxSurface(uint32_t w, uint32_t h, uint32_t format, uint32_t transparent
   Image &im = s_images[slot];
   im = Image{};
   im.format = uint8_t(format);
+  // RGB565: any transparent value but ARC_NO_COLOR keys out ARC_RGB565_KEY.
   im.own = {uint16_t(w), uint16_t(h), uint8_t(format == ARC_PIXELS_RGB565 ? 16 : format),
-            uint8_t(format == ARC_PIXELS_RGB565 ? ARC_NO_COLOR : transparent), 1, memory};
+            uint8_t(format == ARC_PIXELS_RGB565 && transparent != ARC_NO_COLOR ? 0 : transparent), 1, memory};
   im.src = &im.own;
   *pixels = memory;
   return slot + 1;

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ("apps", "games", "os/tests")
+FIXTURES = ("apps", "games", "os/tests", "drivers")
 SDK_EXAMPLES = "build/toolchain/sdk/sdk/examples"
 
 

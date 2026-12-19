@@ -99,6 +99,7 @@ def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_game_memory.py"))
     py(os.path.join("..", "..", "os", "tests", "run_frame_timing.py"))
     py(os.path.join("..", "..", "os", "tests", "run_frame_api.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_r3d.py"))
     py(os.path.join("..", "..", "os", "tests", "run_hid.py"))
     py(os.path.join("..", "..", "os", "tests", "run_profiles.py"))
     py(os.path.join("..", "..", "os", "tests", "run_java_icon.py"))

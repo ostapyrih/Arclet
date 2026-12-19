@@ -454,9 +454,12 @@ void AppBridge::publishStore() {
     next.games = old.games;
   } else {
     auto &all = next.info.games;
-    all.erase(std::remove_if(all.begin(), all.end(), [](const StoreGame &g) { return g.system; }), all.end());
+    all.erase(std::remove_if(all.begin(), all.end(), [](const StoreGame &g) { return g.system || g.driver; }), all.end());
     next.games = std::make_shared<std::vector<StoreGame>>(std::move(all));
   }
+  auto drivers = host_->store().games;  // the system list, with its install states
+  drivers.erase(std::remove_if(drivers.begin(), drivers.end(), [](const StoreGame &g) { return !g.driver; }), drivers.end());
+  next.drivers = std::make_shared<std::vector<StoreGame>>(std::move(drivers));
   next.info.games = {};
   next.online = host_->netState() == NetInfo::CONNECTED;
   if (detail) {

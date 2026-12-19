@@ -43,7 +43,9 @@ def main():
         arcasset.build(game_dir, os.path.join(asset_dir, "assets.h"))
         incs.append("-I" + asset_dir)
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
-    bg.add_jet(meta, incs, sources)
+    bg.add_3d(meta, sources)
+    if bg.uses_3d(meta):  # the simulator links the software 3D driver in, as a board loads it
+        sources += bg.driver_sources(incs)
     if game_id == "launcher":
         sources += [os.path.join(src_dir, "sim", "sim_launcher.cpp")]
         incs.append("-I" + os.path.join(ROOT, "os"))
@@ -80,6 +82,8 @@ def main():
         flags.append("-DARCLET_SIM_RESOURCES=" + json.dumps(bundled))
     if "ram" in meta:
         flags.append(f"-DARCLET_SIM_RAM_MIN={int(meta['ram'])}")
+    if bg.uses_3d(meta):
+        flags.append("-DARCLET_SIM_R3D=1")
     if any("local" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):
         flags.append('-DARCLET_LOCAL_GAME="' + game_id + '"')
     if meta.get("sessions") or meta.get("server") or any("match" in meta.get(k, {}).get("features", []) for k in ("requires", "uses")):

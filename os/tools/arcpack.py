@@ -256,7 +256,7 @@ API_TYPES = {"native": 1, "arduboy": 2}
 BUTTONS = {"up": 1, "down": 2, "left": 4, "right": 8, "a": 16, "b": 32, "x": 64, "y": 128, "l1": 256, "r1": 512,
            "l2": 1024, "r2": 2048, "start": 4096, "select": 8192, "l3": 16384, "r3": 32768,
            "dpad": 15, "core": 63}
-FEATURES = {"audio": 1, "net": 2, "sd": 4, "rumble": 8, "local": 16, "match": 32, "server": 64, "cloud-database": 512, "cloud-files": 1024}
+FEATURES = {"audio": 1, "net": 2, "sd": 4, "rumble": 8, "local": 16, "match": 32, "server": 64, "cloud-database": 512, "cloud-files": 1024, "3d": 2048}
 
 
 def utf8_field(text, size):
@@ -275,8 +275,9 @@ def bits(names, table, what):
     return v
 
 
-# ArcManifest.kind: a game, or a system app (the Store) that gets the privileged API.
-KINDS = {"game": 0, "system": 1}
+# ArcManifest.kind: a game, a system app (the Store) that gets the privileged API,
+# or a driver (render3d.h) that the OS loads next to the games that use it.
+KINDS = {"game": 0, "system": 1, "driver": 2}
 
 
 # System apps (os/system/system_app.h): what each may do, signed with the module.
@@ -351,7 +352,7 @@ def manifest_with_policy(name, meta_path, ram):
         encoded = 0x53010000 | (policy["max_players"] << 8)
         for i, key in enumerate(("player_create", "relay", "wasm", "save")):
             encoded |= policy[key] << i
-    block = system_block(meta) if app_kind == "system" else b""
+    block = system_block(meta) if app_kind in ("system", "driver") else b""
     return struct.pack(fmt, ARC_MANIFEST_MAGIC, ARC_FORMAT, size, ver[0] << 16 | ver[1] << 8 | ver[2], API_TYPES[kind],
                        mode_bits, a_req, a_use, b_req, b_use, f_req, f_use, ram_min,
                        ram_wanted, 0, 0, 0, utf8_field(name, 28),

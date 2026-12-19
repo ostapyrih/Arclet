@@ -60,6 +60,8 @@ Missing check(const ArcManifest &m) {
   if (c.flags & ARC_CAP_LOCAL) have |= ARC_FEAT_LOCAL;
   if (c.flags & ARC_CAP_SD) have |= ARC_FEAT_SD;
   if (c.flags & ARC_CAP_RUMBLE) have |= ARC_FEAT_RUMBLE;
+  // A colour console runs 3D through a driver; the Store installs it with the game.
+  if (displayModes() & ARC_MODE_COLOR) have |= ARC_FEAT_3D;
   r.features = m.needs & ~have;
   r.display = !(m.display_modes & displayModes());
   return r;

@@ -208,8 +208,9 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = 0;
   m.title_uk[sizeof m.title_uk - 1] = m.author[sizeof m.author - 1] = 0;
 
+  if (m.kind > ARC_KIND_DRIVER) return Error::BadHeader;
   if (localUsbGame && m.kind != ARC_KIND_GAME) return Error::UntrustedKey;
-  if (m.kind == ARC_KIND_SYSTEM) {
+  if (m.kind != ARC_KIND_GAME) {  // system apps and drivers carry permissions and a minimum OS
     uint8_t block[sizeof(ArcSystemManifest)];
     const size_t extra = h.manifest_size - sizeof(ArcManifest);
     const size_t n = extra < sizeof block ? extra : sizeof block;

@@ -33,6 +33,8 @@ void moveIcon(const std::string &id, bool fromCard);
 void scan();  // after hal::fsBegin(); again after installs / deletes
 uint32_t revision();  // counts scans
 const std::vector<Game> &games();
+// An installed driver that provides `feature` (ARC_FEAT_3D), or nullptr.
+const Game *driver(uint32_t feature);
 const Game *find(const char *id);
 
 // Image of a game, ready for the loader. Built-in: a pointer into flash;

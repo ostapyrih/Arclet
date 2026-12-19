@@ -49,9 +49,10 @@ class RenderBackend {
   virtual void sprite(const ArcSprite &s, uint32_t frame, int x, int y, uint32_t flags,
                       const uint8_t remap[256]) = 0;
   // A w x h RGB565 image at target position x, y. `lut` maps a colour's
-  // top 4 bits per channel (r << 8 | g << 4 | b) to a palette index.
+  // top 4 bits per channel (r << 8 | g << 4 | b) to a palette index. `keyed`:
+  // pixels of ARC_RGB565_KEY are not drawn.
   virtual void rgb565(const uint16_t *pixels, int w, int h, int x, int y, uint32_t flags,
-                      const uint8_t lut[4096]) = 0;
+                      const uint8_t lut[4096], bool keyed) = 0;
   // Glyph `index` of a checked font with its top-left corner at x, y.
   virtual void glyph(const ArcFont &f, int index, int x, int y, uint8_t c) = 0;
 

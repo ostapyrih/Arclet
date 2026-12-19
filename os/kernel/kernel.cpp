@@ -15,6 +15,7 @@
 
 #include "boards/board.h"
 #include "engine/api.h"
+#include "engine/render3d.h"
 #include "engine/mixer.h"
 #include "hal/hal.h"
 #include "hal/net.h"
@@ -82,6 +83,7 @@ std::string missingText(const ArcManifest &m) {
   if (miss.features & ARC_FEAT_RUMBLE) add("rumble");
   if (miss.features & ARC_FEAT_CLOUD_DATABASE) add("Cloud Database");
   if (miss.features & ARC_FEAT_CLOUD_FILES) add("Cloud Files");
+  if (miss.features & ARC_FEAT_3D) add("3D");
   return s;
 }
 
@@ -145,18 +147,18 @@ class FirmwareHost : public launcher::LauncherHost {
   int gameCount() override {
     int count = 0;
     for (const auto &g : library::games())
-      if (g.manifest.kind != ARC_KIND_SYSTEM) ++count;
+      if (g.manifest.kind == ARC_KIND_GAME) ++count;
     return count;
   }
   launcher::GameEntry game(int i) override {
     for (const auto &g : library::games())
-      if (g.manifest.kind != ARC_KIND_SYSTEM && i-- == 0) return gameEntry(g);
+      if (g.manifest.kind == ARC_KIND_GAME && i-- == 0) return gameEntry(g);
     return {};
   }
   std::vector<uint8_t> gameIcon(const std::string &id) override { return library::icon(id); }
   launcher::GameEntry gameById(const std::string &id) override {
     const auto *g = library::find(id.c_str());
-    return g && g->manifest.kind != ARC_KIND_SYSTEM ? gameEntry(*g) : launcher::GameEntry{};
+    return g && g->manifest.kind == ARC_KIND_GAME ? gameEntry(*g) : launcher::GameEntry{};
   }
   uint32_t gamesRevision() override { return library::revision(); }
   bool deleteGame(const std::string &id) override {
@@ -232,7 +234,7 @@ class FirmwareHost : public launcher::LauncherHost {
     identity::Request q(identity::Op::Sync);
     q.firmware = network::version();
     for (const auto &g : library::games()) {
-      if (g.builtin || g.manifest.kind == ARC_KIND_SYSTEM ||
+      if (g.builtin || g.manifest.kind != ARC_KIND_GAME ||
           g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) continue;
       if (!q.games.empty()) q.games += ",";
       q.games += "\"" + g.id + "\":" + std::to_string(g.manifest.game_version);
@@ -342,6 +344,7 @@ class FirmwareHost : public launcher::LauncherHost {
       launcher::StoreGame g;
       g.id = e.id;
       g.system = e.system;
+      g.driver = e.driver;
       g.title = uk ? e.name_uk : e.name_en;
       g.description = uk ? e.desc_uk : e.desc_en;
       g.author = e.author, g.genre = e.genre, g.license = e.license;
@@ -510,7 +513,7 @@ class FirmwareHost : public launcher::LauncherHost {
     } else {
       library::scan();
       for (auto &g : library::games()) {
-        if (g.path.empty() || (g.manifest.kind == ARC_KIND_SYSTEM) != (type == volumes::Apps)) continue;
+        if (g.path.empty() || (g.manifest.kind != ARC_KIND_GAME) != (type == volumes::Apps)) continue;
         if (g.id == g_open_app) continue;  // an app is not moved or deleted under itself
         result.push_back({g.id, titleOf(g.manifest), g.path, g.size, g.card});
       }
@@ -686,7 +689,7 @@ class BackgroundEnv final : public background::Env {
   Installed installed(const std::string &id) override {
     const auto *g = library::find(id.c_str());
     if (!g) return {};
-    return {true, g->builtin || g->manifest.kind == ARC_KIND_SYSTEM, g->java, g->manifest.game_version, titleOf(g->manifest)};
+    return {true, g->builtin || g->manifest.kind != ARC_KIND_GAME, g->java, g->manifest.game_version, titleOf(g->manifest)};
   }
   std::string title(const store::Entry &entry) override {
     return settings::get().language == ARC_LANG_UK ? entry.name_uk : entry.name_en;
@@ -712,9 +715,10 @@ class BackgroundEnv final : public background::Env {
     if (!st.catalog || st.catalog_cached || st.catalog == seen_catalog_) return false;
     seen_catalog_ = st.catalog;
     for (const store::Entry &e : st.catalog->games) {
-      if (!e.system || e.id == "j2me" || e.id == "store") continue;  // these apps show updates at launch
+      if (!(e.system || e.driver) || e.id == "j2me" || e.id == "store") continue;  // these apps show updates at launch
       const library::Game *have = library::find(e.id.c_str());
-      if (!have || have->manifest.kind != ARC_KIND_SYSTEM || have->manifest.game_version >= e.version) continue;
+      if (!have || have->manifest.kind != (e.driver ? ARC_KIND_DRIVER : ARC_KIND_SYSTEM) ||
+          have->manifest.game_version >= e.version) continue;
       if (store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()))) continue;
       ids.push_back(e.id);
     }
@@ -805,6 +809,10 @@ bool startStudioGame(const std::string &id) {
     hal::log("[studio] rejected: not a runnable library ID\n");
     return false;
   }
+  if (game->manifest.kind == ARC_KIND_DRIVER) {  // installed; it runs next to the games that use it
+    hal::log("[studio] installed driver %s\n", id.c_str());
+    return true;
+  }
   diagnostics::command('P');
   g_studio_launch = true;
   g_launch = id;
@@ -863,7 +871,7 @@ bool receiveStudioGame() {
   const std::string id = error == loader::Error::None ? info.manifest.id : "";
   bool ok = closed && error == loader::Error::None && !id.empty() &&
             id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") == std::string::npos &&
-            (info.manifest.kind != ARC_KIND_SYSTEM || loader::systemTrusted(info)) && id != "j2me";
+            (info.manifest.kind == ARC_KIND_GAME || loader::systemTrusted(info)) && id != "j2me";
   if (!ARCLET_DEV_MODE && ok) {
     // Official firmware runs this exact USB upload once; it is not an install.
     const bool card = volumes::prefersCard(volumes::Games);
@@ -889,7 +897,7 @@ bool receiveStudioGame() {
       return true;
     }
   } else if (ok) {
-    const bool app = info.manifest.kind == ARC_KIND_SYSTEM;
+    const bool app = info.manifest.kind != ARC_KIND_GAME;  // system apps and drivers
     const auto path = (app ? "/apps/" : "/games/") + id + ".arc";
     auto &dest = volumes::target(app ? volumes::Apps : volumes::Games, path);
     if (&dest == &fs) ok = fs.renameFile(stage, path.c_str());
@@ -1126,7 +1134,8 @@ int launch(const std::string &id) {
   }
   const std::string title = titleOf(g->manifest);
   const int lang = settings::get().language;
-  if (!usbLaunch && g->manifest.kind != ARC_KIND_SYSTEM && !saves::available(id.c_str())) {
+  if (g->manifest.kind == ARC_KIND_DRIVER) return -1;  // a driver runs next to a game, never on its own
+  if (!usbLaunch && g->manifest.kind == ARC_KIND_GAME && !saves::available(id.c_str())) {
     g_message = lang == ARC_LANG_UK ? "Сховище збережень недоступне" : "Save storage unavailable";
     return -1;
   }
@@ -1249,6 +1258,43 @@ int launch(const std::string &id) {
     network::resume();
     return -1;
   }
+  // A 3D game draws through a render3d driver, a module of its own loaded next to it.
+  loader::Module driver;
+  if (!app && ((g->manifest.needs | g->manifest.uses) & ARC_FEAT_3D) &&
+      caps::current().display_class == ARC_DISPLAY_COLOR) {
+    const bool required = g->manifest.needs & ARC_FEAT_3D;
+    const library::Game *d = library::driver(ARC_FEAT_3D);
+    loader::Error derr = loader::Error::Truncated;
+    if (d) {
+      std::unique_ptr<FILE, decltype(&fclose)> df(volumes::disk(d->card).openRead(d->path.c_str()), fclose);
+      if (df) derr = loader::loadFile(df.get(), d->size, driver, caps::displayModes());
+      if (derr == loader::Error::None &&
+          (driver.info.manifest.kind != ARC_KIND_DRIVER || !loader::systemTrusted(driver.info))) {
+        loader::unload(driver);
+        derr = loader::Error::UntrustedKey;
+      }
+    }
+    if (derr == loader::Error::None &&
+        !engine::render3dAttach(reinterpret_cast<ArcDriverMain>(reinterpret_cast<void *>(driver.entry)))) {
+      loader::unload(driver);
+      derr = loader::Error::BadHeader;
+    }
+    if (derr == loader::Error::None)
+      hal::log("[loader] 3D driver '%s' v%u.%u.%u, text %u B\n", driver.name,
+               unsigned(driver.info.manifest.game_version >> 16), unsigned(driver.info.manifest.game_version >> 8 & 0xFF),
+               unsigned(driver.info.manifest.game_version & 0xFF), unsigned(driver.text_size));
+    else if (d)
+      hal::log("[loader] 3D driver %s: %s\n", d->id.c_str(), loader::errorName(derr));
+    if (derr != loader::Error::None && required) {
+      const bool uk = lang == ARC_LANG_UK;
+      g_message = title + "\n" + (d ? (uk ? "3D-драйвер не запустився" : "The 3D driver did not start")
+                                     : (uk ? "Потрібен 3D-драйвер: встанови його в Store > Драйвери"
+                                           : "Needs the 3D driver: install it in Store > Drivers"));
+      loader::unload(m);
+      network::resume();
+      return -1;
+    }
+  }
   m.transientSaves = usbLaunch;
   if (!app && !usbLaunch) {  // Do not replace Continue for a one-shot USB run.
     settings::get().last_game = id;
@@ -1292,6 +1338,10 @@ int launch(const std::string &id) {
   const std::string next = sysapp::takeLaunch();  // "Play" in the Store
   if (!next.empty()) g_launch = next;
   loader::unload(m);
+  if (driver.entry) {  // the engine closed it when the game ended, unless the game never started
+    engine::render3dDetach();
+    loader::unload(driver);
+  }
   file.reset();
   hal::log("[loader] game exited with code %d\n", code);
   printMemory("after unload");

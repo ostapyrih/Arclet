@@ -404,8 +404,31 @@ void doInstallGame(const std::string &id) {
   if (!e && fetchDetail(id, fetched)) e = &fetched;
   if (!e) return jobFail("not in the catalog");
   if (store::systemMisfit(*e, uint8_t(hal::arch()), update::parseVersion(version()))) return jobFail("incompatible");
-  const std::string path = (e->system ? "/apps/" : "/games/") + id + ".arc";
-  auto &fs = volumes::target(e->system ? volumes::Apps : volumes::Games, path);
+  // A 3D game brings the 3D driver (Store > Drivers) along, the first time.
+  if (!e->system && !e->driver && ((e->needs | e->uses) & ARC_FEAT_3D) && (caps::displayModes() & ARC_MODE_COLOR)) {
+    const store::Entry *driver = nullptr;
+    if (st.catalog)
+      for (const auto &c : st.catalog->games)
+        if (c.driver && (c.uses & ARC_FEAT_3D) && !store::systemMisfit(c, uint8_t(hal::arch()), update::parseVersion(version()))) {
+          driver = &c;
+          break;
+        }
+    const std::string file = driver ? "/apps/" + driver->id + ".arc" : "";
+    if (driver && !volumes::disk(false).exists(file.c_str()) && !volumes::disk(true).exists(file.c_str())) {
+      hal::log("[store] %s draws in 3D: installing the driver %s first\n", id.c_str(), driver->id.c_str());
+      doInstallGame(driver->id);
+      if (status().job != Job::Installed && (e->needs & ARC_FEAT_3D)) return;  // its error stands
+      edit([&](Status &s) {
+        s.job = Job::Downloading;
+        s.job_id = id;
+        s.job_progress = 0;
+        s.job_error.clear();
+      });
+    }
+  }
+  const bool app = e->system || e->driver;  // system apps and drivers live in /apps
+  const std::string path = (app ? "/apps/" : "/games/") + id + ".arc";
+  auto &fs = volumes::target(app ? volumes::Apps : volumes::Games, path);
   if (!fs.mounted()) return jobFail("SD unavailable");
   // An update needs room for the staged copy alongside the installed version.
   if (!e->size || uint64_t(fs.usedBytes()) + e->size + 8192 > fs.totalBytes()) return jobFail("no room");
@@ -424,10 +447,12 @@ void doInstallGame(const std::string &id) {
   const loader::Error le = loader::verifyInstall(g.file, g.got, caps::displayModes(), info);
   if (le != loader::Error::None) return jobFail(loader::errorName(le));
   if (id != info.manifest.id) return jobFail("the module is another game");
-  if (e->system && (!info.signer || info.manifest.kind != ARC_KIND_SYSTEM || !loader::systemTrusted(info)))
-    return jobFail("not a trusted system app");
+  const uint8_t kind = e->driver ? ARC_KIND_DRIVER : e->system ? ARC_KIND_SYSTEM : ARC_KIND_GAME;
+  if (info.manifest.kind != kind) return jobFail("the module is not what the catalog lists");
+  if (app && (!info.signer || !loader::systemTrusted(info)))
+    return jobFail(e->driver ? "not a trusted driver" : "not a trusted system app");
   if (!g.close() || !fs.renameFile(kGameStage, path.c_str())) return jobFail("could not publish the game");
-  if (!e->system) library::cacheIcon(id, e->icon_base64);
+  if (!app) library::cacheIcon(id, e->icon_base64);
   hal::log("[store] installed %s %s, signed by %s\n", id.c_str(), e->version_text.c_str(),
            info.signer ? info.signer : "unsigned");
   edit([](Status &s) {

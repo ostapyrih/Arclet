@@ -42,7 +42,7 @@ const Name kButtons[] = {{"up", ARC_BTN_UP},       {"down", ARC_BTN_DOWN},     {
                          {"start", ARC_BTN_START}, {"select", ARC_BTN_SELECT}, {"l3", ARC_BTN_L3},
                          {"r3", ARC_BTN_R3},       {"dpad", ARC_BTN_DPAD},     {"core", ARC_BTN_CORE}};
 const Name kFeatures[] = {{"audio", ARC_FEAT_AUDIO}, {"net", ARC_FEAT_NET}, {"sd", ARC_FEAT_SD}, {"rumble", ARC_FEAT_RUMBLE}, {"local", ARC_FEAT_LOCAL}, {"match", ARC_FEAT_MATCH}, {"server", ARC_FEAT_SERVER},
-                          {"cloud-database", ARC_FEAT_CLOUD_DATABASE}, {"cloud-files", ARC_FEAT_CLOUD_FILES}};
+                          {"cloud-database", ARC_FEAT_CLOUD_DATABASE}, {"cloud-files", ARC_FEAT_CLOUD_FILES}, {"3d", ARC_FEAT_3D}};
 const Name kArchs[] = {{"esp32", 1u << ARC_ARCH_XTENSA_ESP32}, {"esp32s3", 1u << ARC_ARCH_XTENSA_ESP32S3},
                        {"riscv32", 1u << ARC_ARCH_RISCV32}};
 const Name kDisplays[] = {{"mono", ARC_MODE_MONO}, {"color", ARC_MODE_COLOR}};
@@ -102,6 +102,8 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   if (!g["sessions"].isNull()) { e.needs |= ARC_FEAT_SESSIONS; e.uses |= ARC_FEAT_SESSIONS; }
   e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
   e.ram = uint32_t(g["ram"].asNumber(0));
+  e.system = g["kind"].asString() == "system";
+  e.driver = g["kind"].asString() == "driver";
   if (summary) {
     const double size = g["size"].asNumber(0);
     if (!ok || size < 1 || size >= 16e6 || !e.version || !e.archs || !e.display_modes) return false;
@@ -112,7 +114,6 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   for (const auto &a : kArchs)
     if (a.bits == (1u << arch) && !g["downloads"][a.name].isNull()) download = &g["downloads"][a.name];
   e.url = update::resolveUrl(base, (*download)["url"].asString());
-  e.system = g["kind"].asString() == "system";
   const double size = (*download)["size"].asNumber(0);
   e.size = uint32_t(size);
   return ok && !e.id.empty() && e.id.size() < sizeof(ArcManifest{}.id) && e.version && e.archs && e.display_modes &&
@@ -217,7 +218,7 @@ static Check parseGroup(const std::string &text, const std::vector<uint8_t> &sig
   result.signer = signer ? signer : "";
   for (const auto &game : games.items) {
     Entry e;
-    if (!entry(game, "", arch, e, !system) || e.system != system || result.find(e.id) ||
+    if (!entry(game, "", arch, e, !system) || (e.system || e.driver) != system || result.find(e.id) ||
         (system && e.url.compare(0, 8, "https://") != 0)) return Check::BadCatalog;
     result.games.push_back(std::move(e));
   }
@@ -243,7 +244,7 @@ Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, cons
   if (status != Check::Ok) return status;
   Entry e;
   if (root["revision"].asString() != index.revision || !entry(root["game"], "", arch, e) ||
-      e.id != id || e.system || e.url.compare(0, 8, "https://") != 0) return Check::BadCatalog;
+      e.id != id || e.system || e.driver || e.url.compare(0, 8, "https://") != 0) return Check::BadCatalog;
   out = std::move(e);
   return Check::Ok;
 }

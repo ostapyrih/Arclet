@@ -64,6 +64,7 @@ struct StoreGame {
   enum State { GET, INSTALLED, UPDATE } state = GET;
   std::string missing;  // empty = playable here; else what this console lacks
   bool system = false;  // a system app (the Store itself), not listed with the games
+  bool driver = false;  // a driver (Store > Drivers), not listed with the games
 };
 
 struct StoreInfo {

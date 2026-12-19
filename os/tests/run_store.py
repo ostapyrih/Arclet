@@ -76,6 +76,7 @@ relay_policy = dict(max_players=4, player_create=True, relay=True, wasm=False)
 GAMES = [game("bounce", icon=True),
          game("s3only", archs=(2,), policy=0x53010403, sessions=relay_policy),
          game("future", min_system="9.0.0"), game("store", kind=1)]
+DRIVER = game("soft3d", kind=2, modes=2)
 
 cases = []
 
@@ -163,11 +164,15 @@ def absolute(g):
 
 summary = {k:v for k,v in bounce.items() if k not in ("url", "sha512", "downloads")}
 system = absolute(next(g for g in original["games"] if g["id"] == "store"))
+driver_out = os.path.join(tmp, "drivers")
+arccatalog.make(driver_out, os.path.join(tmp, "project.key"), None, "2026-12-12", [DRIVER])
+driver = absolute(json.load(open(os.path.join(driver_out, "catalog.json")))["games"][0])
 fixtures = {"index": dict(v1, pages=1, total=1, date="2026-12-12"),
             "page": dict(v1, page=1, games=[summary]),
             "wrong": dict(v1, revision="b"*64, page=1, games=[summary]),
             "oversized": dict(v1, page=1, games=[dict(summary, padding="x"*8192)]),
-            "system": dict(v1, games=[system]),
+            "system": dict(v1, games=[system, driver]),
+            "driverpage": dict(v1, page=1, games=[driver]),
             "detail": dict(v1, game=absolute(bounce))}
 for name, data in fixtures.items():
     path = os.path.join(tmp, name + ".json")

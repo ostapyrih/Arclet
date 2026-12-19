@@ -2,7 +2,7 @@
 
 Arclet publishes separate versions for OS firmware, the game SDK, the
 `.arc` container and the native game function table. The native ABI is
-**0.2** (SDK 0.1.10); it is not the firmware version. Until 1.0 the ABI is
+**0.3** (SDK 0.1.11); it is not the firmware version. Until 1.0 the ABI is
 not frozen: a new minor may add, remove and reorder `SystemApi` slots and
 change payloads, so a package runs only on firmware with exactly its ABI
 minor. The loader and Store apply the same rule. Games and apps are rebuilt
@@ -32,7 +32,18 @@ with each SDK instead of being kept compatible.
   the finished frame. Sprites are registered once (`gfx_image`) and drawn by
   number; per-pixel work goes into a game surface (`gfx_surface`); effects are
   requested by name (`gfx_effect`); `gfx_pick` answers what is under a point.
-  SDK 2D helpers and Jet may evolve independently of the table.
+  SDK 2D helpers may evolve independently of the table.
+- 3D (`r3d_*`, `engine/include/arclet/render3d.h`) goes to a render3d driver:
+  a signed module of kind `ARC_KIND_DRIVER`, installed in `/apps` from the
+  system catalog and loaded into RAM next to a game whose manifest lists the
+  `3d` feature, on a colour display. The engine checks the driver's function
+  table (`engine/render3d.cpp`) and closes it before the game's memory goes;
+  every driver buffer comes from the game's heap. Without a driver
+  `caps()->render3d` is 0 and the calls return `ARC_GFX_EUNSUPPORTED`; a game
+  that requires 3D is not started. Textures and meshes are registered once and
+  drawn by handle; the game reads neither the 3D frame nor its depth and asks
+  `r3d_pick` what is under a point. The driver table has its own version
+  (`ARC_R3D_VERSION`), so a driver is updated apart from the OS.
 
 ## Separate compatibility gates
 

@@ -129,17 +129,38 @@ def achievement_header(meta, obj_dir):
         print("}", file=header)
 
 
-def add_jet(meta, incs, sources):
-    """Use exactly the same optional Jet profile in Studio and signed games."""
-    if meta.get("jet", False) is False:
-        return
-    if meta["jet"] is not True or meta.get("type", "native") != "native":
-        raise ValueError("jet requires a native game and a boolean flag")
-    profile = os.path.join(ROOT, "build", "toolchain", "sdk", "sdk", "jet")
+SDK = os.path.join(ROOT, "build", "toolchain", "sdk")
+
+
+def uses_3d(meta):
+    """Games that list the "3d" feature draw through the console's render3d driver."""
+    return any("3d" in meta.get(k, {}).get("features", []) for k in ("requires", "uses"))
+
+
+def add_3d(meta, sources):
+    if "jet" in meta:
+        raise ValueError('"jet" is gone: Jet is the console\'s 3D driver now; list the "3d" feature instead')
+    if uses_3d(meta):
+        sources.append(os.path.join(SDK, "sdk", "r3d", "r3d.cpp"))
+
+
+def driver_sources(incs):
+    """soft3d, the software render3d driver from the pinned SDK (Jet underneath),
+    for the firmware's driver package and for the simulator."""
+    profile = os.path.join(SDK, "sdk", "drivers", "soft3d")
     incs.insert(0, "-I" + profile)
-    jet = os.path.join(ROOT, "build/toolchain/sdk/third_party", "jet", "src")
-    sources += [os.path.join(jet, name) for name in ("Material.cpp", "Renderer.cpp", "Texture.cpp", "TrigLUT.cpp")]
-    sources += [os.path.join(profile, name) for name in ("jet.cpp", "extras.cpp")]
+    jet = os.path.join(SDK, "third_party", "jet", "src")
+    return [os.path.join(jet, n) for n in ("Material.cpp", "Renderer.cpp", "Texture.cpp", "TrigLUT.cpp")] + \
+        [os.path.join(profile, "driver.cpp")]
+
+
+def jet_notice(obj_dir):
+    """Jet's MIT notice travels inside every package that carries its code."""
+    notice = os.path.join(obj_dir, "jet_license.c")
+    with open(os.path.join(SDK, "third_party", "jet", "LICENSE"), encoding="utf-8") as license_file:
+        with open(notice, "w") as out:
+            print("const char arclet_jet_license[] = " + json.dumps(license_file.read()) + ";", file=out)
+    return notice
 
 
 def main():
@@ -168,8 +189,15 @@ def main():
         arcasset.build(game_dir, os.path.join(asset_dir, "assets.h"))
         incs.append("-I" + asset_dir)
     sources = sorted(glob.glob(os.path.join(src_dir, "*.c")) + glob.glob(os.path.join(src_dir, "*.cpp")))
-    add_jet(meta, incs, sources)
-    sources += sorted(glob.glob(os.path.join(ROOT, "build", "toolchain", "sdk", "sdk", "runtime", "*.c*")))
+    driver = meta.get("kind") == "driver"
+    if driver:  # a driver module has its own start-up code and no game_main
+        if meta.get("driver") != "soft3d":
+            sys.exit("build_game: the only driver built here is soft3d")
+        sources += driver_sources(incs) + [os.path.join(SDK, "sdk", "drivers", "runtime", "entry.cpp"),
+                                           os.path.join(SDK, "sdk", "runtime", "mini_libc.c"), jet_notice(obj_dir)]
+    else:
+        add_3d(meta, sources)
+        sources += sorted(glob.glob(os.path.join(ROOT, "build", "toolchain", "sdk", "sdk", "runtime", "*.c*")))
     if meta.get("kind") == "system":  # the System API and arc::ui belong to this repository
         incs.append("-I" + os.path.join(ROOT, "os"))
     java_runtime = os.path.realpath(game_dir) == os.path.join(ROOT, "apps", "j2me")
@@ -193,15 +221,7 @@ def main():
                     f'.long {os.path.getsize(binary)}, __arc_ram_offset\n'
                     f'.section .arc.resources,"a"\n.incbin {json.dumps(binary)}\n.balign 16\n')
         sources.append(assembly)
-    libraries = []
-    if meta.get("jet"):
-        # Retain Jet's MIT notice even when the signed .arc travels on its own.
-        notice = os.path.join(obj_dir, "jet_license.c")
-        with open(os.path.join(ROOT, "build/toolchain/sdk/third_party", "jet", "LICENSE"), encoding="utf-8") as license_file:
-            with open(notice, "w") as out:
-                print("const char arclet_jet_license[] = " + json.dumps(license_file.read()) + ";", file=out)
-        sources.append(notice)
-        libraries.extend(["-Wl,--undefined=arclet_jet_license", "-lm"])
+    libraries = ["-Wl,--undefined=arclet_jet_license", "-lm"] if driver else []
     if java_runtime:
         sources += [os.path.join(src_dir, name + ".cpp") for name in
                     ("vm/link", "vm/vm", "vm/natives", "vm/inflate", "midp/png", "midp/natives")]

@@ -50,6 +50,7 @@ class AppBridge {
   struct Store {
     launcher::StoreInfo info;  // without its games
     std::shared_ptr<const std::vector<launcher::StoreGame>> games;  // games only, no apps
+    std::shared_ptr<const std::vector<launcher::StoreGame>> drivers;  // from the system list
     std::shared_ptr<const launcher::StoreGame> detail;
     int detail_status = 0;  // as ArcSystemApi::store_detail_status
     bool online = false;

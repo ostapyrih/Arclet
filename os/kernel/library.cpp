@@ -138,7 +138,7 @@ void scan() {
             !loader::checkManifest(g.manifest) || !compatible(fs, g.path.c_str(), h, e.size)) continue;
         g.id = g.manifest.id;
         if (g.id + ".arc" != e.name || g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
-            (g.manifest.kind == ARC_KIND_SYSTEM) != (dir[1] == 'a') ||
+            (g.manifest.kind != ARC_KIND_GAME) != (dir[1] == 'a') ||  // /apps: system apps and drivers
             (dir[1] == 'a' && !systemFits(fs, g.path.c_str(), h))) continue;
         g.size = e.size;
         // An installed copy replaces the built-in one with the same id, unless a system
@@ -159,6 +159,12 @@ void scan() {
 }
 
 const std::vector<Game> &games() { return g_games; }
+
+const Game *driver(uint32_t feature) {
+  for (auto &g : g_games)
+    if (g.manifest.kind == ARC_KIND_DRIVER && (g.manifest.uses & feature) && !g.path.empty()) return &g;
+  return nullptr;
+}
 
 const Game *find(const char *id) {
   for (auto &g : g_games)

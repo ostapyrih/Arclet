@@ -86,6 +86,11 @@ int main(int argc, char **argv) {
            "v1 page size bounded even when signed");
     expect(store::parseSystem(read("system"), sig("system"), index, system, arch) == Check::Ok &&
            system.find("store") && system.find("store")->system, "v1 separate signed system updates");
+    expect(system.find("soft3d") && system.find("soft3d")->driver && !system.find("soft3d")->system &&
+           !system.find("store")->driver, "v1 drivers come with the system list");
+    store::Catalog drivers;
+    expect(store::parsePage(read("driverpage"), sig("driverpage"), index, 1, drivers, arch) == Check::BadCatalog,
+           "v1 a games page cannot carry a driver");
     expect(store::parseDetail(read("detail"), sig("detail"), index, "bounce", detail, arch) == Check::Ok &&
            detail.url.find("https://example.org/") == 0, "v1 verified install by ID");
     expect(store::parseDetail(read("detail"), sig("detail"), index, "wrong", detail, arch) == Check::BadCatalog,

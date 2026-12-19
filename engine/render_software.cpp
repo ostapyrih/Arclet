@@ -125,7 +125,7 @@ class Software final : public RenderBackend {
   }
 
   void rgb565(const uint16_t *px, int w, int h, int x, int y, uint32_t flags,
-              const uint8_t lut[4096]) override {
+              const uint8_t lut[4096], bool keyed) override {
     if (!t_) return;
     if (x >= cx1_ || y >= cy1_ || x + w <= cx0_ || y + h <= cy0_) return;
     const int ys = y < cy0_ ? cy0_ - y : 0, ye = y + h > cy1_ ? cy1_ - y : h;
@@ -134,6 +134,7 @@ class Software final : public RenderBackend {
       const uint16_t *row = px + size_t((flags & ARC_FLIP_Y) ? h - 1 - j : j) * w;
       for (int i = xs; i < xe; i++) {
         const uint16_t c = row[(flags & ARC_FLIP_X) ? w - 1 - i : i];
+        if (keyed && c == ARC_RGB565_KEY) continue;
         put(x + i, y + j, lut[((c >> 4) & 0xF00) | ((c >> 3) & 0xF0) | ((c >> 1) & 0xF)]);
       }
     }

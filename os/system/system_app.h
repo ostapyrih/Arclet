@@ -82,6 +82,7 @@ typedef struct ArcStoreStatus {
   int32_t progress;  /* ARC_JOB_DOWNLOADING: 0..100 */
   uint32_t count;    /* games: store_game(0 .. count-1) */
   const char *date, *error, *job_id, *job_error;
+  uint32_t drivers;  /* since 0.1.54: store_driver(0 .. drivers-1) */
 } ArcStoreStatus;
 
 typedef struct ArcStoreGame {
@@ -318,6 +319,10 @@ typedef struct ArcSystemApi {
 
   /* ---- since 0.1.47 */
   const void *ui; /* arc::ui::Api (system/ui_api.h): the firmware's arc::ui, shared by all apps */
+
+  /* ---- since 0.1.54: drivers from the system catalog (the 3D driver); store_install
+     installs one like a game. A game that draws in 3D brings its driver along. */
+  int (*store_driver)(uint32_t i, ArcStoreGame *out); /* 0 = no such driver */
 } ArcSystemApi;
 
 #ifdef __cplusplus

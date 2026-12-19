@@ -1,34 +1,21 @@
-# ABI 1.0: where the work stands (branch `abi-1.0`)
+# ABI 1.0: where the work stands
 
-Work in progress across the `abi-1.0` branches of Arclet, Arclet-SDK, Arclet-Studio,
-Arclet-CLI, Arclet-Store and Arclet-Network. Nothing is merged or released. The contract
-is `os/abi-1.0.md`; the checklist is `os/abi-1.0-checklist.md`.
+Released on 19 December 2026: Arclet OS 0.2.0, SDK 0.2.0, Studio Core 0.2.0, CLI 0.2.1,
+Store 0.4.0 in the catalog; Arclet Network accepts only SDK 0.2.0 uploads. The contract
+is [`abi-1.0.md`](abi-1.0.md), the checklist [`abi-1.0-checklist.md`](abi-1.0-checklist.md).
 
-## Works
+## Verified
 
-- SDK 0.2.0 candidate: entry `__arc_entry(const ArcHost *)`, interface tables, the
-  requirements manifest (format 1, 356 bytes), the shared admission rule (Python and C
-  agree on all 85 fixture cases). SDK unit tests and C++ tests pass.
-- Arclet pins the local SDK 0.2.0 candidate (`toolchain.lock.json`); rebuild it with
-  `python -m arclet_sdk.release . --out DIR` in the SDK branch and pin it again.
-- Firmware: `pio run -e breadboard-mono` builds (Flash 95.6%, 1 504 423 B).
-- System apps build and pack with the system interface (`run_apps` passes).
-- Simulator: Settings runs on mono and colour; in Studio, Firefly Hollow (SDK example)
-  runs on a 128x64 mono panel and a 320x240 colour panel from one build.
-- Passing host tests: tools, ed25519, admission, hid, background, app_bridge, update,
-  system_ui, settings, apps, mipi_dma, j2me.
+- `./arclet test` passes (admission fixtures, loader, Store catalog, simulator games,
+  system apps); SDK, CLI, Store and Network (Go) tests pass in CI.
+- Firmware builds for all six boards in CI. Breadboard Mono: Flash 95.7% (1 504 475 B).
+- Studio: one Firefly Hollow build runs on a mono 128×64 and a colour 320×240 panel.
+- Store catalog republished on ABI 1.0: Store 0.4.0, Java ME 0.2.0, soft3d 0.2.0.
 
-## Left
+## Not done
 
-- Port the host tests still on the 0.x API: loader, game_memory, frame_timing, frame_api,
-  r3d (contract game), profiles, java_icon, network, cloud_database, store, launcher,
-  plus `run_sim_games.py`.
-- Not run: firmware on a board, other board environments (kodeck-v05 etc.).
-- Store: tests still use 0.x package fixtures.
-- Network: Go code changed without a local Go toolchain; not compiled. Its tests still
-  use 0.x fixtures and removed identifiers, so the image build (`go test`) will fail until
-  they are ported. Do not merge to main before that: a push to main deploys production.
-- CLI: `arclet inspect` and upload read the new manifest; not tested end to end.
-- Docs: SDK api.md, compatibility-wire.md, Arclet-Docs.
-- Releases: SDK 0.2.0, Arclet OS 0.2.0, Studio, CLI, then Store and Network, only on the
-  owner's word.
+- No run on a physical board (Mono or colour).
+- Studio GUI does not yet read structured results from Studio Core (checklist item).
+- The SDK API reference on the docs site (`sdk-ref-*`) still describes SDK 0.1.12.
+- Catalog games built with SDK 0.1.x were removed from the Store; they return when
+  rebuilt with SDK 0.2.0 and reviewed again.

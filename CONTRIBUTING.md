@@ -8,7 +8,7 @@ before large work and say what you want to build.
 - **Code style:** C++17, two-space indent, comments explain why, not what. No ESP-IDF code in
   `engine/`: it must also build for the simulator.
 - **ABI:** until 1.0 the game ABI changes freely; rebuild games and apps instead of keeping old
-  packages working. Update [native-game-abi.md](os/native-game-abi.md) and its loader check with the change.
+  packages working. Update [abi-1.0.md](os/abi-1.0.md) and the admission fixtures with the change.
 - **Language:** code, comments, commit messages and English docs first; Ukrainian docs in
   [Arclet-Docs](https://github.com/ostapyrih/Arclet-Docs) are welcome alongside.
 - **Licences:** a contribution is licensed under the licence of the part it changes, see

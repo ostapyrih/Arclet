@@ -40,9 +40,10 @@ too when you touched shared drivers or the port. Report the firmware size from t
   raise its `min_system` and version in `game.json`.
 - Arclet-Store builds Store and Java ME from this repository's `main` on its next publish.
   A Store that needs a newer OS is shown as "needs a newer system" on older consoles.
-- Until 1.0 a game runs only on firmware with exactly its ABI minor. When the pinned SDK
-  changes the ABI, regenerate `engine/native_abi_layout.h` with `os/tools/abi_layout.py`
-  and update `os/native-game-abi.md` in the same change.
+- ABI 1.0 (`os/abi-1.0.md`): interfaces only grow at the end of their tables within
+  major 1. A new interface version records its first OS in the SDK's
+  `sdk/compatibility.json`; the admission rule lives in `os/kernel/loader/fit.h` and the
+  SDK's `arclet_compat`, and the two must agree on the fixtures in `os/tests`.
 - Release: raise `os/version.txt`, push, wait for CI, then run Actions → Release with
   English and Ukrainian notes (only on the owner's word).
 - Device logs: `pio device monitor` shows nothing until the developer console is enabled

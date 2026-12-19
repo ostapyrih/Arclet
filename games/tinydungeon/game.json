@@ -5,11 +5,14 @@
   "uk": "Tiny Dungeon"
  },
  "type": "arduboy",
- "version": "0.1.0",
+ "sdk": "0.2.0",
+ "version": "0.1.1",
+ "display": ["mono", "color"],
+ "requires": {"buttons": ["dpad", "a"]},
  "author": "Sven B (Lorandil)",
  "license": "MIT",
  "genre": "rpg",
- "source_url": "https://github.com/Lorandil/TinyDungeon",
+ "source_url": "https://github.com/ostapyrih/Arclet/tree/main/games/tinydungeon",
  "description": {
   "en": "A first-person dungeon crawler: explore 16x16 mazes, fight monsters, open chests and find the Fountain of Life. Arclet port of Lorandil's TinyDungeon.",
   "uk": "Краулер від першої особи: досліджуй лабіринти 16x16, бий монстрів, відкривай скрині та знайди Фонтан Життя. Порт TinyDungeon від Lorandil для Arclet."

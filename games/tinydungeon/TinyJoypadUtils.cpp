@@ -60,9 +60,19 @@ void InitTinyJoypad()
   SOUND_PORT_DDR |= ( 1 << SOUND_PIN );
 #elif !defined( USE_KEYBOARD_INPUT )
   #ifdef _USE_ARDUBOY2_
-    // initialize Arduboy2
-    arduboy.begin();
-    //beep.begin();
+    // Arclet owns the boot UI and hardware recovery. Arduboy2::begin()
+    // waits for button release without presenting frames, which stalls scripted
+    // input and can leave the console in the original Arduboy recovery modes.
+    arduboy.boot();
+    arduboy.audio.begin();
+    // Wait for the launch button to be released, but keep input, HOME and
+    // frame-based simulation advancing while it is held.
+    while ( !arc_sys->core->should_exit() )
+    {
+      arc_sys->core->next_frame();
+      if ( !arduboy.buttonsState() ) { break; }
+      arduboy.display();
+    }
     // prepare serial port for debugging output
     Serial.begin( 115200 );
   #else

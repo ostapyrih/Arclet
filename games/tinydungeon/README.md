@@ -29,8 +29,10 @@ Arclet board and in the simulator.
 
 ## What the port changed
 
-The upstream sources are kept as they are, with three small additions:
+The port keeps the original game and adapts startup, input waits and debug output:
 
+- `TinyJoypadUtils.cpp` uses Arclet's boot instead of Arduboy's hardware recovery
+  and logo. The launch-button release wait still presents frames and respects HOME.
 - `game.json` describes the module for the SDK and Store.
 - `arclet_serial.h` / `arclet_serial.cpp` provide the Arduino `Serial` object
   the sketch prints its debug output to. Arclet modules log through

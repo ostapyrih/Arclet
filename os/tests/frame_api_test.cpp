@@ -11,11 +11,14 @@ namespace {
 using arclet::engine::FrameRef;
 FrameRef shown;
 uint8_t mono_frame[1024];
-uint32_t display = ARC_DISPLAY_COLOR;
+uint8_t panel = ARC_PANEL_COLOR;
 
-const ArcSys &start(uint32_t mode) {
+// A 160x120 canvas, 16 colours, on a 320x240 colour panel; 128x64 on a mono one.
+const ArcSys &start() {
   arclet::engine::Platform platform{};
-  platform.display_class = display;
+  platform.panel = panel;
+  platform.panel_w = panel == ARC_PANEL_COLOR ? 320 : 128;
+  platform.panel_h = panel == ARC_PANEL_COLOR ? 240 : 64;
   platform.millis = [] { return 0u; };
   platform.delay_ms = [](uint32_t) {};
   platform.buttons = [] { return uint16_t(0); };
@@ -24,7 +27,14 @@ const ArcSys &start(uint32_t mode) {
   arclet::engine::bind(platform);
   arclet::engine::beginGame();
   const ArcSys &api = arclet::engine::sys();
-  assert(api.gfx_begin(mode) == 0);
+  ArcCanvasRequest want{};
+  want.min_w = 128;
+  want.min_h = 64;
+  want.max_w = 160;
+  want.max_h = 120;
+  want.formats = 1u << ARC_CANVAS_INDEX4;
+  ArcCanvasMode mode{};
+  assert(api.display->choose(&want, &mode) == 0 && api.display->open(&mode) == 0);
   return api;
 }
 
@@ -41,7 +51,7 @@ const uint8_t kCells[] = {0, 1, ARC_NO_COLOR, 1};
 }  // namespace
 
 int main() {
-  const ArcSys &api = start(ARC_GFX_COLOR16);
+  const ArcSys &api = start();
 
   // Registering the same data gives the same number; bad data is refused.
   const int32_t arrow = api.gfx->image(&kSprite);
@@ -128,9 +138,10 @@ int main() {
   assert(api.text->width("AB") > 0);
 
   // Effects: the caps say which ones this board shows.
-  const ArcCaps *caps = api.core->caps();
-  assert(caps->render == ARC_RENDER_SOFTWARE && caps->images == ARC_GFX_IMAGES);
-  assert(caps->effects == ((1u << ARC_FX_SCANLINES) | (1u << ARC_FX_PIXELATE)));
+  ArcGfxInfo info{};
+  api.gfx->info(&info);
+  assert(info.render == ARC_RENDER_SOFTWARE && info.images == ARC_GFX_IMAGES);
+  assert(info.effects == ((1u << ARC_FX_SCANLINES) | (1u << ARC_FX_PIXELATE)));
   assert(api.gfx->effect(ARC_FX_SCANLINES, 128) == 0 && api.gfx->effect(ARC_FX_PIXELATE, 4) == 0);
   assert(api.gfx->effect(9, 1) == ARC_GFX_EUNSUPPORTED);
   api.gfx->clear(7);
@@ -167,19 +178,20 @@ int main() {
 
   // Everything is freed when the game ends; numbers start again.
   arclet::engine::endGame();
-  const ArcSys &again = start(ARC_GFX_COLOR16);
-  assert(again.gfx_image(&kSprite) == 1 && !again.font_data(own));
+  const ArcSys &again = start();
+  assert(again.gfx->image(&kSprite) == 1 && !again.text->font_data(own));
   arclet::engine::endGame();
 
   // Mono shows pixelation but not scanlines.
-  display = ARC_DISPLAY_MONO;
-  const ArcSys &mono = start(ARC_GFX_MONO);
-  assert(mono.caps()->effects == (1u << ARC_FX_PIXELATE));
-  assert(mono.gfx_effect(ARC_FX_SCANLINES, 100) == ARC_GFX_EUNSUPPORTED);
-  assert(mono.gfx_effect(ARC_FX_PIXELATE, 2) == 0);
-  mono.gfx_clear(0);
-  mono.gfx_pixel(0, 0, 7);
-  mono.gfx_end_frame();
+  panel = ARC_PANEL_MONO;
+  const ArcSys &mono = start();
+  mono.gfx->info(&info);
+  assert(info.effects == (1u << ARC_FX_PIXELATE));
+  assert(mono.gfx->effect(ARC_FX_SCANLINES, 100) == ARC_GFX_EUNSUPPORTED);
+  assert(mono.gfx->effect(ARC_FX_PIXELATE, 2) == 0);
+  mono.gfx->clear(0);
+  mono.gfx->pixel(0, 0, 7);
+  mono.gfx->end_frame();
   assert((mono_frame[0] & 3) == 3);  // (0, 1) copies (0, 0): rows 0 and 1 of column 0 are bits 0 and 1
   arclet::engine::endGame();
   puts("ok   frame API: image and font numbers, surfaces, tilemap checks, effects, gfx_pick");

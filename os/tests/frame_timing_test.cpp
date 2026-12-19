@@ -46,11 +46,11 @@ int main() {
   const char *const texts[] = {"English", "fallback", "Українська", nullptr};
   const ArcStrings legacy{2, texts};
   language = ARC_LANG_UK;
-  assert(!std::strcmp(translated.tr(&legacy, 0), "Українська"));
-  assert(!std::strcmp(translated.tr(&legacy, 1), "fallback"));
+  assert(!std::strcmp(translated.text->tr(&legacy, 0), "Українська"));
+  assert(!std::strcmp(translated.text->tr(&legacy, 1), "fallback"));
   language = 42;  // A new system locale, not a row in this frozen legacy asset.
-  assert(!std::strcmp(translated.tr(&legacy, 0), "English"));
-  assert(!std::strcmp(translated.tr(&legacy, 2), ""));
+  assert(!std::strcmp(translated.text->tr(&legacy, 0), "English"));
+  assert(!std::strcmp(translated.text->tr(&legacy, 2), ""));
   language = ARC_LANG_EN;
 
   steady(0, 30);

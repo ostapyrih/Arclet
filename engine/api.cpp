@@ -659,6 +659,7 @@ constexpr ArcHost kHost = {ARC_ABI_MAJOR, ARC_ABI_MINOR, sizeof(ArcHost), query}
 ArcSys g_sys{};
 void bind(const Platform &p) {
   P = p;
+  gfxSetPanel(p.panel);
   arc_sys_bind(&kHost, &g_sys);
 }
 const ArcHost &host() { return kHost; }

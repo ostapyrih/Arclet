@@ -28,6 +28,23 @@ void freeMem(void *p) { free(p); }
 MemInfo memInfo() { return testMemory; }
 }  // namespace arclet::hal
 
+// The console the packages are admitted against: this chip, this OS, every interface
+// at 1.0, a mono 128x64 panel with all buttons.
+static uint16_t allInterfaces(uint16_t id) { return (id >= 1 && id <= 16) || id == 64 ? ARC_VERSION(1, 0) : 0; }
+static arclet::loader::Console console() {
+  arclet::loader::Console c;
+  c.arch = uint8_t(arclet::hal::arch());
+  c.os = arclet::loader::systemVersion();
+  c.interface = allInterfaces;
+  c.panel = ARC_PANEL_MONO;
+  c.width = 128;
+  c.height = 64;
+  c.formats = 1u << ARC_CANVAS_INDEX4 | 1u << ARC_CANVAS_INDEX8;
+  c.buttons = 0xFFFF;
+  return c;
+}
+#define ARC_MODE_MONO console()
+
 static void checkResource(const arclet::loader::Module &m) {
   using arclet::loader::readResource;
   const auto size = m.info.flash.resource_size;
@@ -140,7 +157,7 @@ int main(int argc, char **argv) {
 #else
       assert(authorize(validPermit)==Error::None);
       assert(load(now,issued)==Error::None);
-      assert(trial.privateTest && !trial.info.signer && !trial.info.manifest.uses);
+      assert(trial.privateTest && !trial.info.signer && !trial.info.manifest.permissions);
       assert(!trial.databaseGame[0]);  // ordinary signed test does not enable Database
       assert(std::string(trial.name)=="test_"+std::string(pin,20));
       assert(!trial.testExpired(stop-1) && trial.testExpired(stop));
@@ -210,7 +227,7 @@ int main(int argc, char **argv) {
       assert(grant.authorize("test",pin,validPermit,issued,requested,now,issued)==loader::Error::BadSignature);
       assert(grant.authorize("test",pin,databasePermit,issued,requested,now,issued)==loader::Error::None);
       assert(loader::loadTest(f,grant,trial,ARC_MODE_MONO,now,issued)==loader::Error::None);
-      assert(trial.privateTest && !trial.info.manifest.uses && !trial.info.manifest.needs);
+      assert(trial.privateTest && !trial.info.manifest.permissions);
       assert(std::string(trial.name)=="test_"+std::string(pin,20));
       assert(trial.serviceLaunch.origin==loader::GameServiceLaunch::Origin::Testers && trial.serviceLaunch.active());
       assert(!strcmp(trial.serviceLaunch.game,"test") && !memcmp(trial.serviceLaunch.digest,bytes,sizeof bytes));

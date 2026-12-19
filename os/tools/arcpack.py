@@ -342,7 +342,10 @@ def manifest_with_policy(name, meta_path, ram):
     floor = arclet_compat.version(json.loads((SDK / "sdk/compatibility.json").read_bytes())["base"], "base OS")
     minimum = floor
     if "min_system" in meta:
-        minimum = arclet_compat.version(meta["min_system"], "min_system in game.json")
+        try:
+            minimum = arclet_compat.version(meta["min_system"], "min_system in game.json")
+        except (ValueError, TypeError) as e:
+            die(str(e))
         if minimum < floor:
             die(f"min_system {meta['min_system']} is below the ABI 1.0 floor {'.'.join(map(str, floor))}")
     ver = tuple((list(map(int, str(meta.get("version", "0.0.0")).split("."))) + [0, 0])[:3])

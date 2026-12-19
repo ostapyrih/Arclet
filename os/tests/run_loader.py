@@ -21,25 +21,30 @@ OK, BAD_HEADER, BAD_ABI, UNSIGNED, BAD_SIG, UNTRUSTED, BAD_CERT, WRONG_ARCH, NEE
 
 tmp = tempfile.mkdtemp()
 root, dev, other, pub, pub2 = (os.urandom(32) for _ in range(5))
-fixture = Path(ROOT) / "os/tests/fixtures/native-abi-0.1"
-fixture_arc = fixture / "abi-frozen.arc"
-assert hashlib.sha256(fixture_arc.read_bytes()).hexdigest() == ("c1ada3ccd50b0c5702eca8f59b28c61a6db84e05b4fc694673a82eb88d56d668")
-fixture_pub = bytes.fromhex((fixture / "signer.pub").read_text())
 pk = {k: ed25519.public_key(s) for k, s in (("root", root), ("dev", dev), ("other", other), ("pub", pub), ("pub2", pub2))}
 
 # Trusted keys for this test build: "project" (release) and "dev" (developer builds only).
 with open(os.path.join(tmp, "arc_keys.h"), "w") as f:
     f.write("#pragma once\n#include <stdint.h>\nstruct TrustedKey { const char *name; bool dev_only; uint8_t pub[32]; };\n"
             "static const TrustedKey kTrustedKeys[] = {\n")
-    for name, key, dev_only in (("project", pk["root"], "false"), ("dev", pk["dev"], "true"), ("abi fixture", fixture_pub, "false")):
+    for name, key, dev_only in (("project", pk["root"], "false"), ("dev", pk["dev"], "true")):
         f.write(f'  {{"{name}", {dev_only}, {{{", ".join(hex(b) for b in key)}}}}},\n')
-    f.write("};\nstatic const int kTrustedKeyCount = 3;\n")
+    f.write("};\nstatic const int kTrustedKeyCount = 2;\n")
 
 major, minor = arcpack.read_abi()
 
 
+meta = Path(tmp) / "game.json"
+
+
+def game_manifest(min_system=None, ram=0):
+    fields = {"min_system": min_system} if min_system else {}
+    meta.write_text(json.dumps({"id": "test", **fields}))
+    return arcpack.pack_manifest("test", meta, ram)
+
+
 def module(arch=1, ram=0, abi=(major, minor), manifest=None):
-    manifest = manifest or arcpack.pack_manifest("test", None, ram)
+    manifest = manifest or game_manifest(ram=ram)
     hsize = struct.calcsize(arcpack.HEADER_FMT)
     seg_off = hsize + len(manifest)
     body_off = seg_off + struct.calcsize(arcpack.SEGMENT_FMT)
@@ -70,24 +75,17 @@ def case(name, blob, expect, system=""):
 
 
 case("root_signed", sign(module(), root), OK, "s")
-case("older_abi", sign(module(abi=(major, minor - 1)), root), BAD_ABI)
-case("newer_abi", sign(module(abi=(major, minor + 1)), root), BAD_ABI)
-case("different_abi_family", sign(module(abi=(major + 1, minor)), root), BAD_ABI)
+case("older_abi", sign(module(abi=(0, 3)), root), BAD_ABI)
+case("newer_minor", sign(module(abi=(major, minor + 1)), root), BAD_ABI)
+case("different_abi_family", sign(module(abi=(major + 1, 0)), root), BAD_ABI)
 
-
-def acmp(blob, minimum, sdk=(0, 1, 10)):
-    """The SDK's compatibility record (sdk/docs/compatibility-wire.md) after the last segment."""
-    head = b"ACMP" + struct.pack("<HH3H3H3HH", 1, 60, *sdk, *minimum, *minimum, 0)
-    return blob + head + hashlib.sha256(blob + head).digest()
-
-
-# The test loader is built as Arclet OS 0.1.41 (see build_loader).
-case("acmp_older_os", sign(acmp(module(), (0, 1, 36)), root), OK, "s")
-case("acmp_same_os", sign(acmp(module(), (0, 1, 41)), root), OK, "s")
-case("acmp_newer_os", sign(acmp(module(), (0, 1, 42)), root), NEEDS_SYSTEM)
-case("acmp_newer_os_publisher", sign(acmp(module(), (0, 2, 0)) + cert(root, pk["pub"]), pub), NEEDS_SYSTEM)
-case("acmp_wrong_abi_first", sign(acmp(module(abi=(major, minor + 1)), (0, 1, 42)), root), BAD_ABI)
-case("acmp_other_chip_first", sign(acmp(module(arch=2), (0, 1, 42)), root), WRONG_ARCH)
+# The test loader is built as Arclet OS 0.2.1 (see build_loader).
+case("min_os_older", sign(module(manifest=game_manifest("0.2.0")), root), OK, "s")
+case("min_os_same", sign(module(manifest=game_manifest("0.2.1")), root), OK, "s")
+case("min_os_newer", sign(module(manifest=game_manifest("0.2.2")), root), NEEDS_SYSTEM)
+case("min_os_newer_publisher", sign(module(manifest=game_manifest("1.0.0")) + cert(root, pk["pub"]), pub), NEEDS_SYSTEM)
+case("min_os_wrong_abi_first", sign(module(abi=(major, minor + 1), manifest=game_manifest("0.2.2")), root), BAD_ABI)
+case("min_os_other_chip_first", sign(module(arch=2, manifest=game_manifest("0.2.2")), root), WRONG_ARCH)
 resource = b"map!" + bytes(128 * 1024 - 4) + b"end"
 ram_start = (16 + len(resource) + 15) & ~15
 body = bytearray(module())
@@ -130,9 +128,14 @@ def test_permit(end=expires, game=b"test", seed=test_seed, data=module(), magic=
     return (wire + ed25519.sign(seed, wire)).hex()
 
 testers_database = bytearray(module())
-struct.pack_into("<II", testers_database, struct.calcsize(arcpack.HEADER_FMT) + 24, 512, 512 | 256 | 2)
+# ArcManifest.permissions (offset 52): ARC_PERMIT_CLOUD_DATABASE
+base = struct.calcsize(arcpack.HEADER_FMT)
+struct.pack_into("<I", testers_database, base + 52, 2)
+count = testers_database[base + 43]  # and lists the online interface (sessions), optional
+struct.pack_into("<HH", testers_database, base + 72 + 4 * count, 12, 0x100)
+testers_database[base + 43] = count + 1
 case("testers_database", bytes(testers_database), UNSIGNED)
-testers_newer_os = acmp(bytes(testers_database), (0, 1, 42))
+testers_newer_os = module(manifest=game_manifest("0.2.2"))
 case("testers_newer_os", testers_newer_os, UNSIGNED)
 case("service_lane_store", sign(bytes(testers_database) + cert(root, pk["pub"], b"store"), pub), OK, "s")
 case("service_lane_usb", sign(bytes(testers_database), dev), UNTRUSTED)
@@ -150,10 +153,7 @@ with open(os.path.join(tmp, "test_permits.h"), "w") as f:
     ):
         f.write(f'static constexpr const char *{label} = "{permit}";\n')
 # System apps: permissions and the oldest OS are part of the signed manifest.
-meta = Path(tmp) / "game.json"
-
-
-def app(permissions=("store", "wifi"), min_system="0.1.41", block=None):
+def app(permissions=("store", "wifi"), min_system="0.2.0", block=None):
     meta.write_text(json.dumps({"kind": "system", "permissions": permissions, "min_system": min_system}))
     manifest = arcpack.pack_manifest("app", meta, 0)
     size = struct.calcsize(arcpack.SYSTEM_FMT)
@@ -168,7 +168,7 @@ local_tamper[40] ^= 2
 case("local_signed_tampered", local_tamper, UNTRUSTED)
 case("app_without_permissions", sign(app(permissions=[]), root), OK, "p0")
 case("app_before_permissions", sign(app(block=lambda b: b""), root), OK, "p15")
-case("app_for_newer_os", sign(app(min_system="0.1.42"), root), NEEDS_SYSTEM)
+case("app_for_newer_os", sign(app(min_system="0.2.2"), root), NEEDS_SYSTEM)
 case("app_for_next_major", sign(app(min_system="1.0.0"), root), NEEDS_SYSTEM)
 case("app_unknown_permission", sign(app(block=lambda b: b[:8] + struct.pack("<I", 1 << 20) + b[12:]), root), NEEDS_SYSTEM)
 case("app_longer_block", sign(app(block=lambda b: b[:4] + struct.pack("<H", 20) + b[6:] + bytes(4)), root), OK, "p5")
@@ -179,7 +179,7 @@ changed[changed.index(struct.pack("<I", arcpack.ARC_SYSTEM_MANIFEST_MAGIC)) + 8]
 case("app_permissions_changed", changed, BAD_SIG)
 for bad in ({"permissions": ["root"]}, {"permissions": ["wifi", "wifi"]}, {"permissions": None}, {"min_system": "1"},
             {"min_system": "0.1.256"}):
-    meta.write_text(json.dumps({"kind": "system", "permissions": [], "min_system": "0.1.41", **bad}))
+    meta.write_text(json.dumps({"kind": "system", "permissions": [], "min_system": "0.2.0", **bad}))
     try:
         arcpack.pack_manifest("app", meta, 0)
     except SystemExit:
@@ -202,46 +202,29 @@ L = os.path.join(ROOT, "os", "kernel", "loader")
 include = Path(ROOT) / "build/toolchain/sdk/engine/include"
 
 
-def build_loader(output, api_include, signer=True, layout=True):
+def build_loader(output, api_include, signer=True):
     flags = [f'-DARCLET_TEST_SIGNER_HEX="{test_pub.hex()}"'] if signer else []
-    if layout:  # the checked-in layout describes the pinned SDK only
-        flags += ["-include", "engine/native_abi_layout.h"]
-    subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", '-DARCLET_VERSION="0.1.41"', *flags, "-I", tmp, "-I", os.path.join(ROOT, "os"),
+    subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", '-DARCLET_VERSION="0.2.1"', *flags, "-I", tmp, "-I", os.path.join(ROOT, "os"),
                     "-I", str(api_include), "-I", ROOT,
                     os.path.join(ROOT, "os", "tests", "loader_test.cpp"), os.path.join(L, "loader.cpp"),
                     os.path.join(L, "ed25519_verify.cpp"), os.path.join(L, "sha512.cpp"), "-o", output], check=True)
 
 
-def check_fixture(loader):
-    # A correctly signed game built for ABI 0.1 is refused: until 1.0 games are
-    # rebuilt for each ABI minor instead of being kept compatible.
-    for arch in ("esp32", "esp32s3"):
-        print(f"Signed ABI 0.1 package on {arch} is refused", flush=True)
-        subprocess.run([loader, str(fixture_arc), str(BAD_ABI)],
-                       env=dict(os.environ, ARCLET_LOADER_TEST_ARCH=arch), check=True)
-
-
 build_loader(exe, include)
 subprocess.run([exe] + cases, check=True)
-check_fixture(exe)
 # A firmware without a configured test signer refuses private tests.
 unconfigured_exe = os.path.join(tmp, "unconfigured_loader_test")
 build_loader(unconfigured_exe, include, signer=False)
 subprocess.run([unconfigured_exe, os.path.join(tmp, "unsigned.arc"), str(UNSIGNED)], check=True)
 
-# In this test only, model a future SDK minor whose sole change is an appended
-# slot. A module built for the current minor does not run there either.
+# A newer OS with ABI 1.1 still runs a package built for 1.0: a minor only appends.
 future_include = Path(tmp) / "future-sdk"
 shutil.copytree(include, future_include)
-header = future_include / "arclet/system_api.h"
+header = future_include / "arclet/abi.h"
 old = header.read_text()
 new = old.replace(f"#define ARC_ABI_MINOR {minor}", f"#define ARC_ABI_MINOR {minor + 1}")
-new = new.replace("} SystemApi;", "  void (*test_only_future_append)(void);\n} SystemApi;")
-assert new != old and f"#define ARC_ABI_MINOR {minor + 1}" in new
+assert new != old
 header.write_text(new)
 future_exe = os.path.join(tmp, "future_loader_test")
-build_loader(future_exe, future_include, signer=False, layout=False)
-current_minor = os.path.join(tmp, "current_minor.arc")
-shutil.copyfile(os.path.join(tmp, "root_signed.arc"), current_minor)
-subprocess.run([future_exe, current_minor, str(BAD_ABI)], check=True)
-check_fixture(future_exe)
+build_loader(future_exe, future_include, signer=False)
+subprocess.run([future_exe, os.path.join(tmp, "root_signed.arc"), f"{OK}s"], check=True)

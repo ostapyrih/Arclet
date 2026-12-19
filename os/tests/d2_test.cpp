@@ -1,4 +1,4 @@
-// Host-only tests: use a stub SystemApi to observe drawing calls.
+// Host-only tests: use a stub ArcSys to observe drawing calls.
 #include <arclet/arclet_2d.h>
 #include <cassert>
 
@@ -10,10 +10,10 @@ size_t calls_count = 0;
 Camera camera_call{};
 }
 
-const SystemApi *arc_sys;
+const ArcSys *arc_sys;
 
 int main() {
-  SystemApi api{};
+  ArcSys api{};
   arc_sys = &api;
   api.gfx_draw = [](int32_t image, uint32_t frame, int x, int y, uint32_t flags) {
     assert(calls_count < 4);

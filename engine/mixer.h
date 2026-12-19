@@ -21,7 +21,7 @@ void setVolume(uint8_t v);  // system volume 0..15 (0 = muted)
 struct Voice { uint32_t hz; uint8_t wave; uint8_t volume; bool on; };
 Voice channel0();
 
-// SystemApi
+// ArcSys
 void note(uint32_t ch, uint32_t wave, uint32_t hz, uint32_t volume, uint32_t ms);
 void sample(uint32_t ch, const ArcSample *s, uint32_t volume);
 void stop(uint32_t ch);

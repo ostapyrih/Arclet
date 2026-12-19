@@ -6,7 +6,7 @@
 #include <string.h>
 struct View { unsigned score, zone; };
 enum Screen { Menu, Queue, Match, Opening, Instance, Preparing, Transferring, Leaving };
-extern "C" int game_main(const SystemApi *sys) {
+extern "C" int game_main(const ArcSys *sys) {
   if (sys->gfx_begin(sys->display_class()==ARC_DISPLAY_MONO ? ARC_GFX_MONO : ARC_GFX_COLOR16)) return -1;
   arc::frameRate(30); arc::font(ARC_FONT_SMALL);
   arc::Matchmaking search;
@@ -20,7 +20,7 @@ extern "C" int game_main(const SystemApi *sys) {
   char code[13]{},last[32]{};
   while (arc::running()) {
     arc::nextFrame();
-    const auto now=sys->millis();
+    const auto now=sys->core->millis();
     const bool a=arc::pressed(ARC_BTN_A), b=arc::pressed(ARC_BTN_B);
     if (screen==Menu) {
       if (a&&search.join()) {cancelling=false;screen=Queue;last[0]=0;}

@@ -13,7 +13,7 @@ asm(".section .arc.xip,\"a\"\n.long 0x31504958\n.long __arc_writable_offset\n.pr
 
 namespace {
 const ArcJavaHost *host;
-const SystemApi *sys;
+const ArcSys *sys;
 char output[202];
 size_t used;
 void flush() {
@@ -60,12 +60,12 @@ extern "C" void __cxa_rethrow() { abort(); }
 extern "C" void _Unwind_Resume(void *) { abort(); }
 extern "C" int __gxx_personality_v0(...) { abort(); }
 
-extern "C" int game_main(const SystemApi *api) {
+extern "C" int game_main(const ArcSys *api) {
   sys = api;
-  const auto *app = static_cast<const ArcSystemApi *>(sys->system_app());
+  const auto *app = arc_system_api(sys);
   constexpr size_t required_app = offsetof(ArcSystemApi, java_host) +
                                   sizeof(ArcSystemApi::java_host);
-  if (!app || app->size < required_app || !app->java_host ||
+  if (!app || app->hdr.size < required_app || !app->java_host ||
       app->java_host->size < offsetof(ArcJavaHost, fail_memory)) return -1;
   host = app->java_host;
   Program program;
@@ -74,22 +74,22 @@ extern "C" int game_main(const SystemApi *api) {
     return -1;
   }
   MidpHost midp;
-  const ArcCaps &caps = *sys->caps();
+  const ArcCaps &caps = *sys->core->caps();
   midp.color = caps.display_class == ARC_DISPLAY_COLOR;
   midp.width = midp.color ? std::min<int>(240, caps.display_w) : 128;
   midp.height = midp.color ? std::min<int>(240, caps.display_h) : 64;
   midp.configureDisplay(program);
-  midp.font = [](int s) { return sys->font_data(s == 0 ? ARC_FONT_SMALL : s == 2 ? ARC_FONT_LARGE : ARC_FONT_MAIN); };
+  midp.font = [](int s) { return sys->text->font_data(s == 0 ? ARC_FONT_SMALL : s == 2 ? ARC_FONT_LARGE : ARC_FONT_MAIN); };
   midp.next_event = host->next_event;
   midp.buttons = host->buttons;
-  midp.should_exit = [] { return sys->should_exit() != 0; };
+  midp.should_exit = [] { return sys->core->should_exit() != 0; };
   midp.present = host->present;
   if (host->size >= offsetof(ArcJavaHost, png_scratch) + sizeof(host->png_scratch))
     midp.png_scratch = host->png_scratch;
-  midp.vibrate = [](int ms) { if (sys->rumble) sys->rumble(ms); };
+  midp.vibrate = [](int ms) { if (sys->rumble) sys->input->rumble(ms); };
   midp.rms_capacity = kRmsCapacity;
   midp.rms_load = [](void *p, uint32_t n) {
-    const auto result = sys->named_save_read("rms", 0, p, n);
+    const auto result = sys->saves->read("rms", 0, p, n);
     return result == ARC_SAVE_ENOTFOUND ? 0 : result;
   };
   midp.rms_store = [](const void *p, uint32_t n) {

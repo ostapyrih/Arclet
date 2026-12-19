@@ -9,7 +9,7 @@ uint16_t held = 0;
 uint32_t reads = 0;
 int language = ARC_LANG_EN;
 
-const SystemApi &start(uint32_t time, uint32_t fps) {
+const ArcSys &start(uint32_t time, uint32_t fps) {
   now = time;
   held = 0;
   reads = 0;
@@ -20,29 +20,29 @@ const SystemApi &start(uint32_t time, uint32_t fps) {
   platform.buttons = [] { ++reads; return held; };
   arclet::engine::bind(platform);
   arclet::engine::beginGame();
-  const SystemApi &api = arclet::engine::api();
-  api.set_frame_rate(fps);
+  const ArcSys &api = arclet::engine::sys();
+  api.core->set_frame_rate(fps);
   return api;
 }
 
 void steady(uint32_t time, uint32_t fps) {
-  const SystemApi &api = start(time, fps);
+  const ArcSys &api = start(time, fps);
   uint32_t elapsed = 0;
   for (uint32_t i = 0; i < fps; ++i) {
     held = i & 1 ? ARC_BTN_A : 0;
-    const uint32_t dt = api.next_frame();
+    const uint32_t dt = api.core->next_frame();
     assert(dt == 1000 / fps || dt == 1000 / fps + 1);
-    assert(api.buttons_held() == held && api.buttons_pressed() == held);
-    assert(api.buttons_released() == (i && !held ? ARC_BTN_A : 0));
+    assert(api.input->held() == held && api.input->pressed() == held);
+    assert(api.input->released() == (i && !held ? ARC_BTN_A : 0));
     elapsed += dt;
   }
   assert(elapsed == 1000 && now - time == 1000);
-  assert(api.frame_count() == fps && reads == fps);
+  assert(api.core->frame_count() == fps && reads == fps);
 }
 }  // namespace
 
 int main() {
-  const SystemApi &translated = start(0, 30);
+  const ArcSys &translated = start(0, 30);
   const char *const texts[] = {"English", "fallback", "Українська", nullptr};
   const ArcStrings legacy{2, texts};
   language = ARC_LANG_UK;
@@ -57,32 +57,32 @@ int main() {
   steady(0, 60);
   steady(UINT32_MAX - 20, 30);
 
-  const SystemApi &api = start(0, 30);
-  uint32_t elapsed = api.next_frame();
+  const ArcSys &api = start(0, 30);
+  uint32_t elapsed = api.core->next_frame();
   for (int i = 0; i < 19; ++i) {
     now += 40;
-    elapsed += api.next_frame();
+    elapsed += api.core->next_frame();
   }
   std::printf("late 30 FPS: clock=%u, next_frame=%u\n", unsigned(now), unsigned(elapsed));
   std::fflush(stdout);
   assert(elapsed == 793 && now == 793); // Before the fix returned 1087 ms.
 
   start(0, 30);
-  assert(api.next_frame() == 33);
+  assert(api.core->next_frame() == 33);
   now += 40;
-  assert(api.next_frame() == 40 && now == 73);
+  assert(api.core->next_frame() == 40 && now == 73);
   // A small overrun still returns to the original cadence, not 30 Hz from 73 ms.
-  assert(api.next_frame() == 27 && now == 100);
+  assert(api.core->next_frame() == 27 && now == 100);
   now += 5000;
-  assert(api.next_frame() == 5000 && now == 5100);
+  assert(api.core->next_frame() == 5000 && now == 5100);
   // A long pause rebases deadlines: the next call waits a whole period.
-  assert(api.next_frame() == 34 && now == 5134);
+  assert(api.core->next_frame() == 34 && now == 5134);
 
   start(200, 30);
   now += 5000;  // Loading before the first frame keeps the documented nominal dt.
-  assert(api.next_frame() == 33 && now == 5200);
-  api.set_frame_rate(60);
-  assert(api.next_frame() == 17 && now == 5217);
-  api.exit_to_launcher();
-  assert(api.next_frame() == 0 && now == 5217 && api.should_exit());
+  assert(api.core->next_frame() == 33 && now == 5200);
+  api.core->set_frame_rate(60);
+  assert(api.core->next_frame() == 17 && now == 5217);
+  api.core->exit_to_launcher();
+  assert(api.core->next_frame() == 0 && now == 5217 && api.core->should_exit());
 }

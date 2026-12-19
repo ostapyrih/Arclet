@@ -107,7 +107,7 @@ class Match {
   }
   int poll(int op, ArcLocal &info, uint32_t now) {
     if (!active()) return -1;
-    if (op == ARC_MATCH_SEND)
+    if (op == ARC_OP_MATCH_SEND)
       return !lost && rx && info.size && info.size <= ARC_LOCAL_MAX && emit(2,info.data,info.size) ? 0 : -1;
     info.size = 0;
     if (!lost && now-ping >= (rx ? 1000u : 300u)) { ping=now; emit(1); }

@@ -1,5 +1,4 @@
 #include <arclet/files_abi.h>
-#include "kernel/native_abi.h"
 #include "kernel/loader/loader.h"
 
 #include <stdio.h>
@@ -35,10 +34,14 @@ const char *errorName(Error e) {
     case Error::BadSignature: return "signature does not match (damaged or modified)";
     case Error::UntrustedKey: return "signed with an unknown key";
     case Error::BadCert: return "publisher certificate is not valid";
-    case Error::WrongDisplay: return "the game does not support this display";
+    case Error::WrongDisplay: return "does not run on this screen";
     case Error::WrongArch: return "no code for this chip in the module";
     case Error::TestExpired: return "test expired or time unavailable";
     case Error::NeedsSystem: return "needs a newer Arclet OS";
+    case Error::PreRelease: return "built for a pre-release Arclet ABI; rebuild it with SDK 0.2 or newer";
+    case Error::NeedsInterface: return "needs an interface this system does not have";
+    case Error::NeedsInput: return "needs controls this console does not have";
+    case Error::NeedsHardware: return "needs hardware this console does not have";
   }
   return "?";
 }
@@ -50,11 +53,27 @@ Error misfitError(Misfit m) {
   switch (m) {
     case Misfit::None: return Error::None;
     case Misfit::Truncated: return Error::Truncated;
+    case Misfit::Format: return Error::PreRelease;
+    case Misfit::Abi:
+    case Misfit::AbiMinor: return Error::AbiMismatch;
     case Misfit::WrongArch: return Error::WrongArch;
-    case Misfit::Abi: return Error::AbiMismatch;
     case Misfit::System: return Error::NeedsSystem;
+    case Misfit::Interface:
+    case Misfit::InterfaceVersion: return Error::NeedsInterface;
+    case Misfit::Panel:
+    case Misfit::Canvas: return Error::WrongDisplay;
+    case Misfit::Input: return Error::NeedsInput;
+    case Misfit::Hardware: return Error::NeedsHardware;
   }
   return Error::BadHeader;
+}
+
+const char *interfaceName(uint32_t id) {
+  static const char *const names[] = {"", "core", "display", "gfx", "text", "input", "audio", "saves", "memory",
+                                      "resources", "net", "local", "online", "database", "files", "achievements",
+                                      "r3d"};
+  if (id < sizeof names / sizeof names[0]) return names[id];
+  return id == ARC_IF_SYSTEM ? "system" : "unknown";
 }
 
 void sha512parts(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const uint8_t *c, size_t cn,
@@ -131,6 +150,22 @@ bool peek(const uint8_t *image, size_t size, ArcManifest &m) {
 
 uint32_t systemVersion() { return kSystemVersion; }
 
+void misfitText(const Fit &f, char *out, size_t size) {
+  switch (f.misfit) {
+    case Misfit::Interface:
+      snprintf(out, size, "needs the %s interface, which this system does not have", interfaceName(f.detail));
+      return;
+    case Misfit::InterfaceVersion:
+      snprintf(out, size, "needs a newer %s interface than this system has", interfaceName(f.detail));
+      return;
+    case Misfit::Hardware:
+      snprintf(out, size, "needs hardware this console does not have (0x%x)", unsigned(f.detail));
+      return;
+    default:
+      snprintf(out, size, "%s", errorName(misfitError(f.misfit)));
+  }
+}
+
 Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions) {
   permissions = ARC_PERM_LEGACY;
   if (!size) return Error::None;
@@ -139,7 +174,8 @@ Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions) {
   if (size < sizeof m) return Error::BadHeader;
   memcpy(&m, block, sizeof m);
   if (m.magic != ARC_SYSTEM_MANIFEST_MAGIC || m.size < sizeof m || m.size > size) return Error::BadHeader;
-  if (m.min_system > kSystemVersion || m.permissions & ~uint32_t(ARC_PERM_ALL)) return Error::NeedsSystem;
+  // The oldest OS it runs on is the manifest's min_os, which fit() checks.
+  if (m.permissions & ~uint32_t(ARC_PERM_ALL)) return Error::NeedsSystem;
   permissions = m.permissions;
   return Error::None;
 }
@@ -151,12 +187,13 @@ bool systemTrusted(const Info &info) {
 }
 
 template <class Read, class CheckSignature>
-static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, uint32_t display_modes,
+static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, const Console &console,
                          bool check_ram, Info &info, bool pinnedTest=false, bool localUsbGame=false, const uint8_t *localKey=nullptr) {
   info = Info{};
   ArcHeader h;
   if (size < sizeof(h) || !read(0, &h, sizeof(h))) return Error::Truncated;
-  if (h.magic != ARC_MAGIC || h.format_version != ARC_FORMAT_VERSION) return Error::BadHeader;
+  if (h.magic != ARC_MAGIC) return Error::BadHeader;
+  if (h.format_version != ARC_FORMAT_VERSION) return Error::PreRelease;
 
   // ---- signature (and an optional publisher certificate right before it)
   size_t signed_len = size;
@@ -205,6 +242,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
     return Error::Truncated;
   if (!read(h.manifest_offset, &m, sizeof(m))) return Error::Truncated;
   if (m.magic != ARC_MANIFEST_MAGIC) return Error::BadHeader;
+  if (m.version != ARC_FORMAT_VERSION || m.size != sizeof(ArcManifest)) return Error::PreRelease;
   m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = 0;
   m.title_uk[sizeof m.title_uk - 1] = m.author[sizeof m.author - 1] = 0;
 
@@ -221,12 +259,11 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
     if (m.kind == ARC_KIND_DRIVER && !driverFacts(block, n, m.game_version, info.driver)) return Error::BadHeader;
   }
 
-  // ---- the code segment for this chip
-  // The same rule as the library and the Store (fit.h): chip, exact ABI, ACMP minimum OS.
-  const Fit fitted = fit(h, signed_len, uint8_t(hal::arch()), kSystemVersion, read);
-  info.segment = fitted.segment;
-  info.min_system = fitted.min_system;
-  if (const Error e = misfitError(fitted.misfit); e != Error::None) return e;
+  // ---- the admission rule, the same as the library and the Store (fit.h)
+  ArcManifest unterminated;
+  info.fit = fitPackage(h, signed_len, console, read, unterminated);
+  info.segment = info.fit.segment;
+  if (const Error e = misfitError(info.fit.misfit); e != Error::None) return e;
   const ArcSegment &s = info.segment;
   const uint64_t body = uint64_t(s.text_size) + s.data_size + uint64_t(s.reloc_count) * 4;
   if (uint64_t(s.offset) + body > signed_len) return Error::Truncated;
@@ -239,7 +276,6 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
       return Error::BadHeader;
   }
 
-  if (!(m.display_modes & display_modes)) return Error::WrongDisplay;
   const uint64_t need = uint64_t(s.data_size - info.flash.ram_offset) + s.bss_size + 4;
   if (check_ram) {
     const auto mem = hal::memInfo();
@@ -248,7 +284,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
   return Error::None;
 }
 
-Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info) {
+Error verify(const uint8_t *image, size_t size, const Console &console, Info &info) {
   auto read = [&](size_t offset, void *out, size_t len) {
     memcpy(out, image + offset, len);
     return true;
@@ -256,10 +292,10 @@ Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &in
   auto signature = [&](const uint8_t *pub, size_t len, const uint8_t *sig) {
     return ed25519::verify(pub, image, len, sig, sha512parts);
   };
-  return verifyImage(read, signature, size, display_modes, true, info);
+  return verifyImage(read, signature, size, console, true, info);
 }
 
-Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info, InstallSource source, const uint8_t *localKey) {
+Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info, InstallSource source, const uint8_t *localKey) {
   auto read = [&](size_t offset, void *out, size_t len) {
     return fseek(file, long(offset), SEEK_SET) == 0 && fread(out, 1, len, file) == len;
   };
@@ -279,14 +315,14 @@ Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info,
     hash.final(digest);
     return ed25519::verifyChallenge(pub, sig, digest);
   };
-  return verifyImage(read, signature, size, display_modes, false, info, false, source == InstallSource::LocalUsbGame, localKey);
+  return verifyImage(read, signature, size, console, false, info, false, source == InstallSource::LocalUsbGame, localKey);
 }
 
 template <class Read>
 static Error loadSegment(Read read, Module &m) {
   const ArcSegment &s = m.info.segment;
-  // Use the same frozen-prefix policy as image inspection and the Store.
-  if (!native_abi::accepts(s.abi_major, s.abi_minor)) return Error::AbiMismatch;
+  // fit() chose this segment: same ABI major, a minor this host has.
+  if (s.abi_major != ARC_ABI_MAJOR || s.abi_minor > ARC_ABI_MINOR) return Error::AbiMismatch;
   if ((s.text_size & 3) || s.entry >= s.text_size) return Error::BadHeader;
 
   const size_t data_at = size_t(s.offset) + s.text_size;
@@ -353,13 +389,13 @@ static Error loadSegment(Read read, Module &m) {
   }
   if (err != Error::None) { unload(m); return err; }
 
-  m.entry = reinterpret_cast<GameMainFn>(text_base + s.entry);
+  m.entry = reinterpret_cast<ArcEntryFn>(text_base + s.entry);
   return Error::None;
 }
 
-Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes) {
+Error load(const uint8_t *image, size_t size, Module &m, const Console &console) {
   m = Module{};
-  if (const Error e = verify(image, size, display_modes, m.info); e != Error::None) return e;
+  if (const Error e = verify(image, size, console, m.info); e != Error::None) return e;
   if (m.info.flash.resource_size)
     m.resource_bytes = image + size_t(m.info.segment.offset) + m.info.segment.text_size + sizeof(ArcFlashLayout);
   return loadSegment([&](size_t at, void *dst, size_t n) {
@@ -368,9 +404,9 @@ Error load(const uint8_t *image, size_t size, Module &m, uint32_t display_modes)
   }, m);
 }
 
-Error loadFile(FILE *file, size_t size, Module &m, uint32_t display_modes) {
+Error loadFile(FILE *file, size_t size, Module &m, const Console &console) {
   m = Module{};
-  if (const Error e = verifyInstall(file, size, display_modes, m.info); e != Error::None) return e;
+  if (const Error e = verifyInstall(file, size, console, m.info); e != Error::None) return e;
   return loadVerifiedFile(file, m);
 }
 
@@ -494,7 +530,7 @@ bool rememberInstalledGameServices(FILE *file, size_t size, Module &m, bool loca
   return m.serviceLaunch.active();
 }
 
-Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, uint64_t nowUs, int64_t utc, void (*beforeAcquireMemory)(const Module &)) {
+Error loadTest(FILE *file, const TestGrant &grant, Module &m, const Console &console, uint64_t nowUs, int64_t utc, void (*beforeAcquireMemory)(const Module &)) {
   m=Module{};
   if (!grant.valid(nowUs, utc)) return Error::TestExpired;
   if (!file || fseek(file,0,SEEK_END)) return Error::BadSignature;
@@ -516,7 +552,7 @@ Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, ui
     return fseek(file,long(at),SEEK_SET)==0 && fread(dst,1,n,file)==n;
   };
   auto reject=[](const uint8_t *,size_t,const uint8_t *){return false;};
-  auto e=verifyImage(read,reject,size,modes,true,m.info,true);
+  auto e=verifyImage(read,reject,size,console,true,m.info,true);
   if (e!=Error::None) return e;
   auto &a=m.info.manifest;
   if (a.kind!=ARC_KIND_GAME || strcmp(a.id,grant.game_)) return Error::BadHeader;

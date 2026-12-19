@@ -157,7 +157,7 @@ struct CacheLease {
 };
 
 // ---- the game task's state (one game at a time)
-const SystemApi *g_api = nullptr;
+const ArcSys *g_api = nullptr;
 uint8_t g_events[64];  // bounded queue of (edge << 4) | button
 unsigned g_event_read = 0, g_event_count = 0;
 uint32_t g_last_buttons = 0;
@@ -180,7 +180,7 @@ void javaLog(const char *format, ...) {
 
 void poll() {
   g_api->input_update();
-  const uint32_t b = g_api->buttons_held();
+  const uint32_t b = g_api->input->held();
   const uint32_t changed = b ^ g_last_buttons;
   for (unsigned i = 0; i < 16; ++i) {
     if (!(changed & (1u << i))) continue;
@@ -194,7 +194,7 @@ void poll() {
   g_last_buttons = b;
 }
 
-int gameMain(const SystemApi *api) {
+int gameMain(const ArcSys *api) {
   using Kind = engine::GameMemory::Kind;
   static bool decoding;
   decoding = false;
@@ -202,7 +202,7 @@ int gameMain(const SystemApi *api) {
   g_event_read = g_event_count = 0;
   g_last_buttons = 0;
   g_frames = 0;
-  const ArcCaps &caps = *api->caps();
+  const ArcCaps &caps = *api->core->caps();
   const bool color = caps.display_class == ARC_DISPLAY_COLOR;
   ArcJavaHost h{};
   h.size = sizeof(h);

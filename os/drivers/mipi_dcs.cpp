@@ -82,7 +82,7 @@ void MipiDcs::render(const Job &j) {
         const int s = engine::fitScale(128, 64, w, h);
         engine::monoRowRgb565(j.mono_frame, source_y, w, h, s, fg_, bg_, border_, row);
       } else {
-        const int s = engine::fitScale(j.frame.w, j.frame.h, w, h);
+        const int s = engine::frameScale(j.frame, w, h);
         engine::frameRowRgb565(j.frame, source_y, w, h, s, border_, row);
       }
       for (int x = 0; x < w; x++) row[x] = uint16_t((row[x] >> 8) | (row[x] << 8));  // panel wants big-endian

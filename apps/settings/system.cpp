@@ -90,10 +90,10 @@ const char *updateMessage(void *) {
 // A progress bar until the console restarts, or the download fails. HOME leaves the app;
 // the home screen then shows the same download.
 void install() {
-  const SystemApi &s = ui::system();
+  const ArcSys &s = ui::system();
   api().update_install();
   while (!ui::closing()) {
-    s.next_frame();
+    s.core->next_frame();
     api().update_status(&update);
     if (update.state == ARC_UPDATE_FAILED) {
       snprintf(line, sizeof line, "%s", update.error);

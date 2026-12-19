@@ -6,21 +6,21 @@
 
 namespace arc::ui {
 namespace {
-const SystemApi *S;
+const ArcSys *S;
 const ArcSystemApi *A;
 const Api *U;
 }  // namespace
 
-bool begin(const SystemApi *sys) {
+bool begin(const ArcSys *sys) {
   S = sys;
-  A = static_cast<const ArcSystemApi *>(sys->system_app());
-  if (!A || A->size < offsetof(ArcSystemApi, ui) + sizeof(A->ui) || !A->ui) return false;
+  A = arc_system_api(sys);
+  if (!A || A->hdr.size < offsetof(ArcSystemApi, ui) + sizeof(A->ui) || !A->ui) return false;
   U = static_cast<const Api *>(A->ui);
   if (U->size < sizeof(Api)) return false;
   return U->begin(sys);
 }
 
-const SystemApi &system() { return *S; }
+const ArcSys &system() { return *S; }
 const ArcSystemApi &api() { return *A; }
 void wipe(void *secret, size_t size) {
   for (volatile char *p = static_cast<char *>(secret); size--; ++p) *p = 0;

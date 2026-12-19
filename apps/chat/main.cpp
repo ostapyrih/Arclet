@@ -202,8 +202,8 @@ void run() {
 }  // namespace
 }  // namespace chat
 
-extern "C" int game_main(const SystemApi *sys) {
-  if (!arc::ui::begin(sys) || arc::ui::api().size < sizeof(ArcSystemApi)) return -1;
+extern "C" int game_main(const ArcSys *sys) {
+  if (!arc::ui::begin(sys) || arc::ui::api().hdr.size < sizeof(ArcSystemApi)) return -1;
   if (!arc::ui::signedIn(chat::title())) return 0;
   const char *from_friends = arc::ui::api().launch_argument();
   if (*from_friends) {

@@ -105,7 +105,7 @@ void run() {
 }  // namespace
 }  // namespace settings
 
-extern "C" int game_main(const SystemApi *sys) {
+extern "C" int game_main(const ArcSys *sys) {
   if (!arc::ui::begin(sys)) return -1;
   const ArcSystemApi &a = arc::ui::api();
   if (a.size < offsetof(ArcSystemApi, factory_reset) + sizeof a.factory_reset) return -1;

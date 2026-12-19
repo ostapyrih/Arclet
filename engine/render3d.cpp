@@ -8,7 +8,7 @@ const ArcRender3d *g_driver = nullptr;
 }  // namespace
 
 const ArcDriverHost &render3dHost() {
-  static const ArcDriverHost host = {sizeof(ArcDriverHost), ARC_R3D_VERSION, &api()};
+  static const ArcDriverHost host = {sizeof(ArcDriverHost), ARC_R3D_VERSION, &engine::host()};
   return host;
 }
 

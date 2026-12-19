@@ -10,7 +10,7 @@ static int (*volatile g_function)(int) = twice;  // needs a relocation
 static volatile int g_data = 21;
 static volatile int g_bss[8];
 
-extern "C" int game_main(const SystemApi *) {
+extern "C" int game_main(const ArcSys *) {
   for (int v : g_bss)
     if (v) return -1;
   g_bss[7] = g_function(g_data);

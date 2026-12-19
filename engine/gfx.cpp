@@ -42,7 +42,8 @@ struct Image {
 Image *s_images = nullptr;
 void (*s_images_release)(void *) = nullptr;
 const ArcFont *s_fonts[ARC_GFX_FONTS] = {&kFontSmall, &kFontMain, &kFontLarge};
-uint32_t s_display_class = ARC_DISPLAY_COLOR;  // of the canvas being drawn
+uint8_t s_panel = ARC_PANEL_COLOR;  // the panel the canvas is shown on
+uint8_t s_scale = 0;                // the canvas mode's scale
 void *(*s_allocate)(size_t) = nullptr;  // the game's memory for surfaces
 void (*s_release)(void *) = nullptr;
 // RGB565 -> palette index, rebuilt when the palette changes.
@@ -188,28 +189,22 @@ int allocateCanvas(int w, int h, int bpp, void *(*allocate)(size_t) = nullptr, v
 }
 }  // namespace
 
-int gfxBegin(uint32_t mode, uint32_t display_class, void *(*allocate)(size_t), void (*release)(void *)) {
-  int w, h, bpp;
-  switch (mode) {
-    case ARC_GFX_COLOR16: w = 160; h = 120; bpp = 4; break;
-    case ARC_GFX_COLOR256: w = 160; h = 120; bpp = 8; break;
-    case ARC_GFX_MONO: w = 128; h = 64; bpp = 4; break;
-    default: gfxShutdown(); return -2;
-  }
-  // Colour games run on a mono display only if they declare the mono mode (spec 2.5).
-  if (display_class == ARC_DISPLAY_MONO && mode != ARC_GFX_MONO) {
+int gfxBegin(int w, int h, int bpp, int scale, void *(*allocate)(size_t), void (*release)(void *)) {
+  if (w < 1 || h < 1 || w > 1024 || h > 1024 || (bpp != 4 && bpp != 8) || scale < 0) {
     gfxShutdown();
     return -2;
   }
-  s_display_class = display_class;
+  s_scale = uint8_t(scale);
   return allocateCanvas(w, h, bpp, allocate, release);
 }
 
 int gfxBeginUi(int panel_w, int panel_h, void *(*allocate)(size_t), void (*release)(void *)) {
   const int scale = panel_w > 160 || panel_h > 120 ? 2 : 1;
-  s_display_class = ARC_DISPLAY_COLOR;  // system screens on a colour panel
+  s_scale = 0;
   return allocateCanvas(std::max(1, panel_w / scale), std::max(1, panel_h / scale), 4, allocate, release);
 }
+
+void gfxSetPanel(uint8_t panel) { s_panel = panel; }
 
 void gfxShutdown() {
   if (s_system_canvas_active) {
@@ -246,6 +241,7 @@ FrameRef gfxSwap() {
   f.pixels = p.pixels; f.w = p.w; f.h = p.h; f.bpp = p.bpp;
   f.palette = g.pal_frame[front]; f.mono_levels = g.mono_frame[front];
   f.scanlines = g.scanlines; f.pixelate = g.pixelate;
+  f.scale = s_scale;
   // The tagged shapes of this frame are what gfx_pick answers from now on.
   s_tagged_cur ^= 1;
   s_tagged_count[s_tagged_cur] = 0;
@@ -418,10 +414,9 @@ void gfxDraw(int32_t h, uint32_t frame, int x, int y, uint32_t flags) {
 }
 
 int32_t gfxEffect(uint32_t effect, uint32_t strength) {
-  ArcCaps c{};
-  c.display_class = uint8_t(s_display_class);
-  gfxRenderCaps(c);
-  if (effect > 15 || !(c.effects & (1u << effect))) return ARC_GFX_EUNSUPPORTED;
+  ArcGfxInfo info{};
+  gfxRenderInfo(info, s_panel);
+  if (effect > 15 || !(info.effects & (1u << effect))) return ARC_GFX_EUNSUPPORTED;
   if (effect == ARC_FX_SCANLINES) g.scanlines = uint8_t(strength > 255 ? 255 : strength);
   if (effect == ARC_FX_PIXELATE) g.pixelate = uint8_t(strength < 2 ? 0 : strength > 16 ? 16 : strength);
   return 0;
@@ -462,11 +457,11 @@ uint32_t gfxPick(int x, int y) {
   return 0;
 }
 
-void gfxRenderCaps(ArcCaps &c) {
-  c.render = ARC_RENDER_SOFTWARE;
-  c.images = ARC_GFX_IMAGES;
-  c.effects = uint16_t(1u << ARC_FX_PIXELATE);
-  if (c.display_class == ARC_DISPLAY_COLOR) c.effects |= uint16_t(1u << ARC_FX_SCANLINES);
+void gfxRenderInfo(ArcGfxInfo &info, uint8_t panel) {
+  info.render = ARC_RENDER_SOFTWARE;
+  info.images = ARC_GFX_IMAGES;
+  info.effects = uint16_t(1u << ARC_FX_PIXELATE);
+  if (panel == ARC_PANEL_COLOR) info.effects |= uint16_t(1u << ARC_FX_SCANLINES);
 }
 
 void gfxTilemap(int32_t tiles, const ArcTilemap *m, int x, int y) {

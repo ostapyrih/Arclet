@@ -18,7 +18,7 @@ namespace arclet::launcher {
 
 namespace {
 
-const SystemApi *S = nullptr;
+const ArcSys *S = nullptr;
 LauncherHost *H = nullptr;
 
 struct Look {
@@ -34,19 +34,20 @@ int lang() { return H->setting("lang"); }
 const char *T(Str s) { return tr(lang(), s); }
 
 void setupLook() {
-  L.mono = S->display_class() != ARC_DISPLAY_COLOR;
+  ArcDisplayInfo panel{};
+  S->display->info(&panel);
+  L.mono = panel.panel == ARC_PANEL_MONO;
   if (L.mono) {
-    S->gfx_begin(ARC_GFX_MONO);
+    engine::gfxBegin(128, 64, 4);
   } else {
-    const ArcCaps *caps = S->caps();
-    engine::beginUi(caps->display_w ? caps->display_w : 160, caps->display_h ? caps->display_h : 120);
+    engine::beginUi(panel.w ? panel.w : 160, panel.h ? panel.h : 120);
   }
-  L.w = S->gfx_width();
-  L.h = S->gfx_height();
+  L.w = S->gfx->width();
+  L.h = S->gfx->height();
   L.compact = L.w < 160 || L.h < 120;
-  L.font = S->font_data(ARC_FONT_MAIN);
-  L.small = S->font_data(ARC_FONT_SMALL);
-  L.large = S->font_data(ARC_FONT_LARGE);
+  L.font = S->text->font_data(ARC_FONT_MAIN);
+  L.small = S->text->font_data(ARC_FONT_SMALL);
+  L.large = S->text->font_data(ARC_FONT_LARGE);
   L.pad = 3;
   if (L.mono) {
     L.bar_h = L.small->h + 3;
@@ -57,18 +58,18 @@ void setupLook() {
     L.row_h = L.font->h + (L.compact ? 1 : 2);
     L.bg = 0, L.fg = 7, L.bar = 0, L.bar_fg = 6, L.sel_bg = 12, L.sel_fg = 7, L.dim = 5, L.warn = 8;
   }
-  S->set_frame_rate(60);
+  S->core->set_frame_rate(60);
 }
 
 // Cuts text to fit max_w pixels, ending in "..".
 std::string fit(const std::string &s, int max_w) {
-  if (S->text_width(s.c_str()) <= max_w) return s;
+  if (S->text->width(s.c_str()) <= max_w) return s;
   std::string t = s;
   while (!t.empty()) {
     do t.pop_back();
     while (!t.empty() && (uint8_t(t.back()) & 0xC0) == 0x80);  // whole UTF-8 characters
     if (!t.empty() && (uint8_t(t.back()) & 0xC0) == 0xC0) t.pop_back();
-    if (S->text_width((t + "..").c_str()) <= max_w) return t + "..";
+    if (S->text->width((t + "..").c_str()) <= max_w) return t + "..";
   }
   return "..";
 }
@@ -90,13 +91,13 @@ struct ListResult {
 int list(const std::function<std::string()> &title, const std::function<void(std::vector<Item> &)> &build,
          int &sel, const std::function<std::string()> &message = nullptr, bool back_allowed = true,
          uint32_t refresh_ms = 0, uint32_t timeout_ms = 0) {
-  const uint32_t opened = S->millis();
+  const uint32_t opened = S->core->millis();
   std::vector<Item> items;
   uint32_t refreshed = 0;
   int top = 0;
   for (;;) {
-    S->next_frame();
-    const uint32_t now = S->millis();
+    S->core->next_frame();
+    const uint32_t now = S->core->millis();
     if (timeout_ms && now - opened >= timeout_ms) return -2;
     if (items.empty() || now - refreshed >= refresh_ms) {
       items.clear();
@@ -127,12 +128,12 @@ int list(const std::function<std::string()> &title, const std::function<void(std
     if ((nav & ARC_BTN_B) && back_allowed) return -1;
 
     // ---- draw
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(title());
     int y = L.bar_h + 2;
     if (message) {
       const std::string m = message();
-      if (!m.empty()) y += S->text_box(m.c_str(), L.pad, y, L.w - 2 * L.pad, L.fg, ARC_ALIGN_LEFT) + 3;
+      if (!m.empty()) y += S->text->box(m.c_str(), L.pad, y, L.w - 2 * L.pad, L.fg, ARC_ALIGN_LEFT) + 3;
     }
     const int rows = (L.h - y) / L.row_h;
     if (rows > 0) {
@@ -140,7 +141,7 @@ int list(const std::function<std::string()> &title, const std::function<void(std
       if (sel >= top + rows) top = sel - rows + 1;
       if (top > n - rows) top = n - rows > 0 ? n - rows : 0;
     }
-    if (!n) S->text_draw(T(S_NO_GAMES), L.w / 2, y + 4, L.fg, ARC_ALIGN_CENTER);
+    if (!n) S->text->draw(T(S_NO_GAMES), L.w / 2, y + 4, L.fg, ARC_ALIGN_CENTER);
     for (int r = 0; r < rows && top + r < n; r++) {
       const int i = top + r;
       const Item &it = items[i];
@@ -155,16 +156,16 @@ int list(const std::function<std::string()> &title, const std::function<void(std
       int vw = 0;
       if (!it.value.empty()) {
         // the value takes what the label leaves, but no less than half the row
-        const int room = L.w - 2 * L.pad - 4 - S->text_width(it.label.c_str());
+        const int room = L.w - 2 * L.pad - 4 - S->text->width(it.label.c_str());
         const std::string v = fit(it.value, room > L.w / 2 ? room : L.w / 2);
-        vw = S->text_draw(v.c_str(), vx, ry, c, ARC_ALIGN_RIGHT);
+        vw = S->text->draw(v.c_str(), vx, ry, c, ARC_ALIGN_RIGHT);
       }
-      S->text_draw(fit(it.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0)).c_str(), L.pad, ry, c, ARC_ALIGN_LEFT);
+      S->text->draw(fit(it.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0)).c_str(), L.pad, ry, c, ARC_ALIGN_LEFT);
     }
     // scroll marks
-    if (top > 0) S->gfx_fill_rect(L.w - 2, y, 2, 3, L.fg);
-    if (top + rows < n) S->gfx_fill_rect(L.w - 2, L.h - 5, 2, 3, L.fg);
-    S->gfx_end_frame();
+    if (top > 0) S->gfx->fill_rect(L.w - 2, y, 2, 3, L.fg);
+    if (top + rows < n) S->gfx->fill_rect(L.w - 2, L.h - 5, 2, 3, L.fg);
+    S->gfx->end_frame();
   }
 }
 
@@ -178,7 +179,7 @@ std::string kb(uint32_t bytes) {
 // ---------------- drawing helpers (all take OX/OY into account)
 
 void fill(int x, int y, int w, int h, uint32_t c) {
-  if (w > 0 && h > 0) S->gfx_fill_rect(x + OX, y + OY, w, h, c);
+  if (w > 0 && h > 0) S->gfx->fill_rect(x + OX, y + OY, w, h, c);
 }
 
 // Filled rectangle with rounded corners of radius r.
@@ -189,10 +190,10 @@ void rbox(int x, int y, int w, int h, int r, uint32_t c) {
   fill(x + r, y, w - 2 * r, h, c);
   fill(x, y + r, w, h - 2 * r, c);
   const int x0 = x + r + OX, x1 = x + w - 1 - r + OX, y0 = y + r + OY, y1 = y + h - 1 - r + OY;
-  S->gfx_fill_circle(x0, y0, r, c);
-  S->gfx_fill_circle(x1, y0, r, c);
-  S->gfx_fill_circle(x0, y1, r, c);
-  S->gfx_fill_circle(x1, y1, r, c);
+  S->gfx->fill_circle(x0, y0, r, c);
+  S->gfx->fill_circle(x1, y0, r, c);
+  S->gfx->fill_circle(x0, y1, r, c);
+  S->gfx->fill_circle(x1, y1, r, c);
 }
 
 // Rounded outline `t` pixels thick (drawn as two boxes: needs the inside colour).
@@ -202,7 +203,7 @@ void rframe(int x, int y, int w, int h, int r, int t, uint32_t c, uint32_t insid
 }
 
 int text(const std::string &s, int x, int y, uint32_t c, uint32_t align = ARC_ALIGN_LEFT) {
-  return S->text_draw(s.c_str(), x + OX, y + OY, c, align);
+  return S->text->draw(s.c_str(), x + OX, y + OY, c, align);
 }
 
 float approach(float cur, float target, float k = 0.3f) {
@@ -242,11 +243,11 @@ StatusBarState statusBarState(uint32_t now) {
 // A 3x5 lightning bolt left of `right`, for USB power. Returns its left edge.
 int boltIcon(int right, int y, uint32_t c) {
   const int x = right - 3;
-  S->gfx_fill_rect(x + 2, y, 1, 1, c);
-  S->gfx_fill_rect(x + 1, y + 1, 1, 1, c);
-  S->gfx_fill_rect(x, y + 2, 3, 1, c);
-  S->gfx_fill_rect(x + 1, y + 3, 1, 1, c);
-  S->gfx_fill_rect(x, y + 4, 1, 1, c);
+  S->gfx->fill_rect(x + 2, y, 1, 1, c);
+  S->gfx->fill_rect(x + 1, y + 1, 1, 1, c);
+  S->gfx->fill_rect(x, y + 2, 3, 1, c);
+  S->gfx->fill_rect(x + 1, y + 3, 1, 1, c);
+  S->gfx->fill_rect(x, y + 4, 1, 1, c);
   return x;
 }
 
@@ -256,17 +257,17 @@ int battery(int right, int y, int reading, bool power) {
   const int bat = std::clamp(reading, 0, 100);
   const uint32_t c = L.mono ? 7 : (!unknown && bat <= 15 ? 8 : 6);
   const int w = 11, h = 5, x = right - w - 1;
-  S->gfx_rect(x, y, w, h, c);
-  S->gfx_fill_rect(x + w, y + 1, 1, h - 2, c);
+  S->gfx->rect(x, y, w, h, c);
+  S->gfx->fill_rect(x + w, y + 1, 1, h - 2, c);
   if (bat > 0) {
-    S->gfx_fill_rect(x + 2, y + 2, (w - 4) * bat / 100 + 1, h - 4, c);
+    S->gfx->fill_rect(x + 2, y + 2, (w - 4) * bat / 100 + 1, h - 4, c);
   }
   char b[8];
   if (unknown) snprintf(b, sizeof b, "--");
   else snprintf(b, sizeof b, "%d%%", bat);
-  S->text_font(S->gfx_font(L.small));
-  S->text_draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
-  const int left = x - 3 - S->text_width(b);
+  S->text->use(S->text->font(L.small));
+  S->text->draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
+  const int left = x - 3 - S->text->width(b);
   return power ? boltIcon(left - 2, y, L.mono ? 7 : 6) : left;
 }
 
@@ -279,36 +280,36 @@ int wifiIcon(int right, int y, NetInfo::State state, bool blink) {
     const int h = 1 + i * 2;  // 1, 3, 5 px: as tall as the battery
     bool lit = state == NetInfo::CONNECTED;
     if (!lit && i == 0) lit = blink;
-    if (lit) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, on);
-    else if (!L.mono) S->gfx_fill_rect(x + i * 3, y + 5 - h, 2, h, off);
+    if (lit) S->gfx->fill_rect(x + i * 3, y + 5 - h, 2, h, on);
+    else if (!L.mono) S->gfx->fill_rect(x + i * 3, y + 5 - h, 2, h, off);
   }
   return x;
 }
 
 void statusBar(const std::string &title, const StatusBarState &state) {
   // Not offset: the bar stays put while the screen below slides in.
-  if (!L.mono) S->gfx_fill_rect(0, 0, L.w, L.bar_h, 0);
-  S->text_font(S->gfx_font(L.small));
+  if (!L.mono) S->gfx->fill_rect(0, 0, L.w, L.bar_h, 0);
+  S->text->use(S->text->font(L.small));
   const int y = L.compact ? 1 : 3;
   const int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery, state.power) - 4, y, state.wifi, state.blink);
   char clock[6] = "--:--";
   if (state.clock >= 0) snprintf(clock, sizeof clock, "%02d:%02d", state.clock / 60 % 24, state.clock % 60);
   const uint32_t ink = L.mono ? 7 : 6;
-  const int clockWidth = S->text_width(clock);
+  const int clockWidth = S->text->width(clock);
   const int clockLeft = L.w / 2 - clockWidth / 2;
   int titleWidth = std::min(L.w * 2 / 3, indicators - L.pad - 2);
   if (clockLeft >= L.pad && clockLeft + clockWidth + 2 <= indicators) {
-    S->text_draw(clock, L.w / 2, y, ink, ARC_ALIGN_CENTER);
+    S->text->draw(clock, L.w / 2, y, ink, ARC_ALIGN_CENTER);
     titleWidth = clockLeft - L.pad - 4;
   }
-  if (titleWidth >= S->text_width("..")) {
-    S->text_draw(fit(title, titleWidth).c_str(), L.pad, y, ink, ARC_ALIGN_LEFT);
+  if (titleWidth >= S->text->width("..")) {
+    S->text->draw(fit(title, titleWidth).c_str(), L.pad, y, ink, ARC_ALIGN_LEFT);
   }
-  if (L.mono) S->gfx_fill_rect(0, L.bar_h - 2, L.w, 1, 7);
-  S->text_font(S->gfx_font(L.font));
+  if (L.mono) S->gfx->fill_rect(0, L.bar_h - 2, L.w, 1, 7);
+  S->text->use(S->text->font(L.font));
 }
 
-void statusBar(const std::string &title) { statusBar(title, statusBarState(S->millis())); }
+void statusBar(const std::string &title) { statusBar(title, statusBarState(S->core->millis())); }
 
 // ---- icons, drawn with primitives so they scale to any screen
 
@@ -322,7 +323,7 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
       const int h = s * 7 / 10, w = s * 6 / 10, x0 = cx - w / 3;
       for (int y = -h / 2; y <= h / 2; y++) {
         const int len = w - w * abs(y) * 2 / (h ? h : 1);
-        if (len > 0) S->gfx_fill_rect(x0, cy + y, len, 1, c);
+        if (len > 0) S->gfx->fill_rect(x0, cy + y, len, 1, c);
       }
       break;
     }
@@ -330,49 +331,49 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
       const int w = s, h = s * 11 / 20, r = h / 3;
       OX = OY = 0;
       rbox(cx - w / 2, cy - h / 2, w, h, r, c);
-      S->gfx_fill_circle(cx - w / 2 + r + 1, cy + h / 2 - r / 2, r + 1, c);
-      S->gfx_fill_circle(cx + w / 2 - r - 2, cy + h / 2 - r / 2, r + 1, c);
+      S->gfx->fill_circle(cx - w / 2 + r + 1, cy + h / 2 - r / 2, r + 1, c);
+      S->gfx->fill_circle(cx + w / 2 - r - 2, cy + h / 2 - r / 2, r + 1, c);
       const int dx = cx - w / 4, a = s / 9 + 1, t = s / 14 + 1;
-      S->gfx_fill_rect(dx - a, cy - t / 2, 2 * a + 1, t, bg);
-      S->gfx_fill_rect(dx - t / 2, cy - a, t, 2 * a + 1, bg);
+      S->gfx->fill_rect(dx - a, cy - t / 2, 2 * a + 1, t, bg);
+      S->gfx->fill_rect(dx - t / 2, cy - a, t, 2 * a + 1, bg);
       const int br = s / 16 + 1;
-      S->gfx_fill_circle(cx + w / 4 + br + 1, cy - br, br, bg);
-      S->gfx_fill_circle(cx + w / 4 - br, cy + br + 1, br, bg);
+      S->gfx->fill_circle(cx + w / 4 + br + 1, cy - br, br, bg);
+      S->gfx->fill_circle(cx + w / 4 - br, cy + br + 1, br, bg);
       break;
     }
     case I_STORE: {  // a shopping bag
       const int w = s * 7 / 10, h = s * 11 / 20, top = cy - h / 2 + s / 10;
       const int hr = w / 4;
-      S->gfx_circle(cx, top, hr, c);
-      if (s >= 20) S->gfx_circle(cx, top, hr - 1, c);
-      S->gfx_fill_rect(cx - w / 2, top, w, h, c);
-      S->gfx_fill_rect(cx - w / 2 + 2, top + h / 3, w - 4, s >= 24 ? 2 : 1, bg);
+      S->gfx->circle(cx, top, hr, c);
+      if (s >= 20) S->gfx->circle(cx, top, hr - 1, c);
+      S->gfx->fill_rect(cx - w / 2, top, w, h, c);
+      S->gfx->fill_rect(cx - w / 2 + 2, top + h / 3, w - 4, s >= 24 ? 2 : 1, bg);
       break;
     }
     case I_NETWORK: {  // waves over a dot
       const int base = cy + s / 4;
-      S->gfx_clip(cx - s / 2, cy - s / 2 - 2, s + 1, s * 3 / 4 - s / 8);
+      S->gfx->clip(cx - s / 2, cy - s / 2 - 2, s + 1, s * 3 / 4 - s / 8);
       for (int k = 1; k <= 3; k++) {
         const int r = s * k / 6 + 1;
-        for (int t = 0; t < (s >= 24 ? 3 : 2); t++) S->gfx_circle(cx, base, r - t, c);
+        for (int t = 0; t < (s >= 24 ? 3 : 2); t++) S->gfx->circle(cx, base, r - t, c);
       }
-      S->gfx_clip(0, 0, 0, 0);
-      S->gfx_fill_circle(cx, base, s / 14 + 1, c);
+      S->gfx->clip(0, 0, 0, 0);
+      S->gfx->fill_circle(cx, base, s / 14 + 1, c);
       break;
     }
     case I_PLAYER:
-      S->gfx_fill_circle(cx, cy - s / 5, s / 6, c);
+      S->gfx->fill_circle(cx, cy - s / 5, s / 6, c);
       for (int y = 0; y <= s / 4; ++y) {
         const int half = s / 6 + y * 2 / 3;
-        S->gfx_fill_rect(cx - half, cy + s / 20 + y, half * 2 + 1, 1, c);
+        S->gfx->fill_rect(cx - half, cy + s / 20 + y, half * 2 + 1, 1, c);
       }
       break;
     case I_CHAT: {  // a speech bubble with three dots
       const int w = s * 4 / 5, h = s / 2, top = cy - h * 3 / 5, dot = s / 16 + 1;
       OX = OY = 0;
       rbox(cx - w / 2, top, w, h, h / 3, c);
-      for (int k = 0; k < s / 5; k++) S->gfx_fill_rect(cx - w / 4, top + h + k, s / 5 - k, 1, c);
-      for (int k = -1; k <= 1; k++) S->gfx_fill_circle(cx + k * w / 4, top + h / 2, dot, bg);
+      for (int k = 0; k < s / 5; k++) S->gfx->fill_rect(cx - w / 4, top + h + k, s / 5 - k, 1, c);
+      for (int k = -1; k <= 1; k++) S->gfx->fill_circle(cx + k * w / 4, top + h / 2, dot, bg);
       break;
     }
     case I_SETTINGS: {  // a gear
@@ -380,10 +381,10 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
       for (int k = 0; k < 8; k++) {
         const float a = k * 0.7853982f;
         const int tx = cx + int(cosf(a) * ro), ty = cy + int(sinf(a) * ro);
-        S->gfx_fill_rect(tx - tooth / 2, ty - tooth / 2, tooth, tooth, c);
+        S->gfx->fill_rect(tx - tooth / 2, ty - tooth / 2, tooth, tooth, c);
       }
-      S->gfx_fill_circle(cx, cy, s * 3 / 10 + 1, c);
-      S->gfx_fill_circle(cx, cy, s / 8 + 1, bg);
+      S->gfx->fill_circle(cx, cy, s * 3 / 10 + 1, c);
+      S->gfx->fill_circle(cx, cy, s / 8 + 1, bg);
       break;
     }
   }
@@ -474,7 +475,7 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const s
   const int r = size / 6;
   const std::string ini = initials(g.title);
   const ArcFont *f = size >= 36 ? L.large : L.font;
-  S->text_font(S->gfx_font(f));
+  S->text->use(S->text->font(f));
   const int ty = y + (size - f->h) / 2 + 1;
 
   const bool drawIcon = size > 4 && icon.size() == 256;
@@ -503,7 +504,7 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const s
         if (dx * dx + dy * dy > ir * ir) continue;
         const int src_x = sx * 16 / inner;
         const uint8_t pixel = src[src_y * 16 + src_x];
-        S->gfx_pixel(px + OX, py + OY, L.mono ? pixel : iconPalette(pixel));
+        S->gfx->pixel(px + OX, py + OY, L.mono ? pixel : iconPalette(pixel));
       }
     }
   } else {
@@ -516,17 +517,17 @@ void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const s
   }
   if (!g.missing.empty()) {  // cannot be played here
     const int br = size >= 30 ? 4 : 3;
-    S->gfx_fill_circle(x + size - br + OX, y + br + OY, br, L.mono ? 0 : 8);
-    if (L.mono) S->gfx_circle(x + size - br + OX, y + br + OY, br, 7);
+    S->gfx->fill_circle(x + size - br + OX, y + br + OY, br, L.mono ? 0 : 8);
+    if (L.mono) S->gfx->circle(x + size - br + OX, y + br + OY, br, 7);
     fill(x + size - br, y + 2, 1, br - 1, 7);
   }
-  S->text_font(S->gfx_font(L.font));
+  S->text->use(S->text->font(L.font));
 }
 
 // ---- pills and dialogs
 
 void pill(const std::string &label, int cx, int y, bool on, bool enabled = true) {
-  const int w = S->text_width(label.c_str()) + 10, h = L.font->h + 3;
+  const int w = S->text->width(label.c_str()) + 10, h = L.font->h + 3;
   if (L.mono) {
     if (on) rbox(cx - w / 2, y, w, h, 3, 7);
     else rframe(cx - w / 2, y, w, h, 3, 1, 7, 0);
@@ -544,7 +545,7 @@ int dialog(const std::string &title, const std::string &message, const std::vect
   const int n = int(buttons.size());
   for (bool shown = !show_before_input;; shown = true) {
     if (shown) {
-      S->next_frame();
+      S->core->next_frame();
       if (!H->launchRequest().empty()) return -1;
       const uint32_t nav = H->navigation();
       if (nav & (ARC_BTN_LEFT | ARC_BTN_UP)) sel = (sel + n - 1) % n;
@@ -553,19 +554,19 @@ int dialog(const std::string &title, const std::string &message, const std::vect
       if (nav & ARC_BTN_B) return -1;
     }
 
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(title);
     if (!show_before_input) enter.step();
     const int m = L.compact ? 4 : 10;
     const int bx = m, by = L.bar_h + (L.compact ? 1 : 6), bw = L.w - 2 * m, bh = L.h - by - (L.compact ? 1 : 8);
     if (L.mono) rframe(bx, by, bw, bh, 4, 1, 7, 0);
     else rbox(bx, by, bw, bh, 6, 1);
-    S->text_font(S->gfx_font(L.font));
-    S->text_box(message.c_str(), bx + 6 + OX, by + (L.compact ? 3 : 8) + OY, bw - 12, 7, ARC_ALIGN_CENTER);
+    S->text->use(S->text->font(L.font));
+    S->text->box(message.c_str(), bx + 6 + OX, by + (L.compact ? 3 : 8) + OY, bw - 12, 7, ARC_ALIGN_CENTER);
     const int py = by + bh - L.font->h - (L.compact ? 5 : 9);
     for (int i = 0; i < n; i++) pill(buttons[i], bx + bw * (2 * i + 1) / (2 * n), py, i == sel);
     OY = 0;
-    S->gfx_end_frame();
+    S->gfx->end_frame();
   }
 }
 
@@ -596,13 +597,13 @@ void drawCompanionDownload(const CompanionDownload &download, uint32_t now) {
   const int barX = x + 7, barY = y + h - barHeight - 6, barWidth = w - 14;
   rframe(x, y, w, h, 5, 1, 7, L.mono ? 0 : 5);
 
-  S->text_font(S->gfx_font(L.font));
+  S->text->use(S->text->font(L.font));
   std::string title = download.title;
   for (char &c : title)
     if (uint8_t(c) < 32 || c == 127) c = ' ';
   if (!title.empty()) text(fit(title, w - 12), L.w / 2, y + 5, 7, ARC_ALIGN_CENTER);
 
-  S->text_font(S->gfx_font(L.small));
+  S->text->use(S->text->font(L.small));
   const int labelY = barY - L.small->h - 2;
   text(T(S_DOWNLOADING), barX, labelY, 7);
   rframe(barX, barY, barWidth, barHeight, 2, 1, 7, 0);
@@ -617,7 +618,7 @@ void drawCompanionDownload(const CompanionDownload &download, uint32_t now) {
     const int tick = (now / 16) % (2 * travel);
     fill(barX + 2 + std::min(tick, 2 * travel - tick), barY + 2, span, barHeight - 4, L.mono ? 7 : 9);
   }
-  S->text_font(S->gfx_font(L.font));
+  S->text->use(S->text->font(L.font));
 }
 
 int carousel(const std::string &head, const std::function<std::vector<Card>()> &build, int &sel,
@@ -631,9 +632,9 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
   StatusBarState last_status{};
   CompanionDownload last_download{};
   for (;;) {
-    S->next_frame();
+    S->core->next_frame();
     // Library and catalog metadata change independently of the animation.
-    const uint32_t now = S->millis();
+    const uint32_t now = S->core->millis();
     const auto download = check_companion ? H->companion() : CompanionDownload{};
     bool cards_changed = false;
     if (cards.empty() || (!download.active && (was_downloading || now - refreshed >= 500))) {
@@ -685,7 +686,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
     last_bob = bob;
     last_status = status;
     last_download = download;
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(head, status);
     for (int i = 0; i < n; i++) {
       const float d = i - pos;
@@ -707,14 +708,14 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
         fill(x + 8, cy0 - grow + 1, cw - 16, 1, 7);
         fg = 7;
       }
-      S->text_font(S->gfx_font(L.font));
+      S->text->use(S->text->font(L.font));
       const int label_w = cw - 8;
       std::string first, last = c.title;
-      if (S->text_width(c.title.c_str()) > label_w) {
+      if (S->text->width(c.title.c_str()) > label_w) {
         for (size_t space = c.title.rfind(' '); space != std::string::npos && space > 0;
              space = c.title.rfind(' ', space - 1)) {
           const std::string prefix = c.title.substr(0, space);
-          if (S->text_width(prefix.c_str()) <= label_w) {
+          if (S->text->width(prefix.c_str()) <= label_w) {
             first = prefix;
             last = c.title.substr(space + 1);
             break;
@@ -723,30 +724,30 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
       }
       const int icy = cy0 + (L.compact ? 16 : 32) + (on ? bob : 0) - (first.empty() ? 0 : L.font->h / 2);
       if (!c.glyph.empty()) {
-        S->text_font(S->gfx_font(L.large));
+        S->text->use(S->text->font(L.large));
         text(c.glyph, x + cw / 2, icy - L.large->h / 2, fg, ARC_ALIGN_CENTER);
       } else {
         icon(c.icon, x + cw / 2 + OX, icy, isz, fg, L.mono ? (focus ? 7 : 0) : (focus ? c.color : 5));
       }
-      S->text_font(S->gfx_font(L.font));
+      S->text->use(S->text->font(L.font));
       const int ty = cy0 + ch - (L.compact ? 12 : (c.sub.empty() ? 20 : 25));
       if (!first.empty()) text(first, x + cw / 2, ty - L.font->h - 1, fg, ARC_ALIGN_CENTER);
       text(fit(last, label_w), x + cw / 2, ty, fg, ARC_ALIGN_CENTER);
       if (!c.sub.empty() && !L.compact) {
-        S->text_font(S->gfx_font(L.small));
+        S->text->use(S->text->font(L.small));
         text(fit(c.sub, cw - 8), x + cw / 2, ty + L.font->h + 2, 6, ARC_ALIGN_CENTER);
-        S->text_font(S->gfx_font(L.font));
+        S->text->use(S->text->font(L.font));
       }
     }
     // page dots
     const int dy = L.h - (L.compact ? 4 : 9), gap = L.compact ? 5 : 8;
     for (int i = 0; i < n; i++) {
       const int dx = L.w / 2 + (2 * i - (n - 1)) * gap / 2;
-      if (i == sel) S->gfx_fill_rect(dx - (L.mono ? 2 : 3), dy - 1, L.mono ? 4 : 6, 3, 7);
-      else S->gfx_pixel(dx, dy, L.mono ? 7 : 5), S->gfx_pixel(dx - 1, dy, L.mono ? 0 : 5);
+      if (i == sel) S->gfx->fill_rect(dx - (L.mono ? 2 : 3), dy - 1, L.mono ? 4 : 6, 3, 7);
+      else S->gfx->pixel(dx, dy, L.mono ? 7 : 5), S->gfx->pixel(dx - 1, dy, L.mono ? 0 : 5);
     }
     if (download.active) drawCompanionDownload(download, now);
-    S->gfx_end_frame();
+    S->gfx->end_frame();
   }
 }
 
@@ -823,7 +824,7 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     text_.resize(i);
   };
   for (;;) {
-    S->next_frame();
+    S->core->next_frame();
     if (!H->launchRequest().empty()) return false;
     const uint32_t nav = H->navigation();
     if (nav & ARC_BTN_LEFT) cx = cy == 4 ? (cx + 4) % 5 : (cx + 9) % 10;
@@ -857,29 +858,29 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
       }
     }
 
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(title);
     const ArcFont *kf = L.font;  // the small font has no lowercase: passwords need it
     // the field: prompt, then the end of the text with a blinking cursor
     const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
     if (!L.mono) rbox(2, fy, L.w - 4, fh, 4, 1);
-    S->text_font(S->gfx_font(L.small));
-    const int pw = S->text_width(prompt.c_str()) + 4;
-    S->text_draw(prompt.c_str(), 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
-    S->text_font(S->gfx_font(L.font));
+    S->text->use(S->text->font(L.small));
+    const int pw = S->text->width(prompt.c_str()) + 4;
+    S->text->draw(prompt.c_str(), 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
+    S->text->use(S->text->font(L.font));
     std::string shown = hidden ? std::string(text_.size(), '*') : text_;
     const int room = L.w - 10 - pw - 6;
-    while (!shown.empty() && S->text_width(shown.c_str()) > room) {
+    while (!shown.empty() && S->text->width(shown.c_str()) > room) {
       size_t end = 1;
       while (end < shown.size() && (uint8_t(shown[end]) & 0xc0) == 0x80) ++end;
       shown.erase(0, end);
     }
     const int tx = 5 + pw;
-    const int tw = S->text_draw(shown.c_str(), tx, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
-    if ((S->millis() / 400) % 2) S->gfx_fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
-    if (L.mono) S->gfx_fill_rect(0, fy + fh, L.w, 1, 7);
+    const int tw = S->text->draw(shown.c_str(), tx, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
+    if ((S->core->millis() / 400) % 2) S->gfx->fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
+    if (L.mono) S->gfx->fill_rect(0, fy + fh, L.w, 1, 7);
     // the keys
-    S->text_font(S->gfx_font(kf));
+    S->text->use(S->text->font(kf));
     const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kh = L.compact ? 9 : 13;
     const int kx = (L.w - kw * 10) / 2;
     for (int r = 0; r < 5; r++) {
@@ -896,12 +897,12 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
         if (r < 4 && label[0] == ' ') continue;
         if (on) rbox(x, y, w - 1, kh - 1, L.mono ? 1 : 3, L.mono ? 7 : 12);
         else if (!L.mono) rbox(x, y, w - 1, kh - 1, 3, r == 4 ? 5 : 1);
-        S->text_draw(lab, x + (w - 1) / 2, y + (kh - 1 - kf->h) / 2 + 1, on && L.mono ? 0 : 7,
+        S->text->draw(lab, x + (w - 1) / 2, y + (kh - 1 - kf->h) / 2 + 1, on && L.mono ? 0 : 7,
                      ARC_ALIGN_CENTER);
       }
     }
-    S->text_font(S->gfx_font(L.font));
-    S->gfx_end_frame();
+    S->text->use(S->text->font(L.font));
+    S->gfx->end_frame();
   }
 }
 
@@ -909,25 +910,25 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
 void joinScreen(const std::string &ssid) {
   Enter enter;
   for (;;) {
-    S->next_frame();
+    S->core->next_frame();
     if (!H->launchRequest().empty()) return;
     if (H->navigation() & ARC_BTN_B) return;
     const NetInfo n = H->net();
     if (n.state == NetInfo::CONNECTED && n.ssid == ssid) return notice(T(S_WIFI), netLine(n));
     if (n.state == NetInfo::FAILED)
       return notice(T(S_WIFI), std::string(T(S_CONNECT_FAILED)) + " " + ssid + ".\n" + T(S_WRONG_PASSWORD));
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(T(S_WIFI));
     enter.step();
     const int cy = L.compact ? 26 : 46;
-    const int bob = L.mono ? 0 : int(sinf(float(S->millis() % 1400) * (6.2831853f / 1400)) * 2.0f);
-    if (!L.mono) S->gfx_fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 12 : 22, 3);
+    const int bob = L.mono ? 0 : int(sinf(float(S->core->millis() % 1400) * (6.2831853f / 1400)) * 2.0f);
+    if (!L.mono) S->gfx->fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 12 : 22, 3);
     icon(I_NETWORK, L.w / 2, cy + bob, L.compact ? 18 : 28, 7, L.mono ? 0 : 3);
-    S->text_font(S->gfx_font(L.font));
-    S->text_box((std::string(T(S_CONNECTING)) + " " + ssid + "...").c_str(), 4 + OX, (L.compact ? 40 : 76) + OY, L.w - 8, 7,
+    S->text->use(S->text->font(L.font));
+    S->text->box((std::string(T(S_CONNECTING)) + " " + ssid + "...").c_str(), 4 + OX, (L.compact ? 40 : 76) + OY, L.w - 8, 7,
                 ARC_ALIGN_CENTER);
     OY = 0;
-    S->gfx_end_frame();
+    S->gfx->end_frame();
   }
 }
 
@@ -990,19 +991,19 @@ void wifiScreen() {
 // shown when Settings were left during the download.
 void installScreen() {
   for (;;) {
-    S->next_frame();
+    S->core->next_frame();
     H->navigation();  // keeps the dev console alive; nothing to choose here
     const UpdateInfo u = H->update();
     if (u.state == UpdateInfo::FAILED) {
       notice(T(S_UPDATE_FAILED), u.error);
       return;
     }
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(T(S_SYSTEM_UPDATE));
-    S->text_font(S->gfx_font(L.font));
+    S->text->use(S->text->font(L.font));
     const bool restarting = u.state == UpdateInfo::RESTARTING;
     const int cy = L.h / 2 - (L.mono ? 6 : 10);
-    S->text_draw(restarting ? T(S_RESTARTING) : (std::string(T(S_DOWNLOADING)) + " " + u.version).c_str(), L.w / 2,
+    S->text->draw(restarting ? T(S_RESTARTING) : (std::string(T(S_DOWNLOADING)) + " " + u.version).c_str(), L.w / 2,
                  cy - L.font->h - 4, L.fg, ARC_ALIGN_CENTER);
     const int bw = L.w - (L.mono ? 16 : 30), bx = (L.w - bw) / 2, bh = L.mono ? 7 : 10;
     const int pct = restarting ? 100 : u.progress;
@@ -1011,11 +1012,11 @@ void installScreen() {
     if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 11);
     char b[8];
     snprintf(b, sizeof b, "%d%%", pct);
-    S->text_font(S->gfx_font(L.small));
-    S->text_draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text_box(T(S_DONT_POWER_OFF), 4, cy + bh + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text_font(S->gfx_font(L.font));
-    S->gfx_end_frame();
+    S->text->use(S->text->font(L.small));
+    S->text->draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    S->text->box(T(S_DONT_POWER_OFF), 4, cy + bh + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    S->text->use(S->text->font(L.font));
+    S->gfx->end_frame();
   }
 }
 
@@ -1071,7 +1072,7 @@ void updateScreen() {
 bool storeInstallScreen(const StoreGame &g) {
   H->storeInstall(g.id);
   for (int frames = 0;; frames++) {
-    S->next_frame();
+    S->core->next_frame();
     H->navigation();
     const StoreInfo st = H->store();
     if (frames > 2 && st.job_id == g.id && st.job == StoreInfo::JOB_DONE) {
@@ -1082,11 +1083,11 @@ bool storeInstallScreen(const StoreGame &g) {
       notice(T(S_INSTALL_FAILED), st.job_error);
       return false;
     }
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(T(S_STORE));
-    S->text_font(S->gfx_font(L.font));
+    S->text->use(S->text->font(L.font));
     const int cy = L.h / 2 - (L.mono ? 4 : 8);
-    S->text_draw(fit(std::string(T(S_INSTALLING)) + " " + g.title, L.w - 8).c_str(), L.w / 2, cy - L.font->h - 4,
+    S->text->draw(fit(std::string(T(S_INSTALLING)) + " " + g.title, L.w - 8).c_str(), L.w / 2, cy - L.font->h - 4,
                  L.fg, ARC_ALIGN_CENTER);
     const int bw = L.w - (L.mono ? 16 : 30), bx = (L.w - bw) / 2, bh = L.mono ? 7 : 10;
     const int pct = st.job_id == g.id ? st.progress : 0;
@@ -1095,10 +1096,10 @@ bool storeInstallScreen(const StoreGame &g) {
     if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
     char b[8];
     snprintf(b, sizeof b, "%d%%", pct);
-    S->text_font(S->gfx_font(L.small));
-    S->text_draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text_font(S->gfx_font(L.font));
-    S->gfx_end_frame();
+    S->text->use(S->text->font(L.small));
+    S->text->draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+    S->text->use(S->text->font(L.font));
+    S->gfx->end_frame();
   }
 }
 
@@ -1140,7 +1141,7 @@ std::string openSystemApp(const char *id, const char *title) {
     }
     if (!waiting) {  // the catalog lists the Store app: fetch it
       H->storeRefresh();
-      requestedAt = S->millis();
+      requestedAt = S->core->millis();
       waiting = true;
       frames = 0;
     } else if (frames > 2 && (st.state == StoreInfo::FAILED ||
@@ -1150,23 +1151,23 @@ std::string openSystemApp(const char *id, const char *title) {
     } else if (frames > 2 && st.state == StoreInfo::READY) {
       notice(title, T(S_STORE_MISSING));
       return "";
-    } else if (S->millis() - requestedAt >= kCatalogTimeoutMs) {
-      S->log("[store] launcher timed out waiting for the catalog\n");
+    } else if (S->core->millis() - requestedAt >= kCatalogTimeoutMs) {
+      S->core->log("[store] launcher timed out waiting for the catalog\n");
       notice(T(S_STORE_FAILED), T(S_STORE_TIMEOUT));
       return "";
     }
-    S->next_frame();
+    S->core->next_frame();
     if (!H->launchRequest().empty() || (H->navigation() & ARC_BTN_B)) return "";
     // Keep polling input at the UI frame rate, but leave the system core time
     // for networking instead of converting the same panel image every frame.
-    const uint32_t now = S->millis();
+    const uint32_t now = S->core->millis();
     if (frames && now - lastDrawAt < kLoadingRedrawMs) continue;
     lastDrawAt = now;
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar(T(S_STORE));
-    S->text_font(S->gfx_font(L.font));
-    S->text_draw(T(S_LOADING_STORE), L.w / 2, L.h / 2 - L.font->h / 2, L.fg, ARC_ALIGN_CENTER);
-    S->gfx_end_frame();
+    S->text->use(S->text->font(L.font));
+    S->text->draw(T(S_LOADING_STORE), L.w / 2, L.h / 2 - L.font->h / 2, L.fg, ARC_ALIGN_CENTER);
+    S->gfx->end_frame();
   }
 }
 
@@ -1326,7 +1327,7 @@ int localMinutes(int64_t unix_time, int language) {
   return hour * 60 + utc.tm_min;
 }
 
-std::string run(const SystemApi *sys, LauncherHost &host) {
+std::string run(const ArcSys *sys, LauncherHost &host) {
   L.font = nullptr;
   S = sys;
   H = &host;
@@ -1347,9 +1348,9 @@ std::string run(const SystemApi *sys, LauncherHost &host) {
   return home();
 }
 
-void showBoot(const SystemApi *sys) {
-  if (sys->gfx_begin(ARC_GFX_MONO) != 0) return;
-  sys->gfx_clear(0);
+void showBoot(const ArcSys *sys) {
+  if (engine::gfxBegin(128, 64, 4) != 0) return;
+  sys->gfx->clear(0);
   // The same pixel A as the Arclet web wordmark.
   constexpr const char *mark[] = {
       "...####...", "..######..", "..######..", ".###..###.",
@@ -1358,30 +1359,28 @@ void showBoot(const SystemApi *sys) {
   constexpr int scale = 3;
   for (int y = 0; y < 8; ++y)
     for (int x = 0; x < 10; ++x)
-      if (mark[y][x] == '#') sys->gfx_fill_rect(49 + x * scale, 11 + y * scale, scale, scale, 7);
-  sys->text_font(ARC_FONT_LARGE);
-  sys->text_draw("Arclet", 64, 41, 7, ARC_ALIGN_CENTER);
-  uint8_t mono[128 * 64 / 8];
-  engine::frameToMono(engine::gfxSwap(), mono);
-  sys->present_mono(mono);
+      if (mark[y][x] == '#') sys->gfx->fill_rect(49 + x * scale, 11 + y * scale, scale, scale, 7);
+  sys->text->use(ARC_FONT_LARGE);
+  sys->text->draw("Arclet", 64, 41, 7, ARC_ALIGN_CENTER);
+  sys->gfx->end_frame();
   engine::gfxShutdown();
 }
 
-void beginText(const SystemApi *sys, LauncherHost &host) {
+void beginText(const ArcSys *sys, LauncherHost &host) {
   S = sys;
   H = &host;
   OX = OY = 0;
   setupLook();
 }
 
-void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text) {
+void showText(const ArcSys *sys, LauncherHost &host, const char *title, const char *text) {
   S = sys;
   H = &host;
   if (!L.font) setupLook();
-  S->gfx_clear(L.bg);
+  S->gfx->clear(L.bg);
   statusBar(title);
-  S->text_box(text, L.pad, L.bar_h + 4, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
-  S->gfx_end_frame();
+  S->text->box(text, L.pad, L.bar_h + 4, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
+  S->gfx->end_frame();
 }
 
 bool confirmTest(const std::string &game,const std::string &pin) {
@@ -1414,7 +1413,7 @@ void testDownloadFailed(const std::string &game, int status) {
   notice(game, message);
 }
 
-int chooseCloud(const SystemApi *sys, LauncherHost &host, const std::string &id, const std::string &remote) {
+int chooseCloud(const ArcSys *sys, LauncherHost &host, const std::string &id, const std::string &remote) {
   S=sys;
   H=&host;
   setupLook();
@@ -1423,7 +1422,7 @@ int chooseCloud(const SystemApi *sys, LauncherHost &host, const std::string &id,
                 {T(S_BACK),ua?"Локальна":"Local",ua?"Хмара":"Cloud"},0);
 }
 
-bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts) {
+bool askOnline(const ArcSys *sys, LauncherHost &host, const std::string &title, const std::string &hosts) {
   // HOME has already released its canvas; the permission prompt owns a fresh
   // temporary UI session and gives the memory back before the game is loaded.
   engine::beginGame();
@@ -1444,7 +1443,7 @@ bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &titl
 
 const char *uiText(int lang, int id) { return tr(lang, Str(id)); }
 
-bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
+bool prepareJavaRuntime(const ArcSys *sys, LauncherHost &host) {
   S = sys;
   H = &host;
   setupLook();
@@ -1452,12 +1451,12 @@ bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
 
   // An installed runtime is usable offline. Give Wi-Fi a chance to reconnect
   // after the previous game and never offer a version from a stale catalog.
-  const uint32_t start = S->millis();
+  const uint32_t start = S->core->millis();
   bool refreshing = false;
   StoreGame update;
   for (;;) {
     const auto net = H->net();
-    const uint32_t elapsed = S->millis() - start;
+    const uint32_t elapsed = S->core->millis() - start;
     if (net.state == NetInfo::CONNECTED) {
       const auto st = H->store();
       if (!refreshing) {
@@ -1474,14 +1473,14 @@ bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host) {
       return true;
     }
     if (elapsed >= 10000) return true;
-    S->next_frame();
+    S->core->next_frame();
     if (!H->launchRequest().empty()) return false;
     if (H->navigation() & ARC_BTN_B) return true;
-    S->gfx_clear(L.bg);
+    S->gfx->clear(L.bg);
     statusBar("Java ME");
-    S->text_font(S->gfx_font(L.font));
-    S->text_box(T(S_CHECKING), L.pad, L.h / 2, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
-    S->gfx_end_frame();
+    S->text->use(S->text->font(L.font));
+    S->text->box(T(S_CHECKING), L.pad, L.h / 2, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
+    S->gfx->end_frame();
   }
   if (!update.id.empty() &&
       dialog("Java ME", fmt(S_UPDATE_AVAILABLE, update.version), {T(S_UPDATE_GAME), T(S_PLAY)}, 0) == 0) {

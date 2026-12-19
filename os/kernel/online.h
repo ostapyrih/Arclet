@@ -1,6 +1,6 @@
 // Online API for games (spec 7.4): network state, time, HTTPS to the hosts a game
 // listed, and storage for content it downloads. A game reaches the network only if
-// its manifest uses ARC_FEAT_NET and the player allowed it on the first start.
+// its manifest has the net permission (ARC_PERMIT_NET) and the player allowed it on the first start.
 #pragma once
 #include <stdint.h>
 
@@ -16,7 +16,7 @@ void beginGame(const ArcManifest &m);  // before game_main: whose rules apply
 void endGame();
 void eraseContent(const char *game_id);  // with the game
 
-// SystemApi
+// ArcSys
 int status();
 uint32_t timeUnix();
 int32_t httpGet(const char *url, void *buf, uint32_t size, int32_t *status);

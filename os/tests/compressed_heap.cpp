@@ -17,11 +17,11 @@ static_assert(kSprites > 0 && kSprites <= UINT8_MAX, "sprite IDs must fit in the
 
 class SpriteCache {
  public:
-  explicit SpriteCache(const SystemApi *sys) : sys_(sys) {}
-  ~SpriteCache() { if (arena_) sys_->memory_free(arena_); }
+  explicit SpriteCache(const ArcSys *sys) : sys_(sys) {}
+  ~SpriteCache() { if (arena_) sys_->memory->free(arena_); }
 
   bool init() {
-    mapped_ = sys_->resource_map();
+    mapped_ = sys_->resources->map();
     if (kMode == Mode::Mapped) return mapped_ != nullptr;
     if (mapped_) return false;  // The read/eviction baselines must use the file path.
     if (kMode == Mode::Raw || kMode == Mode::Evict) {
@@ -107,15 +107,15 @@ class SpriteCache {
     return true;
   }
 
-  uint8_t *allocate(unsigned bytes) { return static_cast<uint8_t *>(sys_->memory_alloc(bytes, 0)); }
+  uint8_t *allocate(unsigned bytes) { return static_cast<uint8_t *>(sys_->memory->alloc(bytes, 0)); }
   uint16_t *index() const { return reinterpret_cast<uint16_t *>(arena_); }
   uint8_t *scratch() const { return arena_ + kIndexBytes; }
   uint8_t *payload() const { return scratch() + kSpriteBytes; }
   bool read(unsigned offset, uint8_t *buf, unsigned size) const {
-    return sys_->resource_read(offset, buf, size) == int32_t(size);
+    return sys_->resources->read(offset, buf, size) == int32_t(size);
   }
 
-  const SystemApi *sys_;
+  const ArcSys *sys_;
   uint8_t *arena_ = nullptr;
   const uint8_t *mapped_ = nullptr;
   uint8_t slots_[kSlots] = {};
@@ -123,23 +123,23 @@ class SpriteCache {
 };
 }
 
-extern "C" int game_main(const SystemApi *sys) {
+extern "C" int game_main(const ArcSys *sys) {
   constexpr unsigned caps = ARC_CAP_PACKAGE_RESOURCES | ARC_CAP_GAME_MEMORY;
-  if ((sys->caps()->flags & caps) != caps || sys->resource_size() != kRawBytes) return -2;
+  if ((sys->core->caps()->flags & caps) != caps || sys->resources->size() != kRawBytes) return -2;
   if (sys->gfx_begin(sys->display_class() == ARC_DISPLAY_MONO ? ARC_GFX_MONO : ARC_GFX_COLOR16))
     return -3;
   ArcMemoryStats before, loaded;
-  sys->memory_stats(&before);
+  sys->memory->stats(&before);
   uint32_t access[kFrames], draw[kFrames];
   bool restored[kFrames];
   uint32_t checksum = 2166136261u;
   char line[160];
   {
     SpriteCache cache(sys);
-    const uint32_t start = sys->micros();
+    const uint32_t start = sys->core->micros();
     if (!cache.init()) return -4;
-    const uint32_t init = sys->micros() - start;
-    sys->memory_stats(&loaded);
+    const uint32_t init = sys->core->micros() - start;
+    sys->memory->stats(&loaded);
     if (loaded.external.used != before.external.used ||
         cache.open(kSprites, 0, 1) || cache.open(0, kSpriteBytes - 1, 2)) return -5;
     for (unsigned frame = 0; frame < kFrames; ++frame) {
@@ -150,39 +150,39 @@ extern "C" int game_main(const SystemApi *sys) {
       const unsigned offset = frame % 4 >= 2 ? kWindow : 0;
       // Recover before drawing; the renderer holds the view until it is done.
       const unsigned previous_restores = cache.restores;
-      const uint32_t recovery = sys->micros();
+      const uint32_t recovery = sys->core->micros();
       const uint8_t *sprite = cache.open(id, offset, kSpriteBytes - offset);
-      access[frame] = sys->micros() - recovery;
+      access[frame] = sys->core->micros() - recovery;
       restored[frame] = cache.restores != previous_restores;
       if (!sprite || cache.open((id + 1) % kSprites, 0, 1)) return -6;
-      const uint32_t render = sys->micros();
-      sys->gfx_clear(0);
+      const uint32_t render = sys->core->micros();
+      sys->gfx->clear(0);
       for (unsigned column = offset; column < kSpriteBytes; ++column) {
         const uint8_t pixels = sprite[column - offset];
         checksum = (checksum ^ pixels) * 16777619u;
         for (unsigned bit = 0; bit < 8; ++bit) {
-          if (pixels & (1u << bit)) sys->gfx_pixel(column % 16, column / 16 * 8 + bit, 1);
+          if (pixels & (1u << bit)) sys->gfx->pixel(column % 16, column / 16 * 8 + bit, 1);
         }
       }
       cache.close();
-      sys->gfx_end_frame();
-      draw[frame] = sys->micros() - render;
-      sys->delay_ms(5);
+      sys->gfx->end_frame();
+      draw[frame] = sys->core->micros() - render;
+      sys->core->delay_ms(5);
     }
     snprintf(line, sizeof line, "heapbench result %u %u %u %u %u %u %u",
              unsigned(checksum), unsigned(loaded.internal.used - before.internal.used),
              unsigned(loaded.internal.peak), unsigned(before.internal.used), unsigned(init),
              cache.packed, cache.restores);
-    sys->log(line);
+    sys->core->log(line);
     for (unsigned i = 0; i < kFrames; ++i) {
       snprintf(line, sizeof line, "heapbench sample %u %u %u",
                unsigned(access[i]), unsigned(draw[i]), unsigned(restored[i]));
-      sys->log(line);
+      sys->core->log(line);
     }
-    sys->log("heapbench HOME");
-    while (!sys->should_exit()) sys->delay_ms(5);
+    sys->core->log("heapbench HOME");
+    while (!sys->core->should_exit()) sys->core->delay_ms(5);
   }
   ArcMemoryStats after;
-  sys->memory_stats(&after);
+  sys->memory->stats(&after);
   return after.internal.used == before.internal.used ? 0 : -7;
 }

@@ -44,8 +44,8 @@ void sdlShow();  // defined below, outside the anonymous namespace
 #endif
 
 extern "C" {
-const SystemApi *arc_sys;
-int game_main(const SystemApi *sys);
+const ArcSys *arc_sys;
+int game_main(const ArcSys *sys);
 #ifdef ARCLET_SIM_R3D
 const ArcRender3d *arc_driver_main(const ArcDriverHost *host);
 #endif
@@ -187,7 +187,7 @@ uint16_t pButtons() {
 #ifdef ARCLET_SIM_LAUNCHER
   // Count the preceding UI tick even if HOME kept its previous picture.
   // Process input only after accounting for that tick's final picture.
-  const uint32_t tick = engine::api().frame_count();
+  const uint32_t tick = engine::sys().core->frame_count();
   if (tick > 0 && uint32_t(g_frame) < tick - 1) advanceFrame();
 #endif
   if (O.window) {
@@ -253,7 +253,7 @@ void pPresentMono(const uint8_t *f) {
   showFrame();
 }
 void pPresentFrame(const engine::FrameRef &f) {
-  const int s = engine::fitScale(f.w, f.h, g_w, g_h);
+  const int s = engine::frameScale(f, g_w, g_h);
   for (int y = 0; y < g_h; y++) engine::frameRowRgb565(f, y, g_w, g_h, s, 0, &g_screen[size_t(y) * g_w]);
   showFrame();
 }
@@ -587,7 +587,7 @@ size_t heapBytes(const std::string &arg) {
 const void *(*arclet_sim_system_app)() = nullptr;
 
 #ifdef ARCLET_SIM_MATCH
-#include "kernel/legacy_service_ops.h"
+#include "engine/service_ops.h"
 static int sessionFD = -1;
 static int controlAction;
 static arclet::Match runtimeCandidate;
@@ -595,21 +595,21 @@ static bool runtimeWaiting;
 static uint32_t runtimeStart;
 static ArcInstanceResult runtimeAdmission;
 static int32_t simSession(int32_t op,uint32_t,ArcLocal *msg) {
-  if (op==ARC_MATCH_POLL || op==ARC_MATCH_SEND) return onlineMatch.poll(op,*msg,pMillis());
-  if (op==ARC_SESSION_BEGIN && !controlAction) {
+  if (op==ARC_OP_MATCH_POLL || op==ARC_OP_MATCH_SEND) return onlineMatch.poll(op,*msg,pMillis());
+  if (op==ARC_OP_SESSION_BEGIN && !controlAction) {
     ArcSessionRequest req;
     memcpy(&req,msg->data,sizeof req);
-    if (req.limit>128 || !req.action || req.action>ARC_INSTANCE_TRANSFER || (req.action>=ARC_WORLD_LIST && req.action<=ARC_WORLD_JOIN) || arclet::retiredDataOp(req.action)) return -1;
+    if (req.limit>128 || !arcSessionActionKnown(req.action)) return -1;
     int bytes=sizeof req+(req.action==ARC_GAME_RPC ? req.limit : req.action>=ARC_QUEUE_JOIN ? 65 : 0);
     if (send(sessionFD,msg->data,bytes,MSG_DONTWAIT)!=bytes) return -1;
     controlAction=req.action;
     return 0;
   }
-  if (op!=ARC_SESSION_RESULT || !controlAction) return -1;
+  if (op!=ARC_OP_SESSION_RESULT || !controlAction) return -1;
   if (runtimeWaiting) {
     ArcLocal packet{};
     uint32_t now=pMillis();
-    runtimeCandidate.poll(ARC_MATCH_POLL,packet,now);
+    runtimeCandidate.poll(ARC_OP_MATCH_POLL,packet,now);
     if (packet.state==ARC_LOCAL_PLAYING) {
       onlineMatch.take(runtimeCandidate);
       memcpy(msg->data,&runtimeAdmission,sizeof runtimeAdmission);
@@ -715,7 +715,7 @@ int main(int argc, char **argv) {
     if (!onlineMatch.open(host ? host : "arclet.ostapyrih.com", ticket, pMillis())) return 1;
     unsetenv("ARCLET_MATCH_TICKET");
     p.local = [](int32_t op, uint32_t, ArcLocal *info) -> int32_t {
-      return op == ARC_MATCH_POLL || op == ARC_MATCH_SEND ? onlineMatch.poll(op,*info,pMillis()) : -1;
+      return op == ARC_OP_MATCH_POLL || op == ARC_OP_MATCH_SEND ? onlineMatch.poll(op,*info,pMillis()) : -1;
     };
   }
 #endif
@@ -735,7 +735,7 @@ int main(int argc, char **argv) {
     auto key = std::string("#ach-") + code;
     uint32_t old = 0;
     if (pNamedRead(key.c_str(), 0, &old, sizeof old) == sizeof old && old >= progress) return 0;
-    if (arc_save_write(&engine::api(), key.c_str(), &progress, sizeof progress) != 0) return -1;
+    if (arc_save_write(&engine::sys(), key.c_str(), &progress, sizeof progress) != 0) return -1;
     return progress == goal ? 1 : 0;
   };
   p.system_app = arclet_sim_system_app;
@@ -763,7 +763,7 @@ int main(int argc, char **argv) {
 #endif
   engine::bind(p);
   engine::beginGame();
-  arc_sys = &engine::api();
+  arc_sys = &engine::sys();
 #ifdef ARCLET_SIM_R3D
   // A board loads the 3D driver module next to the game; here it is linked in.
   if (p.display_class == ARC_DISPLAY_COLOR && !engine::render3dAttach(arc_driver_main))

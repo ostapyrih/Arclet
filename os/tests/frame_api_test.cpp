@@ -13,7 +13,7 @@ FrameRef shown;
 uint8_t mono_frame[1024];
 uint32_t display = ARC_DISPLAY_COLOR;
 
-const SystemApi &start(uint32_t mode) {
+const ArcSys &start(uint32_t mode) {
   arclet::engine::Platform platform{};
   platform.display_class = display;
   platform.millis = [] { return 0u; };
@@ -23,7 +23,7 @@ const SystemApi &start(uint32_t mode) {
   platform.present_mono = [](const uint8_t *f) { std::memcpy(mono_frame, f, sizeof mono_frame); };
   arclet::engine::bind(platform);
   arclet::engine::beginGame();
-  const SystemApi &api = arclet::engine::api();
+  const ArcSys &api = arclet::engine::sys();
   assert(api.gfx_begin(mode) == 0);
   return api;
 }
@@ -41,23 +41,23 @@ const uint8_t kCells[] = {0, 1, ARC_NO_COLOR, 1};
 }  // namespace
 
 int main() {
-  const SystemApi &api = start(ARC_GFX_COLOR16);
+  const ArcSys &api = start(ARC_GFX_COLOR16);
 
   // Registering the same data gives the same number; bad data is refused.
-  const int32_t arrow = api.gfx_image(&kSprite);
-  assert(arrow > 0 && api.gfx_image(&kSprite) == arrow);
+  const int32_t arrow = api.gfx->image(&kSprite);
+  assert(arrow > 0 && api.gfx->image(&kSprite) == arrow);
   const ArcSprite bad{0, 2, 4, 0, 1, kArrow};
-  assert(api.gfx_image(&bad) == ARC_GFX_EINVAL && api.gfx_image(nullptr) == ARC_GFX_EINVAL);
+  assert(api.gfx->image(&bad) == ARC_GFX_EINVAL && api.gfx->image(nullptr) == ARC_GFX_EINVAL);
 
   // Draw by number, with the camera, transparency and a flip.
-  api.gfx_clear(9);
-  api.gfx_camera(10, 0);
-  api.gfx_draw(arrow, 0, 20, 5, 0);
-  api.gfx_camera(0, 0);
-  api.gfx_draw(arrow, 1, 30, 5, ARC_FLIP_X);
-  api.gfx_draw(arrow + 1, 0, 0, 0, 0);  // unknown number: nothing
-  api.gfx_draw(arrow, 2, 0, 0, 0);      // no such frame: nothing
-  api.gfx_end_frame();
+  api.gfx->clear(9);
+  api.gfx->camera(10, 0);
+  api.gfx->draw(arrow, 0, 20, 5, 0);
+  api.gfx->camera(0, 0);
+  api.gfx->draw(arrow, 1, 30, 5, ARC_FLIP_X);
+  api.gfx->draw(arrow + 1, 0, 0, 0, 0);  // unknown number: nothing
+  api.gfx->draw(arrow, 2, 0, 0, 0);      // no such frame: nothing
+  api.gfx->end_frame();
   assert(at(shown, 10, 5) == 9 && at(shown, 11, 5) == 1 && at(shown, 13, 6) == 7);  // 0 is transparent
   assert(at(shown, 30, 5) == 11 && at(shown, 33, 5) == 8);                         // flipped frame 1
   assert(at(shown, 0, 0) == 9);
@@ -65,44 +65,44 @@ int main() {
   // A tilemap needs an image whose size matches the map's tiles.
   const ArcTilemap map{2, 2, 4, 2, kCells};
   const ArcTilemap wrong{2, 2, 8, 8, kCells};
-  api.gfx_clear(9);
-  api.gfx_tilemap(arrow, &wrong, 0, 0);
-  api.gfx_end_frame();
+  api.gfx->clear(9);
+  api.gfx->tilemap(arrow, &wrong, 0, 0);
+  api.gfx->end_frame();
   assert(at(shown, 1, 0) == 9);
-  api.gfx_clear(9);
-  api.gfx_tilemap(arrow, &map, 0, 0);
-  api.gfx_end_frame();
+  api.gfx->clear(9);
+  api.gfx->tilemap(arrow, &map, 0, 0);
+  api.gfx->end_frame();
   assert(at(shown, 1, 0) == 1 && at(shown, 4, 0) == 8 && at(shown, 1, 2) == 9 && at(shown, 4, 2) == 8);
 
   // An RGB565 surface lives in the game's memory and maps to the nearest palette colour.
   uint8_t *pixels = nullptr;
-  const int32_t surface = api.gfx_surface(3, 2, ARC_PIXELS_RGB565, ARC_NO_COLOR, &pixels);
+  const int32_t surface = api.gfx->surface(3, 2, ARC_PIXELS_RGB565, ARC_NO_COLOR, &pixels);
   assert(surface > 0 && surface != arrow && pixels);
   auto *rgb = reinterpret_cast<uint16_t *>(pixels);
   const uint16_t red = 0xF800, white = 0xFFFF;
   rgb[0] = red;
   rgb[5] = white;
-  api.gfx_touch(surface);
-  api.gfx_clear(0);
-  api.gfx_draw(surface, 0, 50, 50, 0);
-  api.gfx_end_frame();
+  api.gfx->touch(surface);
+  api.gfx->clear(0);
+  api.gfx->draw(surface, 0, 50, 50, 0);
+  api.gfx->end_frame();
   assert(at(shown, 50, 50) == 8);                               // the default palette's red
   assert(at(shown, 52, 51) == 7);                               // white
-  assert(api.gfx_surface(0, 2, ARC_PIXELS_INDEX8, 0, &pixels) == ARC_GFX_EINVAL && !pixels);
-  assert(api.gfx_surface(2, 2, 3, 0, &pixels) == ARC_GFX_EINVAL);
-  api.gfx_release(surface);
-  api.gfx_clear(0);
-  api.gfx_draw(surface, 0, 50, 50, 0);  // released: nothing
-  api.gfx_end_frame();
+  assert(api.gfx->surface(0, 2, ARC_PIXELS_INDEX8, 0, &pixels) == ARC_GFX_EINVAL && !pixels);
+  assert(api.gfx->surface(2, 2, 3, 0, &pixels) == ARC_GFX_EINVAL);
+  api.gfx->release(surface);
+  api.gfx->clear(0);
+  api.gfx->draw(surface, 0, 50, 50, 0);  // released: nothing
+  api.gfx->end_frame();
   assert(at(shown, 50, 50) == 0);
 
   // An indexed surface keeps its transparent colour.
-  const int32_t paint = api.gfx_surface(2, 1, ARC_PIXELS_INDEX8, 0, &pixels);
+  const int32_t paint = api.gfx->surface(2, 1, ARC_PIXELS_INDEX8, 0, &pixels);
   assert(paint > 0);
   pixels[1] = 12;
-  api.gfx_clear(3);
-  api.gfx_draw(paint, 0, 5, 5, 0);
-  api.gfx_end_frame();
+  api.gfx->clear(3);
+  api.gfx->draw(paint, 0, 5, 5, 0);
+  api.gfx->end_frame();
   assert(at(shown, 5, 5) == 3 && at(shown, 6, 5) == 12);
 
   // The table has room for ARC_GFX_IMAGES numbers.
@@ -110,70 +110,70 @@ int main() {
   int added = 0;
   for (int i = 0; i < ARC_GFX_IMAGES; i++) {
     filled[i] = kSprite;
-    if (api.gfx_image(&filled[i]) > 0) added++;
+    if (api.gfx->image(&filled[i]) > 0) added++;
   }
   assert(added == ARC_GFX_IMAGES - 2);  // arrow and paint already hold two
   ArcSprite extra = kSprite;
-  assert(api.gfx_image(&extra) == ARC_GFX_EFULL);
+  assert(api.gfx->image(&extra) == ARC_GFX_EFULL);
 
   // Fonts are numbers too; the built-in ones are 1..3.
-  assert(api.font_data(ARC_FONT_SMALL) && api.font_data(ARC_FONT_LARGE) && !api.font_data(0) &&
-         !api.font_data(ARC_GFX_FONTS + 1));
-  const ArcFont *main_font = api.font_data(ARC_FONT_MAIN);
-  assert(api.gfx_font(main_font) == ARC_FONT_MAIN);
+  assert(api.text->font_data(ARC_FONT_SMALL) && api.text->font_data(ARC_FONT_LARGE) && !api.text->font_data(0) &&
+         !api.text->font_data(ARC_GFX_FONTS + 1));
+  const ArcFont *main_font = api.text->font_data(ARC_FONT_MAIN);
+  assert(api.text->font(main_font) == ARC_FONT_MAIN);
   ArcFont copy = *main_font;
-  const int32_t own = api.gfx_font(&copy);
-  assert(own > ARC_FONT_LARGE && api.font_data(own) == &copy);
-  api.text_font(own);
-  assert(api.text_width("AB") > 0);
+  const int32_t own = api.text->font(&copy);
+  assert(own > ARC_FONT_LARGE && api.text->font_data(own) == &copy);
+  api.text->use(own);
+  assert(api.text->width("AB") > 0);
 
   // Effects: the caps say which ones this board shows.
-  const ArcCaps *caps = api.caps();
+  const ArcCaps *caps = api.core->caps();
   assert(caps->render == ARC_RENDER_SOFTWARE && caps->images == ARC_GFX_IMAGES);
   assert(caps->effects == ((1u << ARC_FX_SCANLINES) | (1u << ARC_FX_PIXELATE)));
-  assert(api.gfx_effect(ARC_FX_SCANLINES, 128) == 0 && api.gfx_effect(ARC_FX_PIXELATE, 4) == 0);
-  assert(api.gfx_effect(9, 1) == ARC_GFX_EUNSUPPORTED);
-  api.gfx_clear(7);
-  api.gfx_fill_rect(0, 0, 1, 1, 8);
-  api.gfx_end_frame();
+  assert(api.gfx->effect(ARC_FX_SCANLINES, 128) == 0 && api.gfx->effect(ARC_FX_PIXELATE, 4) == 0);
+  assert(api.gfx->effect(9, 1) == ARC_GFX_EUNSUPPORTED);
+  api.gfx->clear(7);
+  api.gfx->fill_rect(0, 0, 1, 1, 8);
+  api.gfx->end_frame();
   assert(shown.scanlines == 128 && shown.pixelate == 4);
   uint16_t row[160];
   arclet::engine::frameRowRgb565(shown, 0, 160, 120, 1, 0, row);
   assert(row[1] == shown.palette[8] && row[4] == shown.palette[7]);  // a 4-pixel block shows its corner
   arclet::engine::frameRowRgb565(shown, 1, 160, 120, 1, 0, row);
   assert(row[4] != shown.palette[7] && row[4] != 0);          // every other row is darkened
-  api.gfx_effect(ARC_FX_SCANLINES, 0);
-  api.gfx_effect(ARC_FX_PIXELATE, 0);
+  api.gfx->effect(ARC_FX_SCANLINES, 0);
+  api.gfx->effect(ARC_FX_PIXELATE, 0);
 
   // gfx_pick answers from the last shown frame, topmost first, by geometry.
-  api.gfx_clear(0);
-  api.gfx_tag(1);
-  api.gfx_fill_rect(0, 0, 40, 40, 3);
-  api.gfx_tag(2);
-  api.gfx_fill_circle(60, 20, 5, 4);
-  api.gfx_tag(3);
-  api.gfx_draw(arrow, 0, 10, 10, 0);
-  api.gfx_tag(0);
-  api.gfx_fill_rect(100, 100, 10, 10, 5);  // untagged
-  assert(api.gfx_pick(11, 10) == 0);       // nothing shown yet
-  api.gfx_end_frame();
-  assert(api.gfx_pick(11, 10) == 3);       // the arrow's opaque pixel
-  assert(api.gfx_pick(10, 10) == 1);       // its transparent pixel shows the rectangle
-  assert(api.gfx_pick(60, 24) == 2 && api.gfx_pick(66, 20) == 0);
-  assert(api.gfx_pick(105, 105) == 0);
-  api.gfx_clear(0);
-  api.gfx_end_frame();
-  assert(api.gfx_pick(11, 10) == 0);       // the next frame tagged nothing
+  api.gfx->clear(0);
+  api.gfx->tag(1);
+  api.gfx->fill_rect(0, 0, 40, 40, 3);
+  api.gfx->tag(2);
+  api.gfx->fill_circle(60, 20, 5, 4);
+  api.gfx->tag(3);
+  api.gfx->draw(arrow, 0, 10, 10, 0);
+  api.gfx->tag(0);
+  api.gfx->fill_rect(100, 100, 10, 10, 5);  // untagged
+  assert(api.gfx->pick(11, 10) == 0);       // nothing shown yet
+  api.gfx->end_frame();
+  assert(api.gfx->pick(11, 10) == 3);       // the arrow's opaque pixel
+  assert(api.gfx->pick(10, 10) == 1);       // its transparent pixel shows the rectangle
+  assert(api.gfx->pick(60, 24) == 2 && api.gfx->pick(66, 20) == 0);
+  assert(api.gfx->pick(105, 105) == 0);
+  api.gfx->clear(0);
+  api.gfx->end_frame();
+  assert(api.gfx->pick(11, 10) == 0);       // the next frame tagged nothing
 
   // Everything is freed when the game ends; numbers start again.
   arclet::engine::endGame();
-  const SystemApi &again = start(ARC_GFX_COLOR16);
+  const ArcSys &again = start(ARC_GFX_COLOR16);
   assert(again.gfx_image(&kSprite) == 1 && !again.font_data(own));
   arclet::engine::endGame();
 
   // Mono shows pixelation but not scanlines.
   display = ARC_DISPLAY_MONO;
-  const SystemApi &mono = start(ARC_GFX_MONO);
+  const ArcSys &mono = start(ARC_GFX_MONO);
   assert(mono.caps()->effects == (1u << ARC_FX_PIXELATE));
   assert(mono.gfx_effect(ARC_FX_SCANLINES, 100) == ARC_GFX_EUNSUPPORTED);
   assert(mono.gfx_effect(ARC_FX_PIXELATE, 2) == 0);

@@ -106,7 +106,7 @@ class QemuDisplay final : public hal::DisplayDevice {
   }
   void render(const uint8_t *mono, const engine::FrameRef *f) {
     const uint32_t start = hal::micros();
-    const int scale = engine::fitScale(f ? f->w : 128, f ? f->h : 64, width(), height());
+    const int scale = f ? engine::frameScale(*f, width(), height()) : engine::fitScale(128, 64, width(), height());
     const bool capture = diagnostics::beginCapture(width(), height(), "rgb565-be");
     for (int y = 0; y < height(); ++y) {
       auto *row = QemuPanel::pixels() + y * width();

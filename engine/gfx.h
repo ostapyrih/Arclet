@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define ARC_GFX_IMAGES 64  // images and surfaces registered at once (gfx->info().images)
+
 namespace arclet::engine {
 
 // A finished frame handed to the display: read-only until the next present.
@@ -14,12 +16,14 @@ struct FrameRef {
   const uint16_t *palette = nullptr;   // 256 RGB565 entries
   const uint8_t *mono_levels = nullptr;  // 256 brightness levels 0..16
   bool fit_to_panel = false;  // virtual handset frames can require fractional scaling
+  uint8_t scale = 0;          // panel pixels per canvas pixel from the canvas mode; 0 = largest that fits
   uint8_t scanlines = 0;      // ARC_FX_SCANLINES strength, 0 = off (colour panels)
   uint8_t pixelate = 0;       // ARC_FX_PIXELATE block size, 0 = off
 };
 
 // Lifecycle (system side)
-int gfxBegin(uint32_t mode, uint32_t display_class, void *(*allocate)(size_t) = nullptr,
+// A canvas of w x h at 4 or 8 bpp, shown at `scale` (0 = the largest that fits).
+int gfxBegin(int w, int h, int bpp, int scale = 0, void *(*allocate)(size_t) = nullptr,
              void (*release)(void *) = nullptr);
 int gfxBeginUi(int panel_w, int panel_h, void *(*allocate)(size_t) = nullptr,
                void (*release)(void *) = nullptr);     // indexed canvas at native or half resolution
@@ -38,7 +42,7 @@ void gfxFlip();
 bool gfxSystemBegin();
 FrameRef gfxSystemEnd();
 
-// Drawing (SystemApi)
+// Drawing (the gfx interface)
 int gfxWidth();
 int gfxHeight();
 void gfxPalette(uint32_t first, uint32_t count, const uint16_t *rgb565);
@@ -53,7 +57,7 @@ void gfxRect(int x, int y, int w, int h, uint32_t c);
 void gfxFillRect(int x, int y, int w, int h, uint32_t c);
 void gfxCircle(int x, int y, int r, uint32_t c);
 void gfxFillCircle(int x, int y, int r, uint32_t c);
-// Resources and the frame API (SystemApi, PLAN 2.7)
+// Resources and the frame API (PLAN 2.7)
 int32_t gfxImage(const ArcSprite *s);
 int32_t gfxSurface(uint32_t w, uint32_t h, uint32_t format, uint32_t transparent, uint8_t **pixels);
 void gfxTouch(int32_t image);
@@ -63,15 +67,16 @@ void gfxTilemap(int32_t tiles, const ArcTilemap *m, int x, int y);
 int32_t gfxEffect(uint32_t effect, uint32_t strength);
 void gfxTag(uint32_t tag);
 uint32_t gfxPick(int x, int y);
-// The render fields of ArcCaps for this display class.
-void gfxRenderCaps(ArcCaps &c);
+// How this engine draws on a panel of this kind (ARC_PANEL_*): gfx->info().
+void gfxRenderInfo(ArcGfxInfo &info, uint8_t panel);
+void gfxSetPanel(uint8_t panel);  // the panel the game's canvas is shown on
 // Firmware screens draw sprite data directly, without registering it.
 void gfxSprite(const ArcSprite *s, uint32_t frame, int x, int y, uint32_t flags);
 
 // Text
 int32_t gfxFont(const ArcFont *f);         // register; returns a handle
 const ArcFont *fontData(int32_t font);     // handle -> font, NULL if none
-void textFontHandle(int32_t font);         // SystemApi text_font
+void textFontHandle(int32_t font);         // text->use
 const ArcFont *fontBuiltin(uint32_t id);   // ARC_FONT_*, for firmware screens
 void textFont(const ArcFont *f);
 int textDraw(const char *utf8, int x, int y, uint32_t c, uint32_t align);
@@ -80,7 +85,7 @@ int textBox(const char *utf8, int x, int y, int w, uint32_t c, uint32_t align);
 uint32_t utf8Next(const char *&p);  // decodes one code point, advances p
 
 // Conversions used by displays (run on the display core)
-void frameToMono(const FrameRef &f, uint8_t out[1024]);  // 128x64 canvas -> Arduboy layout, dithered
+void frameToMono(const FrameRef &f, uint8_t out[1024]);  // canvas up to 128x64, centred -> Arduboy layout, dithered
 // One output row of `out_w` RGB565 pixels: the frame scaled by `scale`, centred, border elsewhere.
 void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
                     uint16_t *row);
@@ -89,5 +94,9 @@ void monoRowRgb565(const uint8_t *frame, int out_y, int out_w, int out_h, int sc
                    uint16_t bg, uint16_t border, uint16_t *row);
 // Largest integer scale that fits.
 int fitScale(int src_w, int src_h, int out_w, int out_h);
+// The scale a display shows a frame at: the canvas mode's, or the largest that fits.
+inline int frameScale(const FrameRef &f, int out_w, int out_h) {
+  return f.scale && f.w * f.scale <= out_w && f.h * f.scale <= out_h ? f.scale : fitScale(f.w, f.h, out_w, out_h);
+}
 
 }  // namespace arclet::engine

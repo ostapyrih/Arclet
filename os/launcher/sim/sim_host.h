@@ -18,7 +18,7 @@
 #include "launcher/launcher.h"
 
 namespace arclet::launcher::sim {
-inline const SystemApi *g_sys;
+inline const ArcSys *g_sys;
 
 
 class SimHost : public LauncherHost {
@@ -129,7 +129,7 @@ class SimHost : public LauncherHost {
   uint32_t navigation() override {
     frame++;
     tick();
-    return g_sys->buttons_pressed();
+    return g_sys->input->pressed();
   }
   void tick() {
     if (pd.pairing && frame - pad_at > 60) pd.pairing = false, pd.connecting = true;
@@ -314,7 +314,7 @@ class SimHost : public LauncherHost {
   int battery() override { return 87; }
   int64_t unixTime() override {
     // A repeatable clock for screenshots and headless runs.
-    return n.state == NetInfo::CONNECTED ? 1797338040 + g_sys->millis() / 1000 : 0;
+    return n.state == NetInfo::CONNECTED ? 1797338040 + g_sys->core->millis() / 1000 : 0;
   }
 };
 }  // namespace arclet::launcher::sim

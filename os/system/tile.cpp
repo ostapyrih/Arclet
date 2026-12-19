@@ -84,7 +84,7 @@ int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v
 }  // namespace
 
 void tile(const char *id, const char *title, const uint8_t *icon, bool playable, int x, int y, int size, bool selected) {
-  const SystemApi &s = system();
+  const ArcSys &s = system();
   const Look &look = ui::look();
   const int r = size / 6;
   const int level = icon && look.mono ? threshold(icon) : 0;
@@ -100,32 +100,32 @@ void tile(const char *id, const char *title, const uint8_t *icon, bool playable,
         const int dx = sx - clamp(sx, round, inner - 1 - round), dy = sy - clamp(sy, round, inner - 1 - round);
         if (dx * dx + dy * dy > round * round) continue;
         const uint8_t px = icon[sy * 16 / inner * 16 + sx * 16 / inner];
-        s.gfx_pixel(x + inset + sx, y + inset + sy, !look.mono ? palette(px) : brightness(px) > level ? 7 : 0);
+        s.gfx->pixel(x + inset + sx, y + inset + sy, !look.mono ? palette(px) : brightness(px) > level ? 7 : 0);
       }
     }
   } else {
     char letters[9];
     initials(title, letters);
-    const ArcFont *font = size >= 36 ? s.font_data(ARC_FONT_LARGE) : look.font;
-    s.text_font(s.gfx_font(font));
+    const ArcFont *font = size >= 36 ? s.text->font_data(ARC_FONT_LARGE) : look.font;
+    s.text->use(s.text->font(font));
     const int cx = x + size / 2, ty = y + (size - font->h) / 2 + 1;
     if (look.mono) {
       if (selected) box(x, y, size, size, r, 7);
       else outline(x, y, size, size, r, 7, 0);
-      s.text_draw(letters, cx, ty, selected ? 0 : 7, ARC_ALIGN_CENTER);
+      s.text->draw(letters, cx, ty, selected ? 0 : 7, ARC_ALIGN_CENTER);
     } else {
       box(x, y, size, size, r, playable ? color(id) : 5);
-      s.gfx_fill_rect(x + r, y + 1, size - 2 * r, 1, 7);  // a lighter band on top for some depth
-      s.text_draw(letters, cx + 1, ty + 1, 0, ARC_ALIGN_CENTER);
-      s.text_draw(letters, cx, ty, 7, ARC_ALIGN_CENTER);
+      s.gfx->fill_rect(x + r, y + 1, size - 2 * r, 1, 7);  // a lighter band on top for some depth
+      s.text->draw(letters, cx + 1, ty + 1, 0, ARC_ALIGN_CENTER);
+      s.text->draw(letters, cx, ty, 7, ARC_ALIGN_CENTER);
     }
-    s.text_font(s.gfx_font(look.font));
+    s.text->use(s.text->font(look.font));
   }
   if (!playable) {
     const int br = size >= 30 ? 4 : 3;
-    s.gfx_fill_circle(x + size - br, y + br, br, look.mono ? 0 : 8);
-    if (look.mono) s.gfx_circle(x + size - br, y + br, br, 7);
-    s.gfx_fill_rect(x + size - br, y + 2, 1, br - 1, 7);
+    s.gfx->fill_circle(x + size - br, y + br, br, look.mono ? 0 : 8);
+    if (look.mono) s.gfx->circle(x + size - br, y + br, br, 7);
+    s.gfx->fill_rect(x + size - br, y + 2, 1, br - 1, 7);
   }
 }
 

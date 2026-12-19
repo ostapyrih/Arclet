@@ -10,7 +10,7 @@
 #include <strings.h>
 
 using namespace arclet::cloud_database;
-const SystemApi *arc_sys;
+const ArcSys *arc_sys;
 Queue queue;
 Lease lease;
 std::string base, ca, device, paired;
@@ -143,7 +143,7 @@ int main(int argc,char **argv) {
   }
   scope.version=uint32_t(version); scope.slot=int(slot);
   if (curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) return 6;
-  SystemApi api{};
+  ArcSys api{};
   api.caps=caps; api.local=dispatch; arc_sys=&api;
   queue.start(scope);
   arc::Database db;

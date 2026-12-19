@@ -103,7 +103,7 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
   host.exercise = exercise;
   host.trace = exercise && metricsOnly;
   engine::beginGame();
-  assert(launcher::run(&engine::api(), host) == "online-clock");
+  assert(launcher::run(&engine::sys(), host) == "online-clock");
   engine::endGame();
   printf("%s %s: %u frames, %u identical, %u polls, %u ms\n",
          display == ARC_DISPLAY_MONO ? "mono" : "color", exercise ? "events" : "idle",
@@ -121,7 +121,7 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
     resetCapture();
     host.polls = 0;
     host.response = buttons;
-    assert(launcher::askOnline(&engine::api(), host, "Network game", "example.invalid,example.test") ==
+    assert(launcher::askOnline(&engine::sys(), host, "Network game", "example.invalid,example.test") ==
            (buttons == ARC_BTN_A));
     assert(presentations == 1 && host.polls == 1);  // immediate answer after the first visible frame
     assert(!engine::gfxActive());                 // no launcher buffers stay in the game budget

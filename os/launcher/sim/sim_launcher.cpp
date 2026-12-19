@@ -39,7 +39,7 @@ struct JavaHost : SimHost {
 };
 }  // namespace
 
-extern "C" int game_main(const SystemApi *sys) {
+extern "C" int game_main(const ArcSys *sys) {
   sim::g_sys = sys;
   if (const char *mode = getenv("ARCLET_SIM_JAVA")) {
     JavaHost java(mode);

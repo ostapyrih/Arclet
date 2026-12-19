@@ -4,7 +4,7 @@
 #include <cassert>
 #include <initializer_list>
 
-const SystemApi *arc_sys;
+const ArcSys *arc_sys;
 
 namespace {
 unsigned index = 0, dash_ms = 0;
@@ -18,7 +18,7 @@ void play(bool mono_display, uint32_t tail) {
   score = -1;
   dash_ms = tail;
   mono = mono_display;
-  SystemApi api{};
+  ArcSys api{};
   arc_sys = &api;
   api.display_class = []() -> uint32_t { return mono ? ARC_DISPLAY_MONO : ARC_DISPLAY_COLOR; };
   api.gfx_begin = [](uint32_t mode) { assert(mode == (mono ? ARC_GFX_MONO : ARC_GFX_COLOR16)); return 0; };

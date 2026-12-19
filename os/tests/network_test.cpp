@@ -4,8 +4,8 @@
 static int code, calls, state = ARC_NET_ONLINE;
 static std::string body;
 static ArcCaps caps{};
-static SystemApi api{};
-const SystemApi *arc_sys = &api;
+static ArcSys api{};
+const ArcSys *arc_sys = &api;
 namespace arclet::hal::net {
 int apiGet(const char *url, Sink sink, void *ctx) {
   assert(std::string(url) == ARCLET_NETWORK_URL "/api/v1/status");

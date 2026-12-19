@@ -609,12 +609,12 @@ class FirmwareHost : public launcher::LauncherHost {
     constexpr uint32_t kShowAfterMs = 300;
     if (!wait_shown_ && hal::millis() - wait_since_ >= kShowAfterMs) {
       engine::beginGame();
-      launcher::beginText(&engine::api(), *this);
+      launcher::beginText(&engine::sys(), *this);
       wait_shown_ = true;
     }
     if (wait_shown_) {
-      engine::api().next_frame();
-      launcher::showText(&engine::api(), *this, "Arclet",
+      engine::sys().core->next_frame();
+      launcher::showText(&engine::sys(), *this, "Arclet",
                          launcher::uiText(settings::get().language, launcher::S_LAUNCH_WAIT));
     } else {
       hal::delayMs(10);
@@ -931,7 +931,7 @@ bool probeLoader() {
   const loader::Error e = loader::load(kSelfTestModule, sizeof kSelfTestModule, m, caps::displayModes());
   int result = -1;
   if (e == loader::Error::None) {
-    result = m.entry(&engine::api());
+    result = m.entry(&engine::sys());
     loader::unload(m);
   }
   hal::log("[update] self-check: module load %s, result %d\n", loader::errorName(e), result);
@@ -1165,7 +1165,7 @@ int launch(const std::string &id) {
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
     g_host.hideWait();
     engine::beginGame();
-    const bool ready = launcher::prepareJavaRuntime(&engine::api(), g_host);
+    const bool ready = launcher::prepareJavaRuntime(&engine::sys(), g_host);
     engine::endGame();
     if (!ready) return -1;
     // Polling the Store can rescan the library and invalidate the old pointer.
@@ -1202,7 +1202,7 @@ int launch(const std::string &id) {
   if (!app && online::wantsNet(g->manifest)) {
     const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));
     g_host.hideWait();
-    if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::api(), g_host, title, hosts))
+    if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::sys(), g_host, title, hosts))
       online::setAllowed(id.c_str(), true);
     online_game = multiplayer || needsDatabaseRadio || online::allowed(id.c_str());
   }
@@ -1378,7 +1378,7 @@ void setup() {
   if (!board().display) hal::log("[display] display did not start\n");
   input::begin();
   runner::bindEngine();
-  if (board().display) launcher::showBoot(&engine::api());
+  if (board().display) launcher::showBoot(&engine::sys());
   hal::profileLoopHeap("input");
   hal::fsBegin();
   for (bool sd : {false, true}) {
@@ -1451,7 +1451,7 @@ void loop() {
       told = true;
     }
     engine::beginGame();
-    launcher::showText(&engine::api(), g_host, "Arclet",
+    launcher::showText(&engine::sys(), g_host, "Arclet",
                        launcher::uiText(settings::get().language, launcher::S_CONNECT_GAMEPAD));
     diagnostics::pollProfile();
     for (int c; (c = hal::consoleCommand()) >= 0;) devCommand(c);
@@ -1459,7 +1459,7 @@ void loop() {
     if (g_launch.empty()) return;
   } else {
     engine::beginGame();
-    const std::string id = launcher::run(&engine::api(), g_host);
+    const std::string id = launcher::run(&engine::sys(), g_host);
     if (g_launch.empty()) g_launch = id;
   }
   engine::endGame();  // frees the launcher's canvas before the game needs RAM

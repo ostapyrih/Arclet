@@ -11,9 +11,9 @@ using ui::tr;
 
 constexpr int kTitle = 160;
 
-const SystemApi &sys() { return ui::system(); }
+const ArcSys &sys() { return ui::system(); }
 const ArcSystemApi &api() { return ui::api(); }
-void text(const char *s, int x, int y, uint32_t c, uint32_t align = ARC_ALIGN_LEFT) { sys().text_draw(s, x, y, c, align); }
+void text(const char *s, int x, int y, uint32_t c, uint32_t align = ARC_ALIGN_LEFT) { sys().text->draw(s, x, y, c, align); }
 
 // The part of the library the kernel has handed over, read again when the library changes.
 struct Library {
@@ -53,7 +53,7 @@ bool gamePage(int index) {
   snprintf(id, sizeof id, "%s", g.id);
   int sel = 0;
   for (;;) {
-    sys().next_frame();
+    sys().core->next_frame();
     if (ui::closing()) return false;
     library.refresh();
     // Something may have arrived or gone in the meantime: follow the game, not its place.
@@ -100,7 +100,7 @@ bool gamePage(int index) {
     ui::tile(g.id, g.title, g.icon, !*g.missing, tx, ty, ts, !look.mono);
     const int rx = tx + ts + (compact ? 5 : 8), rw = look.w - rx - 3;
     text(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, 7);
-    sys().text_font(sys().gfx_font(look.small));
+    sys().text->use(sys().text->font(look.small));
     if (!compact) {
       int used = 0;
       if (g.version)
@@ -120,7 +120,7 @@ bool gamePage(int index) {
       snprintf(line, sizeof line, "%s: %s", tr("Needs", "Потрібно"), g.missing);
       text(ui::fit(line, look.w - mx - 3, fitted, sizeof fitted), mx, my, look.mono ? 7 : 8);
     }
-    sys().text_font(sys().gfx_font(look.font));
+    sys().text->use(sys().text->font(look.font));
     const int ay = compact ? ty + 11 : ty + ts + (*g.missing ? 16 : 8);
     const int ax = compact ? rx : tx, aw = compact ? rw : look.w - 2 * tx, rh = look.font->h + (compact ? 1 : 3);
     const int rows = (look.h - ay) / rh, top = sel >= rows ? sel - rows + 1 : 0;
@@ -133,7 +133,7 @@ bool gamePage(int index) {
       text(ui::fit(labels[actions[i]], aw - 4, fitted, sizeof fitted), ax + 2, y + (look.mono ? 0 : 1),
            on && look.mono ? 0 : enabled ? 7 : 13);
     }
-    sys().gfx_end_frame();
+    sys().gfx->end_frame();
   }
 }
 
@@ -153,7 +153,7 @@ void grid() {
   float cx = -1, cy = -1, scroll = 0;  // pixels
   char fitted[kTitle], line[kTitle];
   for (;;) {
-    sys().next_frame();
+    sys().core->next_frame();
     if (ui::closing()) return;
     library.refresh();
     const int n = library.count;
@@ -184,10 +184,10 @@ void grid() {
     ui::frame(n ? line : gamesTitle());
     if (!n) {
       text(tr("No games", "Немає ігор"), look.w / 2, look.h / 2 - look.font->h / 2, 7, ARC_ALIGN_CENTER);
-      sys().gfx_end_frame();
+      sys().gfx->end_frame();
       continue;
     }
-    sys().gfx_clip(0, look.bar_h, look.w, bottom - look.bar_h);
+    sys().gfx->clip(0, look.bar_h, look.w, bottom - look.bar_h);
     const int ring = look.mono ? 2 : 3;  // the cursor glides from tile to tile
     ui::box(int(cx) - ring, int(cy) - ring - (look.mono ? 0 : 2), ts + 2 * ring, ts + 2 * ring, ts / 6 + ring, 7);
     ArcGame g;
@@ -198,29 +198,29 @@ void grid() {
       if (look.mono && on) ui::box(x - 1, y - 1, ts + 2, ts + 2, ts / 6, 0);  // gap inside the ring
       ui::tile(g.id, g.title, g.icon, !*g.missing, x, y - (on && !look.mono ? 2 : 0), ts, on);
     }
-    sys().gfx_clip(0, 0, 0, 0);
+    sys().gfx->clip(0, 0, 0, 0);
     if (api().game(uint32_t(sel), &g)) {  // not while a long jump still scrolls
       const int ny = compact ? look.h - look.font->h - 1 : bottom + 1;
       text(ui::fit(g.title, look.w - 8, fitted, sizeof fitted), look.w / 2, ny, 7, ARC_ALIGN_CENTER);
       if (!compact) {
-        sys().text_font(sys().gfx_font(look.small));
+        sys().text->use(sys().text->font(look.small));
         snprintf(line, sizeof line, *g.missing ? "%s: %s" : "%s%s", *g.missing ? tr("Needs", "Потрібно") : "",
                  *g.missing ? g.missing : g.author);
         text(ui::fit(line, look.w - 8, fitted, sizeof fitted), look.w / 2, ny + look.font->h + 1, *g.missing ? 8 : 6,
              ARC_ALIGN_CENTER);
-        sys().text_font(sys().gfx_font(look.font));
+        sys().text->use(sys().text->font(look.font));
       }
     }
-    sys().gfx_end_frame();
+    sys().gfx->end_frame();
   }
 }
 
 }  // namespace
 }  // namespace games
 
-extern "C" int game_main(const SystemApi *sys) {
+extern "C" int game_main(const ArcSys *sys) {
   if (!arc::ui::begin(sys)) return -1;
-  if (arc::ui::api().size < sizeof(ArcSystemApi)) return -1;
+  if (arc::ui::api().hdr.size < sizeof(ArcSystemApi)) return -1;
   games::grid();
   return 0;
 }

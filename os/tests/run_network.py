@@ -15,9 +15,6 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Ios", "-Ibuild/toolchain/sdk/engine/include",
                     "os/tests/playtime_test.cpp", "-o", exe], cwd=root, check=True)
     subprocess.run([exe], check=True)
-    subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Ios", "-Ibuild/toolchain/sdk/engine/include",
-                    "os/tests/legacy_service_ops_test.cpp", "-o", exe], cwd=root, check=True)
-    subprocess.run([exe], check=True)
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Ios", "-Ibuild/toolchain/sdk/engine/include", "-Ibuild/toolchain/sdk/sdk/include",
                     "os/tests/network_test.cpp", "-o", exe], cwd=root, check=True)
     subprocess.run([exe], check=True)

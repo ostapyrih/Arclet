@@ -83,9 +83,9 @@ const char *message(void *) {
 // After a network was chosen: wait for the result, then say how it went. B goes back, and
 // the console keeps connecting.
 void join(const char *ssid) {
-  const SystemApi &s = system();
+  const ArcSys &s = system();
   while (!closing()) {
-    s.next_frame();
+    s.core->next_frame();
     if (navigation() & ARC_BTN_B) return;
     api().net_status(&net);
     if (net.state == ARC_WIFI_CONNECTED && !strcmp(net.ssid, ssid)) return notice(kWifi, stateLine());

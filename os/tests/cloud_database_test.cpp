@@ -7,7 +7,7 @@
 #include <string>
 
 using namespace arclet::cloud_database;
-const SystemApi *arc_sys;
+const ArcSys *arc_sys;
 Queue queue;
 Lease lease;
 bool connected = true;
@@ -82,7 +82,7 @@ int main() {
   assert(installedRealm("dev", "", false) == InstalledRealm::None);
   assert(installedRealm("system (via project)", "system", true) == InstalledRealm::None);
   assert(installedRealm("unknown", "", true) == InstalledRealm::None);
-  SystemApi api{};
+  ArcSys api{};
   api.caps = caps;
   api.local = dispatch;
   arc_sys = &api;
@@ -147,7 +147,7 @@ int main() {
   assert(!queue.scopedOnly());
   assert(db.get("record","hello") == 0); pump();
   assert(db.poll() == 404 && launches == 3);  // new Store launch, do not reuse Testers lease
-  assert(sizeof(ArcLocal) == 256 && ARC_GAME_RPC == 12 && ARC_SESSION_BEGIN == 10);
+  assert(sizeof(ArcLocal) == 256 && ARC_GAME_RPC == 12 && ARC_OP_SESSION_BEGIN == 10);
   queue.stop();
   scope.developer = expectedDeveloper = true;
   queue.start(scope);

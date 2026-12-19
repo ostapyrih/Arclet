@@ -11,14 +11,14 @@ namespace arclet::engine::abi_layout {
 constexpr std::size_t kPtr = sizeof(void (*)());
 static_assert(kPtr == 4 || kPtr == 8);
 static_assert(sizeof(size_t) == kPtr);
-static_assert(offsetof(SystemApi, abi_major) == 0 && offsetof(SystemApi, abi_minor) == 2);
-static_assert(std::is_same_v<decltype(SystemApi::abi_major), uint16_t>);
-static_assert(std::is_same_v<decltype(SystemApi::abi_minor), uint16_t>);
-static_assert(alignof(SystemApi) == kPtr);
-static_assert(sizeof(SystemApi) == 104 * kPtr);
+static_assert(offsetof(ArcSys, abi_major) == 0 && offsetof(ArcSys, abi_minor) == 2);
+static_assert(std::is_same_v<decltype(ArcSys::abi_major), uint16_t>);
+static_assert(std::is_same_v<decltype(ArcSys::abi_minor), uint16_t>);
+static_assert(alignof(ArcSys) == kPtr);
+static_assert(sizeof(ArcSys) == 104 * kPtr);
 #define ARCLET_ABI_SLOT(slot, index, return_type, ...)                                   \
-  static_assert(offsetof(SystemApi, slot) == ((index) + 1) * kPtr, "ABI offset: " #slot); \
-  static_assert(std::is_same_v<decltype(SystemApi::slot), return_type (*) __VA_ARGS__>,  \
+  static_assert(offsetof(ArcSys, slot) == ((index) + 1) * kPtr, "ABI offset: " #slot); \
+  static_assert(std::is_same_v<decltype(ArcSys::slot), return_type (*) __VA_ARGS__>,  \
                 "ABI signature: " #slot);
 ARCLET_ABI_SLOT(millis, 0, uint32_t, (void))
 ARCLET_ABI_SLOT(delay_ms, 1, void, (uint32_t ms))

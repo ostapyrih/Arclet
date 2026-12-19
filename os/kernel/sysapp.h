@@ -17,7 +17,7 @@ void begin(launcher::LauncherHost &host);
 // One task does everything (the simulator): the app's own reads serve its requests.
 void begin(launcher::LauncherHost &host, bool one_task);
 
-// Around a trusted system app's run. SystemApi::system_app() returns the API in between.
+// Around a trusted system app's run. ArcSys::system_app() returns the API in between.
 void open(uint32_t permissions);
 // Where the app's presses come from, called in its task. Default: buttons_pressed().
 void setTaps(uint32_t (*taps)());
@@ -25,7 +25,7 @@ void service();  // from the loop that supervises the app
 void close();
 
 void setJavaHost(const ArcJavaHost *host);
-const void *api();  // the engine's system_app hook: nullptr unless an app is open
+const ArcInterface *api();  // the engine's system interface hook: nullptr unless an app is open
 
 // The game the app asked to start after it returns ("Play"); "" = none. Clears it.
 std::string takeLaunch();

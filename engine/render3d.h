@@ -1,5 +1,5 @@
 // The render3d driver of the running game (PLAN 2.7, render3d.h): the kernel or
-// the simulator loads a driver module and attaches its table here; SystemApi's
+// the simulator loads a driver module and attaches its table here; ArcSys's
 // r3d_* calls go to it. No driver: the calls answer ARC_GFX_EUNSUPPORTED.
 #pragma once
 #include <arclet/render3d.h>

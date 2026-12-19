@@ -10,7 +10,7 @@ namespace {
 // so here the world follows the simulator's clock.
 class AppSimHost : public arclet::launcher::sim::PlayerHost {
   void advance() {
-    const uint32_t now = arclet::launcher::sim::g_sys->millis() * 60 / 1000;
+    const uint32_t now = arclet::launcher::sim::g_sys->core->millis() * 60 / 1000;
     if (now == frame) return;
     frame = now;
     tick();
@@ -42,7 +42,7 @@ uint32_t permissions() {
 const void *systemApp() {
   static AppSimHost *host = nullptr;
   if (!host) {
-    arclet::launcher::sim::g_sys = &arclet::engine::api();
+    arclet::launcher::sim::g_sys = &arclet::engine::sys();
     host = new AppSimHost;
     arclet::sysapp::begin(*host, true);
     // ARCLET_SIM_ARGUMENT: another app opened this one with launch_with().

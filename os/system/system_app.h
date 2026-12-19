@@ -7,7 +7,7 @@
  * OS it runs on ("min_system"); both are signed with the module and checked when it is
  * installed and again when it starts.
  *
- *   const ArcSystemApi *app = (const ArcSystemApi *)sys->system_app();  // NULL for a game
+ *   const ArcSystemApi *app = arc_system_api(sys);  // NULL for a game
  *
  * The app runs in its own task. Everything it asks for is queued and done by the kernel's
  * main task; everything it reads is a snapshot the main task published. A read after a
@@ -238,12 +238,9 @@ typedef struct ArcIdItem {
   const char *nick, *state, *status, *avatar, *game, *text, *at;
 } ArcIdItem;
 
+#define ARC_SYSTEM_VERSION ARC_VERSION(1, 0)
 typedef struct ArcSystemApi {
-  uint16_t size; /* sizeof(ArcSystemApi) */
-  uint16_t reserved;
-  /* Was the launcher's widgets (OS 0.1.35-0.1.42); now always NULL, so a Store built for
-     them stops instead of drawing. Apps draw with arc::ui (system/ui.h). */
-  const void *retired_ui;
+  ArcInterface hdr; /* ARC_IF_SYSTEM, ARC_SYSTEM_VERSION, sizeof(ArcSystemApi) */
 
   void (*store_status)(ArcStoreStatus *out); /* a fresh snapshot of the catalog and the install job */
   int (*store_game)(uint32_t i, ArcStoreGame *out); /* 0 = no such game */
@@ -324,6 +321,12 @@ typedef struct ArcSystemApi {
      installs one like a game. A game that draws in 3D brings its driver along. */
   int (*store_driver)(uint32_t i, ArcStoreGame *out); /* 0 = no such driver */
 } ArcSystemApi;
+
+/* The system interface of a system app; NULL for a game or a host without it. */
+static inline const ArcSystemApi *arc_system_api(const ArcSys *sys) {
+  const ArcInterface *t = arc_query(sys->host, ARC_IF_SYSTEM, ARC_SYSTEM_VERSION);
+  return t && t->id == ARC_IF_SYSTEM && t->size >= sizeof(ArcSystemApi) ? (const ArcSystemApi *)t : 0;
+}
 
 #ifdef __cplusplus
 }

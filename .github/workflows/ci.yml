@@ -71,11 +71,11 @@ jobs:
           PYTHONPATH=build/toolchain/sdk/sdk/tools python - <<'PYTHON'
           import json
           from pathlib import Path
-          from arclet_compat import inspect
+          from arclet_compat import inspect, text
           artifact = Path("canary/multiplayer-canary.arc")
-          metadata = inspect(artifact, required=True)
-          assert metadata["sdk"] == "0.2.0"
-          assert metadata["os_floor"] == "0.2.0"
+          metadata = inspect(artifact, signed=True)
+          assert text(metadata["sdk"]) == "0.2.0"
+          assert text(metadata["os_floor"]) == "0.2.0"
           assert metadata["wasm"]
           Path("canary/compatibility.json").write_text(json.dumps(metadata, indent=2) + "\n")
           PYTHON

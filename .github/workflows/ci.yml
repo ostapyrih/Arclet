@@ -74,8 +74,8 @@ jobs:
           from arclet_compat import inspect
           artifact = Path("canary/multiplayer-canary.arc")
           metadata = inspect(artifact, required=True)
-          assert metadata["sdk"] == "0.1.10"
-          assert metadata["os_floor"] == "0.1.52"
+          assert metadata["sdk"] == "0.1.11"
+          assert metadata["os_floor"] == "0.1.54"
           assert metadata["wasm"]
           Path("canary/compatibility.json").write_text(json.dumps(metadata, indent=2) + "\n")
           PYTHON

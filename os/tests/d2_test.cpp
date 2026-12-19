@@ -1,6 +1,7 @@
 // Host-only tests: use a stub ArcSys to observe drawing calls.
 #include <arclet/arclet_2d.h>
 #include <cassert>
+#include "fake_sys.h"
 
 using namespace arc::d2;
 
@@ -13,13 +14,13 @@ Camera camera_call{};
 const ArcSys *arc_sys;
 
 int main() {
-  ArcSys api{};
-  arc_sys = &api;
-  api.gfx_draw = [](int32_t image, uint32_t frame, int x, int y, uint32_t flags) {
+  static FakeSys api;
+  arc_sys = &api.sys;
+  api.gfx.draw = [](int32_t image, uint32_t frame, int x, int y, uint32_t flags) {
     assert(calls_count < 4);
     calls[calls_count++] = {image, frame, x, y, 0, flags};
   };
-  api.gfx_camera = [](int x, int y) { camera_call = {x, y}; };
+  api.gfx.camera = [](int x, int y) { camera_call = {x, y}; };
   Animation a{3, 100};
   a.advance(99);
   assert(a.frame == 0);

@@ -13,7 +13,7 @@ namespace arc::ui {
 struct Api {
   uint16_t size;  // sizeof(Api)
   uint16_t reserved;
-  bool (*begin)(const SystemApi *sys);
+  bool (*begin)(const ArcSys *sys);
   ArcSystemState (*state)();
   bool (*closing)();
   const char *(*tr)(const char *en, const char *uk);

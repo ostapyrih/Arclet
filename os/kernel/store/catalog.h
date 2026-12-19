@@ -5,9 +5,8 @@
 //    "games": [{"id": "snake", "version": "0.1.0",
 //               "name": {"en": "Snake", "uk": "Змійка"}, "description": {"en": "...", "uk": "..."},
 //               "author": "Arclet", "genre": "arcade", "license": "MIT", "source_url": "https://...",
-//               "abi": "0.0", "min_system": "0.1.0", "arch": ["esp32", "esp32s3"],
-//               "display": ["mono", "color"], "requires": {"buttons": ["dpad"], "axes": 0, "features": []},
-//               "uses": {"features": ["net"]}, "ram": 12000,
+//               "abi": "1.0", "arch": ["esp32", "esp32s3"],
+//               "manifest": "<hex of the package's signed ArcManifest>",
 //               "url": "games/snake-0.1.0.arc", "size": 2152, "sha512": "<128 hex>"}]}
 //
 // The .sig file is an ArcSignature over the exact bytes of catalog.json, by a root key
@@ -31,10 +30,10 @@ struct Entry {
   std::string icon_base64;  // optional: base64-encoded 16x16 RGB332 icon for the game tile
   uint32_t version = 0;     // major << 16 | minor << 8 | patch
   uint16_t abi_major = 0, abi_minor = 0;
-  uint32_t min_system = 0;  // like version
   uint32_t archs = 0;       // 1 << ARC_ARCH_*
-  uint8_t display_modes = 0, axes = 0;  // ARC_MODE_*, analog axes required
-  uint32_t buttons = 0, needs = 0, uses = 0, ram = 0;
+  // The package's own signed manifest, copied by the publisher: the console admits the
+  // catalog entry by the same rule as the package (loader/fit.h fitManifest).
+  ArcManifest manifest = {};
   std::string url;
   bool system = false;  // "kind": "system": an app such as the Store, not a game
   bool driver = false;  // "kind": "driver": a driver such as soft3d (in the system list)
@@ -71,14 +70,14 @@ Check parseSystem(const std::string &text, const std::vector<uint8_t> &sig, cons
 Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
                   const std::string &id, Entry &out, uint8_t arch);
 
-// Why this console cannot install the game, before looking at buttons and display
-// (those go through caps::check with manifestOf). nullptr = fine.
+// Why this console cannot install the game, before the manifest checks (fitManifest
+// with manifestOf): "arch", "abi" or "system". nullptr = fine.
 const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version);
 // The catalog driver to use for `provides` at `version` on this hardware: the same rule
 // as the kernel (driver_pick.h), among drivers that pass systemMisfit. nullptr if none.
 const Entry *pickDriver(const Catalog &c, uint8_t provides, uint8_t version, uint32_t hardware, uint8_t arch,
                         uint32_t system_version);
-ArcManifest manifestOf(const Entry &e);
+inline const ArcManifest &manifestOf(const Entry &e) { return e.manifest; }
 
 // The online API (spec 7.4): may a game with these hosts ("a.org,b.net") fetch this url?
 // https only (http too in developer builds), exact host match, no user@ part.

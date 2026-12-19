@@ -6,7 +6,7 @@
 namespace arc::ui {
 
 namespace {
-const SystemApi *S;
+const ArcSys *S;
 const ArcSystemApi *A;
 Look L;
 int OY = 0;  // a dialog slides in over its first frames
@@ -15,10 +15,10 @@ uint8_t language = ARC_LANG_EN;
 bool continuation(char c) { return (uint8_t(c) & 0xC0) == 0x80; }
 
 void fill(int x, int y, int w, int h, uint32_t c) {
-  if (w > 0 && h > 0) S->gfx_fill_rect(x, y, w, h, c);
+  if (w > 0 && h > 0) S->gfx->fill_rect(x, y, w, h, c);
 }
 
-void text(const char *s, int x, int y, uint32_t c, uint32_t align = ARC_ALIGN_LEFT) { S->text_draw(s, x, y, c, align); }
+void text(const char *s, int x, int y, uint32_t c, uint32_t align = ARC_ALIGN_LEFT) { S->text->draw(s, x, y, c, align); }
 
 // Slides a screen into place.
 struct Enter {
@@ -35,19 +35,19 @@ void statusBar(const char *title) {
   const uint32_t ink = L.mono ? 7 : 6;
   const int y = L.compact ? 1 : 3;
   if (!L.mono) fill(0, 0, L.w, L.bar_h, 0);
-  S->text_font(S->gfx_font(L.small));
+  S->text->use(S->text->font(L.small));
 
   // battery
   char b[16];
   int x = L.w - L.pad - 12;
   const uint32_t charge = L.mono ? 7 : (st.battery >= 0 && st.battery <= 15 ? 8 : 6);
-  S->gfx_rect(x, y, 11, 5, charge);
+  S->gfx->rect(x, y, 11, 5, charge);
   fill(x + 11, y + 1, 1, 3, charge);
   if (st.battery > 0) fill(x + 2, y + 2, 7 * st.battery / 100 + 1, 1, charge);
   if (st.battery < 0) snprintf(b, sizeof b, "--");
   else snprintf(b, sizeof b, "%d%%", int(st.battery));
   text(b, x - 3, y, ink, ARC_ALIGN_RIGHT);
-  int right = x - 3 - S->text_width(b) - 4;
+  int right = x - 3 - S->text->width(b) - 4;
   if (st.power) {  // USB power: a 3x5 lightning bolt
     right -= 1;
     fill(right + 2, y, 1, 1, ink);
@@ -63,7 +63,7 @@ void statusBar(const char *title) {
     right -= 7;
     for (int i = 0; i < 3; i++) {
       const int h = 1 + i * 2;
-      const bool lit = st.wifi == ARC_WIFI_CONNECTED || (i == 0 && (S->millis() / 500) % 2);
+      const bool lit = st.wifi == ARC_WIFI_CONNECTED || (i == 0 && (S->core->millis() / 500) % 2);
       if (lit) fill(right + i * 3, y + 5 - h, 2, h, ink);
       else if (!L.mono) fill(right + i * 3, y + 5 - h, 2, h, 5);
     }
@@ -75,37 +75,39 @@ void statusBar(const char *title) {
     clock[0] = char('0' + h / 10), clock[1] = char('0' + h % 10);
     clock[3] = char('0' + m / 10), clock[4] = char('0' + m % 10);
   }
-  const int cw = S->text_width(clock), left = L.w / 2 - cw / 2;
+  const int cw = S->text->width(clock), left = L.w / 2 - cw / 2;
   int room = right - L.pad - 2 < L.w * 2 / 3 ? right - L.pad - 2 : L.w * 2 / 3;
   if (left >= L.pad && left + cw + 2 <= right) {
     text(clock, L.w / 2, y, ink, ARC_ALIGN_CENTER);
     room = left - L.pad - 2;
   }
   char name[96];
-  if (room >= S->text_width("..")) text(fit(title, room, name, sizeof name), L.pad, y, ink);
+  if (room >= S->text->width("..")) text(fit(title, room, name, sizeof name), L.pad, y, ink);
   if (L.mono) fill(0, L.bar_h - 2, L.w, 1, 7);
-  S->text_font(S->gfx_font(L.font));
+  S->text->use(S->text->font(L.font));
 }
 
 void pill(const char *label, int cx, int y, bool on) {
-  const int w = S->text_width(label) + 10, h = L.font->h + 3;
+  const int w = S->text->width(label) + 10, h = L.font->h + 3;
   if (L.mono && !on) outline(cx - w / 2, y, w, h, 3, 7, 0);
   else box(cx - w / 2, y, w, h, L.mono ? 3 : 4, on ? L.sel_bg : 5);
   text(label, cx, y + 2, on ? L.sel_fg : 7, ARC_ALIGN_CENTER);
 }
 }  // namespace
 
-bool begin(const SystemApi *sys) {
+bool begin(const ArcSys *sys) {
   S = sys;
-  A = static_cast<const ArcSystemApi *>(sys->system_app());
-  if (!A || A->size < offsetof(ArcSystemApi, canvas) + sizeof(A->canvas)) return false;
+  A = arc_system_api(sys);
+  if (!A || A->hdr.size < offsetof(ArcSystemApi, canvas) + sizeof(A->canvas)) return false;
   A->canvas();
-  L.w = S->gfx_width();
-  L.h = S->gfx_height();
-  L.mono = S->display_class() != ARC_DISPLAY_COLOR;
+  L.w = S->gfx->width();
+  L.h = S->gfx->height();
+  ArcDisplayInfo panel{};
+  S->display->info(&panel);
+  L.mono = panel.panel == ARC_PANEL_MONO;
   L.compact = L.w < 160 || L.h < 120;
-  L.font = S->font_data(ARC_FONT_MAIN);
-  L.small = S->font_data(ARC_FONT_SMALL);
+  L.font = S->text->font_data(ARC_FONT_MAIN);
+  L.small = S->text->font_data(ARC_FONT_SMALL);
   L.pad = 3;
   L.bg = 0, L.fg = 7;
   if (L.mono) {
@@ -115,15 +117,15 @@ bool begin(const SystemApi *sys) {
     L.bar_h = L.small->h + (L.compact ? 3 : 5), L.row_h = L.font->h + (L.compact ? 1 : 2);
     L.dim = 5, L.sel_bg = 12, L.sel_fg = 7, L.warn = 8, L.panel = 1, L.accent = 9;
   }
-  S->set_frame_rate(60);
+  S->core->set_frame_rate(60);
   language = state().language;
   return true;
 }
 
-const SystemApi &system() { return *S; }
+const ArcSys &system() { return *S; }
 const ArcSystemApi &api() { return *A; }
 const Look &look() { return L; }
-bool closing() { return S->should_exit() != 0; }
+bool closing() { return S->core->should_exit() != 0; }
 ArcSystemState state() {
   ArcSystemState st;
   A->state(&st);
@@ -136,12 +138,12 @@ void wipe(void *secret, size_t size) {
 
 uint32_t navigation() {
   constexpr uint32_t kDirections = ARC_BTN_UP | ARC_BTN_DOWN | ARC_BTN_LEFT | ARC_BTN_RIGHT;
-  const bool latched = A->size >= offsetof(ArcSystemApi, taps) + sizeof(A->taps);
-  return (latched ? A->taps() : S->buttons_pressed() & ARC_BTN_CORE) | (S->buttons_repeat() & kDirections);
+  const bool latched = A->hdr.size >= offsetof(ArcSystemApi, taps) + sizeof(A->taps);
+  return (latched ? A->taps() : S->input->pressed() & ARC_BTN_CORE) | (S->input->repeat() & kDirections);
 }
 
 void frame(const char *title) {
-  S->gfx_clear(L.bg);
+  S->gfx->clear(L.bg);
   statusBar(title);
 }
 
@@ -152,10 +154,10 @@ void box(int x, int y, int w, int h, int r, uint32_t c) {
   fill(x + r, y, w - 2 * r, h, c);
   fill(x, y + r, w, h - 2 * r, c);
   const int x1 = x + w - 1 - r, y1 = y + h - 1 - r;
-  S->gfx_fill_circle(x + r, y + r, r, c);
-  S->gfx_fill_circle(x1, y + r, r, c);
-  S->gfx_fill_circle(x + r, y1, r, c);
-  S->gfx_fill_circle(x1, y1, r, c);
+  S->gfx->fill_circle(x + r, y + r, r, c);
+  S->gfx->fill_circle(x1, y + r, r, c);
+  S->gfx->fill_circle(x + r, y1, r, c);
+  S->gfx->fill_circle(x1, y1, r, c);
 }
 
 void outline(int x, int y, int w, int h, int r, uint32_t c, uint32_t inside) {
@@ -173,12 +175,12 @@ const char *fit(const char *s, int max_w, char *out, size_t size) {
   }
   memcpy(out, s, n);
   out[n] = 0;
-  if (!cut && S->text_width(out) <= max_w) return out;
+  if (!cut && S->text->width(out) <= max_w) return out;
   do {  // drop whole characters until the rest and ".." fit
     while (n && continuation(out[--n])) {}
     if (n + 3 > size) continue;
     strcpy(out + n, "..");
-    if (S->text_width(out) <= max_w) break;
+    if (S->text->width(out) <= max_w) break;
   } while (n);
   return out;
 }
@@ -198,9 +200,9 @@ void progress(int x, int y, int w, int percent) {
   if (percent) box(x + 2, y + 2, (w - 4) * percent / 100, h - 4, L.mono ? 1 : 3, L.accent);
   char b[8];
   snprintf(b, sizeof b, "%d%%", percent);
-  S->text_font(S->gfx_font(L.small));
+  S->text->use(S->text->font(L.small));
   text(b, x + w / 2, y + h + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-  S->text_font(S->gfx_font(L.font));
+  S->text->use(S->text->font(L.font));
 }
 
 // ---------------- whole screens
@@ -208,7 +210,7 @@ void progress(int x, int y, int w, int percent) {
 int list(const List &v, int &sel) {
   int top = 0;
   while (!closing()) {
-    S->next_frame();
+    S->core->next_frame();
     if (closing()) break;
     int n = v.count(v.ctx);
     Row r;  // value may point at text: never copy a row
@@ -231,7 +233,7 @@ int list(const List &v, int &sel) {
     const bool active = selectable(sel);
     const bool adjusts = active && v.adjust && get(sel).adjustable;
     // LEFT/RIGHT edit the value; a diagonal must not move to another row as well.
-    if (!adjusts || !((S->buttons_held() | nav) & (ARC_BTN_LEFT | ARC_BTN_RIGHT))) {
+    if (!adjusts || !((S->input->held() | nav) & (ARC_BTN_LEFT | ARC_BTN_RIGHT))) {
       const int dir = nav & ARC_BTN_DOWN ? 1 : nav & ARC_BTN_UP ? -1 : 0;
       for (int k = 1; dir && k <= n; k++) {
         const int i = ((sel + dir * k) % n + n) % n;
@@ -251,7 +253,7 @@ int list(const List &v, int &sel) {
     frame(v.title);
     int y = L.bar_h + 2;
     const char *message = v.message ? v.message(v.ctx) : nullptr;
-    if (message && *message) y += S->text_box(message, L.pad, y, L.w - 2 * L.pad, L.fg, ARC_ALIGN_LEFT) + 3;
+    if (message && *message) y += S->text->box(message, L.pad, y, L.w - 2 * L.pad, L.fg, ARC_ALIGN_LEFT) + 3;
     const int rows = (L.h - y) / L.row_h;
     if (rows > 0) {
       if (sel < top) top = sel;
@@ -271,15 +273,15 @@ int list(const List &v, int &sel) {
         char shown[96];
         snprintf(shown, sizeof shown, on && r.adjustable ? "< %s >" : "%s", r.value);
         // the value takes what the label leaves, but no less than half the row
-        const int room = L.w - 2 * L.pad - 4 - S->text_width(r.label);
-        vw = S->text_draw(fit(shown, room > L.w / 2 ? room : L.w / 2, fitted, sizeof fitted), L.w - L.pad, ry, c,
+        const int room = L.w - 2 * L.pad - 4 - S->text->width(r.label);
+        vw = S->text->draw(fit(shown, room > L.w / 2 ? room : L.w / 2, fitted, sizeof fitted), L.w - L.pad, ry, c,
                           ARC_ALIGN_RIGHT);
       }
       text(fit(r.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0), fitted, sizeof fitted), L.pad, ry, c);
     }
     if (top > 0) fill(L.w - 2, y, 2, 3, L.fg);
     if (top + rows < n) fill(L.w - 2, L.h - 5, 2, 3, L.fg);
-    S->gfx_end_frame();
+    S->gfx->end_frame();
   }
   return kBack;
 }
@@ -287,7 +289,7 @@ int list(const List &v, int &sel) {
 int dialog(const char *title, const char *message, const char *const *buttons, int n, int sel) {
   Enter enter;
   while (!closing()) {
-    S->next_frame();
+    S->core->next_frame();
     if (closing()) break;
     const uint32_t nav = navigation();
     if (nav & (ARC_BTN_LEFT | ARC_BTN_UP)) sel = (sel + n - 1) % n;
@@ -302,10 +304,10 @@ int dialog(const char *title, const char *message, const char *const *buttons, i
     const int h = L.h - (y - OY) - (L.compact ? 1 : 8);
     if (L.mono) outline(x, y, w, h, 4, 7, 0);
     else box(x, y, w, h, 6, L.panel);
-    S->text_box(message, x + 6, y + (L.compact ? 3 : 8), w - 12, 7, ARC_ALIGN_CENTER);
+    S->text->box(message, x + 6, y + (L.compact ? 3 : 8), w - 12, 7, ARC_ALIGN_CENTER);
     const int py = y + h - L.font->h - (L.compact ? 5 : 9);
     for (int i = 0; i < n; i++) pill(buttons[i], x + w * (2 * i + 1) / (2 * n), py, i == sel);
-    S->gfx_end_frame();
+    S->gfx->end_frame();
   }
   return kBack;
 }
@@ -386,7 +388,7 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
   };
 
   while (!closing()) {
-    S->next_frame();
+    S->core->next_frame();
     if (closing()) break;
     const uint32_t nav = navigation();
     const int columns = cy == 4 ? 5 : 10;
@@ -423,10 +425,10 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
     // the field: prompt, then the end of the text with a blinking cursor
     const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
     if (!L.mono) box(2, fy, L.w - 4, fh, 4, 1);
-    S->text_font(S->gfx_font(L.small));
-    const int pw = S->text_width(prompt) + 4;
+    S->text->use(S->text->font(L.small));
+    const int pw = S->text->width(prompt) + 4;
     text(prompt, 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6);
-    S->text_font(S->gfx_font(L.font));
+    S->text->use(S->text->font(L.font));
     char stars[kMax];
     const char *shown = typed;
     if (hidden) {
@@ -435,12 +437,12 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
       shown = stars;
     }
     const int room = L.w - 10 - pw - 6;
-    while (*shown && S->text_width(shown) > room) {
+    while (*shown && S->text->width(shown) > room) {
       do ++shown;
       while (continuation(*shown));
     }
-    const int tw = S->text_draw(shown, 5 + pw, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
-    if ((S->millis() / 400) % 2) fill(5 + pw + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
+    const int tw = S->text->draw(shown, 5 + pw, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
+    if ((S->core->millis() / 400) % 2) fill(5 + pw + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
     if (L.mono) fill(0, fy + fh, L.w, 1, 7);
     // the keys
     const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kh = L.compact ? 9 : 13;
@@ -460,7 +462,7 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
         text(label, x + (w - 1) / 2, y + (kh - 1 - L.font->h) / 2 + 1, on ? L.sel_fg : 7, ARC_ALIGN_CENTER);
       }
     }
-    S->gfx_end_frame();
+    S->gfx->end_frame();
   }
   return finish(false);
 }
@@ -469,18 +471,18 @@ void working(const char *title, const char *message, int percent, const char *hi
   frame(title);
   const int cy = L.h / 2 - (L.compact ? 4 : 8), w = L.w - (L.compact ? 16 : 30);
   if (percent < 0) {
-    S->text_box(message, 4, cy - L.font->h / 2, L.w - 8, L.fg, ARC_ALIGN_CENTER);
+    S->text->box(message, 4, cy - L.font->h / 2, L.w - 8, L.fg, ARC_ALIGN_CENTER);
   } else {
     char fitted[160];
     text(fit(message, L.w - 8, fitted, sizeof fitted), L.w / 2, cy - L.font->h - 4, L.fg, ARC_ALIGN_CENTER);
     progress((L.w - w) / 2, cy, w, percent);
     if (hint) {
-      S->text_font(S->gfx_font(L.small));
-      S->text_box(hint, 4, cy + (L.mono ? 7 : 10) + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-      S->text_font(S->gfx_font(L.font));
+      S->text->use(S->text->font(L.small));
+      S->text->box(hint, 4, cy + (L.mono ? 7 : 10) + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
+      S->text->use(S->text->font(L.font));
     }
   }
-  S->gfx_end_frame();
+  S->gfx->end_frame();
 }
 
 }  // namespace arc::ui

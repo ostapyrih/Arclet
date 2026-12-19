@@ -206,11 +206,13 @@ void frameToMono(const FrameRef &f, uint8_t out[1024]) {
   memset(out, 0, 1024);
   const int stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
   const int w = f.w < 128 ? f.w : 128, h = f.h < 64 ? f.h : 64;
+  const int ox = (128 - w) / 2, oy = (64 - h) / 2;  // a smaller canvas sits in the middle
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
       const uint8_t level =
           f.mono_levels[get(f.pixels, stride, f.bpp, block(x, f.pixelate), block(y, f.pixelate))];
-      if (level > kBayer[y & 3][x & 3]) out[(y >> 3) * 128 + x] |= uint8_t(1 << (y & 7));
+      const int px = x + ox, py = y + oy;
+      if (level > kBayer[py & 3][px & 3]) out[(py >> 3) * 128 + px] |= uint8_t(1 << (py & 7));
     }
 }
 

@@ -407,7 +407,7 @@ void doInstallGame(const std::string &id) {
   if (store::systemMisfit(*e, uint8_t(hal::arch()), update::parseVersion(version()))) return jobFail("incompatible");
   // A 3D game brings the 3D driver (Store > Drivers) along, the first time.
   // The driver for this console's hardware, by the kernel's rule (driver_pick.h).
-  if (!e->system && !e->driver && ((e->needs | e->uses) & ARC_FEAT_3D)) {
+  if (!e->system && !e->driver && loader::lists(e->manifest, ARC_IF_R3D)) {
     const store::Entry *driver = st.catalog ? store::pickDriver(*st.catalog, ARC_DRIVER_RENDER3D, ARC_R3D_VERSION,
                                                                 caps::hardware(), uint8_t(hal::arch()),
                                                                 update::parseVersion(version()))
@@ -416,7 +416,7 @@ void doInstallGame(const std::string &id) {
     if (driver && !volumes::disk(false).exists(file.c_str()) && !volumes::disk(true).exists(file.c_str())) {
       hal::log("[store] %s draws in 3D: installing the driver %s first\n", id.c_str(), driver->id.c_str());
       doInstallGame(driver->id);
-      if (status().job != Job::Installed && (e->needs & ARC_FEAT_3D)) return;  // its error stands
+      if (status().job != Job::Installed && loader::needsInterface(e->manifest, ARC_IF_R3D)) return;  // its error stands
       edit([&](Status &s) {
         s.job = Job::Downloading;
         s.job_id = id;
@@ -443,7 +443,7 @@ void doInstallGame(const std::string &id) {
   if (memcmp(digest, e->sha512, 64)) return jobFail("the download does not match the catalog (SHA-512)");
   loader::Info info;
   if (fflush(g.file) != 0) return jobFail("could not write the game");
-  const loader::Error le = loader::verifyInstall(g.file, g.got, caps::displayModes(), info);
+  const loader::Error le = loader::verifyInstall(g.file, g.got, caps::console(), info);
   if (le != loader::Error::None) return jobFail(loader::errorName(le));
   if (id != info.manifest.id) return jobFail("the module is another game");
   const uint8_t kind = e->driver ? ARC_KIND_DRIVER : e->system ? ARC_KIND_SYSTEM : ARC_KIND_GAME;

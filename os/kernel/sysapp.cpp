@@ -19,13 +19,13 @@ std::string g_launch;
 std::string g_argument, g_next_argument;  // of launch_with: this app's, and the next one's
 uint32_t (*g_taps)() = nullptr;
 
-uint32_t taps() { return (g_taps ? g_taps() : engine::api().buttons_pressed()) & ARC_BTN_CORE; }
+uint32_t taps() { return (g_taps ? g_taps() : engine::sys().input->pressed()) & ARC_BTN_CORE; }
 
 AppBridge &bridge(bool one_task = false) {
   static AppBridge b([&] {
     AppBridge::Env env;
-    env.millis = [] { return engine::api().millis(); };
-    env.pause = [] { engine::api().delay_ms(4); };
+    env.millis = [] { return engine::sys().core->millis(); };
+    env.pause = [] { engine::sys().core->delay_ms(4); };
     env.closing = [] { return engine::exitRequested(); };
     if (one_task) env.inline_service = true, env.refresh_ms = 0;
     return env;
@@ -36,7 +36,7 @@ AppBridge &bridge(bool one_task = false) {
 void request(Op op, const char *text = "", uint32_t number = 0) {
   engine::CriticalGameCall guard;
   if (!bridge().post(op, text ? text : "", "", number))
-    engine::api().log("[app] a request was refused: no permission, or the app is closing\n");
+    engine::sys().core->log("[app] a request was refused: no permission, or the app is closing\n");
 }
 
 // The snapshot the pointers in ArcStoreStatus / ArcStoreGame point into: the app's own
@@ -305,7 +305,9 @@ int idRequest(const ArcIdRequest *r) {
     const auto &a = (*g_awards)[size_t(r->cursor)];
     q->game = a.game;
     q->code = a.code;
-    q->operation = engine::api().caps()->display_class == ARC_DISPLAY_COLOR ? "color" : "mono";
+    ArcDisplayInfo panel{};
+    engine::sys().display->info(&panel);
+    q->operation = panel.panel == ARC_PANEL_COLOR ? "color" : "mono";
     return bridge().ask(std::move(q));
   }
   const auto set = [](std::string &to, const char *from) { if (from) to = from; };
@@ -338,9 +340,7 @@ void state(ArcSystemState *out) {
   *out = bridge().state();
 }
 void canvas() {
-  const ArcCaps *caps = engine::api().caps();
-  if (caps->display_class != ARC_DISPLAY_COLOR) engine::api().gfx_begin(ARC_GFX_MONO);
-  else engine::beginUi(caps->display_w ? caps->display_w : 160, caps->display_h ? caps->display_h : 120);
+  engine::beginUi();
 }
 
 ArcSystemApi g_api;
@@ -359,7 +359,7 @@ void open(uint32_t permissions) {
   g_argument.swap(g_next_argument);
   g_next_argument.clear();
   g_api = ArcSystemApi{};
-  g_api.size = sizeof(ArcSystemApi);
+  g_api.hdr = {ARC_IF_SYSTEM, ARC_SYSTEM_VERSION, sizeof(ArcSystemApi)};
   g_api.store_status = storeStatus;
   g_api.store_game = storeGame;
   g_api.store_refresh = storeRefresh;
@@ -436,13 +436,13 @@ void close() {
 }
 
 void setJavaHost(const ArcJavaHost *host) {
-  g_java.size = sizeof(g_java);
+  g_java.hdr = {ARC_IF_SYSTEM, ARC_SYSTEM_VERSION, sizeof(g_java)};
   g_java.java_host = host;
 }
 
-const void *api() {
-  if (g_java.java_host) return &g_java;
-  return g_active ? &g_api : nullptr;
+const ArcInterface *api() {
+  if (g_java.java_host) return &g_java.hdr;
+  return g_active ? &g_api.hdr : nullptr;
 }
 
 std::string takeLaunch() {

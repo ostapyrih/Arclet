@@ -95,12 +95,12 @@ struct Person {
 };
 
 void portrait(const Person &p) {
-  const SystemApi &s = ui::system();
+  const ArcSys &s = ui::system();
   const auto &look = ui::look();
   const bool drawn = strlen(p.avatar) == 144;
   const int seed = strlen(p.avatar) == 1 ? p.avatar[0] - '0' : 0, scale = look.compact ? 3 : 7;
   while (!ui::closing()) {
-    s.next_frame();
+    s.core->next_frame();
     if (ui::navigation() & (ARC_BTN_A | ARC_BTN_B)) return;
     ui::frame(p.nick);
     for (int y = 0; y < 12; y++) {
@@ -113,16 +113,16 @@ void portrait(const Person &p) {
           color = 8 + seed;
         }
         if (look.mono) color = color >= 6 ? 7 : 0;
-        s.gfx_fill_rect((look.w - 12 * scale) / 2 + x * scale, look.bar_h + y * scale, scale, scale, uint32_t(color));
+        s.gfx->fill_rect((look.w - 12 * scale) / 2 + x * scale, look.bar_h + y * scale, scale, scale, uint32_t(color));
       }
     }
     char line[80], fitted[80];
     snprintf(line, sizeof line, "%s %s", label(p.status), p.game);
-    s.text_font(s.gfx_font(look.small));
-    s.text_draw(ui::fit(line, look.w - 4, fitted, sizeof fitted), look.w / 2, look.h - look.small->h - 1, look.fg,
+    s.text->use(s.text->font(look.small));
+    s.text->draw(ui::fit(line, look.w - 4, fitted, sizeof fitted), look.w / 2, look.h - look.small->h - 1, look.fg,
                 ARC_ALIGN_CENTER);
-    s.text_font(s.gfx_font(look.font));
-    s.gfx_end_frame();
+    s.text->use(s.text->font(look.font));
+    s.gfx->end_frame();
   }
 }
 
@@ -229,8 +229,8 @@ void run() {
 }  // namespace
 }  // namespace friends
 
-extern "C" int game_main(const SystemApi *sys) {
-  if (!arc::ui::begin(sys) || arc::ui::api().size < sizeof(ArcSystemApi)) return -1;
+extern "C" int game_main(const ArcSys *sys) {
+  if (!arc::ui::begin(sys) || arc::ui::api().hdr.size < sizeof(ArcSystemApi)) return -1;
   if (arc::ui::signedIn(friends::title())) friends::run();
   return 0;
 }

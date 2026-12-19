@@ -7,7 +7,8 @@
 #include <arclet/system_api.h>
 
 #include "kernel/json.h"
-#include "kernel/native_abi.h"
+#include <arclet/abi.h>
+#include "kernel/loader/fit.h"
 #include "kernel/loader/loader.h"
 #include "kernel/update/manifest.h"
 
@@ -35,17 +36,8 @@ struct Name {
   const char *name;
   uint32_t bits;
 };
-const Name kButtons[] = {{"up", ARC_BTN_UP},       {"down", ARC_BTN_DOWN},     {"left", ARC_BTN_LEFT},
-                         {"right", ARC_BTN_RIGHT}, {"a", ARC_BTN_A},           {"b", ARC_BTN_B},
-                         {"x", ARC_BTN_X},         {"y", ARC_BTN_Y},           {"l1", ARC_BTN_L1},
-                         {"r1", ARC_BTN_R1},       {"l2", ARC_BTN_L2},         {"r2", ARC_BTN_R2},
-                         {"start", ARC_BTN_START}, {"select", ARC_BTN_SELECT}, {"l3", ARC_BTN_L3},
-                         {"r3", ARC_BTN_R3},       {"dpad", ARC_BTN_DPAD},     {"core", ARC_BTN_CORE}};
-const Name kFeatures[] = {{"audio", ARC_FEAT_AUDIO}, {"net", ARC_FEAT_NET}, {"sd", ARC_FEAT_SD}, {"rumble", ARC_FEAT_RUMBLE}, {"local", ARC_FEAT_LOCAL}, {"match", ARC_FEAT_MATCH}, {"server", ARC_FEAT_SERVER},
-                          {"cloud-database", ARC_FEAT_CLOUD_DATABASE}, {"cloud-files", ARC_FEAT_CLOUD_FILES}, {"3d", ARC_FEAT_3D}};
 const Name kArchs[] = {{"esp32", 1u << ARC_ARCH_XTENSA_ESP32}, {"esp32s3", 1u << ARC_ARCH_XTENSA_ESP32S3},
                        {"riscv32", 1u << ARC_ARCH_RISCV32}};
-const Name kDisplays[] = {{"mono", ARC_MODE_MONO}, {"color", ARC_MODE_COLOR}};
 const Name kHardware[] = {{"color-display", ARC_HW_COLOR_DISPLAY}, {"mono-display", ARC_HW_MONO_DISPLAY},
                           {"psram", ARC_HW_PSRAM}, {"sd", ARC_HW_SD}, {"speaker", ARC_HW_SPEAKER},
                           {"piezo", ARC_HW_PIEZO}, {"wifi", ARC_HW_WIFI}, {"gamepad", ARC_HW_GAMEPAD}};
@@ -65,6 +57,25 @@ uint32_t bits(const json::Value &v, const Name (&table)[N], bool &ok) {
     ok &= found;
   }
   return out;
+}
+
+int nibble(char c) {
+  return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+// The signed manifest the publisher copied from the package, as lowercase hex.
+bool manifestHex(const std::string &hex, ArcManifest &m) {
+  if (hex.size() != 2 * sizeof m) return false;
+  auto *out = reinterpret_cast<uint8_t *>(&m);
+  for (size_t i = 0; i < sizeof m; ++i) {
+    const int hi = nibble(hex[2 * i]), lo = nibble(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) return false;
+    out[i] = uint8_t(hi << 4 | lo);
+  }
+  m.id[sizeof m.id - 1] = m.title_en[sizeof m.title_en - 1] = m.title_uk[sizeof m.title_uk - 1] = 0;
+  m.author[sizeof m.author - 1] = m.net_hosts[sizeof m.net_hosts - 1] = 0;
+  return m.magic == ARC_MANIFEST_MAGIC && m.version == ARC_FORMAT_VERSION && m.size == sizeof m &&
+         m.interface_count <= ARC_MANIFEST_INTERFACES;
 }
 
 bool safeId(const std::string &id) {  // it becomes a file name
@@ -92,20 +103,10 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   if (dot == std::string::npos) return false;
   e.abi_major = uint16_t(atoi(abi.c_str()));
   e.abi_minor = uint16_t(atoi(abi.c_str() + dot + 1));
-  e.min_system = update::parseVersion(g["min_system"].asString("0.0.0"));
   bool ok = true;
   e.archs = bits(g["arch"], kArchs, ok);
-  e.display_modes = uint8_t(bits(g["display"], kDisplays, ok));
-  e.buttons = bits(g["requires"]["buttons"], kButtons, ok);
-  e.needs = bits(g["requires"]["features"], kFeatures, ok);
-  e.uses = bits(g["uses"]["features"], kFeatures, ok) | e.needs;
-  if (g["match"].asString() == "required") e.needs |= ARC_FEAT_MATCH;
-  if (!g["match"].isNull()) e.uses |= ARC_FEAT_MATCH;
-  if (g["server"].asNumber(0) == 1) e.uses |= ARC_FEAT_SERVER;
-  if (!g["world"].isNull()) { e.needs |= ARC_FEAT_WORLD; e.uses |= ARC_FEAT_WORLD; }
-  if (!g["sessions"].isNull()) { e.needs |= ARC_FEAT_SESSIONS; e.uses |= ARC_FEAT_SESSIONS; }
-  e.axes = uint8_t(g["requires"]["axes"].asNumber(0));
-  e.ram = uint32_t(g["ram"].asNumber(0));
+  ok &= manifestHex(g["manifest"].asString(), e.manifest) && e.manifest.game_version == e.version &&
+        e.id == e.manifest.id;
   e.system = g["kind"].asString() == "system";
   e.driver = g["kind"].asString() == "driver";
   if (e.driver) {  // an unknown interface or hardware name: a driver for a newer OS, skipped
@@ -121,7 +122,7 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   }
   if (summary) {
     const double size = g["size"].asNumber(0);
-    if (!ok || size < 1 || size >= 16e6 || !e.version || !e.archs || !e.display_modes) return false;
+    if (!ok || size < 1 || size >= 16e6 || !e.version || !e.archs) return false;
     e.size = uint32_t(size);
     return true;
   }
@@ -131,7 +132,7 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   e.url = update::resolveUrl(base, (*download)["url"].asString());
   const double size = (*download)["size"].asNumber(0);
   e.size = uint32_t(size);
-  return ok && !e.id.empty() && e.id.size() < sizeof(ArcManifest{}.id) && e.version && e.archs && e.display_modes &&
+  return ok && !e.id.empty() && e.id.size() < sizeof(ArcManifest{}.id) && e.version && e.archs &&
          !(*download)["url"].asString().empty() && size > 0 && size < 16e6 && hex((*download)["sha512"].asString(), e.sha512, 64);
 }
 }  // namespace
@@ -266,8 +267,8 @@ Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, cons
 
 const char *systemMisfit(const Entry &e, uint8_t arch, uint32_t system_version) {
   if (!(e.archs & (1u << arch))) return "arch";
-  if (!native_abi::accepts(e.abi_major, e.abi_minor)) return "abi";
-  if (e.min_system > system_version) return "system";
+  if (e.abi_major != ARC_ABI_MAJOR || e.abi_minor > ARC_ABI_MINOR) return "abi";
+  if (loader::packVersion(e.manifest.min_os) > system_version) return "system";
   return nullptr;
 }
 
@@ -278,23 +279,6 @@ const Entry *pickDriver(const Catalog &c, uint8_t provides, uint8_t version, uin
     return e.driver && !systemMisfit(e, arch, system_version) ? &e.facts : nullptr;
   });
   return i < 0 ? nullptr : &c.games[size_t(i)];
-}
-
-ArcManifest manifestOf(const Entry &e) {
-  ArcManifest m = {};
-  m.magic = ARC_MANIFEST_MAGIC;
-  m.game_version = e.version;
-  m.display_modes = e.display_modes;
-  m.axes_required = e.axes;
-  m.buttons_required = e.buttons;
-  m.needs = e.needs;
-  m.uses = e.uses;
-  m.ram_min = e.ram;
-  strncpy(m.id, e.id.c_str(), sizeof m.id - 1);
-  strncpy(m.title_en, e.name_en.c_str(), sizeof m.title_en - 1);
-  strncpy(m.title_uk, e.name_uk.c_str(), sizeof m.title_uk - 1);
-  strncpy(m.author, e.author.c_str(), sizeof m.author - 1);
-  return m;
 }
 
 bool urlAllowed(const char *url, const char *hosts, bool allow_http) {

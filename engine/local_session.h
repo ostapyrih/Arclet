@@ -1,6 +1,7 @@
 #pragma once
 #include <arclet/local.h>
 #include <string.h>
+#include "engine/service_ops.h"
 
 namespace arclet::local {
 // Wire v1, little endian. One broadcast domain per game/protocol. No user identity.
@@ -132,21 +133,21 @@ class Session {
   }
   int step(int op, uint32_t arg, ArcLocal &out, uint32_t now) {
     if (state == ARC_LOCAL_IDLE) return -1;
-    if (op == ARC_LOCAL_SEND)
+    if (op == ARC_OP_LOCAL_SEND)
       return state == ARC_LOCAL_PLAYING && out.size && out.size <= ARC_LOCAL_MAX &&
              emit(Data, out.data, out.size) ? 0 : -1;
     out.size = 0;
-    if (op == ARC_LOCAL_JOIN) {
+    if (op == ARC_OP_LOCAL_JOIN) {
       if (state != ARC_LOCAL_SEARCH || !arg || arg == me) return -1;
       host = ids[0] = arg;
       seen[0] = now;
       state = ARC_LOCAL_JOINING;
       last = now - 300;
-    } else if (op == ARC_LOCAL_READY) {
+    } else if (op == ARC_OP_LOCAL_READY) {
       if (state != ARC_LOCAL_LOBBY || owner()) return -1;
       ready = arg != 0;
       last = now - 300;
-    } else if (op == ARC_LOCAL_START) {
+    } else if (op == ARC_OP_LOCAL_START) {
       if (!owner() || state != ARC_LOCAL_LOBBY || players() == 1 || mask != players()) return -1;
       state = ARC_LOCAL_PLAYING;
       last = now - 300;

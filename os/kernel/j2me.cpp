@@ -157,7 +157,7 @@ struct CacheLease {
 };
 
 // ---- the game task's state (one game at a time)
-const SystemApi *g_api = nullptr;
+const ArcSys *g_api = nullptr;
 uint8_t g_events[64];  // bounded queue of (edge << 4) | button
 unsigned g_event_read = 0, g_event_count = 0;
 uint32_t g_last_buttons = 0;
@@ -167,7 +167,7 @@ uint16_t *g_palette;
 uint8_t *g_levels;
 const uint8_t *g_image = nullptr;
 size_t g_image_size = 0;
-GameMainFn g_runtime = nullptr;
+ArcEntryFn g_runtime = nullptr;
 jmp_buf g_failed;
 
 void javaLog(const char *format, ...) {
@@ -179,8 +179,8 @@ void javaLog(const char *format, ...) {
 }
 
 void poll() {
-  g_api->input_update();
-  const uint32_t b = g_api->buttons_held();
+  g_api->input->update();
+  const uint32_t b = g_api->input->held();
   const uint32_t changed = b ^ g_last_buttons;
   for (unsigned i = 0; i < 16; ++i) {
     if (!(changed & (1u << i))) continue;
@@ -194,7 +194,8 @@ void poll() {
   g_last_buttons = b;
 }
 
-int gameMain(const SystemApi *api) {
+int gameMain(const ArcHost *) {
+  const ArcSys *api = &engine::sys();
   using Kind = engine::GameMemory::Kind;
   static bool decoding;
   decoding = false;
@@ -202,8 +203,7 @@ int gameMain(const SystemApi *api) {
   g_event_read = g_event_count = 0;
   g_last_buttons = 0;
   g_frames = 0;
-  const ArcCaps &caps = *api->caps();
-  const bool color = caps.display_class == ARC_DISPLAY_COLOR;
+  const bool color = caps::color();
   ArcJavaHost h{};
   h.size = sizeof(h);
   h.image = g_image;
@@ -296,7 +296,7 @@ int gameMain(const SystemApi *api) {
     }
     h.present = [](const uint8_t *px, int w, int h) {
       rgb332ToMono(px, w, h, g_mono);
-      g_api->present_mono(g_mono);
+      engine::presentMono(g_mono);
       g_frames++;
     };
   }
@@ -312,7 +312,7 @@ int gameMain(const SystemApi *api) {
   h.fail_memory = [] { longjmp(g_failed, 2); };
   sysapp::setJavaHost(&h);
   switch (setjmp(g_failed)) {
-    case 0: return g_runtime(api);
+    case 0: return g_runtime(&engine::host());
     case 2: {
       ArcMemoryStats memory;
       runner::memoryStats(&memory);
@@ -331,7 +331,9 @@ static void describe(const CacheHeader &h, library::Game &out) {
   out.java = true;
   ArcManifest &mf = out.manifest;
   mf.kind = ARC_KIND_GAME;
-  mf.display_modes = ARC_MODE_MONO | ARC_MODE_COLOR;
+  mf.panels = 1u << ARC_PANEL_MONO | 1u << ARC_PANEL_COLOR;
+  mf.canvas_formats = 1u << ARC_CANVAS_INDEX4 | 1u << ARC_CANVAS_INDEX8;
+  mf.canvas_min_w = mf.canvas_min_h = 1;
   out.id = gameId(h);
   snprintf(mf.id, sizeof mf.id, "%s", out.id.c_str());
   strncpy(mf.title_en, h.name[0] ? h.name : "Java game", sizeof mf.title_en - 1);
@@ -592,7 +594,7 @@ int run(const library::Game &g) {
   if (!runtime || runtime->manifest.kind != ARC_KIND_SYSTEM) return -1;
   FILE *file = volumes::disk(runtime->card).openRead(runtime->path.c_str());
   if (!file) return -1;
-  const auto error = loader::loadJavaRuntime(file, runtime->size, caps::displayModes(),
+  const auto error = loader::loadJavaRuntime(file, runtime->size, caps::console(),
                                             kCacheImageOffset + h.image_size, m);
   fclose(file);
   if (error != loader::Error::None) {

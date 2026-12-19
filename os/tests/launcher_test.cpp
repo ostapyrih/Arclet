@@ -76,11 +76,12 @@ struct Host : launcher::sim::SimHost {
 
 void bind(uint32_t display) {
   now = 0;
-  caps.display_w = display == ARC_DISPLAY_MONO ? 128 : 320;
-  caps.display_h = display == ARC_DISPLAY_MONO ? 64 : 240;
+  caps.size = sizeof caps;
   engine::Platform platform{};
   platform.version = "test";
-  platform.display_class = display;
+  platform.panel = uint8_t(display);
+  platform.panel_w = display == ARC_PANEL_MONO ? 128 : 320;
+  platform.panel_h = display == ARC_PANEL_MONO ? 64 : 240;
   platform.millis = [] { return now; };
   platform.micros = [] { return now * 1000; };
   platform.delay_ms = [](uint32_t ms) { now += ms; };
@@ -103,10 +104,10 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
   host.exercise = exercise;
   host.trace = exercise && metricsOnly;
   engine::beginGame();
-  assert(launcher::run(&engine::api(), host) == "online-clock");
+  assert(launcher::run(&engine::sys(), host) == "online-clock");
   engine::endGame();
   printf("%s %s: %u frames, %u identical, %u polls, %u ms\n",
-         display == ARC_DISPLAY_MONO ? "mono" : "color", exercise ? "events" : "idle",
+         display == ARC_PANEL_MONO ? "mono" : "color", exercise ? "events" : "idle",
          presentations, identical, host.polls, now);
   assert(host.polls == 120);
   if (metricsOnly) return;
@@ -121,7 +122,7 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
     resetCapture();
     host.polls = 0;
     host.response = buttons;
-    assert(launcher::askOnline(&engine::api(), host, "Network game", "example.invalid,example.test") ==
+    assert(launcher::askOnline(&engine::sys(), host, "Network game", "example.invalid,example.test") ==
            (buttons == ARC_BTN_A));
     assert(presentations == 1 && host.polls == 1);  // immediate answer after the first visible frame
     assert(!engine::gfxActive());                 // no launcher buffers stay in the game budget
@@ -131,7 +132,7 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
 
 int main(int argc, char **argv) {
   const bool metricsOnly = argc > 1 && strcmp(argv[1], "--metrics-only") == 0;
-  for (uint32_t display : {ARC_DISPLAY_MONO, ARC_DISPLAY_COLOR}) {
+  for (uint32_t display : {ARC_PANEL_MONO, ARC_PANEL_COLOR}) {
     check(display, false, metricsOnly);
     check(display, true, metricsOnly);
   }

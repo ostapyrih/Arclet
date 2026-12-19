@@ -1,4 +1,3 @@
-#include "kernel/native_abi.h"
 // Host test for the store catalog: signature (root key or certified store key),
 // format, per-game checks, compatibility, and that the hash matches the module.
 #include <stdio.h>
@@ -101,8 +100,8 @@ int main(int argc, char **argv) {
         e.id = id;
         e.driver = true;
         e.archs = archs;
-        e.abi_major = ARCLET_ABI_MAJOR;
-        e.abi_minor = ARCLET_ABI_MINOR;
+        e.abi_major = ARC_ABI_MAJOR;
+        e.abi_minor = ARC_ABI_MINOR;
         e.version = game_version;
         e.facts = {provides, version, priority, hw, game_version};
         c.games.push_back(e);
@@ -160,30 +159,26 @@ int main(int argc, char **argv) {
     h.final(d);
     expect(b && b->size == arc.size() && !memcmp(d, b->sha512, 64), "catalog: hash and size match the module");
     expect(b && b->url == "https://example.org/store/games/bounce-0.1.0.arc", "catalog: relative game url resolved");
-    expect(b && b->name_uk == "Гра bounce" && b->author == "Tester" && b->buttons == ARC_BTN_CORE &&
-               b->uses == ARC_FEAT_NET && b->display_modes == (ARC_MODE_MONO | ARC_MODE_COLOR) && b->ram == 9000,
-           "catalog: fields read from the module");
-    const uint32_t sys = 0x000100;  // 0.1.0
+    expect(b && b->name_uk == "Гра bounce" && b->author == "Tester" && b->manifest.buttons_required == ARC_BTN_UP &&
+               b->manifest.panels == ((1u << ARC_PANEL_MONO) | (1u << ARC_PANEL_COLOR)) && b->manifest.ram_min == 9000,
+           "catalog: the signed manifest comes with the entry");
+    const uint32_t sys = 0x000200;  // 0.2.0
     expect(b && !store::systemMisfit(*b, ARC_ARCH_XTENSA_ESP32, sys), "fit: plays here");
     expect(s3 && !strcmp(store::systemMisfit(*s3, ARC_ARCH_XTENSA_ESP32, sys), "arch") &&
                !store::systemMisfit(*s3, ARC_ARCH_XTENSA_ESP32S3, sys),
            "fit: no code for this chip");
     expect(fut && !strcmp(store::systemMisfit(*fut, ARC_ARCH_XTENSA_ESP32, sys), "system"), "fit: needs a newer system");
-    static_assert(arclet::native_abi::accepts(0, 2, 0, 2));
-    static_assert(!arclet::native_abi::accepts(0, 1, 0, 2));  // before 1.0 only the same minor runs
-    static_assert(!arclet::native_abi::accepts(0, 2, 0, 1));
-    static_assert(!arclet::native_abi::accepts(0, 0, 0, 2));
-    static_assert(!arclet::native_abi::accepts(1, 0, 0, 2));
     auto otherAbi = *b;
-    otherAbi.abi_major = ARCLET_ABI_MAJOR;
-    otherAbi.abi_minor = ARCLET_ABI_MINOR + 1;
+    otherAbi.abi_major = ARC_ABI_MAJOR;
+    otherAbi.abi_minor = ARC_ABI_MINOR + 1;
     const char *misfit = store::systemMisfit(otherAbi, ARC_ARCH_XTENSA_ESP32, sys);
-    expect(misfit && !strcmp(misfit, "abi"), "fit: newer native ABI is not a newer system requirement");
-    otherAbi.abi_minor = 0;
+    expect(misfit && !strcmp(misfit, "abi"), "fit: a newer ABI minor is not a newer system requirement");
+    otherAbi.abi_major = 0;
+    otherAbi.abi_minor = 3;
     misfit = store::systemMisfit(otherAbi, ARC_ARCH_XTENSA_ESP32, sys);
-    expect(misfit && !strcmp(misfit, "abi"), "fit: unknown pre-freeze native ABI remains unsupported");
-    const ArcManifest m = store::manifestOf(*b);
-    expect(m.buttons_required == ARC_BTN_CORE && !strcmp(m.id, "bounce"), "fit: manifest for the caps check");
+    expect(misfit && !strcmp(misfit, "abi"), "fit: a pre-release ABI never runs");
+    const ArcManifest &m = store::manifestOf(*b);
+    expect(!strcmp(m.id, "bounce"), "fit: manifest for the console check");
   }
   return fails ? 1 : 0;
 }

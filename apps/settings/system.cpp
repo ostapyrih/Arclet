@@ -90,10 +90,10 @@ const char *updateMessage(void *) {
 // A progress bar until the console restarts, or the download fails. HOME leaves the app;
 // the home screen then shows the same download.
 void install() {
-  const SystemApi &s = ui::system();
+  const ArcSys &s = ui::system();
   api().update_install();
   while (!ui::closing()) {
-    s.next_frame();
+    s.core->next_frame();
     api().update_status(&update);
     if (update.state == ARC_UPDATE_FAILED) {
       snprintf(line, sizeof line, "%s", update.error);
@@ -143,7 +143,7 @@ bool askName(const char *name, ArcConsoleName &answer) {
   const char *title = tr("Name", "Ім’я");
   api().console_name_request(name);
   for (;;) {
-    ui::system().next_frame();
+    ui::system().core->next_frame();
     if (ui::closing()) return false;
     api().console_name(&answer);
     if (answer.state == ARC_NAME_DONE) break;

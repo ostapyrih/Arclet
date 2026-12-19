@@ -1,10 +1,11 @@
 // Use the demo entry point with a scripted clock; test the same pickup sweep
 // used in its draw loop, not a second implementation in the test.
-#include "../examples/firefly-hollow/hollow.cpp"
+#include "../../build/toolchain/sdk/sdk/examples/firefly-hollow/hollow.cpp"
 #include <cassert>
+#include "fake_sys.h"
 #include <initializer_list>
 
-const SystemApi *arc_sys;
+const ArcSys *arc_sys;
 
 namespace {
 unsigned index = 0, dash_ms = 0;
@@ -18,32 +19,45 @@ void play(bool mono_display, uint32_t tail) {
   score = -1;
   dash_ms = tail;
   mono = mono_display;
-  SystemApi api{};
-  arc_sys = &api;
-  api.display_class = []() -> uint32_t { return mono ? ARC_DISPLAY_MONO : ARC_DISPLAY_COLOR; };
-  api.gfx_begin = [](uint32_t mode) { assert(mode == (mono ? ARC_GFX_MONO : ARC_GFX_COLOR16)); return 0; };
-  api.gfx_palette = [](uint32_t, uint32_t, const uint16_t *) {};
-  api.gfx_mono_map = [](const uint8_t *) {};
-  api.set_frame_rate = [](uint32_t fps) { assert(fps == 30); };
-  api.gfx_width = [] { return mono ? 128 : 160; };
-  api.gfx_height = [] { return mono ? 64 : 120; };
-  api.should_exit = [] { return int(index == 13); };
-  api.next_frame = []() -> uint32_t {
+  static FakeSys api;
+  arc_sys = &api.sys;
+  api.display.info = [](ArcDisplayInfo *d) {
+    *d = {};
+    d->panel = mono ? ARC_PANEL_MONO : ARC_PANEL_COLOR;
+    d->w = mono ? 128 : 320;
+    d->h = mono ? 64 : 240;
+  };
+  api.display.choose = [](const ArcCanvasRequest *r, ArcCanvasMode *m) -> int32_t {
+    assert(r->min_w == 128 && r->min_h == 64 && r->max_w == 160 && r->max_h == 120);
+    *m = {};
+    m->w = mono ? 128 : 160;
+    m->h = mono ? 64 : 120;
+    m->scale = mono ? 1 : 2;
+    return 0;
+  };
+  api.display.open = [](const ArcCanvasMode *m) -> int32_t { return m->w == (mono ? 128 : 160) ? 0 : -1; };
+  api.gfx.palette = [](uint32_t, uint32_t, const uint16_t *) {};
+  api.gfx.mono_map = [](const uint8_t *) {};
+  api.core.set_frame_rate = [](uint32_t fps) { assert(fps == 30); };
+  api.gfx.width = [] { return mono ? 128 : 160; };
+  api.gfx.height = [] { return mono ? 64 : 120; };
+  api.core.should_exit = [] { return int(index == 13); };
+  api.core.next_frame = []() -> uint32_t {
     const unsigned frame = index++;
     held = frame < 4 ? ARC_BTN_RIGHT : frame < 12 ? ARC_BTN_DOWN : ARC_BTN_DOWN | ARC_BTN_B;
     return frame < 12 ? 33 : dash_ms;
   };
-  api.buttons_held = [] { return held; };
-  api.buttons_pressed = []() -> uint16_t { return 0; };
-  api.frame_count = []() -> uint32_t { return index; };
-  api.gfx_camera = [](int, int) {};
-  api.gfx_image = [](const ArcSprite *) -> int32_t { return 1; };
-  api.gfx_tilemap = [](int32_t, const ArcTilemap *, int, int) {};
-  api.gfx_draw = [](int32_t, uint32_t, int, int, uint32_t) {};
-  api.gfx_fill_rect = [](int, int, int, int, uint32_t) {};
-  api.text_draw = [](const char *text, int, int, uint32_t, uint32_t) { score = text[0] - '0'; return 0; };
-  api.gfx_end_frame = [] {};
-  assert(game_main(&api) == 0);
+  api.input.held = [] { return held; };
+  api.input.pressed = []() -> uint16_t { return 0; };
+  api.core.frame_count = []() -> uint32_t { return index; };
+  api.gfx.camera = [](int, int) {};
+  api.gfx.image = [](const ArcSprite *) -> int32_t { return 1; };
+  api.gfx.tilemap = [](int32_t, const ArcTilemap *, int, int) {};
+  api.gfx.draw = [](int32_t, uint32_t, int, int, uint32_t) {};
+  api.gfx.fill_rect = [](int, int, int, int, uint32_t) {};
+  api.text.draw = [](const char *text, int, int, uint32_t, uint32_t) { score = text[0] - '0'; return 0; };
+  api.gfx.end_frame = [] {};
+  assert(game_main(&api.sys) == 0);
   assert(score == 1);
 }
 }  // namespace

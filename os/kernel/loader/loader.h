@@ -28,14 +28,21 @@ enum class Error {
   BadSignature,   // signature does not match the contents
   UntrustedKey,   // signed with a key this firmware does not trust
   BadCert,        // publisher certificate not signed by a trusted root
-  WrongDisplay,   // the game does not support this display type
+  WrongDisplay,   // this panel is not one it runs on, or its smallest canvas does not fit
   WrongArch,      // no code for this chip in the module
   NoDataBlock,    // enough DRAM in total, but no single block large enough
   TestExpired,    // missing time, not yet valid or expired private-test permit
-  NeedsSystem,    // needs a newer OS: its ACMP minimum or system manifest, or a permission unknown here
+  NeedsSystem,    // needs a newer OS: its min_os, or a permission unknown here
+  PreRelease,     // built for a pre-release (0.x) ABI: rebuild it with SDK 0.2 or newer
+  NeedsInterface, // a required interface is missing here, or only in an older version
+  NeedsInput,     // a required action, button, axis count or pointer is missing
+  NeedsHardware,  // required hardware is not on this console
 };
 const char *errorName(Error e);
 uint32_t systemVersion();  // this firmware's Arclet OS version, as fit() compares it
+// The text a person sees for a package that does not fit, with what is missing ("needs the
+// files interface"); for other errors errorName().
+void misfitText(const Fit &f, char *out, size_t size);
 
 struct Info {
   ArcManifest manifest = {};
@@ -46,12 +53,11 @@ struct Info {
   char signer_buf[40] = {};
   char cert_name[24] = {};       // signed through a publisher certificate: its name; "" = by a root itself
   uint32_t permissions = 0;      // a system app: ARC_PERM_*
-  uint32_t min_system = 0;       // ACMP minimum Arclet OS (0x00MMmmpp); 0 = no record
+  Fit fit = {};                  // the admission answer (fit.h), with what is missing
   DriverFacts driver = {};       // a driver: what it provides and needs (driver_pick.h)
 };
 
-// The system app's own part of the manifest (system_app.h): what it may do and the OS it
-// needs. block: the manifest_size - sizeof(ArcManifest) bytes after ArcManifest; none for an
+// The system app's own part of the manifest (system_app.h): what it may do. block: the manifest_size - sizeof(ArcManifest) bytes after ArcManifest; none for an
 // app published before permissions existed.
 Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions);
 
@@ -76,13 +82,13 @@ struct GameServiceLaunch {
   bool active() const { return origin != Origin::None && game[0]; }
 };
 
-// Checks signature, certificate and manifest without loading anything.
-// display_modes: ARC_MODE_* of this console.
-Error verify(const uint8_t *image, size_t size, uint32_t display_modes, Info &info);
+// Checks signature, certificate, manifest and the admission rule (fit.h) for this console
+// without loading anything.
+Error verify(const uint8_t *image, size_t size, const Console &console, Info &info);
 // Same package checks, using bounded reads. Runtime RAM is checked when launching.
 // LocalUsbGame is supplied only by the boot-scoped USB receiver/launcher.
 enum class InstallSource { Normal, LocalUsbGame };
-Error verifyInstall(FILE *file, size_t size, uint32_t display_modes, Info &info,
+Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info,
                     InstallSource source = InstallSource::Normal, const uint8_t *localKey = nullptr);
 
 // A detached signature (an ArcSignature, 72 bytes) over msg by a root key: the project
@@ -108,7 +114,7 @@ struct Module {
   uint32_t *text = nullptr;  // owned executable RAM
   uint8_t *data = nullptr;   // DRAM: data followed by bss
   uint32_t text_size = 0, data_size = 0, bss_size = 0;
-  GameMainFn entry = nullptr;
+  ArcEntryFn entry = nullptr;  // __arc_entry(const ArcHost *)
   Info info;
   FILE *resource_file = nullptr;     // borrowed until the game exits
   const uint8_t *resource_bytes = nullptr;
@@ -125,8 +131,8 @@ bool rememberInstalledGameServices(FILE *file, size_t size, Module &module, bool
                                   const uint8_t *alreadyVerifiedDigest = nullptr);
 
 // Verifies, copies and relocates a module image. On success the module is ready to call.
-Error load(const uint8_t *image, size_t size, Module &out, uint32_t display_modes);
-Error loadFile(FILE *file, size_t size, Module &out, uint32_t display_modes);
+Error load(const uint8_t *image, size_t size, Module &out, const Console &console);
+Error loadFile(FILE *file, size_t size, Module &out, const Console &console);
 Error loadVerifiedFile(FILE *file, Module &out);
 // An online-only, one-run grant. The signed package identity is retained
 // inside the grant, not taken from the downloaded file or caller at load.
@@ -139,12 +145,12 @@ class TestGrant {
            uint64_t(utc) >= issued_ && uint64_t(utc) < expires_;
   }
  private:
-  friend Error loadTest(FILE *, const TestGrant &, Module &, uint32_t, uint64_t, int64_t, void (*)(const Module &));
+  friend Error loadTest(FILE *, const TestGrant &, Module &, const Console &, uint64_t, int64_t, void (*)(const Module &));
   uint8_t digest_[64] = {};
   char game_[sizeof(ArcManifest::id)] = {};
   uint64_t requestedUs_ = 0, deadlineUs_ = 0, issued_ = 0, expires_ = 0;
 };
-Error loadTest(FILE *, const TestGrant &, Module &, uint32_t modes, uint64_t nowUs, int64_t utc,
+Error loadTest(FILE *, const TestGrant &, Module &, const Console &console, uint64_t nowUs, int64_t utc,
                void (*beforeAcquireMemory)(const Module &) = nullptr);
 int32_t readResource(const Module &m, uint32_t offset, void *buf, uint32_t size);
 void unload(Module &m);

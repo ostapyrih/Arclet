@@ -79,12 +79,12 @@ int main() {
   canvas_memory.begin({allocate, release, space}, 1024);
   const auto allocate_frame = [](size_t bytes) { return canvas_memory.allocate(bytes, true); };
   const auto release_frame = [](void *ptr) { canvas_memory.release(ptr); };
-  assert(arclet::engine::gfxBegin(ARC_GFX_MONO, ARC_DISPLAY_MONO, allocate_frame, release_frame) == -1);
+  assert(arclet::engine::gfxBegin(128, 64, 4, 1, allocate_frame, release_frame) == -1);
   assert(!arclet::engine::gfxActive() && live == 0 && canvas_memory.stats().external.used == 0);
   canvas_memory.end();
   available[1] = largest[1] = 12 * 1024;
   canvas_memory.begin({allocate, release, space}, 1024);
-  assert(arclet::engine::gfxBegin(ARC_GFX_MONO, ARC_DISPLAY_MONO, allocate_frame, release_frame) == 0);
+  assert(arclet::engine::gfxBegin(128, 64, 4, 1, allocate_frame, release_frame) == 0);
   arclet::engine::gfxShutdown();
   canvas_memory.end();
   assert(live == 0);

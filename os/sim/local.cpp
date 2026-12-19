@@ -5,6 +5,7 @@
 #include <random>
 #include <sys/socket.h>
 #include <unistd.h>
+#include "engine/service_ops.h"
 
 namespace {
 int fd = -1;
@@ -43,19 +44,19 @@ bool openSocket() {
 int32_t simLocal(int32_t op, uint32_t arg, ArcLocal *info) {
   using namespace std::chrono;
   uint32_t now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-  if (op == ARC_LOCAL_LEAVE || op == ARC_LOCAL_HOST || op == ARC_LOCAL_SCAN) {
+  if (op == ARC_OP_LOCAL_LEAVE || op == ARC_OP_LOCAL_HOST || op == ARC_OP_LOCAL_SCAN) {
     session.close();
     if (fd >= 0) close(fd);
     fd = -1;
     *info = {};
-    if (op == ARC_LOCAL_LEAVE) return 0;
+    if (op == ARC_OP_LOCAL_LEAVE) return 0;
     if (!openSocket()) {
       if (fd >= 0) close(fd);
       fd = -1;
       return -1;
     }
     session.open({sendFrame, recvFrame}, arclet::local::gameKey(ARCLET_LOCAL_GAME, arg),
-                 std::random_device{}(), op == ARC_LOCAL_HOST, now);
+                 std::random_device{}(), op == ARC_OP_LOCAL_HOST, now);
   }
   return session.step(op, arg, *info, now);
 }

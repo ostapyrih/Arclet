@@ -113,7 +113,7 @@ void awardDetails(uint32_t index, const ArcAward &a) {
   char progress[26];
   snprintf(progress, sizeof progress, "%u/%u", unsigned(a.progress), unsigned(a.goal));
   while (!ui::closing()) {
-    sys.next_frame();
+    sys.core->next_frame();
     if (ui::closing() || (ui::navigation() & (ARC_BTN_A | ARC_BTN_B))) return;
     if (pending) {
       ArcIdAnswer response{};
@@ -138,22 +138,22 @@ void awardDetails(uint32_t index, const ArcAward &a) {
         uint8_t ink = look.mono ? ((bitmap[i/8] >> (7-i%8)) & 1 ? 7 : 0)
                                : (bitmap[i/2] >> (4*(1-i%2))) & 15;
         if (!look.mono && !earned) ink = gray[ink];
-        sys.gfx_pixel(x + i%iconSize, y + i/iconSize, ink);
+        sys.gfx->pixel(x + i%iconSize, y + i/iconSize, ink);
       }
     } else {
-      sys.text_font(sys.gfx_font(look.font));
-      sys.text_draw(hidden ? "?" : earned ? "+" : "-", x + iconSize / 2,
+      sys.text->use(sys.text->font(look.font));
+      sys.text->draw(hidden ? "?" : earned ? "+" : "-", x + iconSize / 2,
                     y + (iconSize - look.font->h) / 2, look.fg, ARC_ALIGN_CENTER);
     }
     const int tx = x + iconSize + 6;
     char fitted[96];
-    sys.text_font(sys.gfx_font(look.font));
-    sys.text_draw(ui::fit(hidden ? tr("Locked achievement", "Нездобуте досягнення") : a.title,
+    sys.text->use(sys.text->font(look.font));
+    sys.text->draw(ui::fit(hidden ? tr("Locked achievement", "Нездобуте досягнення") : a.title,
                           look.w - tx - look.pad, fitted, sizeof fitted), tx, y, look.fg, ARC_ALIGN_LEFT);
-    sys.text_font(sys.gfx_font(look.small));
-    if (!hidden) sys.text_draw(progress, tx, y + look.font->h + 3, look.fg, ARC_ALIGN_LEFT);
-    else if (pending) sys.text_draw(tr("Loading…", "Зачекай…"), tx, y + look.font->h + 3, look.dim, ARC_ALIGN_LEFT);
-    sys.gfx_end_frame();
+    sys.text->use(sys.text->font(look.small));
+    if (!hidden) sys.text->draw(progress, tx, y + look.font->h + 3, look.fg, ARC_ALIGN_LEFT);
+    else if (pending) sys.text->draw(tr("Loading…", "Зачекай…"), tx, y + look.font->h + 3, look.dim, ARC_ALIGN_LEFT);
+    sys.gfx->end_frame();
   }
 }
 
@@ -248,8 +248,8 @@ void run() {
 }  // namespace
 }  // namespace players
 
-extern "C" int game_main(const SystemApi *sys) {
-  if (!arc::ui::begin(sys) || arc::ui::api().size < sizeof(ArcSystemApi)) return -1;
+extern "C" int game_main(const ArcSys *sys) {
+  if (!arc::ui::begin(sys) || arc::ui::api().hdr.size < sizeof(ArcSystemApi)) return -1;
   players::run();
   return 0;
 }

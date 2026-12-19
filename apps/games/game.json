@@ -1,6 +1,6 @@
 {
  "id": "games", "type": "native", "kind": "system", "embedded": true, "name": {"en": "Games", "uk": "Ігри"},
- "version": "0.1.3", "min_system": "0.1.54",
+ "version": "0.2.0", "min_system": "0.2.0",
  "permissions": ["games", "launch"],
  "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
  "genre": "system", "description": {"en": "The games on this console.", "uk": "Ігри на цій консолі."}

@@ -5,7 +5,7 @@ namespace hal { void delayMs(uint32_t) {} }
 namespace engine {
 void beginGame() {}
 void endGame() {}
-int apiValue; int &api() { return apiValue; }
+int sysValue; int &sys() { return sysValue; }
 }
 namespace network {
 bool online=true;

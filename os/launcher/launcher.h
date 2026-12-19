@@ -1,5 +1,5 @@
 // Launcher (spec 6.1, Phase 3): the system menu. Portable: it draws with the same
-// SystemApi as games and reaches the rest of the system only through LauncherHost,
+// ArcSys as games and reaches the rest of the system only through LauncherHost,
 // so the firmware and the desktop simulator run the same code.
 #pragma once
 #include <stdint.h>
@@ -195,22 +195,22 @@ class LauncherHost {
 };
 
 // Shows the menu until the player picks a game; returns its id.
-std::string run(const SystemApi *sys, LauncherHost &host);
+std::string run(const ArcSys *sys, LauncherHost &host);
 
 // After engine::beginGame(): the launcher's canvas, for showText() outside the menu.
-void beginText(const SystemApi *sys, LauncherHost &host);
+void beginText(const ArcSys *sys, LauncherHost &host);
 // One frame of plain text (no input): "connect a gamepad" and the like.
-void showBoot(const SystemApi *sys);
-void showText(const SystemApi *sys, LauncherHost &host, const char *title, const char *text);
+void showBoot(const ArcSys *sys);
+void showText(const ArcSys *sys, LauncherHost &host, const char *title, const char *text);
 // Before a game first goes online (spec 7.4): "X wants to reach: hosts". True = allowed.
 bool confirmTest(const std::string &,const std::string &);
 void testDownloadFailed(const std::string &game, int status);
-int chooseCloud(const SystemApi *, LauncherHost &, const std::string &, const std::string &);
+int chooseCloud(const ArcSys *, LauncherHost &, const std::string &, const std::string &);
 // Called between UI sessions, before loading a game. Owns and tears down a temporary canvas.
-bool askOnline(const SystemApi *sys, LauncherHost &host, const std::string &title, const std::string &hosts);
+bool askOnline(const ArcSys *sys, LauncherHost &host, const std::string &title, const std::string &hosts);
 
 const char *uiText(int lang, int id);
 
-bool prepareJavaRuntime(const SystemApi *sys, LauncherHost &host);
+bool prepareJavaRuntime(const ArcSys *sys, LauncherHost &host);
 
 }  // namespace arclet::launcher

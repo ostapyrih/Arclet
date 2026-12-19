@@ -54,7 +54,7 @@ bool into(void *ctx, const uint8_t *d, size_t n) {
 }
 }  // namespace
 
-bool wantsNet(const ArcManifest &m) { return (m.needs | m.uses) & ARC_FEAT_NET; }
+bool wantsNet(const ArcManifest &m) { return m.permissions & ARC_PERMIT_NET; }
 
 bool allowed(const char *id) {
   return settings::get().net_allowed.find("," + std::string(id) + ",") != std::string::npos;

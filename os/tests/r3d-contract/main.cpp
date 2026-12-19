@@ -6,7 +6,7 @@
 
 using namespace arc::r3d;
 
-#define CHECK(test) do { if (!(test)) { sys->log("failed: " #test); return -1; } } while (0)
+#define CHECK(test) do { if (!(test)) { sys->core->log("failed: " #test); return -1; } } while (0)
 
 namespace {
 // A square facing the camera (-Z), 2 * half wide, at z = 0 in mesh space.
@@ -18,12 +18,14 @@ Material kRed[] = {{0xf800, ARC_SHADE_UNLIT}};
 constexpr Face kBad[] = {{0, 1, 9, 0}};
 }  // namespace
 
-extern "C" int game_main(const SystemApi *sys) {
-  CHECK(available() && sys->caps()->render3d == ARC_R3D_VERSION);
+extern "C" int game_main(const ArcSys *sys) {
+  ArcR3dInfo driver{};
+  if (sys->r3d) sys->r3d->info(&driver);
+  CHECK(available() && driver.version == ARC_R3D_VERSION);
   CHECK(hasEffect(ARC_FX3_BLOOM) && hasEffect(ARC_FX3_MOTION) && !hasEffect(15));
   CHECK(canvas());
   ArcMemoryStats start{}, steady{}, later{};
-  sys->memory_stats(&start);
+  sys->memory->stats(&start);
 
   // Resources: checked once, used by handle.
   const Mesh square{kSquare, kFaces, kRed, 4, 2, 1};
@@ -32,16 +34,16 @@ extern "C" int game_main(const SystemApi *sys) {
   const Texture good{texels, 2, 1};
   Texture keyedBilinear{texels, 2, 1, ARC_TEX3_BILINEAR | ARC_TEX3_COLOR_KEY};
   CHECK(mesh(broken) == ARC_GFX_EINVAL && texture(keyedBilinear) == ARC_GFX_EINVAL);
-  CHECK(sys->r3d_mesh(nullptr) == ARC_GFX_EINVAL);
+  CHECK(sys->r3d->mesh(nullptr) == ARC_GFX_EINVAL);
   const int32_t sq = mesh(square), tex = texture(good);
   CHECK(sq > 0 && tex > 0 && sq != tex);
 
   // Frame order.
   Draw at;
-  CHECK(sys->r3d_draw(sq, &at) == ARC_GFX_EINVAL && sys->r3d_end(0, 0) == ARC_GFX_EINVAL);
+  CHECK(sys->r3d->draw(sq, &at) == ARC_GFX_EINVAL && sys->r3d->end(0, 0) == ARC_GFX_EINVAL);
   CHECK(pick(80, 60) == 0);
   View view;
-  CHECK(sys->r3d_begin(nullptr) == ARC_GFX_EINVAL);
+  CHECK(sys->r3d->begin(nullptr) == ARC_GFX_EINVAL);
 
   // Occlusion in both submission orders: pick answers with the nearer tag.
   for (int order = 0; order < 2; ++order) {
@@ -69,24 +71,24 @@ extern "C" int game_main(const SystemApi *sys) {
   CHECK(begin(view) && draw(sq, Pose{{0, 0, 96}}, 1));
   Shadow bad;
   bad.kind = 9;
-  CHECK(sys->r3d_shadow(&bad) == ARC_GFX_EINVAL);
+  CHECK(sys->r3d->shadow(&bad) == ARC_GFX_EINVAL);
   Shadow map;
   CHECK(shadow(map));
   Shadow plane;
   plane.kind = ARC_SHADOW3_PLANE;
   plane.plane_y = -30, plane.min_x = -40, plane.max_x = 40, plane.min_z = 60, plane.max_z = 140;
   CHECK(shadow(plane));
-  CHECK(sys->r3d_effect(15, 128) == ARC_GFX_EUNSUPPORTED);
+  CHECK(sys->r3d->effect(15, 128) == ARC_GFX_EUNSUPPORTED);
   for (int e : {ARC_FX3_CEL, ARC_FX3_CHROMATIC, ARC_FX3_ANTIALIAS, ARC_FX3_BLOOM, ARC_FX3_MOTION}) CHECK(effect(e, 128));
   CHECK(end() && pick(80, 60) == 1);
-  sys->memory_stats(&steady);
+  sys->memory->stats(&steady);
 
   // Frames do not grow the heap.
   for (int i = 0; i < 8; ++i) {
     CHECK(begin(view) && draw(sq, Pose{{0, 0, 96}, int16_t(i * 20)}, 1) && shadow(map));
     CHECK(effect(ARC_FX3_MOTION, 64) && end());
   }
-  sys->memory_stats(&later);
+  sys->memory->stats(&later);
   CHECK(later.internal.used == steady.internal.used && later.external.used == steady.external.used);
 
   // A released handle is gone; its recorded draws too.
@@ -95,6 +97,6 @@ extern "C" int game_main(const SystemApi *sys) {
   CHECK(begin(view) && !draw(sq, Pose{{0, 0, 96}}, 1) && end());
   release(tex);
   CHECK(start.internal.used <= later.internal.used);
-  sys->log("3D contract passed");
+  sys->core->log("3D contract passed");
   return 0;
 }

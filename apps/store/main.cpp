@@ -12,7 +12,7 @@ namespace {
 namespace ui = arc::ui;
 using ui::tr;
 
-const SystemApi &sys() { return ui::system(); }
+const ArcSys &sys() { return ui::system(); }
 const ArcSystemApi &api() { return ui::api(); }
 
 const char *kStore() { return tr("Store", "Магазин"); }
@@ -72,7 +72,7 @@ bool online() {
 bool installScreen(const char *id, const char *title) {
   api().store_install(id);
   for (int frames = 0; !ui::closing(); frames++) {
-    sys().next_frame();
+    sys().core->next_frame();
     ui::navigation();
     ArcStoreStatus st;
     api().store_status(&st);
@@ -110,7 +110,7 @@ bool gameDetail(const char *id, ArcStoreGame &g) {
       ui::notice(kStore(), tr("Game details unavailable", "Не вдалося завантажити деталі гри"));
       return false;
     }
-    sys().next_frame();
+    sys().core->next_frame();
     if (ui::navigation() & ARC_BTN_B) return false;
     ui::working(kStore(), tr("Loading...", "Завантажую..."), -1);
   }
@@ -123,11 +123,11 @@ void gameScreen(const char *id) {
   int sel = 0;
   ArcStoreGame g;
   if (!gameDetail(id, g)) return;
-  uint32_t checked = sys().millis();
+  uint32_t checked = sys().core->millis();
   while (!ui::closing()) {
-    sys().next_frame();
-    if (sys().millis() - checked >= 250) {
-      checked = sys().millis();
+    sys().core->next_frame();
+    if (sys().core->millis() - checked >= 250) {
+      checked = sys().core->millis();
       if (!online()) return;
       const int detail = api().store_detail_status(&g);
       if (detail == -2 && !findGame(id, g)) return;
@@ -149,7 +149,7 @@ void gameScreen(const char *id) {
       if (acts[sel] == BACK) return;
       if (acts[sel] == PLAY) {
         api().launch_after(g.id);
-        sys().exit_to_launcher();
+        sys().core->exit_to_launcher();
         return;
       }
       char title[64];
@@ -160,36 +160,36 @@ void gameScreen(const char *id) {
     }
 
     const ui::Look &L = ui::look();
-    const SystemApi &s = sys();
+    const ArcSys &s = sys();
     char buf[200], fitted[200];
     ui::frame(kStore());
     const int ts = L.compact ? 28 : 44, tx = L.compact ? 3 : 6, ty = L.bar_h + (L.compact ? 2 : 5);
     tile(g, tx, ty, ts, false);
     const int rx = tx + ts + (L.compact ? 5 : 8), rw = L.w - rx - 3;
-    s.text_font(s.gfx_font(L.font));
-    s.text_draw(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, L.fg, ARC_ALIGN_LEFT);
-    s.text_font(s.gfx_font(L.small));
+    s.text->use(s.text->font(L.font));
+    s.text->draw(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, L.fg, ARC_ALIGN_LEFT);
+    s.text->use(s.text->font(L.small));
     char size[16];
     snprintf(buf, sizeof buf, "v%s  /  %s", g.version, ui::sizeText(g.size, size, sizeof size));
     int line = ty + L.font->h + 2;
-    s.text_draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line, L.dim, ARC_ALIGN_LEFT);
+    s.text->draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line, L.dim, ARC_ALIGN_LEFT);
     line += L.small->h + 2;
     if (*g.missing) snprintf(buf, sizeof buf, "%s: %s", tr("Needs", "Потрібно"), g.missing);
     else snprintf(buf, sizeof buf, "%s", g.author);
-    s.text_draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line, *g.missing ? L.warn : L.dim, ARC_ALIGN_LEFT);
+    s.text->draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line, *g.missing ? L.warn : L.dim, ARC_ALIGN_LEFT);
     if (!L.compact) {
       snprintf(buf, sizeof buf, "%s%s%s", g.genre, *g.genre && *g.license ? " / " : "", g.license);
-      s.text_draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line + L.small->h + 2, L.dim, ARC_ALIGN_LEFT);
+      s.text->draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line + L.small->h + 2, L.dim, ARC_ALIGN_LEFT);
     }
     const int button = L.font->h + (L.compact ? 5 : 9), ay = L.h - button - 2;
-    s.text_font(s.gfx_font(L.font));
+    s.text->use(s.text->font(L.font));
     if (!L.compact && *g.description) {
       const int y = ty + ts + 5;
       const int step = L.font->h + L.font->line_gap;
       const int box = (ay - y - 2) / step * step;
-      s.gfx_clip(0, y, L.w, box);
-      s.text_box(g.description, tx, y, L.w - 2 * tx, L.dim, ARC_ALIGN_LEFT);
-      s.gfx_clip(0, 0, 0, 0);
+      s.gfx->clip(0, y, L.w, box);
+      s.text->box(g.description, tx, y, L.w - 2 * tx, L.dim, ARC_ALIGN_LEFT);
+      s.gfx->clip(0, 0, 0, 0);
     }
     // Room for the translated primary action ("Встановити").
     const int primary = n == 1 ? L.w - 4 : (L.w - 4) / 2;
@@ -199,17 +199,17 @@ void gameScreen(const char *id) {
       const int width = (i ? rest : primary) - 1;
       if (L.mono && i != sel) ui::outline(x, ay, width, button, 3, 7, 0);
       else ui::box(x, ay, width, button, 3, i == sel ? L.sel_bg : L.panel);
-      s.text_draw(ui::fit(names[i], width - 2, fitted, sizeof fitted), x + width / 2, ay + (button - L.font->h) / 2,
+      s.text->draw(ui::fit(names[i], width - 2, fitted, sizeof fitted), x + width / 2, ay + (button - L.font->h) / 2,
                   i == sel ? L.sel_fg : L.fg, ARC_ALIGN_CENTER);
     }
-    s.gfx_end_frame();
+    s.gfx->end_frame();
   }
 }
 
 // A row of the catalog: tile, title, state and size.
 void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
   const ui::Look &L = ui::look();
-  const SystemApi &s = sys();
+  const ArcSys &s = sys();
   const uint32_t fg = on ? L.sel_fg : L.fg;
   const uint32_t sub = on ? fg : g.missing[0] ? L.warn : L.dim;
   const int size = h - 6, x = size + 9;
@@ -218,20 +218,20 @@ void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
 
   const int top = y + (h - L.font->h - L.small->h - 2) / 2;
   char fit[96], bytes[16];
-  s.text_font(s.gfx_font(L.font));
-  s.text_draw(ui::fit(g.title, w - x - 15, fit, sizeof fit), x, top, fg, ARC_ALIGN_LEFT);
-  s.text_font(s.gfx_font(L.small));
+  s.text->use(s.text->font(L.font));
+  s.text->draw(ui::fit(g.title, w - x - 15, fit, sizeof fit), x, top, fg, ARC_ALIGN_LEFT);
+  s.text->use(s.text->font(L.small));
   ui::sizeText(g.size, bytes, sizeof bytes);
   const int sy = top + L.font->h + 2, right = w - 7;
-  s.text_draw(bytes, right, sy, sub, ARC_ALIGN_RIGHT);
-  s.text_draw(ui::fit(stateText(g), right - x - s.text_width(bytes) - 3, fit, sizeof fit), x, sy,
+  s.text->draw(bytes, right, sy, sub, ARC_ALIGN_RIGHT);
+  s.text->draw(ui::fit(stateText(g), right - x - s.text->width(bytes) - 3, fit, sizeof fit), x, sy,
               !on && g.state == ARC_GAME_UPDATE && !*g.missing ? L.accent : sub, ARC_ALIGN_LEFT);
   if (on) {
     const int mid = top + L.font->h / 2;
-    s.gfx_line(right - 3, mid - 3, right, mid, fg);
-    s.gfx_line(right, mid, right - 3, mid + 3, fg);
+    s.gfx->line(right - 3, mid - 3, right, mid, fg);
+    s.gfx->line(right, mid, right - 3, mid + 3, fg);
   }
-  s.text_font(s.gfx_font(L.font));
+  s.text->use(s.text->font(L.font));
 }
 
 // ---- Drivers: what lets this console run more (the 3D driver). A game that needs one
@@ -256,10 +256,10 @@ void driverScreen(const char *id) {
 
 void drivers() {
   const ui::Look &L = ui::look();
-  const SystemApi &s = sys();
+  const ArcSys &s = sys();
   int sel = 0, top = 0;
   while (!ui::closing()) {
-    s.next_frame();
+    s.core->next_frame();
     ArcStoreStatus st{};
     api().store_status(&st);
     const int count = int(st.drivers) + 1;  // the drivers, Back
@@ -285,11 +285,11 @@ void drivers() {
     if (sel >= top + visible) top = sel - visible + 1;
     char fit[160];
     ui::frame(tr("Drivers", "Драйвери"));
-    s.text_font(s.gfx_font(L.small));
+    s.text->use(s.text->font(L.small));
     const char *note = st.drivers ? tr("Games that need one install it too", "Гра, якій потрібен драйвер, встановить його сама")
                                   : tr("No drivers for this console", "Для цієї консолі драйверів немає");
-    s.text_draw(ui::fit(note, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
-    s.text_font(s.gfx_font(L.font));
+    s.text->draw(ui::fit(note, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
+    s.text->use(s.text->font(L.font));
     for (int i = top; i < count && i < top + visible; ++i) {
       const int y = start + (i - top) * pitch, height = pitch - (L.compact ? 1 : 3);
       ArcStoreGame d;
@@ -297,10 +297,10 @@ void drivers() {
         if (api().store_driver(uint32_t(i), &d)) card(d, y, L.w, height, sel == i);
       } else {
         if (sel == i) ui::box(1, y, L.w - 2, height, 4, L.sel_bg);
-        s.text_draw(tr("Back", "Назад"), L.w / 2, y + (height - L.font->h) / 2, sel == i ? L.sel_fg : L.dim, ARC_ALIGN_CENTER);
+        s.text->draw(tr("Back", "Назад"), L.w / 2, y + (height - L.font->h) / 2, sel == i ? L.sel_fg : L.dim, ARC_ALIGN_CENTER);
       }
     }
-    s.gfx_end_frame();
+    s.gfx->end_frame();
   }
 }
 
@@ -308,16 +308,16 @@ void drivers() {
 // read, each frame.
 void catalog() {
   const ui::Look &L = ui::look();
-  const SystemApi &s = sys();
+  const ArcSys &s = sys();
   int sel = 0, top = 0;
   ArcStoreStatus st{};
   bool refresh = true;
   uint32_t page = 1, pages = 1, last = 0;
   while (!ui::closing()) {
-    s.next_frame();
+    s.core->next_frame();
     const uint32_t nav = ui::navigation();
     if (nav & ARC_BTN_B) return;
-    if (refresh || st.state == ARC_STORE_LOADING || s.millis() - last >= 500) {
+    if (refresh || st.state == ARC_STORE_LOADING || s.core->millis() - last >= 500) {
       api().store_status(&st);
       if (!st.online) {
         api().store_page(0);
@@ -330,7 +330,7 @@ void catalog() {
       api().store_page_info(&loaded, &pages);
       if (loaded && loaded != page && st.state == ARC_STORE_READY) sel = top = 0;
       if (loaded) page = loaded;
-      last = s.millis();
+      last = s.core->millis();
       refresh = false;
     }
     const int games = int(st.count);
@@ -385,9 +385,9 @@ void catalog() {
     snprintf(title, sizeof title, "%s  %u/%u", kStore(), unsigned(page), unsigned(pages ? pages : 1));
     ui::frame(sel < games ? title : kStore());
     if (*msg) {
-      s.text_font(s.gfx_font(L.small));
-      s.text_draw(ui::fit(msg, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
-      s.text_font(s.gfx_font(L.font));
+      s.text->use(s.text->font(L.small));
+      s.text->draw(ui::fit(msg, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
+      s.text->use(s.text->font(L.font));
     }
     const int width = L.w - (visible < count ? 4 : 0);
     for (int i = top; i < count && i < top + visible; ++i) {
@@ -400,7 +400,7 @@ void catalog() {
         if (sel == i) ui::box(1, y, width - 2, height, 4, L.sel_bg);
         const char *label = i == count - 1 ? tr("Back", "Назад")
                             : i == games ? tr("Refresh", "Оновити список") : tr("Drivers", "Драйвери");
-        s.text_draw(ui::fit(label, width - 8, fit, sizeof fit), width / 2, y + (height - L.font->h) / 2,
+        s.text->draw(ui::fit(label, width - 8, fit, sizeof fit), width / 2, y + (height - L.font->h) / 2,
                     sel == i ? L.sel_fg : L.dim, ARC_ALIGN_CENTER);
       }
     }
@@ -408,19 +408,19 @@ void catalog() {
       const int track = L.h - start - 2;
       int thumb = track * visible / count;
       if (thumb < 4) thumb = 4;
-      s.gfx_fill_rect(L.w - 3, start + top * (track - thumb) / (count - visible), 2, thumb, L.accent);
+      s.gfx->fill_rect(L.w - 3, start + top * (track - thumb) / (count - visible), 2, thumb, L.accent);
     }
-    s.gfx_end_frame();
+    s.gfx->end_frame();
   }
 }
 
 }  // namespace
 }  // namespace store
 
-extern "C" int game_main(const SystemApi *sys) {
+extern "C" int game_main(const ArcSys *sys) {
   namespace ui = arc::ui;
-  if (!ui::begin(sys) || ui::api().size < offsetof(ArcSystemApi, store_driver) + sizeof(ArcSystemApi::store_driver)) {
-    sys->log("store: not running as a system app\n");
+  if (!ui::begin(sys) || ui::api().hdr.size < offsetof(ArcSystemApi, store_driver) + sizeof(ArcSystemApi::store_driver)) {
+    sys->core->log("store: not running as a system app\n");
     return -1;
   }
   if (!store::online() && !store::needWifi()) return 0;

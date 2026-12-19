@@ -1,6 +1,6 @@
 // Arclet port glue: TinyDungeon was written for the Arduino IDE and prints a lot
 // of debug information to the serial console. Arclet modules have no Arduino
-// `Serial`; they log through SystemApi::log(). This shim keeps the upstream
+// `Serial`; they log through ArcSys::log(). This shim keeps the upstream
 // sources untouched and turns their debug output into either log lines or a
 // no-op (ARCLET_SERIAL_LOG = 0 by default: the game prints every frame).
 #pragma once

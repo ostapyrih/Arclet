@@ -7,16 +7,16 @@
 namespace ui = arc::ui;
 
 namespace {
-const SystemApi *S;
+const ArcSys *S;
 int volume = 3;
 
 template <class... Args>
 void say(const char *format, Args... args) {
   char line[128];
   snprintf(line, sizeof line, format, args...);
-  S->log(line);
+  S->core->log(line);
 }
-void say(const char *line) { S->log(line); }
+void say(const char *line) { S->core->log(line); }
 
 char name[24] = "Олена";
 
@@ -57,19 +57,19 @@ void tiles() {
   for (int i = 0; i < 256; i++) icon[i] = uint8_t((i / 16) << 5 | (i % 16) / 2 << 2 | (i / 64));
   const ui::Look &L = ui::look();
   while (!ui::closing()) {
-    S->next_frame();
+    S->core->next_frame();
     if (ui::navigation() & ARC_BTN_B) return;
     ui::frame("Tiles");
     const int size = L.compact ? 24 : 40, y = L.bar_h + 4;
     ui::tile("tiny-dungeon", "Tiny Dungeon", nullptr, true, 4, y, size, false);
     ui::tile("microcity", "MicroCity", icon, true, 8 + size, y, size, true);
     ui::tile("ardubreakout", "ArduBreakout", nullptr, false, 12 + 2 * size, y, size, false);
-    S->gfx_end_frame();
+    S->gfx->end_frame();
   }
 }
 }  // namespace
 
-extern "C" int game_main(const SystemApi *sys) {
+extern "C" int game_main(const ArcSys *sys) {
   S = sys;
   if (!ui::begin(sys)) {
     say("[ui] not a system app\n");
@@ -79,7 +79,7 @@ extern "C" int game_main(const SystemApi *sys) {
   say("[ui] permissions %u wifi %d language %d\n", unsigned(ui::api().permissions), st.wifi, st.language);
 
   char cut[12];
-  sys->text_font(sys->gfx_font(ui::look().font));
+  sys->text->use(sys->text->font(ui::look().font));
   say("[ui] fit '%s'\n", ui::fit("Привіт, світе", 1000, cut, sizeof cut));
 
   int sel = 0;
@@ -115,7 +115,7 @@ extern "C" int game_main(const SystemApi *sys) {
       }
       case WORK:
         for (int i = 0; i <= 100 && !ui::closing(); i += 5) {
-          sys->next_frame();
+          sys->core->next_frame();
           ui::working("Installing", "Дуже довга назва того, що встановлюється", i);
         }
         break;

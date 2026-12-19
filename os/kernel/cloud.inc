@@ -262,7 +262,7 @@ bool before(const std::string &id) {
     if (local.hash != local.prior) {
       g_host.hideWait();
       engine::beginGame();
-      const int choice = launcher::chooseCloud(&engine::api(), g_host, id, head.code);
+      const int choice = launcher::chooseCloud(&engine::sys(), g_host, id, head.code);
       engine::endGame();
       if (choice == 1) {
         local.revision = head.next;

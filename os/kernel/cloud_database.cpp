@@ -3,6 +3,7 @@
 #include <cstring>
 #include <new>
 #include <utility>
+#include "engine/service_ops.h"
 
 namespace arclet::cloud_database {
 static_assert(sizeof(ArcDatabaseRequest) <= ARC_LOCAL_MAX);
@@ -69,14 +70,14 @@ int32_t Queue::begin(ArcLocal &msg, bool online, bool files) {
 }
 
 int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
-  const bool files = op >= ARC_CLOUD_FILES_BEGIN && op <= ARC_CLOUD_FILES_CANCEL;
+  const bool files = op >= ARC_OP_FILES_BEGIN && op <= ARC_OP_FILES_CANCEL;
   if (!available(files)) return ARC_DATABASE_UNAVAILABLE;
-  if (files) op = ARC_CLOUD_DATABASE_BEGIN + (op - ARC_CLOUD_FILES_BEGIN);
-  if (op != ARC_CLOUD_DATABASE_BEGIN && phase_ != Phase::Idle && files != files_) return ARC_DATABASE_INVALID;
+  if (files) op = ARC_OP_DATABASE_BEGIN + (op - ARC_OP_FILES_BEGIN);
+  if (op != ARC_OP_DATABASE_BEGIN && phase_ != Phase::Idle && files != files_) return ARC_DATABASE_INVALID;
   switch (op) {
-    case ARC_CLOUD_DATABASE_BEGIN:
+    case ARC_OP_DATABASE_BEGIN:
       return arg == 0 ? begin(msg, online, files) : ARC_DATABASE_INVALID;
-    case ARC_CLOUD_DATABASE_WRITE: {
+    case ARC_OP_DATABASE_WRITE: {
       if (phase_ != Phase::Writing) return ARC_DATABASE_INVALID;
       const uint16_t n = msg.size;
       if (!n || n > ARC_LOCAL_MAX || arg != offset_ || uint32_t(offset_) + n > request_.length)
@@ -90,7 +91,7 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
       if (offset_ == request_.length) phase_ = Phase::Queued;
       return 0;
     }
-    case ARC_CLOUD_DATABASE_POLL: {
+    case ARC_OP_DATABASE_POLL: {
       if (arg) return ARC_DATABASE_INVALID;
       if (phase_ == Phase::Writing || phase_ == Phase::Queued || phase_ == Phase::Busy) return 0;
       if (phase_ != Phase::Done) return ARC_DATABASE_INVALID;
@@ -105,7 +106,7 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
       } else cancel();
       return status;
     }
-    case ARC_CLOUD_DATABASE_READ: {
+    case ARC_OP_DATABASE_READ: {
       if (phase_ != Phase::Reading || !msg.size || msg.size > ARC_LOCAL_MAX || arg != offset_)
         return ARC_DATABASE_INVALID;
       const auto n = std::min<uint16_t>(msg.size, result_.length - offset_);
@@ -115,7 +116,7 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
       if (offset_ == result_.length) cancel();
       return n;
     }
-    case ARC_CLOUD_DATABASE_CANCEL:
+    case ARC_OP_DATABASE_CANCEL:
       if (arg) return ARC_DATABASE_INVALID;
       cancel();
       return 0;

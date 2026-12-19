@@ -9,7 +9,7 @@ sdk=root/"build/toolchain/sdk"
 with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/"cloud-database"
     subprocess.run(["c++","-std=c++17","-Wall","-Wextra","-Werror","-I",str(sdk/"engine/include"),
-                    "-I",str(sdk/"sdk/include"),"-Ios","os/tests/cloud_database_test.cpp",
+                    "-I",str(sdk/"sdk/include"),"-Ios","-I.","os/tests/cloud_database_test.cpp",
                     "os/kernel/cloud_database.cpp","os/kernel/cloud_database_wire.cpp",
                     "os/kernel/json.cpp","-o",str(exe)],cwd=root,check=True)
     subprocess.run([exe],check=True,timeout=8)

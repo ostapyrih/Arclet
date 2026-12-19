@@ -29,14 +29,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "build/toolchain/sdk/sdk/tools"))
 import arcrelease  # noqa: E402
+import arclet_compat  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ARCH_NAMES = {1: "esp32", 2: "esp32s3", 3: "riscv32"}
 BUTTONS = ["up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "start", "select", "l3", "r3"]
-FEATURES = ["audio", "net", "sd", "rumble", "local"]
 HEADER_FMT, SEGMENT_FMT = "<IHHIIIII", "<B3xHHIIIIII"
-MANIFEST_FMT = "<IHHIBBBBIIIIIIHHI28s32s48s32s64sI"
+MANIFEST_SIZE = 356
 
 
 def names(mask, table):
@@ -49,8 +50,14 @@ def read_arc(path):
     magic, fmt, _, m_off, m_size, s_off, s_count, policy = struct.unpack_from(HEADER_FMT, blob)
     if magic != 0x304C4341:
         sys.exit(f"arccatalog: {path}: not an .arc module")
-    (_, _, _, version, _, modes, a_req, _, b_req, _, f_req, f_use, ram, _, _, _, _, gid, _, _, author, hosts, kind) = \
-        struct.unpack_from(MANIFEST_FMT, blob, m_off)
+    if fmt != 1 or m_size < MANIFEST_SIZE:
+        sys.exit(f"arccatalog: {path}: not an ABI 1.0 package; rebuild it")
+    raw = blob[m_off:m_off + MANIFEST_SIZE]
+    try:
+        m = arclet_compat.parse_manifest(raw)
+    except ValueError as e:
+        sys.exit(f"arccatalog: {path}: {e}")
+    version = m["version"][0] << 16 | m["version"][1] << 8 | m["version"][2]
     archs, abis = [], set()
     server = False
     for i in range(s_count):
@@ -66,24 +73,24 @@ def read_arc(path):
     if policy:
         capacity = policy >> 8 & 255
         if (policy & 0xffff00f0 != 0x53010000 or not 1 <= capacity <= 32 or
-                not f_req & 256 or not policy & 6 or bool(policy & 4) != server or policy & 8 and not server):
+                "online" not in m["interfaces"] or not policy & 6 or bool(policy & 4) != server or policy & 8 and not server):
             sys.exit(f"invalid sessions header in {path}")
         extra["sessions"] = dict(max_players=capacity, player_create=bool(policy & 1),
                                  relay=bool(policy & 2), wasm=server)
     return {
         **extra,
-        "id": gid.rstrip(b"\0").decode(), "version": f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
-        # Older Store clients reject unknown strings in the features arrays.
-        **({"match": "required" if f_req & 32 else "optional"} if f_use & 32 else {}),
+        "id": m["id"], "version": ".".join(map(str, m["version"])),
         **({"server": 1} if server else {}),
-        "author": author.rstrip(b"\0").decode(), "abi": abis.pop(), "arch": archs,
-        "display": [n for b, n in ((1, "mono"), (2, "color")) if modes & b],
-        "requires": {"buttons": names(b_req, BUTTONS), "axes": a_req, "features": names(f_req, FEATURES)},
-        "uses": {"features": names(f_use & ~f_req, FEATURES)}, "ram": ram,
-        "net_hosts": [h for h in hosts.rstrip(b"\0").decode().split(",") if h],
+        "author": m["author"], "abi": abis.pop(), "arch": archs,
+        # The signed manifest itself: the console admits the entry by the same rule as the
+        # package (os/kernel/loader/fit.h); the rest is for people and the web Store.
+        "manifest": raw.hex(), "min_system": ".".join(map(str, m["min_os"])), "display": m["panels"],
+        "requires": {k: v for k, v in m["requires"].items() if v},
+        "interfaces": sorted(name for name, (_, req) in m["interfaces"].items() if req),
+        "permissions": m["permissions"], "ram": m["ram"], "net_hosts": m["net_hosts"],
         "size": len(blob), "sha512": hashlib.sha512(blob).hexdigest(), "blob": blob,
-        **({"kind": "system"} if kind == 1 else {}),
-        **({"kind": "driver", "driver": driver_facts(path, blob, m_off, m_size)} if kind == 2 else {}),
+        **({"kind": "system"} if m["kind"] == "system" else {}),
+        **({"kind": "driver", "driver": driver_facts(path, blob, m_off, m_size)} if m["kind"] == "driver" else {}),
     }
 
 
@@ -93,7 +100,7 @@ HARDWARE = ["color-display", "mono-display", "psram", "sd", "speaker", "piezo", 
 
 def driver_facts(path, blob, m_off, m_size):
     """A driver's ArcDriverManifest, after its ArcSystemManifest: what the Store picks it by."""
-    at = m_off + struct.calcsize(MANIFEST_FMT)
+    at = m_off + MANIFEST_SIZE
     end = m_off + m_size
     system_size = struct.unpack_from("<H", blob, at + 4)[0] if at + 8 <= end else 0
     at += system_size
@@ -146,7 +153,7 @@ def entry(game_dir, arc_path, base_url, out):
          "name": {"en": name.get("en", arc["id"]), "uk": name.get("uk", name.get("en", arc["id"]))},
          "description": meta.get("description", {}), "author": arc["author"] or meta.get("author", ""),
          "genre": meta.get("genre", ""), "license": meta.get("license", ""),
-         "source_url": meta.get("source_url", ""), "min_system": meta.get("min_system", "0.0.0")}
+         "source_url": meta.get("source_url", "")}
     e.update(arc)
     if "sessions" in meta:
         if not isinstance(meta["sessions"], dict):
@@ -157,9 +164,7 @@ def entry(game_dir, arc_path, base_url, out):
             sys.exit("sessions policy differs from package")
         e["sessions"] = sessions
     if "world" in meta:
-        if not arc.get("server"):
-            sys.exit("world requires a server segment")
-        e["world"] = meta["world"]
+        sys.exit("Worlds is retired; use sessions and Cloud Database")
     prefix = base_url.rstrip("/") + "/" if base_url else ""
     e["url"] = prefix + "games/" + fname
     if "cover" in meta:

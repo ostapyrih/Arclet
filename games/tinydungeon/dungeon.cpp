@@ -15,10 +15,10 @@
 // player presses HOME. Returns true when the game should leave.
 static bool arcletWaitForInput()
 {
-  if ( arc_sys->should_exit() ) { return true; }
+  if ( arc_sys->core->should_exit() ) { return true; }
   DisplayBuffer();
   _delay_ms( 16 );
-  return arc_sys->should_exit();
+  return arc_sys->core->should_exit();
 }
 
 /*--------------------------------------------------------*/
@@ -104,7 +104,7 @@ void Dungeon::gameLoop()
 // it ain't over, till it's over...  
   while( isPlayerAlive() )
   {
-    if ( arc_sys->should_exit() ) { return; }
+    if ( arc_sys->core->should_exit() ) { return; }
 
     // sword found? -> adjust damage
     if ( _dungeon.playerItems & ITEM_SWORD ) { _dungeon.playerDamage = 10; }
@@ -158,7 +158,7 @@ void Dungeon::gameLoop()
   // player is dead... turn dungeon to black
   while ( _dungeon.lightingOffset < ( MAX_VIEW_DISTANCE + 1 ) * 2 )
   {
-    if ( arc_sys->should_exit() ) { return; }
+    if ( arc_sys->core->should_exit() ) { return; }
     // fade out
     _dungeon.lightingOffset++;
     // draw image

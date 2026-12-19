@@ -66,25 +66,11 @@ const char *kButtonNames[16] = {"UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y
                                 "L1", "R1", "L2", "R2", "START", "SELECT", "L3", "R3"};
 
 std::string missingText(const ArcManifest &m) {
-  const caps::Missing miss = caps::check(m);
-  std::string s;
-  auto add = [&](const char *t) {
-    if (!s.empty()) s += ", ";
-    s += t;
-  };
-  if (miss.display) add(caps::current().display_class == ARC_DISPLAY_COLOR ? "mono display" : "colour display");
-  for (int b = 0; b < 16; b++)
-    if (miss.buttons & (1u << b)) add(kButtonNames[b]);
-  if (miss.axes) add("analog stick");
-  if (miss.features & ARC_FEAT_AUDIO) add("sound");
-  if (miss.features & ARC_FEAT_NET) add("Wi-Fi");
-  if (miss.features & ARC_FEAT_SD) add("microSD");
-  if (miss.features & ARC_FEAT_LOCAL) add("local");
-  if (miss.features & ARC_FEAT_RUMBLE) add("rumble");
-  if (miss.features & ARC_FEAT_CLOUD_DATABASE) add("Cloud Database");
-  if (miss.features & ARC_FEAT_CLOUD_FILES) add("Cloud Files");
-  if (miss.features & ARC_FEAT_3D) add("3D");
-  return s;
+  const loader::Fit f = loader::fitManifest(m, caps::console());
+  if (f.misfit == loader::Misfit::None) return "";
+  char text[96];
+  loader::misfitText(f, text, sizeof text);
+  return text;
 }
 
 std::string titleOf(const ArcManifest &m) {
@@ -355,7 +341,7 @@ class FirmwareHost : public launcher::LauncherHost {
       const char *misfit = store::systemMisfit(e, caps::current().arch, update::parseVersion(network::version()));
       if (misfit && !strcmp(misfit, "system")) g.missing = uk ? "новіша система" : "a newer system";
       else if (misfit && !strcmp(misfit, "abi"))  // built for another ABI minor: older games need a rebuild
-        g.missing = e.abi_minor > ARCLET_ABI_MINOR ? (uk ? "новіша система" : "a newer system")
+        g.missing = e.abi_minor > ARC_ABI_MINOR ? (uk ? "новіша система" : "a newer system")
                                                    : (uk ? "новіша збірка гри" : "a newer build of the game");
       else if (misfit) g.missing = uk ? "версія для цього чипа" : "a version for this chip";
       else g.missing = missingText(store::manifestOf(e));
@@ -588,7 +574,7 @@ class FirmwareHost : public launcher::LauncherHost {
     s.ram_free = memory.data_free;
     s.psram_free = memory.psram_free;
     s.psram_total = memory.psram_total;
-    s.color = caps::current().display_class == ARC_DISPLAY_COLOR;
+    s.color = caps::color();
     return s;
   }
   int battery() override { return hal::batteryPercent(); }
@@ -609,12 +595,12 @@ class FirmwareHost : public launcher::LauncherHost {
     constexpr uint32_t kShowAfterMs = 300;
     if (!wait_shown_ && hal::millis() - wait_since_ >= kShowAfterMs) {
       engine::beginGame();
-      launcher::beginText(&engine::api(), *this);
+      launcher::beginText(&engine::sys(), *this);
       wait_shown_ = true;
     }
     if (wait_shown_) {
-      engine::api().next_frame();
-      launcher::showText(&engine::api(), *this, "Arclet",
+      engine::sys().core->next_frame();
+      launcher::showText(&engine::sys(), *this, "Arclet",
                          launcher::uiText(settings::get().language, launcher::S_LAUNCH_WAIT));
     } else {
       hal::delayMs(10);
@@ -771,7 +757,7 @@ void verifyAll() {
       FILE *file = volumes::disk(g.card).openRead(g.path.c_str());
       if (!file) continue;
       loader::Info info;
-      auto e = loader::verifyInstall(file, g.size, caps::displayModes(), info);
+      auto e = loader::verifyInstall(file, g.size, caps::console(), info);
       fclose(file);
       hal::log("[verify] %s: %s\n", g.id.c_str(), loader::errorName(e));
       continue;
@@ -782,12 +768,12 @@ void verifyAll() {
     if (!img) continue;
     loader::Info info;
     const uint32_t t0 = hal::micros();
-    loader::Error e = loader::verify(img, size, caps::displayModes(), info);
+    loader::Error e = loader::verify(img, size, caps::console(), info);
     hal::log("[verify] %s: %s, signer %s, %u us\n", g.id.c_str(), loader::errorName(e),
              info.signer ? info.signer : "-", unsigned(hal::micros() - t0));
     std::vector<uint8_t> copy(img, img + size);
     copy[size / 2] ^= 0x01;
-    e = loader::verify(copy.data(), copy.size(), caps::displayModes(), info);
+    e = loader::verify(copy.data(), copy.size(), caps::console(), info);
     hal::log("[verify] %s with one bit flipped: %s\n", g.id.c_str(), loader::errorName(e));
   }
 }
@@ -868,7 +854,7 @@ bool receiveStudioGame() {
   loader::Info info;
   auto error = loader::Error::Truncated;
   if (received == size && fflush(file) == 0)
-    error = loader::verifyInstall(file, size, caps::displayModes(), info,
+    error = loader::verifyInstall(file, size, caps::console(), info,
         ARCLET_DEV_MODE ? loader::InstallSource::Normal : loader::InstallSource::LocalUsbGame,
         hasKey ? key.data() : nullptr);
   const bool closed = fclose(file) == 0;
@@ -928,10 +914,10 @@ bool receiveStudioGame() {
 bool probeLoader() {
   constexpr int kSelfTestResult = 42;
   loader::Module m;
-  const loader::Error e = loader::load(kSelfTestModule, sizeof kSelfTestModule, m, caps::displayModes());
+  const loader::Error e = loader::load(kSelfTestModule, sizeof kSelfTestModule, m, caps::console());
   int result = -1;
   if (e == loader::Error::None) {
-    result = m.entry(&engine::api());
+    result = m.entry(&engine::host());
     loader::unload(m);
   }
   hal::log("[update] self-check: module load %s, result %d\n", loader::errorName(e), result);
@@ -1019,9 +1005,10 @@ void devCommand(int c) {
   }
   if (c == 'c') {
     const ArcCaps &k = caps::current();
-    hal::log("[caps] display %s %ux%u, buttons %04x, axes %u, audio %u, arch %u, ram %u\n",
-             k.display_class == ARC_DISPLAY_COLOR ? "colour" : "mono", k.display_w, k.display_h,
-             unsigned(k.buttons), k.axes, k.audio, k.arch, unsigned(k.ram_free));
+    const loader::Console c = caps::console();
+    hal::log("[caps] display %s %ux%u, buttons %04x, axes %u, audio %u, arch %u, hardware %08x, ram %u\n",
+             c.panel == ARC_PANEL_COLOR ? "colour" : "mono", c.width, c.height, unsigned(c.buttons), c.axes,
+             k.audio, k.arch, unsigned(k.hardware), unsigned(k.ram_free));
   }
 }
 
@@ -1029,14 +1016,14 @@ void devCommand(int c) {
 bool cloudInstalledScope(cloud_database::Scope &scope, const loader::Module &m, FILE *file, size_t size,
                          bool usbLaunch) {
   const auto &a = m.info.manifest;
-  if (!file || !size || a.kind != ARC_KIND_GAME || !((a.needs|a.uses)&(ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES)) ||
+  if (!file || !size || a.kind != ARC_KIND_GAME || !(a.permissions & (ARC_PERMIT_CLOUD_DATABASE | ARC_PERMIT_CLOUD_FILES)) ||
       !g_host.idLinked()) return false;
   // Decided from verified loader state, not from game.json or an SDK flag.
   const auto realm = cloud_database::installedRealm(m.info.signer ? m.info.signer : "",
       m.info.cert_name, hal::consoleEnabled() && (usbLaunch || ARCLET_DEV_MODE));
   if (realm == cloud_database::InstalledRealm::None) return false;
-  scope.allowDatabase = ((a.needs|a.uses) & ARC_FEAT_CLOUD_DATABASE) != 0;
-  scope.allowFiles = ((a.needs|a.uses) & ARC_FEAT_CLOUD_FILES) != 0;
+  scope.allowDatabase = (a.permissions & ARC_PERMIT_CLOUD_DATABASE) != 0;
+  scope.allowFiles = (a.permissions & ARC_PERMIT_CLOUD_FILES) != 0;
   scope.developer = realm == cloud_database::InstalledRealm::Development;
   if (fseek(file,0,SEEK_SET)) return false;
   Sha512 sha;
@@ -1075,7 +1062,7 @@ int launch(const std::string &id) {
     loader::Module test;
     auto &flash=hal::fsStorage();
     FILE *file=flash.openRead("/.test.arc");
-    auto err=loader::loadTest(file,*g_host.testGrant,test,caps::displayModes(),
+    auto err=loader::loadTest(file,*g_host.testGrant,test,caps::console(),
                              hal::micros64(),hal::net::unixTimeMillis()/1000,
         +[](const loader::Module &verified) {
 #ifndef ARCLET_STUDIO_QEMU
@@ -1083,8 +1070,8 @@ int launch(const std::string &id) {
           if (verified.databaseGame[0] && g_host.testJob &&
               g_host.testSlot == settings::get().players.active) {
             cloud_database::Scope scope;
-            scope.allowDatabase = (verified.cloudFeatures & ARC_FEAT_CLOUD_DATABASE) != 0;
-            scope.allowFiles = (verified.cloudFeatures & ARC_FEAT_CLOUD_FILES) != 0;
+            scope.allowDatabase = (verified.cloudFeatures & ARC_PERMIT_CLOUD_DATABASE) != 0;
+            scope.allowFiles = (verified.cloudFeatures & ARC_PERMIT_CLOUD_FILES) != 0;
             memcpy(scope.game,verified.databaseGame,sizeof scope.game);
             memcpy(scope.digest,verified.databaseDigest,sizeof scope.digest);
             scope.version = verified.info.manifest.game_version;
@@ -1165,7 +1152,7 @@ int launch(const std::string &id) {
   if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
     g_host.hideWait();
     engine::beginGame();
-    const bool ready = launcher::prepareJavaRuntime(&engine::api(), g_host);
+    const bool ready = launcher::prepareJavaRuntime(&engine::sys(), g_host);
     engine::endGame();
     if (!ready) return -1;
     // Polling the Store can rescan the library and invalidate the old pointer.
@@ -1195,14 +1182,14 @@ int launch(const std::string &id) {
   // Every other game gets the radio's RAM (spec 4.5).
   // A system app (the Store) keeps the radio and asks nothing: it uses the store's own calls.
   const bool app = g->manifest.kind == ARC_KIND_SYSTEM;
-  const bool multiplayer = (g->manifest.uses & (ARC_FEAT_MATCH | ARC_FEAT_WORLD | ARC_FEAT_SESSIONS)) != 0;
+  const bool multiplayer = loader::lists(g->manifest, ARC_IF_ONLINE);
   const bool needsDatabaseRadio = !app && g_host.idLinked() &&
-      ((g->manifest.uses|g->manifest.needs)&(ARC_FEAT_CLOUD_DATABASE | ARC_FEAT_CLOUD_FILES));
+      (g->manifest.permissions & (ARC_PERMIT_CLOUD_DATABASE | ARC_PERMIT_CLOUD_FILES));
   bool online_game = app || multiplayer || needsDatabaseRadio;
   if (!app && online::wantsNet(g->manifest)) {
     const std::string hosts(g->manifest.net_hosts, strnlen(g->manifest.net_hosts, sizeof g->manifest.net_hosts));
     g_host.hideWait();
-    if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::api(), g_host, title, hosts))
+    if (!online::allowed(id.c_str()) && launcher::askOnline(&engine::sys(), g_host, title, hosts))
       online::setAllowed(id.c_str(), true);
     online_game = multiplayer || needsDatabaseRadio || online::allowed(id.c_str());
   }
@@ -1217,10 +1204,10 @@ int launch(const std::string &id) {
   std::unique_ptr<FILE, decltype(&fclose)> file(nullptr, fclose);
   cloud_database::Scope databaseScope{};
   if (g->builtin) {
-    err = loader::load(g->image, size, m, caps::displayModes());
+    err = loader::load(g->image, size, m, caps::console());
   } else {
     file.reset(volumes::disk(g->card).openRead(g->path.c_str()));
-    if (file) err = loader::loadNativeFile(file.get(), size, caps::displayModes(), m,
+    if (file) err = loader::loadNativeFile(file.get(), size, caps::console(), m,
         usbLaunch ? loader::InstallSource::LocalUsbGame : loader::InstallSource::Normal,
         usbLaunch && usbHasKey ? usbKey.data() : nullptr);
 #ifndef ARCLET_STUDIO_QEMU
@@ -1264,14 +1251,14 @@ int launch(const std::string &id) {
   }
   // A 3D game draws through a render3d driver, a module of its own loaded next to it.
   loader::Module driver;
-  if (!app && ((g->manifest.needs | g->manifest.uses) & ARC_FEAT_3D)) {
-    const bool required = g->manifest.needs & ARC_FEAT_3D;
+  if (!app && loader::lists(g->manifest, ARC_IF_R3D)) {
+    const bool required = loader::needsInterface(g->manifest, ARC_IF_R3D);
     // The driver for this console's hardware (driver_pick.h): an accelerator's, else software.
     const library::Game *d = library::driver(ARC_DRIVER_RENDER3D, ARC_R3D_VERSION, caps::hardware());
     loader::Error derr = loader::Error::Truncated;
     if (d) {
       std::unique_ptr<FILE, decltype(&fclose)> df(volumes::disk(d->card).openRead(d->path.c_str()), fclose);
-      if (df) derr = loader::loadFile(df.get(), d->size, driver, caps::displayModes());
+      if (df) derr = loader::loadFile(df.get(), d->size, driver, caps::console());
       if (derr == loader::Error::None &&
           (driver.info.manifest.kind != ARC_KIND_DRIVER || !loader::systemTrusted(driver.info) ||
            !loader::driverFits(driver.info.driver, ARC_DRIVER_RENDER3D, ARC_R3D_VERSION, caps::hardware()))) {
@@ -1378,7 +1365,7 @@ void setup() {
   if (!board().display) hal::log("[display] display did not start\n");
   input::begin();
   runner::bindEngine();
-  if (board().display) launcher::showBoot(&engine::api());
+  if (board().display) launcher::showBoot(&engine::sys());
   hal::profileLoopHeap("input");
   hal::fsBegin();
   for (bool sd : {false, true}) {
@@ -1435,9 +1422,10 @@ void setup() {
   printMemory("boot");
   if (hal::consoleEnabled()) {
     const ArcCaps &profile = caps::current();
+    const loader::Console console = caps::console();
     hal::log("[caps] %s: %s %ux%u, buttons %04x, axes %u, free PSRAM %u B\n",
-             d.name, profile.display_class == ARC_DISPLAY_COLOR ? "colour" : "mono",
-             profile.display_w, profile.display_h, unsigned(profile.buttons), profile.axes,
+             d.name, caps::color() ? "colour" : "mono",
+             console.width, console.height, unsigned(console.buttons), console.axes,
              unsigned(profile.psram_free));
     hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
   }
@@ -1451,7 +1439,7 @@ void loop() {
       told = true;
     }
     engine::beginGame();
-    launcher::showText(&engine::api(), g_host, "Arclet",
+    launcher::showText(&engine::sys(), g_host, "Arclet",
                        launcher::uiText(settings::get().language, launcher::S_CONNECT_GAMEPAD));
     diagnostics::pollProfile();
     for (int c; (c = hal::consoleCommand()) >= 0;) devCommand(c);
@@ -1459,7 +1447,7 @@ void loop() {
     if (g_launch.empty()) return;
   } else {
     engine::beginGame();
-    const std::string id = launcher::run(&engine::api(), g_host);
+    const std::string id = launcher::run(&engine::sys(), g_host);
     if (g_launch.empty()) g_launch = id;
   }
   engine::endGame();  // frees the launcher's canvas before the game needs RAM

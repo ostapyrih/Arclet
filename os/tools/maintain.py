@@ -94,7 +94,7 @@ def cmd_test(args):
     verify()
     py(os.path.join("..", "..", "os", "tests", "run_tools.py"))
     py(os.path.join("..", "..", "os", "tests", "run_ed25519.py"))
-    py("abi_layout.py", "--check")
+    py(os.path.join("..", "..", "os", "tests", "run_admission.py"))
     py(os.path.join("..", "..", "os", "tests", "run_loader.py"))
     py(os.path.join("..", "..", "os", "tests", "run_game_memory.py"))
     py(os.path.join("..", "..", "os", "tests", "run_frame_timing.py"))

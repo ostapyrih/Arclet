@@ -16,8 +16,8 @@
 namespace arc::ui {
 
 // Call once, first. False = not running as a system app, or on an OS without this API.
-bool begin(const SystemApi *sys);
-const SystemApi &system();   // the same API games draw with
+bool begin(const ArcSys *sys);
+const ArcSys &system();   // the same API games draw with
 const ArcSystemApi &api();
 ArcSystemState state();
 bool closing();

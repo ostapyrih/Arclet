@@ -42,31 +42,31 @@ void showRecovery(const char *code) {
 
 // ---------------- through the browser
 bool pairingScreen(const char *code) {
-  const SystemApi &s = ui::system();
+  const ArcSys &s = ui::system();
   const auto &look = ui::look();
   // Four white modules on all sides, even on a 64-pixel-tall panel.
   constexpr int quiet = 4, cells = kQrSize + 2 * quiet, text_w = 60;
   const int area = look.w - text_w, scale = (area < look.h ? area : look.h) / cells, size = cells * scale;
   const int x = (area - size) / 2, y = (look.h - size) / 2, tx = area + text_w / 2, cy = look.h / 2;
   while (!ui::closing()) {
-    s.next_frame();
+    s.core->next_frame();
     const uint32_t nav = ui::navigation();
     if (nav & ARC_BTN_B) return false;
     if (nav & ARC_BTN_A) return true;
-    s.gfx_clear(look.bg);
-    s.gfx_fill_rect(x, y, size, size, 7);
+    s.gfx->clear(look.bg);
+    s.gfx->fill_rect(x, y, size, size, 7);
     for (int row = 0; row < kQrSize; row++)
       for (int col = 0; col < kQrSize; col++)
         if (kQr[row] >> (kQrSize - 1 - col) & 1)
-          s.gfx_fill_rect(x + (quiet + col) * scale, y + (quiet + row) * scale, scale, scale, 0);
-    s.text_font(s.gfx_font(look.font));
-    s.text_draw(kName, tx, cy - 18, look.fg, ARC_ALIGN_CENTER);
-    s.text_draw(code, tx, cy - 5, look.fg, ARC_ALIGN_CENTER);
-    s.text_font(s.gfx_font(look.small));
-    s.text_draw(tr("A: Check", "A: Перевір"), tx, cy + 8, look.fg, ARC_ALIGN_CENTER);
-    s.text_draw(tr("B: Back", "B: Назад"), tx, cy + 17, look.fg, ARC_ALIGN_CENTER);
-    s.text_font(s.gfx_font(look.font));
-    s.gfx_end_frame();
+          s.gfx->fill_rect(x + (quiet + col) * scale, y + (quiet + row) * scale, scale, scale, 0);
+    s.text->use(s.text->font(look.font));
+    s.text->draw(kName, tx, cy - 18, look.fg, ARC_ALIGN_CENTER);
+    s.text->draw(code, tx, cy - 5, look.fg, ARC_ALIGN_CENTER);
+    s.text->use(s.text->font(look.small));
+    s.text->draw(tr("A: Check", "A: Перевір"), tx, cy + 8, look.fg, ARC_ALIGN_CENTER);
+    s.text->draw(tr("B: Back", "B: Назад"), tx, cy + 17, look.fg, ARC_ALIGN_CENTER);
+    s.text->use(s.text->font(look.font));
+    s.gfx->end_frame();
   }
   return false;
 }
@@ -198,8 +198,8 @@ void run() {
 }  // namespace
 }  // namespace account
 
-extern "C" int game_main(const SystemApi *sys) {
-  if (!arc::ui::begin(sys) || arc::ui::api().size < sizeof(ArcSystemApi)) return -1;
+extern "C" int game_main(const ArcSys *sys) {
+  if (!arc::ui::begin(sys) || arc::ui::api().hdr.size < sizeof(ArcSystemApi)) return -1;
   account::run();
   return 0;
 }

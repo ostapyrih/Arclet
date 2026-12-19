@@ -16,7 +16,7 @@ bool readAt(FILE *f, uint32_t off, void *buf, size_t n) {
 
 Error loadMapped(FILE *f, uint32_t occupied, uint32_t ro, Module &m) {
   const ArcSegment &s = m.info.segment;
-  if (!native_abi::accepts(s.abi_major, s.abi_minor)) return Error::AbiMismatch;
+  if (s.abi_major != ARC_ABI_MAJOR || s.abi_minor > ARC_ABI_MINOR) return Error::AbiMismatch;
   if (!s.text_size || s.entry >= s.text_size || (s.entry & 3) || (s.text_size & 3)) return Error::BadHeader;
   const uint32_t rw = s.data_size - ro;
   const uint32_t slot = hal::ota::slotSize();
@@ -84,7 +84,7 @@ Error loadMapped(FILE *f, uint32_t occupied, uint32_t ro, Module &m) {
       hal::ota::spareMapRuntime(roAt, ro, false) != constants) return Error::NoExecMemory;
 #endif
   m.data = data.release();
-  m.entry = reinterpret_cast<GameMainFn>(uintptr_t(code) + s.entry);
+  m.entry = reinterpret_cast<ArcEntryFn>(uintptr_t(code) + s.entry);
   m.text_size = s.text_size;
   m.data_size = rw;
   m.bss_size = s.bss_size;
@@ -94,7 +94,7 @@ Error loadMapped(FILE *f, uint32_t occupied, uint32_t ro, Module &m) {
 }
 }
 
-Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied, Module &m) {
+Error loadJavaRuntime(FILE *f, uint32_t size, const Console &modes, uint32_t occupied, Module &m) {
   const auto error = verifyInstall(f, size, modes, m.info);
   if (error != Error::None) return error;
   if (!m.info.signer || !systemTrusted(m.info) || m.info.manifest.kind != ARC_KIND_SYSTEM ||
@@ -107,7 +107,7 @@ Error loadJavaRuntime(FILE *f, uint32_t size, uint32_t modes, uint32_t occupied,
   return loadMapped(f, occupied, header[1], m);
 }
 
-Error loadNativeFile(FILE *f, uint32_t size, uint32_t modes, Module &m, InstallSource source, const uint8_t *localKey) {
+Error loadNativeFile(FILE *f, uint32_t size, const Console &modes, Module &m, InstallSource source, const uint8_t *localKey) {
   const auto verified = verifyInstall(f, size, modes, m.info, source, localKey);
   if (verified != Error::None) return verified;
   const auto &s = m.info.segment;

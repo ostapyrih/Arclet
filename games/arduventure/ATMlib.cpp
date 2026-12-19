@@ -112,7 +112,7 @@ void ATMsynth::play(const uint8_t *song) {
   // Start voices immediately, then let update() keep time.
   playroutine();
   applyOutput();
-  nextTickUs_ = arc_sys->micros() + 500000u / tickRate_;
+  nextTickUs_ = arc_sys->core->micros() + 500000u / tickRate_;
 }
 
 void ATMsynth::stop() {
@@ -167,7 +167,7 @@ void ATMsynth::playSfx(const uint8_t *track, uint8_t n) {
     paused_ = false;
     scorePaused = true;  // no score loaded: do not read song_ / trackBase_
     tickRate_ = tickRate_ ? tickRate_ : 25;
-    nextTickUs_ = arc_sys->micros();
+    nextTickUs_ = arc_sys->core->micros();
     activeMute_ = 0xF0;
   }
 }
@@ -183,7 +183,7 @@ uint8_t ATMsynth::check(uint8_t id) { return cue_ == id; }
 void ATMsynth::stopAllVoices() {
   for (uint8_t n = 0; n < 4; n++) {
     if (appliedOn[n]) {
-      arc_sys->snd_stop(n);
+      arc_sys->audio->stop(n);
       appliedOn[n] = false;
     }
   }
@@ -202,7 +202,7 @@ void ATMsynth::applyOutput() {
 
     if (!audioOn || muted || (!sfxOwns && (!active || scorePaused)) || c.vol == 0) {
       if (appliedOn[n]) {
-        arc_sys->snd_stop(n);
+        arc_sys->audio->stop(n);
         appliedOn[n] = false;
       }
       continue;
@@ -213,14 +213,14 @@ void ATMsynth::applyOutput() {
     const uint8_t vol = (n == 3) ? uint8_t(c.vol >> 3) : uint8_t(c.vol >> 2);  // 0..15 for the mixer
     if (vol == 0 || hz == 0) {
       if (appliedOn[n]) {
-        arc_sys->snd_stop(n);
+        arc_sys->audio->stop(n);
         appliedOn[n] = false;
       }
       continue;
     }
 
     if (!appliedOn[n] || appliedWave[n] != wave || appliedHz[n] != hz || appliedVol[n] != vol) {
-      arc_sys->snd_note(n, wave, hz, vol, 0);
+      arc_sys->audio->note(n, wave, hz, vol, 0);
       appliedOn[n] = true;
       appliedWave[n] = wave;
       appliedHz[n] = hz;
@@ -232,7 +232,7 @@ void ATMsynth::applyOutput() {
 void ATMsynth::update() {
   if (!playing_) return;
 
-  const uint32_t now = arc_sys->micros();
+  const uint32_t now = arc_sys->core->micros();
   uint8_t guard = 0;
   while (int32_t(now - nextTickUs_) >= 0 && guard++ < 32) {
     playroutine();

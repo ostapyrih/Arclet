@@ -114,8 +114,8 @@ void radioOff(bool for_game = false) {
   });
 }
 
-void join(const std::string &ssid, const std::string &pass) {
-  hal::net::connect(ssid.c_str(), pass.c_str());
+void join(const std::string &ssid, const std::string &pass, bool use_recent_scan = false) {
+  hal::net::connect(ssid.c_str(), pass.c_str(), use_recent_scan);
   g_radio = true;
   g_connect_started = hal::millis();
   edit([&](Status &s) {
@@ -664,16 +664,16 @@ void step() {
   }
   if (want_join) {
     hal::log("[net] joining '%s'\n", join_ssid.c_str());
+    // Scanning on a fresh console starts the station but does not associate it.
+    // Keep that station alive; switching an existing network still resets it.
+    const bool scanned = !join_ssid.empty() && g_radio && hal::net::state() == hal::net::State::Off &&
+                         hal::kv::getStr("wifi_ssid", "").empty();
     hal::kv::setStr("wifi_ssid", join_ssid.c_str());
     hal::kv::setStr("wifi_pass", join_pass.c_str());
+    if (!scanned) radioOff();
+    if (!join_ssid.empty()) join(join_ssid, join_pass, scanned);
     join_pass.assign(join_pass.size(), '\0');
-    radioOff();
-    edit([](Status &s) {
-      s.saved = true;
-      s.wifi = Wifi::Off;
-    s.page_catalog.reset(); s.detail.reset(); s.page = s.pages = 0; ++s.page_epoch;
-    s.catalog.reset();
-    });
+    edit([&](Status &s) { s.saved = !join_ssid.empty(); });
   }
 
   // join the saved network

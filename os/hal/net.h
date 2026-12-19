@@ -18,7 +18,8 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &, char
 
 enum class State : uint8_t { Off, Connecting, Connected, Failed };
 
-void connect(const char *ssid, const char *pass);  // starts joining, returns at once
+// A manual first join may use the result of a recent scan; automatic joins never use it.
+void connect(const char *ssid, const char *pass, bool use_recent_scan = false);
 void stop();                                       // radio off, its RAM freed
 State state();
 State poll();  // network worker only: state(), and retries a join that failed

@@ -76,7 +76,7 @@ void stop() {
   g_started = g_join = g_failed = g_connected = false;
 }
 
-void connect(const char *ssid, const char *) {
+void connect(const char *ssid, const char *, bool) {
   stop();
   if (strcmp(ssid, kStudioNetwork) != 0 || !openEthernet()) {
     stop();
@@ -99,6 +99,26 @@ bool g_joining = false;
 int g_attempts = 0;
 int64_t g_join_started = 0;
 constexpr int kJoinAttempts = 4;  // a weak signal often fails the first handshake
+struct ScanHint { std::string ssid; uint8_t channel; };
+std::vector<ScanHint> g_scan_hints;
+int64_t g_scan_done = 0;
+constexpr int64_t kScanHintUs = 90 * 1000000LL;  // leave time to type a password
+bool g_fast_join = false;
+
+uint8_t takeScanChannel(const char *ssid, bool allowed) {
+  uint8_t channel = 0;
+  if (allowed && g_started && esp_timer_get_time() - g_scan_done <= kScanHintUs) {
+    for (const auto &hint : g_scan_hints)
+      if (hint.ssid == ssid) { channel = hint.channel; break; }
+  }
+  std::vector<ScanHint>{}.swap(g_scan_hints);  // one use; no remembered AP affinity
+  return channel;
+}
+
+void clearStaConfig(wifi_config_t &c) {
+  volatile uint8_t *p = c.sta.password;
+  for (size_t i = 0; i < sizeof c.sta.password; ++i) p[i] = 0;
+}
 
 void onEvent(void *, esp_event_base_t base, int32_t id, void *data) {
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -156,7 +176,8 @@ bool start() {
 }
 }  // namespace
 
-void connect(const char *ssid, const char *pass) {
+void connect(const char *ssid, const char *pass, bool use_recent_scan) {
+  const uint8_t channel = takeScanChannel(ssid, use_recent_scan);
   if (!start()) {
     g_state = State::Failed;
     return;
@@ -164,14 +185,26 @@ void connect(const char *ssid, const char *pass) {
   wifi_config_t c = {};
   snprintf(reinterpret_cast<char *>(c.sta.ssid), sizeof c.sta.ssid, "%s", ssid);
   snprintf(reinterpret_cast<char *>(c.sta.password), sizeof c.sta.password, "%s", pass ? pass : "");
-  c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;  // the strongest access point of that name
+  // ESP-IDF searches this channel first, then the others if no AP matches.
+  // Don't pin the BSSID: an AP can move or disappear when joining a mesh.
+  c.sta.channel = channel;
+  c.sta.scan_method = channel ? WIFI_FAST_SCAN : WIFI_ALL_CHANNEL_SCAN;
   c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+  g_fast_join = channel != 0;
   g_state = State::Connecting;
   g_reason = 0;
   g_joining = true;
   g_attempts = 1;
   g_join_started = esp_timer_get_time();
-  if (esp_wifi_set_config(WIFI_IF_STA, &c) != ESP_OK || esp_wifi_connect() != ESP_OK) g_state = State::Failed;
+  esp_err_t configured = esp_wifi_set_config(WIFI_IF_STA, &c);
+  if (configured != ESP_OK && g_fast_join) {
+    c.sta.channel = 0;
+    c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    g_fast_join = false;
+    configured = esp_wifi_set_config(WIFI_IF_STA, &c);
+  }
+  clearStaConfig(c);
+  if (configured != ESP_OK || esp_wifi_connect() != ESP_OK) g_state = State::Failed;
 }
 
 // A failed handshake is tried again on the running driver instead of a full radio
@@ -189,9 +222,28 @@ State poll() {
     if (g_attempts < kJoinAttempts && !wrong_password) {
       hal::log("[net] join attempt %d failed after %u ms, reason %u; trying again\n", g_attempts, ms, reason);
       ++g_attempts;
+      if (g_fast_join) {
+        // Retry with the ordinary strongest-AP search, not just the first match.
+        wifi_config_t c = {};
+        esp_err_t configured = esp_wifi_get_config(WIFI_IF_STA, &c);
+        if (configured == ESP_OK) {
+          c.sta.channel = 0;
+          c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+          configured = esp_wifi_set_config(WIFI_IF_STA, &c);
+        }
+        clearStaConfig(c);
+        g_fast_join = false;
+        if (configured != ESP_OK) {
+          g_joining = false;
+          hal::log("[net] could not restore full Wi-Fi search: %s\n", esp_err_to_name(configured));
+          return State::Failed;
+        }
+      }
       auto failed = State::Failed;
-      if (g_state.compare_exchange_strong(failed, State::Connecting) && esp_wifi_connect() != ESP_OK)
-        g_state = State::Failed;
+      if (g_state.compare_exchange_strong(failed, State::Connecting)) {
+        g_reason = 0;
+        if (esp_wifi_connect() != ESP_OK) g_state = State::Failed;
+      }
       return g_state;
     }
     g_joining = false;
@@ -204,7 +256,8 @@ void stop() {
   apiRelease();
   g_state = State::Off;
   g_station_started = false;
-  g_joining = false;
+  g_joining = g_fast_join = false;
+  std::vector<ScanHint>{}.swap(g_scan_hints);
   if (g_started) {  // off for real: a game gets the radio's memory back
     esp_wifi_stop();
     esp_netif_destroy_default_wifi(g_netif);
@@ -322,6 +375,8 @@ std::vector<Seen> scan() {
   return {{kStudioNetwork, 0, true}};
 #else
   std::vector<Seen> out;
+  g_scan_hints.clear();
+  const int64_t scan_started = esp_timer_get_time();
   if (!start()) return out;
   // The driver refuses to scan while it joins a network (the saved one may be out of
   // range for 20 s): stop joining. The network worker joins again after the scan.
@@ -340,7 +395,8 @@ std::vector<Seen> scan() {
   esp_wifi_scan_get_ap_num(&n);
   int8_t power = 0;
   esp_wifi_get_max_tx_power(&power);
-  hal::log("[net] scan: %u access points, tx power %d (0.25 dBm)\n", unsigned(n), int(power));
+  hal::log("[net] scan: %u access points in %u ms, tx power %d (0.25 dBm)\n", unsigned(n),
+           unsigned((esp_timer_get_time() - scan_started) / 1000), int(power));
   n = std::min<uint16_t>(n, 32);
   std::vector<wifi_ap_record_t> recs(n);
   if (n && esp_wifi_scan_get_ap_records(&n, recs.data()) != ESP_OK) n = 0;
@@ -350,8 +406,12 @@ std::vector<Seen> scan() {
     if (s.empty()) continue;  // hidden network
     bool dup = false;
     for (auto &x : out) dup |= x.ssid == s;
-    if (!dup) out.push_back({s, int(recs[i].rssi), recs[i].authmode == WIFI_AUTH_OPEN});
+    if (!dup) {
+      out.push_back({s, int(recs[i].rssi), recs[i].authmode == WIFI_AUTH_OPEN});
+      if (recs[i].primary) g_scan_hints.push_back({s, recs[i].primary});
+    }
   }
+  g_scan_done = esp_timer_get_time();
   std::sort(out.begin(), out.end(), [](const Seen &a, const Seen &b) { return a.rssi > b.rssi; });
   return out;
 #endif

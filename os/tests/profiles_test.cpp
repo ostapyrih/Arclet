@@ -13,6 +13,7 @@
 #include "hal/storage.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
+#include "kernel/caps.h"
 
 namespace arclet {
 Board &board() { static Board b; return b; }
@@ -146,11 +147,27 @@ bool hasManifest(const ArcHeader &header, size_t size) {
   return header.magic == ARC_MAGIC && header.manifest_offset + sizeof(ArcManifest) <= size;
 }
 bool checkManifest(ArcManifest &manifest) { return manifest.magic == ARC_MANIFEST_MAGIC; }
-uint32_t systemVersion() { return 0x000134; }  // the real one: loader_test
+uint32_t systemVersion() { return 0x000200; }  // the real one: loader_test
 Error checkSystem(const uint8_t *block, size_t size, uint32_t &) {  // the real one: loader_test
   return size && block[0] ? Error::NeedsSystem : Error::None;
 }
 }  // namespace loader
+namespace caps {
+static uint16_t anyInterface(uint16_t id) { return (id >= 1 && id <= 16) || id == 64 ? ARC_VERSION(1, 0) : 0; }
+loader::Console console() {
+  loader::Console c;
+  c.arch = uint8_t(hal::arch());
+  c.os = loader::systemVersion();
+  c.interface = anyInterface;
+  c.panel = ARC_PANEL_MONO;
+  c.width = 128;
+  c.height = 64;
+  c.formats = 1u << ARC_CANVAS_INDEX4 | 1u << ARC_CANVAS_INDEX8;
+  c.buttons = 0xFFFF;
+  return c;
+}
+bool color() { return false; }
+}  // namespace caps
 #ifndef ARCLET_TEST_JAVA_INSTALL
 namespace j2me_host {
 std::vector<uint8_t> icon(const library::Game &) { return {}; }
@@ -235,12 +252,17 @@ static void writeSave(const char *key, const void *data, uint32_t size) {
 static void testInstalledAbi() {
   ArcHeader header{};
   header.magic = ARC_MAGIC;
+  header.format_version = ARC_FORMAT_VERSION;
   header.manifest_offset = sizeof header;
   header.manifest_size = sizeof(ArcManifest);
   header.segment_offset = sizeof header + sizeof(ArcManifest);
   header.segment_count = 1;
   ArcManifest manifest{};
   manifest.magic = ARC_MANIFEST_MAGIC;
+  manifest.version = ARC_FORMAT_VERSION;
+  manifest.size = sizeof manifest;
+  manifest.panels = 0xFF;
+  manifest.canvas_formats = 0xFF;
   manifest.kind = ARC_KIND_SYSTEM;
   strcpy(manifest.id, "store");
   ArcSegment segment{};
@@ -312,12 +334,17 @@ static void testBuiltinApp() {
     for (uint32_t version : {1u, 2u, 3u}) {  // built in: 2
       ArcHeader header{};
       header.magic = ARC_MAGIC;
+  header.format_version = ARC_FORMAT_VERSION;
       header.manifest_offset = sizeof header;
       header.manifest_size = sizeof(ArcManifest) + kBlock;
       header.segment_offset = header.manifest_offset + header.manifest_size;
       header.segment_count = 1;
       ArcManifest manifest{};
       manifest.magic = ARC_MANIFEST_MAGIC;
+      manifest.version = ARC_FORMAT_VERSION;
+      manifest.size = sizeof manifest;
+      manifest.panels = 0xFF;
+      manifest.canvas_formats = 0xFF;
       manifest.kind = ARC_KIND_SYSTEM;
       manifest.game_version = version;
       strcpy(manifest.id, "panel");
@@ -395,11 +422,17 @@ int main() {
   {
     ArcHeader header{};
     header.magic = ARC_MAGIC;
+    header.format_version = ARC_FORMAT_VERSION;
     header.manifest_offset = sizeof header;
+    header.manifest_size = sizeof(ArcManifest);
     header.segment_offset = sizeof header + sizeof(ArcManifest);
     header.segment_count = 1;
     ArcManifest manifest{};
     manifest.magic = ARC_MANIFEST_MAGIC;
+    manifest.version = ARC_FORMAT_VERSION;
+    manifest.size = sizeof manifest;
+    manifest.panels = 0xFF;
+    manifest.canvas_formats = 0xFF;
     strcpy(manifest.id, "native");
     ArcSegment segment{};
     segment.arch = ARC_ARCH_XTENSA_ESP32;

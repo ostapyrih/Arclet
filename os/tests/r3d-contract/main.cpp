@@ -19,7 +19,9 @@ constexpr Face kBad[] = {{0, 1, 9, 0}};
 }  // namespace
 
 extern "C" int game_main(const ArcSys *sys) {
-  CHECK(available() && sys->core->caps()->render3d == ARC_R3D_VERSION);
+  ArcR3dInfo driver{};
+  if (sys->r3d) sys->r3d->info(&driver);
+  CHECK(available() && driver.version == ARC_R3D_VERSION);
   CHECK(hasEffect(ARC_FX3_BLOOM) && hasEffect(ARC_FX3_MOTION) && !hasEffect(15));
   CHECK(canvas());
   ArcMemoryStats start{}, steady{}, later{};

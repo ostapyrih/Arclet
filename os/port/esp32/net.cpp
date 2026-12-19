@@ -124,10 +124,19 @@ bool start() {
     once = true;
   }
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  if (esp_wifi_init(&cfg) != ESP_OK) return false;
+  const esp_err_t init = esp_wifi_init(&cfg);
+  if (init != ESP_OK) {
+    const auto m = hal::memInfo();
+    hal::log("[net] Wi-Fi init failed: %s, free=%u largest=%u\n", esp_err_to_name(init),
+             unsigned(m.data_free), unsigned(m.data_largest));
+    return false;
+  }
   g_netif = esp_netif_create_default_wifi_sta();
-  if (!g_netif || esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK ||
-      esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK || esp_wifi_start() != ESP_OK) {
+  esp_err_t e = g_netif ? esp_wifi_set_storage(WIFI_STORAGE_RAM) : ESP_ERR_NO_MEM;
+  if (e == ESP_OK) e = esp_wifi_set_mode(WIFI_MODE_STA);
+  if (e == ESP_OK) e = esp_wifi_start();
+  if (e != ESP_OK) {
+    hal::log("[net] Wi-Fi start failed: %s\n", esp_err_to_name(e));
     if (g_netif) esp_netif_destroy_default_wifi(g_netif);
     g_netif = nullptr;
     esp_wifi_deinit();
@@ -274,9 +283,16 @@ std::vector<Seen> scan() {
 #else
   std::vector<Seen> out;
   if (!start()) return out;
-  if (esp_wifi_scan_start(nullptr, true) != ESP_OK) return out;
+  const esp_err_t started = esp_wifi_scan_start(nullptr, true);
+  if (started != ESP_OK) {
+    hal::log("[net] Wi-Fi scan failed: %s\n", esp_err_to_name(started));
+    return out;
+  }
   uint16_t n = 0;
   esp_wifi_scan_get_ap_num(&n);
+  int8_t power = 0;
+  esp_wifi_get_max_tx_power(&power);
+  hal::log("[net] scan: %u access points, tx power %d (0.25 dBm)\n", unsigned(n), int(power));
   n = std::min<uint16_t>(n, 32);
   std::vector<wifi_ap_record_t> recs(n);
   if (n && esp_wifi_scan_get_ap_records(&n, recs.data()) != ESP_OK) n = 0;

@@ -76,6 +76,7 @@ uint16_t interfaceVersionOffered(uint16_t id);
 // System side of a game's life
 void beginGame();       // fresh engine state before the module starts
 void endGame();         // free canvas, stop sound, after the game is gone
+void waitFrame();       // the display has finished reading the presented canvas
 int beginUi(int panel_w, int panel_h);  // canvas for the launcher or a system app
 int beginUi();
 void presentMono(const uint8_t *page);  // a 128x64 page-layout bitmap, straight to a mono panel                         // the same for this panel (128x64 on a mono one)

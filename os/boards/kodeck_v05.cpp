@@ -29,7 +29,7 @@ static const BoardDesc kBoard = {
   .home_combo_ms = 1500,
   .audio = {hal::AudioKind::I2S, 7, 9, 6, 15},
   .expander = {},
-  .sticks = {.count = 1, .lx = 4, .ly = 5, .rx = -1, .ry = -1, .invert_y = true,
+  .sticks = {.count = 1, .lx = 4, .ly = 5, .rx = -1, .ry = -1, .invert_y = false,  // turned on v0.5
              .left_as_dpad = true, .initial_span = 300, .invert_x = true},
 };
 

@@ -714,6 +714,10 @@ void beginGame() {
   mixer::reset();
 }
 
+void waitFrame() {
+  if (P.wait_frame) P.wait_frame();
+}
+
 void endGame() {
   if (P.wait_frame) P.wait_frame();
   mixer::reset();

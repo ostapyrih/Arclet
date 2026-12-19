@@ -1366,6 +1366,8 @@ void showBoot(const ArcSys *sys) {
   sys->text->use(ARC_FONT_LARGE);
   sys->text->draw("Arclet", 64, 41, white, ARC_ALIGN_CENTER);
   sys->gfx->end_frame();
+  // The display reads the canvas in place after end_frame: free it only once that is done.
+  engine::waitFrame();
   engine::gfxShutdown();
 }
 

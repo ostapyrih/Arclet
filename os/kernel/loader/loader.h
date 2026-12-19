@@ -41,6 +41,7 @@ struct Info {
   ArcSegment segment = {};       // the one for this architecture (arch 0 = none)
   ArcFlashLayout flash = {};
   const char *signer = nullptr;  // "project", "dev", or the publisher's name; nullptr = unsigned
+  bool releasePublisher = false;  // verified publisher certificate chains to a release-trusted root
   char signer_buf[40] = {};
   char cert_name[24] = {};       // signed through a publisher certificate: its name; "" = by a root itself
   uint32_t permissions = 0;      // a system app: ARC_PERM_*
@@ -61,6 +62,17 @@ bool systemTrusted(const Info &info);
 bool hasManifest(const ArcHeader &header, size_t file_size);
 bool checkManifest(ArcManifest &manifest);  // also terminates the display strings
 bool peek(const uint8_t *image, size_t size, ArcManifest &out);
+
+// Kernel-only origin of a verified native package. Never supplied by a game
+// or appended to the public SDK request ABI.
+struct GameServiceLaunch {
+  enum class Origin : uint8_t { None, Store, Development, Testers };
+  Origin origin = Origin::None;
+  char game[28] = {};
+  uint32_t version = 0;
+  uint8_t digest[64] = {};
+  bool active() const { return origin != Origin::None && game[0]; }
+};
 
 // Checks signature, certificate and manifest without loading anything.
 // display_modes: ARC_MODE_* of this console.
@@ -88,6 +100,7 @@ struct Module {
   uint32_t cloudFeatures = 0;
   char databaseGame[28] = {};
   uint8_t databaseDigest[64] = {};
+  GameServiceLaunch serviceLaunch;
   bool testExpired(uint64_t nowUs) const { return privateTest && nowUs >= testDeadlineUs; }
   char name[28] = {};
   uint32_t *text = nullptr;  // owned executable RAM
@@ -103,6 +116,11 @@ struct Module {
     return release_flash ? uintptr_t(entry) - info.segment.entry : uintptr_t(text);
   }
 };
+
+// Call only after loadNativeFile has verified and loaded this same file.
+// localDevelopment is trusted supervisor state, never a package flag.
+bool rememberInstalledGameServices(FILE *file, size_t size, Module &module, bool localDevelopment,
+                                  const uint8_t *alreadyVerifiedDigest = nullptr);
 
 // Verifies, copies and relocates a module image. On success the module is ready to call.
 Error load(const uint8_t *image, size_t size, Module &out, uint32_t display_modes);

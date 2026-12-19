@@ -1,10 +1,17 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 root = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "network"
+    # Compile the real worker; dead-strip hardware/network functions outside the fixture.
+    link = "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections"
+    subprocess.run(["c++", "-std=c++17", "-O1", "-ffunction-sections", "-fdata-sections", link,
+                    "-I.", "-Ios", "-Ibuild/toolchain/sdk/engine/include",
+                    "os/tests/game_service_lane_test.cpp", "os/kernel/json.cpp", "-o", exe], cwd=root, check=True)
+    subprocess.run([exe], check=True)
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Ios", "-Ibuild/toolchain/sdk/engine/include",
                     "os/tests/playtime_test.cpp", "-o", exe], cwd=root, check=True)
     subprocess.run([exe], check=True)

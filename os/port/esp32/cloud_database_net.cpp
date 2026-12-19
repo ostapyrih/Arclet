@@ -2,6 +2,7 @@
 #include "hal/net.h"
 #include "kernel/cloud_database_wire.h"
 #include "port/esp32/api_client.h"
+#include "kernel/arclet_network.h"
 
 #include <algorithm>
 #include <climits>
@@ -67,6 +68,7 @@ void onHeader(void *opaque, const char *name, const char *value) {
 }
 
 bool pathOK(const Request &r) {
+  if (r.method == Method::GameService) return r.path == "/api/v1/id/game-services" && r.bearer.empty() && !r.files;
   if (r.method == Method::Launch) return r.path == kLaunch && hex(r.bearer, 64);
   const auto base = r.files ? kFiles : kData;
   if (r.path.substr(0, base.size()) != base || !credential(r.bearer)) return false;
@@ -90,7 +92,7 @@ struct Auth {
   char bearer[76]{};
   explicit Auth(std::string_view token) {
     memcpy(bearer,"Bearer ",7);
-    memcpy(bearer+7,token.data(),token.size());
+    if (!token.empty()) memcpy(bearer+7,token.data(),token.size());
   }
   ~Auth() {
     volatile char *p = bearer;
@@ -106,7 +108,8 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
   if (state() != State::Connected || !timeValid()) return {ARC_DATABASE_OFFLINE};
   if (!pathOK(r) || cap > ARC_DATABASE_MAX_JSON || (cap && !out) || r.body.size() > ARC_DATABASE_MAX_JSON)
     return {ARC_DATABASE_INVALID};
-  const bool launch = r.method == Method::Launch;
+  const bool scoped = r.method == Method::GameService;
+  const bool launch = r.method == Method::Launch || scoped;
   const bool put = r.method == Method::Put;
   const bool read = r.method == Method::Get || launch;
   if ((launch || put) != !r.body.empty() || (read && !cap) ||
@@ -115,7 +118,7 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
   char uploadSum[65]{};
   if (r.files && put && !hashFile(r.body, uploadSum)) return {ARC_DATABASE_PROTOCOL};
   Auth auth(r.bearer);
-  std::string url(kOrigin);
+  std::string url(scoped ? ARCLET_NETWORK_URL : kOrigin);
   url += r.path;
   const auto method = launch ? HTTP_METHOD_POST : put ? HTTP_METHOD_PUT : read ? HTTP_METHOD_GET : HTTP_METHOD_DELETE;
   for (int attempt = 0;; ++attempt) {
@@ -132,7 +135,7 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
     const auto header = [&](const char *name, const char *value) {
       return esp_http_client_set_header(c,name,value) == ESP_OK;
     };
-    if (!header("Authorization", auth.bearer)) return {ARC_DATABASE_PROTOCOL};
+    if (!scoped && !header("Authorization", auth.bearer)) return {ARC_DATABASE_PROTOCOL};
     if (r.files && put && !header("Arclet-Sha256", uploadSum)) return {ARC_DATABASE_PROTOCOL};
     if (!read) {
       char schema[16], revision[24];
@@ -197,13 +200,13 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
       return response;
     }();
     // What each exchange did, so a failure on a console says where. No credentials or data.
-    static constexpr const char *kNames[] = {"GET", "PUT", "DELETE", "launch"};
+    static constexpr const char *kNames[] = {"GET", "PUT", "DELETE", "launch", "game-service"};
     hal::log("[database] %s %ld len=%u %s%s %lu ms%s%s\n", kNames[int(r.method)], long(result.status),
              unsigned(result.length), reused ? "kept" : "new", attempt ? " retry" : "",
              (unsigned long)(hal::millis() - started), *why ? " protocol: " : "", why);
     // Only a kept connection can fail before the server saw anything (closed while idle);
     // then once more on a fresh one, while there is time. A PUT never gets here reused.
-    if (answered || !reused || attempt || result.status != ARC_DATABASE_OFFLINE || !stillActive(ctx)) return result;
+    if (scoped || answered || !reused || attempt || result.status != ARC_DATABASE_OFFLINE || !stillActive(ctx)) return result;
   }
 }
 }

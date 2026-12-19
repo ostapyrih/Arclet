@@ -6,6 +6,7 @@
 #pragma once
 #include <stdint.h>
 #include "identity.h"
+#include "kernel/game_service_wire.h"
 #include "kernel/cloud_database.h"
 
 #include <memory>
@@ -70,6 +71,13 @@ void stopDatabase();
 bool databaseAvailable(bool files = false);
 int32_t databaseCall(int32_t operation, uint32_t arg, ArcLocal *message);
 
+bool startGameServices(const cloud_database::Scope &scope);
+void revokeGameServices(); // prunes a run immediately; keeps Testers' isolated worker until exit
+void stopGameServices();   // supervisor only, after game is gone
+bool submitGameService(int slot, const game_service::Command &);
+bool takeGameService(game_service::Answer &);
+bool gameSeatValid();
+void endGameSeat();
 void checkUpdate();
 void installUpdate();  // after a check found one; reboots when done
 

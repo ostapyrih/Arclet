@@ -178,6 +178,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
       if (!checkSignature(cert.pub, signed_len, sig.sig)) return Error::BadSignature;
       cert.name[sizeof cert.name - 1] = 0;
       memcpy(info.cert_name, cert.name, sizeof info.cert_name);
+      info.releasePublisher = !root->dev_only;
       snprintf(info.signer_buf, sizeof info.signer_buf, "%s (via %s)", cert.name, root->name);
       info.signer = info.signer_buf;
       signed_len -= sizeof(cert);
@@ -454,6 +455,43 @@ Error TestGrant::authorize(std::string_view game, std::string_view pin, std::str
 #endif
 }
 
+bool rememberInstalledGameServices(FILE *file, size_t size, Module &m, bool localDevelopment,
+                                  const uint8_t *alreadyVerifiedDigest) {
+  m.serviceLaunch = {};
+  const auto &a = m.info.manifest;
+  if (!file || !size || m.privateTest || a.kind != ARC_KIND_GAME ||
+      !(a.uses & ARC_FEAT_SESSIONS))
+    return false;
+  using Origin = GameServiceLaunch::Origin;
+  const std::string_view signer = m.info.signer ? m.info.signer : "";
+  const std::string_view certificate = m.info.cert_name;
+  const auto origin = m.info.releasePublisher && certificate == "store" ? Origin::Store :
+      localDevelopment && certificate.empty() && (signer.empty() || signer == "dev") ?
+          Origin::Development : Origin::None;
+  if (origin == Origin::None) return false;
+  GameServiceLaunch launch;
+  if (alreadyVerifiedDigest) {
+    memcpy(launch.digest,alreadyVerifiedDigest,sizeof launch.digest);
+  } else {
+    if (fseek(file,0,SEEK_SET)) return false;
+    Sha512 hash;
+    hash.init();
+    uint8_t bytes[512];
+    for (size_t left=size; left;) {
+      const auto n=std::min(left,sizeof bytes);
+      if (fread(bytes,1,n,file)!=n) return false;
+      hash.update(bytes,n);
+      left-=n;
+    }
+    hash.final(launch.digest);
+  }
+  launch.origin=origin;
+  launch.version=a.game_version;
+  memcpy(launch.game,a.id,sizeof launch.game);
+  m.serviceLaunch=launch;
+  return m.serviceLaunch.active();
+}
+
 Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, uint64_t nowUs, int64_t utc, void (*beforeAcquireMemory)(const Module &)) {
   m=Module{};
   if (!grant.valid(nowUs, utc)) return Error::TestExpired;
@@ -484,6 +522,12 @@ Error loadTest(FILE *file, const TestGrant &grant, Module &m, uint32_t modes, ui
   if (m.cloudFeatures) {
     memcpy(m.databaseGame,a.id,sizeof m.databaseGame);
     memcpy(m.databaseDigest,digest,sizeof m.databaseDigest);
+  }
+  if (a.uses & ARC_FEAT_SESSIONS) {
+    m.serviceLaunch.origin=GameServiceLaunch::Origin::Testers;
+    m.serviceLaunch.version=a.game_version;
+    memcpy(m.serviceLaunch.game,a.id,sizeof m.serviceLaunch.game);
+    memcpy(m.serviceLaunch.digest,digest,sizeof m.serviceLaunch.digest);
   }
   a.uses=a.needs=0;
   m.privateTest=true;

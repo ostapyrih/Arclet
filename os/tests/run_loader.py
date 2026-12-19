@@ -132,12 +132,17 @@ def test_permit(end=expires, game=b"test", seed=test_seed, data=module(), magic=
 testers_database = bytearray(module())
 struct.pack_into("<II", testers_database, struct.calcsize(arcpack.HEADER_FMT) + 24, 512, 512 | 256 | 2)
 case("testers_database", bytes(testers_database), UNSIGNED)
+testers_newer_os = acmp(bytes(testers_database), (0, 1, 42))
+case("testers_newer_os", testers_newer_os, UNSIGNED)
+case("service_lane_store", sign(bytes(testers_database) + cert(root, pk["pub"], b"store"), pub), OK, "s")
+case("service_lane_usb", sign(bytes(testers_database), dev), UNTRUSTED)
 
 with open(os.path.join(tmp, "test_permits.h"), "w") as f:
     f.write("static constexpr uint8_t usbFixtureKey[32] = {" +
             ", ".join(str(byte) for byte in ed25519.public_key(dev)) + "};\n")
     for label, permit in (
-        ("validPermit", test_permit()), ("databasePermit", test_permit(data=bytes(testers_database))), ("overlong", test_permit(expires+1)),
+        ("validPermit", test_permit()), ("databasePermit", test_permit(data=bytes(testers_database))),
+        ("newerOSPermit", test_permit(data=testers_newer_os)), ("overlong", test_permit(expires+1)),
         ("emptyRange", test_permit(issued)), ("reverseRange", test_permit(issued-1)),
         ("storeSigner", test_permit(seed=root)), ("otherGame", test_permit(game=b"other")),
         ("wrongPadding", test_permit(game=b"test\0x")), ("wrongData", test_permit(data=b"other")),

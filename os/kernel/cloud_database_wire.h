@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace arclet::cloud_database {
-enum class Method { Get, Put, Delete, Launch };
+enum class Method { Get, Put, Delete, Launch, GameService };
 struct Request {
   Method method = Method::Get;
   std::string_view path, bearer, body;

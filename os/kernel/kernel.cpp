@@ -306,6 +306,9 @@ class FirmwareHost : public launcher::LauncherHost {
     return hal::kv::getStr(key.c_str(), "") == name;
   }
   void selectPlayer(int slot) override {
+#ifndef ARCLET_STUDIO_QEMU
+    if(slot!=settings::get().players.active) network::revokeGameServices();
+#endif
     settings::selectPlayer(slot);
     library::scan();  // refresh save sizes for this player
   }
@@ -1040,6 +1043,19 @@ bool cloudInstalledScope(cloud_database::Scope &scope, const loader::Module &m, 
 }
 #endif
 
+#ifndef ARCLET_STUDIO_QEMU
+bool bindServices(const loader::Module &m,int slot,uint64_t job=0) {
+  const auto &proof=m.serviceLaunch;
+  if(!proof.active() || slot!=settings::get().players.active || !g_host.idLinked())return false;
+  const bool tester=proof.origin==loader::GameServiceLaunch::Origin::Testers;
+  if(tester!=m.privateTest || tester!=bool(job) || (tester && m.testExpired(hal::micros64())))return false;
+  cloud_database::Scope s{};
+  memcpy(s.game,proof.game,sizeof s.game);memcpy(s.digest,proof.digest,sizeof s.digest);
+  s.version=proof.version;s.slot=slot;s.job=job;s.deadlineUs=m.testDeadlineUs;
+  s.developer=proof.origin==loader::GameServiceLaunch::Origin::Development;
+  return network::startGameServices(s);
+}
+#endif
 int launch(const std::string &id) {
   g_host.beginWait();
   struct HideWait { ~HideWait() { g_host.hideWait(); } } hideWait;
@@ -1051,6 +1067,7 @@ int launch(const std::string &id) {
                              hal::micros64(),hal::net::unixTimeMillis()/1000,
         +[](const loader::Module &verified) {
 #ifndef ARCLET_STUDIO_QEMU
+          const bool services=bindServices(verified,g_host.testSlot,g_host.testJob);
           if (verified.databaseGame[0] && g_host.testJob &&
               g_host.testSlot == settings::get().players.active) {
             cloud_database::Scope scope;
@@ -1064,6 +1081,7 @@ int launch(const std::string &id) {
             scope.slot = g_host.testSlot;
             if (network::startDatabase(scope)) return;
           }
+          if(services)return;
 #else
           (void)verified;
 #endif
@@ -1082,6 +1100,9 @@ int launch(const std::string &id) {
       network::stopDatabase();
       g_message=loader::errorName(err);
     }
+#ifndef ARCLET_STUDIO_QEMU
+    network::stopGameServices();
+#endif
     if (file) fclose(file);
     flash.remove("/.test.arc");
     auto receipt=std::to_string(g_host.testJob)+":"+(result<0?"test failed":"");
@@ -1192,6 +1213,10 @@ int launch(const std::string &id) {
 #ifndef ARCLET_STUDIO_QEMU
     if (err == loader::Error::None && needsDatabaseRadio)
       cloudInstalledScope(databaseScope,m,file.get(),size,usbLaunch);
+    if (err == loader::Error::None && multiplayer && g_host.idLinked())
+      loader::rememberInstalledGameServices(file.get(),size,m,
+          hal::consoleEnabled() && usbLaunch,
+          databaseScope.active() ? databaseScope.digest : nullptr);
 #endif
     if (!m.resource_file) file.reset();
   }
@@ -1243,8 +1268,14 @@ int launch(const std::string &id) {
     background = [] { g_host.runBackground(g_open_app); };
   }
   if (databaseScope.active()) network::startDatabase(databaseScope);
+#ifndef ARCLET_STUDIO_QEMU
+  bindServices(m,settings::get().players.active);
+#endif
   const int code = runner::run(m, runner::kNativeGameStackBytes, -1, &launch, background);
   network::stopDatabase();
+#ifndef ARCLET_STUDIO_QEMU
+  network::stopGameServices();
+#endif
   if (!app && !usbLaunch) playtime::finish();
   if (launch.error == runner::LaunchStatus::TaskMemory)
     g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для задачі або стека гри" : "Not enough RAM for the game task or stack";

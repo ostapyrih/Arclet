@@ -155,7 +155,7 @@ void switchRadio() {
   if (op == Radio::Idle) return;
   if (op == Radio::Stop) leaveLocal();
   else {
-    restoreOnline = (manifest->uses & ARC_FEAT_MATCH) || (online::wantsNet(*manifest) && online::allowed(manifest->id));
+    restoreOnline = (manifest->uses & (ARC_FEAT_MATCH|ARC_FEAT_SESSIONS)) || (online::wantsNet(*manifest) && online::allowed(manifest->id));
     if (restoreOnline) network::pause();
     localActive = hal::net::localBegin();
     if (!localActive && restoreOnline) network::resume();
@@ -169,6 +169,9 @@ void requestRadio(Radio op) {
 }
 
 uint8_t pendingSession = 0;
+bool pendingScoped=false;
+char scopedCode[13]{};
+
 #ifndef ARCLET_STUDIO_QEMU
 Match runtimeCandidate;
 #endif
@@ -191,9 +194,29 @@ int sessionControl(int op, ArcLocal &msg) {
         r.tag[24] || r.save[24] || r.code[12] || r.nick[20]) return -1;
     const bool runtime = r.action>=ARC_INSTANCE_PREPARE;
     const bool autoQueue = r.action>=ARC_QUEUE_JOIN && !runtime;
-    if (runtime || autoQueue) {
-      if (!(manifest->uses & ARC_FEAT_SESSIONS)) return -1;
-    } else if (r.action>=ARC_WORLD_LIST) {
+    const bool scopedLeave = r.action==ARC_SESSION_LEAVE &&
+        (scopedCode[0] || (game_module && game_module->privateTest));
+    if(runtime || autoQueue || scopedLeave) {
+      // Public and private builds alike use a verified package on this path;
+      // stale or missing proof is an error, never a generic Lobby fallback.
+      if(!game_module || !game_module->serviceLaunch.active())return -1;
+      using A=game_service::Action;
+      game_service::Command command;
+      if(scopedLeave) {
+        if(!scopedCode[0] || strcmp(scopedCode,r.code))return -1;
+        command.action=A::Leave;memcpy(command.code,r.code,sizeof r.code);
+      } else if(runtime) {
+        command.action=r.action==ARC_INSTANCE_PREPARE?A::Prepare:r.action==ARC_INSTANCE_JOIN?A::Join:A::Transfer;
+        memcpy(command.code,r.code,sizeof r.code);memcpy(command.text,r.tag,sizeof r.tag);
+        memcpy(command.detail,msg.data+sizeof r,sizeof command.detail);
+      } else {
+        command.action=r.action==ARC_QUEUE_JOIN?A::QueueJoin:r.action==ARC_QUEUE_POLL?A::QueuePoll:A::QueueCancel;
+        if(command.action!=A::QueueJoin)memcpy(command.code,msg.data+sizeof r,sizeof command.code);
+      }
+      if(!network::submitGameService(settings::get().players.active,command))return -1;
+      pendingScoped=true;pendingSession=r.action;return 0;
+    }
+    if (r.action>=ARC_WORLD_LIST) {
       return 410;
     } else if (r.action>=ARC_ROOM_CURRENT) {
       if (!(manifest->uses & ARC_FEAT_MATCH) || (manifest->uses & (ARC_FEAT_WORLD|ARC_FEAT_SESSIONS))) return -1;
@@ -201,25 +224,13 @@ int sessionControl(int op, ArcLocal &msg) {
     static const char *actions[]={"","sessionCreate","sessionFind","sessionJoin","sessionResume",
                                   "sessionStart","sessionInvite","sessionLeave",
                                   nullptr,nullptr,nullptr,nullptr,"gameRPC",
-                                  "current","create","quick","join","ready","start","ticket","leave",
-                                  nullptr,nullptr,nullptr,"queueJoin","queuePoll","queueCancel","instancePrepare","instanceJoin","instanceTransfer"};
+                                  "current","create","quick","join","ready","start","ticket","leave"};
     identity::Request q(identity::Op::Lobby);
     q.action=actions[r.action]; q.game=manifest->id; q.version=manifest->game_version;
     q.code=r.code; q.nick=r.nick; q.text=r.tag; q.detail=r.save; q.cursor=r.cursor;
     q.sessionLimit=r.limit; q.sessionFlags=r.flags;
     q.operation=r.mode==2?"wasm":r.mode==1?"relay":"";
-    if (runtime) {
-      const char *key=reinterpret_cast<const char *>(msg.data+sizeof r);
-      if (!key[0] || key[64]) return -1;
-      q.detail=key;
-    } else if (autoQueue) {
-      if (r.action!=ARC_QUEUE_JOIN) {
-        const char *ticket = reinterpret_cast<const char *>(msg.data + sizeof r);
-        if (ticket[64] != 0) return -1;
-        q.code.assign(ticket, 64);
-        if (q.code.find_first_not_of("0123456789abcdef") != std::string::npos) return -1;
-      }
-    } else if (r.action>=ARC_ROOM_CURRENT) {
+    if (r.action>=ARC_ROOM_CURRENT) {
       q.operation.clear();
       if (r.action==ARC_ROOM_TICKET) q.operation=(manifest->uses & ARC_FEAT_SERVER)?"wasm":"relay";
     } else if (r.action==ARC_GAME_RPC) {
@@ -240,10 +251,13 @@ int sessionControl(int op, ArcLocal &msg) {
   if (runtimeConnecting) {
     ArcLocal response{};
     const uint32_t now=hal::millis();
+    if (!network::gameSeatValid()) {cancelRuntimeAdmission();pendingSession=0;return -1;}
     runtimeCandidate.poll(ARC_MATCH_POLL,response,now);
     if (response.state==ARC_LOCAL_PLAYING) {
       // Only after authenticated acknowledgment from the destination.
+      if (!network::gameSeatValid()) {cancelRuntimeAdmission();pendingSession=0;return -1;}
       match.take(runtimeCandidate);
+      memcpy(scopedCode,runtimeAdmission.code,sizeof scopedCode);
       runtimeConnecting=false;
       pendingSession=0;
       memcpy(msg.data,&runtimeAdmission,sizeof runtimeAdmission);
@@ -251,6 +265,7 @@ int sessionControl(int op, ArcLocal &msg) {
     }
     if (response.state==ARC_LOCAL_LOST||now-runtimeStart>=3500) {
       cancelRuntimeAdmission();
+      if(!scopedCode[0]) network::endGameSeat();
       pendingSession=0;
       return -1;
     }
@@ -258,7 +273,14 @@ int sessionControl(int op, ArcLocal &msg) {
   }
 #endif
   identity::Reply reply;
-  if (!network::takeIdentity(reply)) return 0;
+  uint16_t port=8788;
+  if(pendingScoped) {
+    game_service::Answer got;
+    if(!network::takeGameService(got))return 0;
+    pendingScoped=false;
+    reply.status=got.status;reply.code=got.code;reply.operation=got.state;reply.next=got.instance;
+    reply.value=got.queue;reply.ticket=got.ticket;reply.matchHost=got.host;port=got.port;
+  } else if (!network::takeIdentity(reply)) return 0;
   auto action=pendingSession;
   pendingSession=0;
   if (reply.status!=200) return reply.status ? reply.status : -1;
@@ -275,12 +297,17 @@ int sessionControl(int op, ArcLocal &msg) {
     snprintf(r.code,sizeof r.code,"%s",reply.code.c_str());
     const std::string url=ARCLET_NETWORK_URL;
     const auto host=reply.matchHost.empty()?url.substr(8,url.find_first_of(":/",8)-8):reply.matchHost;
+    if (!network::gameSeatValid())return -1;
     if (match.hasAdmission(reply.ticket.c_str())) {
+      memcpy(scopedCode,r.code,sizeof scopedCode);
       memcpy(msg.data,&r,sizeof r);
       return 200;
     }
     runtimeStart=hal::millis();
-    if (!runtimeCandidate.open(host.c_str(),reply.ticket.c_str(),runtimeStart)) return -1;
+    if (!runtimeCandidate.open(host.c_str(),reply.ticket.c_str(),runtimeStart,port)) {
+      if(!scopedCode[0]) network::endGameSeat();
+      return -1;
+    }
     runtimeConnecting=true;
     runtimeAdmission=r;
     pendingSession=action;
@@ -296,8 +323,12 @@ int sessionControl(int op, ArcLocal &msg) {
       if (reply.operation == states[i]) { q.state=i; break; }
     }
     if (!q.state) return -1;
-    if (q.state==ARC_QUEUE_ASSIGNED && action!=ARC_QUEUE_CANCEL &&
-        !connectMatch(reply.ticket.c_str(),reply.matchHost)) return -1;
+    if (q.state==ARC_QUEUE_ASSIGNED && action!=ARC_QUEUE_CANCEL) {
+      if(!network::gameSeatValid() || !match.open(reply.matchHost.c_str(),reply.ticket.c_str(),hal::millis(),port)){
+        network::endGameSeat();return -1;
+      }
+      snprintf(scopedCode,sizeof scopedCode,"%s",reply.code.c_str());
+    }
     snprintf(q.code,sizeof q.code,"%s",reply.code.c_str());
     snprintf(q.ticket,sizeof q.ticket,"%s",reply.value.c_str());
     memcpy(msg.data,&q,sizeof q);
@@ -306,8 +337,9 @@ int sessionControl(int op, ArcLocal &msg) {
   if (action==ARC_SESSION_CREATE || action==ARC_SESSION_JOIN || action==ARC_SESSION_RESUME ||
       action==ARC_ROOM_TICKET) {
     if (!connectMatch(reply.ticket.c_str(),reply.matchHost)) return -1;
+    scopedCode[0]=0;network::endGameSeat();
   }
-  if (action==ARC_SESSION_LEAVE || action==ARC_ROOM_LEAVE) match.finish();
+  if (action==ARC_SESSION_LEAVE || action==ARC_ROOM_LEAVE) {match.finish();scopedCode[0]=0;network::endGameSeat();}
   ArcSessionResult result{};
   result.next=reply.next; result.canCreate=reply.canCreate;
   snprintf(result.code,sizeof result.code,"%s",reply.code.c_str());
@@ -343,7 +375,13 @@ int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
   if (op >= ARC_CLOUD_DATABASE_BEGIN && op <= ARC_CLOUD_FILES_CANCEL)
     return network::databaseCall(op,arg,info);
   if (op == ARC_SESSION_BEGIN || op == ARC_SESSION_RESULT) return sessionControl(op,*info);
-  if (op == ARC_MATCH_POLL || op == ARC_MATCH_SEND) return match.poll(op, *info, hal::millis());
+  if (op == ARC_MATCH_POLL || op == ARC_MATCH_SEND) {
+    if (game_module && game_module->privateTest && !scopedCode[0]) return -1;
+    if (scopedCode[0] && !network::gameSeatValid()) return -1;
+    const auto rc=match.poll(op,*info,hal::millis());
+    if(scopedCode[0] && op==ARC_MATCH_POLL && info->state==ARC_LOCAL_LOST) network::endGameSeat();
+    return rc;
+  }
   if (match.active()) return -1;
   if (!manifest || !((manifest->needs | manifest->uses) & ARC_FEAT_LOCAL)) return -1;
   if (op == ARC_LOCAL_LEAVE) {
@@ -558,6 +596,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   input::clearHome();
   saves::open(m.name, m.privateTest || m.transientSaves);
 #ifndef ARCLET_STUDIO_QEMU
+  if(m.privateTest) { closeMatch(); scopedCode[0]=0; }
   manifest = m.info.manifest.kind == ARC_KIND_SYSTEM ? nullptr : &m.info.manifest;
 #endif
   online::beginGame(m.info.manifest);
@@ -608,6 +647,9 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
       homeStart = hal::micros();
       hal::runtimeMemory("HOME");
 #endif
+#ifndef ARCLET_STUDIO_QEMU
+      network::revokeGameServices();
+#endif
       engine::requestExit();  // ask nicely first: should_exit() turns true, EXIT event
       exit_since = hal::millis();
     }
@@ -636,6 +678,9 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
     cancelRuntimeAdmission();
     pendingSession=0;
   }
+  network::revokeGameServices();
+  if(pendingScoped){pendingScoped=false;pendingSession=0;}
+  if(scopedCode[0]) {match.finish();scopedCode[0]=0;}
   if (pendingSession) {
     identity::Reply unused;
     while (!network::takeIdentity(unused)) hal::delayMs(5);

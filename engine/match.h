@@ -70,7 +70,7 @@ class Match {
     *this=std::move(candidate);
     candidate=Match{};
   }
-  bool open(const char *host, const char *ticket, uint32_t now) {
+  bool open(const char *host, const char *ticket, uint32_t now, uint16_t port=8788) {
     if (!ticket || strlen(ticket) != 64) return false;
     uint8_t admission[32];
     for (int i=0;i<32;++i) {
@@ -88,7 +88,8 @@ class Match {
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
-    if (getaddrinfo(host,"8788",&hints,&res)) { finish(); return false; }
+    char service[6];snprintf(service,sizeof service,"%u",unsigned(port));
+    if (!port || getaddrinfo(host,service,&hints,&res)) { finish(); return false; }
     fd = socket(AF_INET,SOCK_DGRAM,0);
     bool ok = fd >= 0 && connect(fd,res->ai_addr,res->ai_addrlen) == 0;
     freeaddrinfo(res);

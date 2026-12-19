@@ -446,6 +446,68 @@ cloud_database::Queue database;
 cloud_database::Lease dataLease;
 bool hadScopedDatabase = false;
 
+// Single-worker scoped exchange. A profile change, expiry or HOME invalidates any
+// outstanding result without handing a new game the previous run's mailbox.
+namespace gs = game_service;
+struct GameLane {
+  cloud_database::Scope proof{};
+  gs::Command command{};
+  gs::Answer result{};
+  IdState state=IdState::Idle;
+  uint32_t epoch=0, seatGeneration=0;
+  bool privateOnly=false;
+  uint64_t renewAt=0, seatUntil=0;
+  bool valid(uint64_t now) const { return proof.slot>=0 && proof.game[0] && (!proof.deadlineUs || now<proof.deadlineUs); }
+  void revoke() { ++epoch; proof={}; command={}; result={}; state=IdState::Idle; renewAt=seatUntil=0; }
+} lane;
+bool stepGameService() {
+  struct Work { cloud_database::Scope scope; gs::Command command; uint32_t epoch, seatGeneration; uint64_t until; } w;
+  auto now=hal::micros64();
+  {
+    Locked lock;
+    if(g_paused || !lane.valid(now))return false;
+    if(lane.seatUntil && now>=lane.seatUntil)lane.renewAt=lane.seatUntil=0;
+    if(lane.renewAt && now>=lane.renewAt) {
+      w.command.action=gs::Action::Renew;
+      lane.renewAt=now+2000000;
+    } else if(lane.state==IdState::Queued){w.command=lane.command;lane.state=IdState::Busy;}
+    else return false;
+    w.scope=lane.proof;w.epoch=lane.epoch;w.seatGeneration=lane.seatGeneration;w.until=now+5000000;
+  }
+  auto current=+[](void *ctx) {
+    auto &w=*static_cast<Work*>(ctx);auto t=hal::micros64();Locked lock;
+    return !g_paused && w.epoch==lane.epoch && lane.valid(t) && t<w.until;
+  };
+  gs::Answer answer;
+  std::string body;
+  auto id=hal::kv::getStr("aid_device","");
+  auto token=hal::kv::getStr(Profiles::key("aid_token",w.scope.slot).c_str(),"");
+  if(gs::payload(body,w.scope,w.command,id,token)) {
+    const cloud_database::Request req{cloud_database::Method::GameService,"/api/v1/id/game-services",{},body};
+    std::string bytes(2048,'\0');
+    auto wire=hal::net::cloudDatabaseHttp(req,bytes.data(),bytes.size(),current,&w);
+    if(wire.length<=bytes.size() && wire.status==200){
+      bytes.resize(wire.length);
+      answer.status=gs::decode(bytes,w.command.action,answer)?200:-1;
+    } else if(wire.status!=200)answer.status=wire.status;
+  } else answer.status=403;
+  for(auto *s:{&body,&id,&token}) { volatile char *p=s->data(); for(size_t i=0;i<s->size();++i)p[i]=0; }
+  Locked lock;
+  if(lane.epoch!=w.epoch)return true;
+  if(!lane.valid(hal::micros64())) answer.status=403;
+  const bool renew=w.command.action==gs::Action::Renew;
+  if(renew && w.seatGeneration!=lane.seatGeneration)return true;
+  // A refused destination is not a revocation of the previous admitted
+  // room. Only renewal can revoke the current lease on that basis.
+  if ((renew && (answer.status==401 || answer.status==403)) ||
+      (answer.status==200 && w.command.action==gs::Action::Leave)) {
+    lane.renewAt=lane.seatUntil=0;
+  } else if(answer.status==200 && (renew || answer.ticket[0])) {
+    lane.renewAt=now+5000000; lane.seatUntil=now+15000000;
+  }
+  if(!renew) {lane.result=answer;lane.state=IdState::Done;}
+  return true;
+}
 bool stepDatabase() {
   using namespace cloud_database;
   Work work;
@@ -453,7 +515,7 @@ bool stepDatabase() {
   {
     Locked lock;
     if (dataLease.expiresUs && dataLease.launch != database.launch()) dataLease.clear();
-    only = database.scopedOnly();
+    only = database.scopedOnly() || lane.privateOnly;
     if (hadScopedDatabase != only) {
       hadScopedDatabase = only;
       if (only) service.suspend();
@@ -497,7 +559,7 @@ bool stepDatabase() {
 }
 
 void step() {
-  if (stepDatabase()) return;
+  if (stepGameService() || stepDatabase()) return;
   bool identityJob = false, syncJob = false;
   {
     Locked l;
@@ -505,6 +567,11 @@ void step() {
     if (idState == IdState::Queued) {
       idState = IdState::Busy;
       identityJob = true;
+    } else if (lane.seatUntil && hal::micros64()<lane.seatUntil) {
+      // Do not start a slow catalog/package/OTA job during a short seat lease.
+      // The game's scoped data worker and normal interactive Sessions controls
+      // still run; opportunistic launcher work can resume after the game.
+      return;
     } else if (syncState == IdState::Queued) {
       syncState = IdState::Busy;
       syncJob = true;
@@ -944,6 +1011,32 @@ bool tryPause() {
 void resume() {
   Locked l;
   g_paused = false;
+}
+bool startGameServices(const cloud_database::Scope &s) {
+  if(!g_lock || !g_step_lock || s.slot<0 || !s.game[0] || s.slot>=Profiles::limit || (s.job && (s.deadlineUs<=hal::micros64() || s.developer)))return false;
+  {Locked lock; if(g_paused || lane.proof.slot>=0)return false;
+   lane.revoke(); lane.proof=s;lane.privateOnly=bool(s.job);}
+  if(s.job){hal::semTake(g_step_lock,hal::kForever);hal::semGive(g_step_lock);}
+  return true;
+}
+void revokeGameServices() {if(g_lock){Locked lock; lane.revoke();}}
+void stopGameServices() {if(g_lock){Locked lock;lane.revoke();lane.privateOnly=false;}}
+bool gameSeatValid() {
+  Locked lock;auto t=hal::micros64();
+  return !g_paused && lane.valid(t) && t<lane.seatUntil;
+}
+void endGameSeat() {Locked lock;++lane.seatGeneration;lane.renewAt=lane.seatUntil=0;}
+bool submitGameService(int slot,const gs::Command &q) {
+  Locked lock;
+  if(g_paused || !lane.valid(hal::micros64()) || slot!=lane.proof.slot || lane.state!=IdState::Idle ||
+      q.action==gs::Action::Renew || !gs::valid(q))return false;
+  lane.command=q;lane.state=IdState::Queued;return true;
+}
+bool takeGameService(gs::Answer &answer) {
+  Locked lock;
+  if(g_paused || !lane.valid(hal::micros64())) {answer={};answer.status=403;return true;}
+  if(lane.state!=IdState::Done)return false;
+  answer=lane.result;lane.result={};lane.command={};lane.state=IdState::Idle;return true;
 }
 bool startDatabase(const cloud_database::Scope &scope) {
   if (!g_lock || !g_step_lock || !scope.active() || scope.slot >= Profiles::limit)

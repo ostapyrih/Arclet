@@ -179,6 +179,23 @@ int main(int argc, char **argv) {
 #endif
     }
 #ifdef ARCLET_TEST_SIGNER_HEX
+    if (strstr(argv[i],"/testers_newer_os.arc")) {
+      Sha512 hash;
+      hash.init();
+      hash.update(b.data(), b.size());
+      uint8_t bytes[64];
+      hash.final(bytes);
+      char pin[129];
+      for (int j=0; j<64; ++j) snprintf(pin+2*j, 3, "%02x", bytes[j]);
+      loader::Module trial;
+      loader::TestGrant grant;
+      constexpr uint64_t issued = 1797415200, requested = 9000000, now = 9500000;
+      assert(grant.authorize("test", pin, newerOSPermit, issued, requested, now, issued)==loader::Error::None);
+      const auto notReached = +[](const loader::Module &) { assert(false && "incompatible tester issued a launch scope"); };
+      assert(loader::loadTest(f, grant, trial, ARC_MODE_MONO, now, issued, notReached)==loader::Error::NeedsSystem);
+      assert(!trial.serviceLaunch.active());
+      puts("ok   signed AT28 package obeys ACMP minimum before exposing a service launch");
+    }
     if (strstr(argv[i],"/testers_database.arc")) {
       Sha512 hash;
       hash.init();
@@ -195,11 +212,27 @@ int main(int argc, char **argv) {
       assert(loader::loadTest(f,grant,trial,ARC_MODE_MONO,now,issued)==loader::Error::None);
       assert(trial.privateTest && !trial.info.manifest.uses && !trial.info.manifest.needs);
       assert(std::string(trial.name)=="test_"+std::string(pin,20));
+      assert(trial.serviceLaunch.origin==loader::GameServiceLaunch::Origin::Testers && trial.serviceLaunch.active());
+      assert(!strcmp(trial.serviceLaunch.game,"test") && !memcmp(trial.serviceLaunch.digest,bytes,sizeof bytes));
       assert(!strcmp(trial.databaseGame,"test") && !memcmp(trial.databaseDigest,bytes,sizeof bytes));
       loader::unload(trial);
       puts("ok   signed Database Testers proof retains exact original game/hash, not generic Wi-Fi/sessions or a public save ID");
     }
 #endif
+    if(fixture.find("/service_lane_")!=std::string::npos) {
+      const bool usb=fixture.find("/service_lane_usb.arc")!=std::string::npos;
+      loader::Module verified;
+      const auto source=usb?loader::InstallSource::LocalUsbGame:loader::InstallSource::Normal;
+      assert(loader::verifyInstall(f,size,ARC_MODE_MONO,verified.info,source,usb ? usbFixtureKey : nullptr)==loader::Error::None);
+      if(usb) assert(!loader::rememberInstalledGameServices(f,size,verified,false));
+      assert(loader::rememberInstalledGameServices(f,size,verified,usb));
+      const auto &proof=verified.serviceLaunch;
+      using Origin=loader::GameServiceLaunch::Origin;
+      assert(proof.active() && proof.origin==(usb?Origin::Development:Origin::Store));
+      Sha512 hash;hash.init();hash.update(b.data(),b.size());uint8_t digest[64];hash.final(digest);
+      assert(!strcmp(proof.game,"test") && !memcmp(proof.digest,digest,sizeof digest));
+      loader::unload(verified);assert(!verified.serviceLaunch.active());
+    }
     fclose(f);
     loader::Module m;
     const loader::Error e = loader::load(b.data(), b.size(), m, ARC_MODE_MONO);

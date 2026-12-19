@@ -283,7 +283,15 @@ std::vector<Seen> scan() {
 #else
   std::vector<Seen> out;
   if (!start()) return out;
-  const esp_err_t started = esp_wifi_scan_start(nullptr, true);
+  // The driver refuses to scan while it joins a network (the saved one may be out of
+  // range for 20 s): stop joining. The network worker joins again after the scan.
+  auto joining = State::Connecting;
+  if (g_state.compare_exchange_strong(joining, State::Off)) esp_wifi_disconnect();
+  esp_err_t started = esp_wifi_scan_start(nullptr, true);
+  if (started == ESP_ERR_WIFI_STATE) {
+    hal::delayMs(300);
+    started = esp_wifi_scan_start(nullptr, true);
+  }
   if (started != ESP_OK) {
     hal::log("[net] Wi-Fi scan failed: %s\n", esp_err_to_name(started));
     return out;

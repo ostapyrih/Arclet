@@ -1,17 +1,30 @@
 {
- "id": "arduventure",
- "name": {
-  "uk": "Arduventure",
-  "en": "Arduventure"
- },
- "type": "arduboy",
- "version": "1.0.2",
- "author": "TEAM a.r.g.",
- "license": "MIT code; assets (c) TEAM a.r.g.",
- "genre": "rpg",
- "source_url": "https://github.com/Team-ARG-Museum/ID-46-Arduventure/tree/master/ARDU_AB",
- "description": {
-  "en": "Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.",
-  "uk": "Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень."
- }
+  "id": "arduventure",
+  "name": {
+    "uk": "Arduventure",
+    "en": "Arduventure"
+  },
+  "type": "arduboy",
+  "version": "1.0.3",
+  "author": "TEAM a.r.g.",
+  "license": "MIT code; assets (c) TEAM a.r.g.",
+  "genre": "rpg",
+  "source_url": "https://github.com/Team-ARG-Museum/ID-46-Arduventure/tree/master/ARDU_AB",
+  "description": {
+    "en": "Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.",
+    "uk": "Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень."
+  },
+  "sdk": "0.2.0",
+  "min_system": "0.2.0",
+  "display": [
+    "mono",
+    "color"
+  ],
+  "requires": {
+    "buttons": [
+      "dpad",
+      "a",
+      "b"
+    ]
+  }
 }

@@ -253,8 +253,8 @@ static void testInstalledAbi() {
   memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
   library::scan();
   assert(!library::find("store"));
-  segment.abi_major = ARCLET_ABI_MAJOR;
-  segment.abi_minor = ARCLET_ABI_MINOR;
+  segment.abi_major = ARC_ABI_MAJOR;
+  segment.abi_minor = ARC_ABI_MINOR;
   memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
   library::scan();
   assert(library::find("store"));
@@ -323,8 +323,8 @@ static void testBuiltinApp() {
       strcpy(manifest.id, "panel");
       ArcSegment segment{};
       segment.arch = ARC_ARCH_XTENSA_ESP32;
-      segment.abi_major = ARCLET_ABI_MAJOR;
-      segment.abi_minor = ARCLET_ABI_MINOR;
+      segment.abi_major = ARC_ABI_MAJOR;
+      segment.abi_minor = ARC_ABI_MINOR;
       auto &file = hal::storage.files[path];
       file.assign(header.segment_offset + sizeof segment, 0);
       memcpy(file.data(), &header, sizeof header);
@@ -403,8 +403,8 @@ int main() {
     strcpy(manifest.id, "native");
     ArcSegment segment{};
     segment.arch = ARC_ARCH_XTENSA_ESP32;
-    segment.abi_major = ARCLET_ABI_MAJOR;
-    segment.abi_minor = ARCLET_ABI_MINOR;
+    segment.abi_major = ARC_ABI_MAJOR;
+    segment.abi_minor = ARC_ABI_MINOR;
     for (uint32_t version : {1u, 2u, 3u}) {  // built in: 2
       manifest.game_version = version;
       auto &file = hal::storage.files["/games/native.arc"];

@@ -235,9 +235,9 @@ future_include = Path(tmp) / "future-sdk"
 shutil.copytree(include, future_include)
 header = future_include / "arclet/system_api.h"
 old = header.read_text()
-new = old.replace(f"#define ARCLET_ABI_MINOR {minor}", f"#define ARCLET_ABI_MINOR {minor + 1}")
+new = old.replace(f"#define ARC_ABI_MINOR {minor}", f"#define ARC_ABI_MINOR {minor + 1}")
 new = new.replace("} SystemApi;", "  void (*test_only_future_append)(void);\n} SystemApi;")
-assert new != old and f"#define ARCLET_ABI_MINOR {minor + 1}" in new
+assert new != old and f"#define ARC_ABI_MINOR {minor + 1}" in new
 header.write_text(new)
 future_exe = os.path.join(tmp, "future_loader_test")
 build_loader(future_exe, future_include, signer=False, layout=False)

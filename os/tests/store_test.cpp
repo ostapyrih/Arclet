@@ -101,8 +101,8 @@ int main(int argc, char **argv) {
         e.id = id;
         e.driver = true;
         e.archs = archs;
-        e.abi_major = ARCLET_ABI_MAJOR;
-        e.abi_minor = ARCLET_ABI_MINOR;
+        e.abi_major = ARC_ABI_MAJOR;
+        e.abi_minor = ARC_ABI_MINOR;
         e.version = game_version;
         e.facts = {provides, version, priority, hw, game_version};
         c.games.push_back(e);
@@ -175,8 +175,8 @@ int main(int argc, char **argv) {
     static_assert(!arclet::native_abi::accepts(0, 0, 0, 2));
     static_assert(!arclet::native_abi::accepts(1, 0, 0, 2));
     auto otherAbi = *b;
-    otherAbi.abi_major = ARCLET_ABI_MAJOR;
-    otherAbi.abi_minor = ARCLET_ABI_MINOR + 1;
+    otherAbi.abi_major = ARC_ABI_MAJOR;
+    otherAbi.abi_minor = ARC_ABI_MINOR + 1;
     const char *misfit = store::systemMisfit(otherAbi, ARC_ARCH_XTENSA_ESP32, sys);
     expect(misfit && !strcmp(misfit, "abi"), "fit: newer native ABI is not a newer system requirement");
     otherAbi.abi_minor = 0;

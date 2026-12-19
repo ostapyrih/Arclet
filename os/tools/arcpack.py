@@ -320,7 +320,11 @@ def manifest_with_policy(name, meta_path, ram):
     import json
     import arclet_compat
     from compatibility import requirements
-    from arcpack import session_policy
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sdk_arcpack", SDK / "sdk/tools/arcpack.py")
+    sdk_arcpack = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sdk_arcpack)
+    session_policy = sdk_arcpack.session_policy
     meta = json.load(open(meta_path)) if meta_path else {}
     kind = meta.get("kind", "game")
     if kind not in KINDS:

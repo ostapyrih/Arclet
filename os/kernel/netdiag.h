@@ -1,10 +1,20 @@
 #pragma once
 
 #include <stdint.h>
+#include <string_view>
 
 #include "hal/hal.h"
 
 namespace arclet::netdiag {
+
+inline bool systemStore(std::string_view id) {
+#if defined(ARCLET_STUDIO_S3)
+  return id == "store";
+#else
+  (void)id;
+  return false;
+#endif
+}
 
 // Call with fixed source literals only. Never log URLs, addresses, headers,
 // credentials or user values to this UART channel.

@@ -27,6 +27,7 @@ class Profile(NamedTuple):
     machine: str
     flash_mb: int
     description: str
+    boot_profile: int = 0
 
     @property
     def build_dir(self):
@@ -34,10 +35,10 @@ class Profile(NamedTuple):
 
 
 PROFILES = {
-    "breadboard-mono": Profile("studio-breadboard-mono", "esp32", 4, "WROOM-32, 520 KiB SRAM, no PSRAM, SH1106 128x64"),
+    "breadboard-mono": Profile("studio-s3", "esp32s3", 16, "Studio S3, Mono OLED 128x64", 2),
     "breadboard-color": Profile("studio-breadboard-color", "esp32", 4, "WROOM-32, 520 KiB SRAM, no PSRAM, color 128x64"),
-    "h1": Profile("studio-h1", "esp32s3", 16, "H1 rev 1, 8 MiB octal PSRAM, color 320x240"),
-    "kodeck-v05": Profile("studio-kodeck-v05", "esp32s3", 16, "Kodeck v0.5, 8 MiB octal PSRAM, color 320x240"),
+    "h1": Profile("studio-s3", "esp32s3", 16, "Studio S3, H1 color 320x240", 1),
+    "kodeck-v05": Profile("studio-s3", "esp32s3", 16, "Studio S3, Kodeck color 320x240", 0),
     "esp32": Profile("studio-esp32", "esp32", 4, "Original Studio color 160x120"),
 }
 DEFAULT_PROFILE = "breadboard-mono"
@@ -156,9 +157,9 @@ def emulator(binary, headless, name, profile, monitor=None, isolated=False, *, f
         if monitor:
             args += ["-chardev", f"socket,id=studio,fd={monitor.fileno()}", "-mon", "chardev=studio,mode=control"]
             fds.append(monitor.fileno())
-        if profile.env == "studio-kodeck-v05":
+        if profile.env == "studio-s3":
             # Matches studio_peripherals.h. Load just beyond the visible framebuffer.
-            config = 0x41430000 | (0xff if battery is None else battery)
+            config = 0x41430000 | (profile.boot_profile << 12) | (0xff if battery is None else battery)
             if sd_card is not None:
                 try:
                     with sd_card.open("xb") as image:
@@ -174,6 +175,10 @@ def emulator(binary, headless, name, profile, monitor=None, isolated=False, *, f
                 args += ["-chardev", f"socket,id=pcm,fd={audio.fileno()}", "-serial", "chardev:pcm"]
                 fds.append(audio.fileno())
             args += ["-device", f"loader,addr=0x20030000,data={config:#x},data-len=4"]
+            epoch = int(time.time())
+            if 1_700_000_000 < epoch < 4_102_444_800:
+                clock = (0x41525443 << 32) | epoch
+                args += ["-device", f"loader,addr=0x20030008,data={clock:#x},data-len=8,data-be=off"]
         proc = stack.enter_context(subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                     bufsize=0, pass_fds=tuple(fds)))
         if monitor:

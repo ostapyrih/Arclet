@@ -155,6 +155,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     if (sendFactorySerial) field(body, "factoryMac", factoryMAC());
 #endif
     field(body, "firmware", q.firmware);
+    if (!q.board.empty()) field(body, "board", q.board);
     field(body, "outcome", q.outcome);
     field(body, "detail", q.detail);
   }

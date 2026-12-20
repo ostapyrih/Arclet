@@ -219,6 +219,9 @@ class FirmwareHost : public launcher::LauncherHost {
   static identity::Request inventory() {
     identity::Request q(identity::Op::Sync);
     q.firmware = network::version();
+#if defined(ARCLET_STUDIO_S3)
+    q.board = "studio-s3";
+#endif
     for (const auto &g : library::games()) {
       if (g.builtin || g.manifest.kind != ARC_KIND_GAME ||
           g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) continue;
@@ -1431,6 +1434,10 @@ void setup() {
              d.name, caps::color() ? "colour" : "mono",
              console.width, console.height, unsigned(console.buttons), console.axes,
              unsigned(profile.psram_free));
+#if defined(ARCLET_STUDIO_S3)
+    hal::log("[studio] memory: flash=%u psram=%u\n", unsigned(hal::flashSize()),
+             unsigned(hal::memInfo().psram_total));
+#endif
     hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
   }
 }

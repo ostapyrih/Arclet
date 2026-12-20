@@ -36,7 +36,11 @@
 namespace arclet::network {
 
 namespace {
+#if defined(ARCLET_STUDIO_S3)
+const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware-studio-s3.json";
+#else
 const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";
+#endif
 constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 5000, kTimeWaitMs = 30000;
 const char *kDefaultStoreUrl = "https://ostapyrih.github.io/Arclet-Store/v1/index.json";
 constexpr size_t kManifestMax = 16 * 1024, kSigMax = 256;

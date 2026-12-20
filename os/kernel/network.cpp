@@ -757,6 +757,7 @@ void step() {
       g_time_requested_at = now;
     }
     if (time_valid && g_initial_sync == InitialSync::Catalog) {
+      netdiag::end("time", "sntp_ready", g_time_requested_at);
       g_initial_sync = InitialSync::Update;
       if (!want_store) { want_store = true; page = 0; }
     }
@@ -960,12 +961,14 @@ std::string storeUrl() {
 }
 void setStoreUrl(const std::string &url) { hal::kv::setStr("store_url", url.empty() ? kDefaultStoreUrl : url.c_str()); }
 void storeRefresh() {
+  netdiag::event("worker", "store_queued", 0);
   Locked l;
   g_page_request = 0;
   g_want_store = true;
   g_st.store = Store::Loading;
 }
 void storePage(uint32_t page) {
+  if (page) netdiag::event("worker", "store_queued", 0);
   Locked l;
   ++g_page_token;
   g_page_request = page;
@@ -1161,6 +1164,7 @@ int32_t databaseCall(int32_t op, uint32_t arg, ArcLocal *message) {
 }
 
 void checkUpdate() {
+  netdiag::event("worker", "update_queued", 0);
   Locked l;
   g_want_check = true;
   g_st.update = Update::Checking;

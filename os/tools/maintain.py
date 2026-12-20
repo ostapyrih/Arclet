@@ -112,6 +112,7 @@ def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_update.py"))
     py(os.path.join("..", "..", "os", "tests", "run_store.py"))
     py(os.path.join("..", "..", "os", "tests", "run_store_download.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_studio_store.py"))
     py(os.path.join("..", "..", "os", "tests", "run_launcher.py"))
     py(os.path.join("..", "..", "os", "tests", "run_system_ui.py"))
     py(os.path.join("..", "..", "os", "tests", "run_settings.py"))

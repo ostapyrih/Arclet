@@ -2,7 +2,14 @@ name: Unified Studio S3 smoke
 
 on:
   push:
-    branches: [studio-s3-unified]
+    branches: [main]
+    paths:
+      - ".github/workflows/studio-s3-smoke.yml"
+      - "os/port/esp32/studio*"
+      - "os/port/esp32/emulator.ini"
+      - "os/tools/check-studio-s3-boot.py"
+      - "os/kernel/netdiag.h"
+      - "os/kernel/network.cpp"
   workflow_dispatch:
 
 permissions:

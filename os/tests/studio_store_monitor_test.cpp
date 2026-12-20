@@ -41,7 +41,8 @@ int main() {
   network::storeInstall("another-game");
   assert(hal::traceLines.empty());
   hal::traceClock = 100;
-  network::storeInstall("store");
+  network::storeInstall("store", volumes::Destination::SD);
+  assert(network::g_game_destination == volumes::Destination::SD);
   assert(hal::traceLines.size() == 1);
   assert(hal::traceLines.back() == "[netdiag] service=system_store stage=accepted elapsed_ms=0 status=0\n");
   assert(network::status().job == network::Job::Downloading);

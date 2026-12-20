@@ -57,6 +57,20 @@ jobs:
           printf '%s' "$STORE_CERT" | base64 -d > "$keys/store.cert"
           ARCLET_SIGN_KEY="$keys/store.key" ARCLET_SIGN_CERT="$keys/store.cert" \
             pio run -c os/port/esp32/emulator.ini -e studio-s3
+      - name: Boot the same image as Kodeck and Mono
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-qemu"
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/native-qemu.tar.xz" 'https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz'
+          echo 'fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  '"$RUNNER_TEMP/native-qemu.tar.xz" | sha256sum --check
+          tar -xf "$RUNNER_TEMP/native-qemu.tar.xz" -C "$RUNNER_TEMP/native-qemu"
+          QEMU=$(find "$RUNNER_TEMP/native-qemu" -type f -name qemu-system-xtensa -print -quit)
+          test -x "$QEMU"
+          factory=.pio/studio-build/studio-s3/firmware.factory.bin
+          status=0
+          for profile in kodeck mono; do
+            python os/tools/check-studio-s3-boot.py --qemu "$QEMU" --factory "$factory" --profile "$profile" || status=1
+          done
+          exit "$status"
       - name: Sign release manifest with the system key
         env:
           SYSTEM_KEY: ${{ secrets.ARCLET_SYSTEM_KEY }}

@@ -681,11 +681,12 @@ esp_http_client_handle_t getClient(const char *url, bool probe) {
 
 int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_length, bool probe,
         bool *reusable = nullptr) {
+  const char *service = probe ? "probe" : "http";
   int status = -2;
   bool retried = false;
   for (int hop = 0; hop < 6;) {
-    const esp_err_t opened = openRequest("http", c, 0);
-    const int64_t len = opened == ESP_OK ? readHeaders("http", c) : -1;
+    const esp_err_t opened = openRequest(service, c, 0);
+    const int64_t len = opened == ESP_OK ? readHeaders(service, c) : -1;
     if (len < 0) {
       status = opened == ESP_OK ? -7 : -3;
       hal::log("[net] HTTP %s failed at hop %d: %ld\n", opened == ESP_OK ? "headers" : "open", hop,
@@ -699,7 +700,7 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
     }
     status = esp_http_client_get_status_code(c);
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-      netdiag::event("http", "redirect", 0, status);
+      netdiag::event(service, "redirect", 0, status);
       if (probe) break;
       // Discard the redirect response with its socket; a peer may close it even
       // when the next URL has the same host. No redirect body is needed.
@@ -722,13 +723,13 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
     if (content_length) *content_length = int32_t(len);
     if (status != 200) break;
     const uint32_t body_started = netdiag::start();
-    netdiag::event("http", "body_start", 0);
+    netdiag::event(service, "body_start", 0);
     constexpr size_t kChunk = 2048;
     std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kChunk]);
     if (!buf) {
       hal::log("[net] not enough RAM for HTTP body buffer\n");
       status = -1;
-      netdiag::end("http", "body_end", body_started, status);
+      netdiag::end(service, "body_end", body_started, status);
       break;
     }
     for (;;) {
@@ -746,7 +747,7 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
         break;
       }
     }
-    netdiag::end("http", "body_end", body_started, status);
+    netdiag::end(service, "body_end", body_started, status);
     if (reusable)
       *reusable = status == 200 && hop == 0 && esp_http_client_is_persistent_connection(c);
     break;

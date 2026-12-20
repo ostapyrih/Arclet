@@ -18,6 +18,11 @@ with tempfile.TemporaryDirectory() as tmp:
                         "-Ibuild/toolchain/sdk/sdk/include", *defines,
                         "os/tests/studio_store_boot_priority_test.cpp", "-o", exe], cwd=root, check=True)
         subprocess.run([exe], check=True)
+    subprocess.run(["c++", "-std=c++17", "-O1", "-pthread", "-ffunction-sections",
+                    "-fdata-sections", link, "-DARCLET_STUDIO_S3", "-I.", "-Ios",
+                    "-Ibuild/toolchain/sdk/engine/include", "-Ibuild/toolchain/sdk/sdk/include",
+                    "os/tests/studio_store_probe_test.cpp", "-o", exe], cwd=root, check=True)
+    subprocess.run([exe], check=True, timeout=5)
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I.", "-Ios", "-Ibuild/toolchain/sdk/engine/include",
                     "os/tests/playtime_test.cpp", "-o", exe], cwd=root, check=True)
     subprocess.run([exe], check=True)

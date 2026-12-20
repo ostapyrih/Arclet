@@ -158,7 +158,54 @@ void edit(F f) {
   f(g_st);
 }
 
+#if defined(ARCLET_STUDIO_S3)
+ServiceProbeMailbox g_status_probe;
+bool g_status_worker = false;
+
+void pollStudioService(uint32_t now) {
+  Locked l;
+  if (!g_status_worker) return;
+  bool ready;
+  if (g_status_probe.receive(ready)) service.finish(ready);
+  if (!g_paused && g_want_game.empty() && !g_want_store && !g_want_check && !g_want_install &&
+      service.due(now) && g_status_probe.request())
+    service.start(now);
+}
+
+template <class Get>
+bool runStudioStatusProbe(Get get) {
+  {
+    Locked l;
+    if (g_paused) g_status_probe.invalidate();
+    if (!g_status_probe.take()) return false;
+  }
+  // Separate HTTPS handle, no shared Arclet API client and no network-step
+  // lock. A stalled status handshake cannot stop the Store worker.
+  const bool ready = Service::probe(get);
+  {
+    Locked l;
+    g_status_probe.finish(ready);
+  }
+  return true;
+}
+
+void statusTask(void *) {
+  for (;;) {
+    runStudioStatusProbe([](const char *url, hal::net::Sink sink, void *ctx) {
+      return hal::net::httpGet(url, sink, ctx, nullptr, true);
+    });
+    hal::delayMs(100);
+  }
+}
+#endif
+
 void radioOff(bool for_game = false) {
+#if defined(ARCLET_STUDIO_S3)
+  {
+    Locked l;
+    g_status_probe.invalidate();
+  }
+#endif
   if (for_game) service.suspend();
   else service.disconnect();
   if (g_radio) hal::net::stop();
@@ -668,8 +715,12 @@ bool stepDatabase() {
     only = database.scopedOnly() || lane.privateOnly;
     if (hadScopedDatabase != only) {
       hadScopedDatabase = only;
-      if (only) service.suspend();
-      else service.resume(hal::millis());
+      if (only) {
+#if defined(ARCLET_STUDIO_S3)
+        g_status_probe.invalidate();
+#endif
+        service.suspend();
+      } else service.resume(hal::millis());
     }
     picked = database.take(work);
   }
@@ -984,7 +1035,13 @@ void step() {
     netdiag::event("worker", "update_start", 0);
     doCheck();
     netdiag::end("worker", "update_end", began);
-  } else service.poll(hal::millis());
+  } else {
+#if defined(ARCLET_STUDIO_S3)
+    pollStudioService(hal::millis());
+#else
+    service.poll(hal::millis());
+#endif
+  }
 }
 
 void task(void *) {
@@ -1228,6 +1285,15 @@ bool begin() {
   g_st.ssid = configuredNetwork();
   g_st.saved = !g_st.ssid.empty();
   const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
+#if defined(ARCLET_STUDIO_S3)
+  if (ready) {
+    // Match the existing network task's TLS stack sizing. Spawn failure
+    // disables the availability hint, never falls back to blocking Store.
+    const bool running = hal::taskSpawn("net-status", statusTask, nullptr, 12 * 1024, 1, hal::kCoreSystem) != nullptr;
+    Locked l;
+    g_status_worker = running;
+  }
+#endif
   netdiag::event("boot", "network_ready", 0, ready ? 0 : -1);
   return ready;
 }

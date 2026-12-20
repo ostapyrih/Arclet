@@ -17,10 +17,14 @@ class Service {
   void disconnect() { available = last_ready = checked = false; interval = 5000; }
   void suspend() { available = false; }
   void resume(uint32_t now) { available = last_ready && now - last < interval; }
-  bool poll(uint32_t now) {
-    if (checked && now - last < interval) return false;
-    last = now;
-    checked = true;
+  bool due(uint32_t now) const { return !checked || now - last >= interval; }
+  void start(uint32_t now) { last = now; checked = true; }
+  void finish(bool ready) {
+    available = last_ready = ready;
+    interval = last_ready ? 60000 : interval >= 60000 ? 120000 : interval * 2;
+  }
+  template <class Get>
+  static bool probe(Get get) {
     std::string_view reply = R"({"protocol":1,"ready":true})";
     auto sink = [](void *ctx, const uint8_t *bytes, size_t n) {
       auto &rest = *static_cast<std::string_view *>(ctx);
@@ -28,9 +32,12 @@ class Service {
       rest.remove_prefix(n);
       return true;
     };
-    int code = hal::net::apiGet(ARCLET_NETWORK_URL "/api/v1/status", sink, &reply);
-    available = last_ready = code == 200 && reply.empty();
-    interval = last_ready ? 60000 : interval >= 60000 ? 120000 : interval * 2;
+    return get(ARCLET_NETWORK_URL "/api/v1/status", sink, &reply) == 200 && reply.empty();
+  }
+  bool poll(uint32_t now) {
+    if (!due(now)) return false;
+    start(now);
+    finish(probe(hal::net::apiGet));
     return true;
   }
  private:
@@ -38,4 +45,37 @@ class Service {
   bool checked = false, last_ready = false;
   uint32_t last = 0, interval = 5000;
 };
+#if defined(ARCLET_STUDIO_S3)
+// A one-request mailbox; callers hold the network state mutex, never across I/O.
+class ServiceProbeMailbox {
+ public:
+  bool request() {
+    if (state_ != Idle) return false;
+    state_ = Queued;
+    return true;
+  }
+  bool take() {
+    if (state_ != Queued) return false;
+    state_ = Running;
+    return true;
+  }
+  void finish(bool ready) {
+    if (state_ == Running) { ready_ = ready; state_ = Ready; }
+    else if (state_ == Discard) state_ = Idle;
+  }
+  bool receive(bool &ready) {
+    if (state_ != Ready) return false;
+    ready = ready_;
+    state_ = Idle;
+    return true;
+  }
+  void invalidate() {
+    state_ = (state_ == Running || state_ == Discard) ? Discard : Idle;
+  }
+ private:
+  enum State { Idle, Queued, Running, Discard, Ready };
+  State state_ = Idle;
+  bool ready_ = false;
+};
+#endif
 }  // namespace arclet::network

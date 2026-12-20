@@ -16,7 +16,6 @@
 #ifdef ARCLET_STUDIO_QEMU
 #include <esp_eth.h>
 #include <esp_eth_mac_openeth.h>
-#include "port/esp32/studio_peripherals.h"
 #endif
 #include <stdio.h>
 #include <string.h>
@@ -423,21 +422,6 @@ std::vector<Seen> scan() {
 }
 
 void timeSync() {
-#if defined(ARCLET_STUDIO_QEMU) && defined(CONFIG_IDF_TARGET_ESP32S3)
-  if (!timeValid()) {
-    constexpr uint32_t kLastAcceptedUnixTime = 4102444800u;
-    const auto *const record = reinterpret_cast<const volatile uint32_t *>(studio::kClockAddress);
-    const uint32_t epoch = record[0];
-    if (record[1] == studio::kClockMagic && epoch > kMinValidUnixTime &&
-        epoch < kLastAcceptedUnixTime && static_cast<uint64_t>(static_cast<time_t>(epoch)) == epoch) {
-      timeval now{};
-      now.tv_sec = static_cast<time_t>(epoch);
-      const int seed = settimeofday(&now, nullptr);
-      if (seed == 0) hal::log("[net] virtual RTC seeded by host\n");
-      netdiag::event("time", "host_seed", 0, seed);
-    }
-  }
-#endif
   if (esp_sntp_enabled()) esp_sntp_stop();
   esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
   esp_sntp_setservername(0, "time.google.com");

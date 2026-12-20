@@ -451,7 +451,11 @@ std::string installEntry(const std::string &id, bool primary) {
   GameDownload g(fs, e->size, primary);
   if (!g.file) return "could not create the download file";
   hal::log("[store] downloading %s %s (%u B)\n", id.c_str(), e->version_text.c_str(), unsigned(e->size));
+  const bool system_store = primary && netdiag::systemStore(id);
+  const uint32_t download_began = system_store ? netdiag::start() : 0;
+  if (system_store) netdiag::event("system_store", "download_start", 0);
   const int http_status = hal::net::httpGet(e->url.c_str(), toGame, &g);
+  if (system_store) netdiag::end("system_store", "download_end", download_began, http_status);
   if (g.write_failed) return "could not write the game";
   if (http_status != 200 || g.got != g.total)
     return "download: " + std::to_string(http_status) + ", " + std::to_string(g.got) + " of " + std::to_string(g.total);
@@ -460,7 +464,10 @@ std::string installEntry(const std::string &id, bool primary) {
   if (memcmp(digest, e->sha512, 64)) return "the download does not match the catalog (SHA-512)";
   loader::Info info;
   if (fflush(g.file) != 0) return "could not write the game";
+  const uint32_t verify_began = system_store ? netdiag::start() : 0;
+  if (system_store) netdiag::event("system_store", "verify_start", 0);
   const loader::Error le = loader::verifyInstall(g.file, g.got, caps::console(), info);
+  if (system_store) netdiag::end("system_store", "verify_end", verify_began, int(le));
   if (le != loader::Error::None) return loader::errorName(le);
   if (id != info.manifest.id) return "the module is another game";
   const uint8_t kind = e->driver ? ARC_KIND_DRIVER : e->system ? ARC_KIND_SYSTEM : ARC_KIND_GAME;
@@ -483,7 +490,11 @@ void doInstallGame(const std::string &id) {
     s.job_progress = 0;
     s.job_error.clear();
   });
+  const bool system_store = netdiag::systemStore(id);
+  const uint32_t began = system_store ? netdiag::start() : 0;
+  if (system_store) netdiag::event("system_store", "worker_start", 0);
   const std::string error = installEntry(id, true);
+  if (system_store) netdiag::end("system_store", "worker_end", began, error.empty() ? 0 : -1);
   if (!error.empty()) return jobFail(error);
   edit([](Status &s) {
     s.job = Job::Installed;

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <string_view>
+#include <atomic>
 #include <vector>
 
 #include "hal/hal.h"
@@ -23,6 +24,7 @@
 #include "kernel/loader/loader.h"
 #include "kernel/loader/sha512.h"
 #include "kernel/update/manifest.h"
+#include "kernel/netdiag.h"
 
 #ifndef ARCLET_VERSION
 #define ARCLET_VERSION "0.0.0"
@@ -82,6 +84,29 @@ store::Index g_store_index, g_browse_index;
 std::string g_store_index_url, g_browse_index_url;
 std::string g_want_game;
 volumes::Destination g_game_destination = volumes::Destination::DeviceDefault;
+
+// Best-effort observation only, never used to admit or reschedule work.
+#if defined(ARCLET_STUDIO_S3)
+std::atomic<bool> g_install_trace_pending{false};
+std::atomic<uint32_t> g_install_trace_since{0};
+bool g_install_trace_wait_sent = false;
+netdiag::TraceGate g_install_trace_heartbeat, g_install_trace_block;
+#endif
+enum class InstallBlock {
+  Paused = 1, GameService = 2, Database = 3, Seat = 4,
+  Identity = 5, Sync = 6, Update = 7, NoRadio = 8, Catalog = 9, Detail = 10,
+};
+
+void noteInstallBlock(InstallBlock reason) {
+#if defined(ARCLET_STUDIO_S3)
+  if (g_install_trace_pending.load(std::memory_order_acquire) &&
+      g_install_trace_block.sample(netdiag::start(), int(reason), 5000))
+    netdiag::end("system_store", "blocked", g_install_trace_since.load(std::memory_order_relaxed), int(reason));
+#else
+  (void)reason;
+#endif
+}
+
 
 // task-only state
 uint32_t g_connect_started = 0, g_failed_at = 0, g_time_requested_at = 0;
@@ -158,6 +183,7 @@ bool toBuffer(void *ctx, const uint8_t *d, size_t n) {
 bool waitForTime() {
   const uint32_t t0 = hal::millis();
   const bool had = hal::net::timeValid();
+  if (!had) netdiag::event("time", "sntp_wait", 0);
   // The first SNTP request right after joining is often lost, and lwIP asks again only
   // after 15 s: ask again sooner.
   uint32_t next_ask = 3000;
@@ -173,7 +199,9 @@ bool waitForTime() {
     }
   }
   if (!had && hal::net::timeValid()) hal::log("[net] network time after %u ms\n", unsigned(hal::millis() - t0));
-  return hal::net::timeValid();
+  const bool ready = hal::net::timeValid();
+  if (!had) netdiag::end("time", ready ? "sntp_ready" : "sntp_timeout", t0, ready ? 0 : -1);
+  return ready;
 }
 
 void fail(const std::string &why) {
@@ -464,7 +492,11 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
   GameDownload g(fs, e->size, primary);
   if (!g.file) return "could not create the download file";
   hal::log("[store] downloading %s %s (%u B)\n", id.c_str(), e->version_text.c_str(), unsigned(e->size));
+  const bool system_store = primary && netdiag::systemStore(id);
+  const uint32_t download_began = system_store ? netdiag::start() : 0;
+  if (system_store) netdiag::event("system_store", "download_start", 0);
   const int http_status = hal::net::httpGet(e->url.c_str(), toGame, &g);
+  if (system_store) netdiag::end("system_store", "download_end", download_began, http_status);
   if (g.write_failed) return "could not write the game";
   if (http_status != 200 || g.got != g.total)
     return "download: " + std::to_string(http_status) + ", " + std::to_string(g.got) + " of " + std::to_string(g.total);
@@ -473,11 +505,14 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
   if (memcmp(digest, e->sha512, 64)) return "the download does not match the catalog (SHA-512)";
   loader::Info info;
   if (fflush(g.file) != 0) return "could not write the game";
+  const uint32_t verify_began = system_store ? netdiag::start() : 0;
+  if (system_store) netdiag::event("system_store", "verify_start", 0);
   const auto verified = +[](void *ctx, size_t checked, size_t total) {
     static_cast<GameDownload *>(ctx)->progress(80 + int(uint64_t(checked) * 19 / total));
   };
   const loader::Error le = loader::verifyInstall(g.file, g.got, caps::console(), info, loader::InstallSource::Normal,
                                                  nullptr, g.total > store::kSmallPackageMax ? verified : nullptr, &g);
+  if (system_store) netdiag::end("system_store", "verify_end", verify_began, int(le));
   if (le != loader::Error::None) return loader::errorName(le);
   if (id != info.manifest.id) return "the module is another game";
   const uint8_t kind = e->driver ? ARC_KIND_DRIVER : e->system ? ARC_KIND_SYSTEM : ARC_KIND_GAME;
@@ -494,13 +529,20 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
 }
 
 void doInstallGame(const std::string &id, volumes::Destination destination) {
+  const bool system_store = netdiag::systemStore(id);
+  const uint32_t began = system_store ? netdiag::start() : 0;
+  if (system_store) netdiag::event("system_store", "worker_start", 0);
   edit([&](Status &s) {
     s.job = Job::Downloading;
     s.job_id = id;
     s.job_progress = 0;
     s.job_error.clear();
   });
+#if defined(ARCLET_STUDIO_S3)
+  if (system_store) g_install_trace_pending.store(false, std::memory_order_relaxed);
+#endif
   const std::string error = installEntry(id, true, destination);
+  if (system_store) netdiag::end("system_store", "worker_end", began, error.empty() ? 0 : -1);
   if (!error.empty()) return jobFail(error);
   edit([](Status &s) {
     s.job = Job::Installed;
@@ -508,6 +550,25 @@ void doInstallGame(const std::string &id, volumes::Destination destination) {
     s.installs++;
   });
 }
+
+#if defined(ARCLET_STUDIO_S3)
+// A system-catalog refresh races the launcher's explicit Store install after
+// first sync. If the already accepted, signed system catalog has a usable
+// entry, install first and then run the queued refresh in this same pass.
+template <class Install, class Refresh>
+void runStudioStoreFront(std::string &wanted, uint32_t page, const store::Catalog *catalog,
+                         bool online, uint8_t arch, uint32_t system, Install install, Refresh refresh) {
+  if (page == 0 && wanted == "store" && online && catalog && !catalog->signer.empty()) {
+    const auto *entry = catalog->find(wanted);
+    if (entry && entry->system && !entry->driver && entry->size &&
+        !store::systemMisfit(*entry, arch, system)) {
+      install(wanted);
+      wanted.clear();
+    }
+  }
+  refresh();
+}
+#endif
 
 // ---- the task
 
@@ -546,6 +607,7 @@ bool stepGameService() {
     else return false;
     w.scope=lane.proof;w.epoch=lane.epoch;w.seatGeneration=lane.seatGeneration;w.until=now+5000000;
   }
+  noteInstallBlock(InstallBlock::GameService);
   auto current=+[](void *ctx) {
     auto &w=*static_cast<Work*>(ctx);auto t=hal::micros64();Locked lock;
     return !g_paused && w.epoch==lane.epoch && lane.valid(t) && t<w.until;
@@ -583,7 +645,7 @@ bool stepGameService() {
 bool stepDatabase() {
   using namespace cloud_database;
   Work work;
-  bool only = false;
+  bool only = false, picked = false;
   {
     Locked lock;
     if (dataLease.expiresUs && dataLease.launch != database.launch()) dataLease.clear();
@@ -593,8 +655,10 @@ bool stepDatabase() {
       if (only) service.suspend();
       else service.resume(hal::millis());
     }
-    if (!database.take(work)) return only;
+    picked = database.take(work);
   }
+  if (only || picked) noteInstallBlock(InstallBlock::Database);
+  if (!picked) return only;
   struct Context {
     const Work &work;
     uint64_t deadline;
@@ -632,24 +696,29 @@ bool stepDatabase() {
 
 void step() {
   if (stepGameService() || stepDatabase()) return;
-  bool identityJob = false, syncJob = false;
+  bool identityJob = false, syncJob = false, paused = false, seat = false;
   {
     Locked l;
-    if (g_paused) return;
-    if (idState == IdState::Queued) {
+    if (g_paused) paused = true;
+    else if (idState == IdState::Queued) {
       idState = IdState::Busy;
       identityJob = true;
     } else if (lane.seatUntil && hal::micros64()<lane.seatUntil) {
       // Do not start a slow catalog/package/OTA job during a short seat lease.
       // The game's scoped data worker and normal interactive Sessions controls
       // still run; opportunistic launcher work can resume after the game.
-      return;
+      seat = true;
     } else if (syncState == IdState::Queued) {
       syncState = IdState::Busy;
       syncJob = true;
     }
   }
+  if (paused || seat) {
+    noteInstallBlock(paused ? InstallBlock::Paused : InstallBlock::Seat);
+    return;
+  }
   if (syncJob) {
+    noteInstallBlock(InstallBlock::Sync);
     auto sample = [](bool card) -> identity::StorageVolume {
       using State = identity::StorageVolume::State;
       auto &fs = volumes::disk(card);
@@ -674,6 +743,7 @@ void step() {
     return;
   }
   if (identityJob) {
+    noteInstallBlock(InstallBlock::Identity);
     auto result = runIdentity(idSlot, idRequest);
     Locked l;
     idRequest.wipe();
@@ -705,6 +775,7 @@ void step() {
     join_pass.swap(g_join_pass);
     g_want_scan = g_want_join = g_want_forget = g_want_check = g_want_install = g_want_store = false;
   }
+  if (netdiag::systemStore(want_game)) netdiag::event("system_store", "dequeued", 0);
   if (want_forget) {
     hal::kv::setStr("wifi_ssid", "");
     hal::kv::setStr("wifi_pass", "");
@@ -744,13 +815,20 @@ void step() {
   if (hal::net::state() == hal::net::State::Off && !saved.empty() &&
       (!g_retry_pending || hal::millis() - g_failed_at >= kRetryMs)) {
     g_retry_pending = false;
+    netdiag::event("boot", "link_start", 0);
     join(saved, hal::kv::getStr("wifi_pass", ""));
   }
   if (!g_radio) {
     if (want_store) storeFail("no Wi-Fi");
     if (!want_detail.empty()) edit([&](Status &s) { if (detail_token == g_detail_token) s.detail_loading = false; });
     if (!want_remote.empty()) edit([](Status &s) { s.remote_detail_loading = false; });
-    if (!want_game.empty()) jobFail("no Wi-Fi");
+    if (!want_game.empty()) {
+      if (netdiag::systemStore(want_game)) noteInstallBlock(InstallBlock::NoRadio);
+      jobFail("no Wi-Fi");
+#if defined(ARCLET_STUDIO_S3)
+      if (netdiag::systemStore(want_game)) g_install_trace_pending.store(false, std::memory_order_relaxed);
+#endif
+    }
     return;
   }
 
@@ -778,6 +856,7 @@ void step() {
     const uint32_t now = hal::millis();
     if (!was) {
       hal::log("[net] connected to '%s', %s\n", saved.c_str(), ip.c_str());
+      netdiag::end("boot", "link_ready", g_connect_started);
       service.resume(now);
     }
     const bool time_valid = hal::net::timeValid();
@@ -787,12 +866,14 @@ void step() {
       g_time_requested_at = now;
     }
     if (time_valid && g_initial_sync == InitialSync::Catalog) {
+      netdiag::end("time", "sntp_ready", g_time_requested_at);
       g_initial_sync = InitialSync::Update;
       if (!want_store) { want_store = true; page = 0; }
     }
   } else if (ns == hal::net::State::Failed ||
              (ns == hal::net::State::Connecting &&
               hal::millis() - g_connect_started >= kConnectTimeoutMs)) {
+    netdiag::end("boot", "link_failed", g_connect_started, int(ns));
     hal::log("[net] could not join '%s'\n", saved.c_str());
     radioOff();
     g_retry_pending = true;
@@ -801,8 +882,12 @@ void step() {
   }
 
   if (want_check) {
+    noteInstallBlock(InstallBlock::Update);
     if (g_initial_sync == InitialSync::Update) g_initial_sync = InitialSync::Done;
+    const uint32_t began = netdiag::start();
+    netdiag::event("worker", "update_start", 0);
     doCheck();
+    netdiag::end("worker", "update_end", began);
   }
   {
     Locked l;
@@ -812,11 +897,40 @@ void step() {
       if (g_remote_request.empty()) g_remote_request.swap(want_remote);
       g_want_install |= want_install;
       if (g_want_game.empty()) { g_want_game.swap(want_game); std::swap(destination, g_game_destination); }
-      return;
+      paused = true;
     }
   }
-  if (want_store) doStore(page, token);
+  if (paused) {
+    noteInstallBlock(InstallBlock::Paused);
+    return;
+  }
+  if (want_store) {
+    const auto refresh = [&] {
+      noteInstallBlock(InstallBlock::Catalog);
+      const uint32_t began = netdiag::start();
+      netdiag::event("worker", "store_start", 0);
+      doStore(page, token);
+      netdiag::end("worker", "store_end", began);
+    };
+#if defined(ARCLET_STUDIO_S3)
+    if (page == 0 && want_game == "store" && ns == hal::net::State::Connected &&
+        hal::net::timeValid()) {
+      // Snapshot only the immutable, verified system catalog; do not hold
+      // g_lock over either network operation.
+      std::shared_ptr<const store::Catalog> catalog;
+      {
+        Locked l;
+        catalog = g_st.catalog;
+      }
+      runStudioStoreFront(want_game, page, catalog.get(), true, uint8_t(hal::arch()),
+                          update::parseVersion(version()), [&](const std::string &id) { doInstallGame(id, destination); }, refresh);
+    } else refresh();
+#else
+    refresh();
+#endif
+  }
   if (!want_detail.empty()) {
+    noteInstallBlock(InstallBlock::Detail);
     auto entry = std::make_shared<store::Entry>();
     if (hal::net::state() != hal::net::State::Connected || !waitForTime() || !fetchDetail(want_detail, *entry, true))
       entry.reset();
@@ -827,6 +941,7 @@ void step() {
     });
   }
   if (!want_remote.empty()) {
+    noteInstallBlock(InstallBlock::Detail);
     auto entry = std::make_shared<store::Entry>();
     if (hal::net::state() != hal::net::State::Connected || !waitForTime() || !fetchDetail(want_remote, *entry))
       entry.reset();
@@ -848,13 +963,34 @@ void step() {
     auto_check = g_initial_sync == InitialSync::Update;
     if (auto_check) g_initial_sync = InitialSync::Done;
   }
-  if (auto_check) doCheck();
-  else service.poll(hal::millis());
+  if (auto_check) {
+    noteInstallBlock(InstallBlock::Update);
+    const uint32_t began = netdiag::start();
+    netdiag::event("worker", "update_start", 0);
+    doCheck();
+    netdiag::end("worker", "update_end", began);
+  } else service.poll(hal::millis());
 }
 
 void task(void *) {
   for (;;) {
+#if defined(ARCLET_STUDIO_S3)
+    const bool pending = g_install_trace_pending.load(std::memory_order_acquire);
+    if (!pending) {
+      g_install_trace_wait_sent = false;
+      g_install_trace_heartbeat.clear();
+      g_install_trace_block.clear();
+    } else if (!g_install_trace_wait_sent) {
+      g_install_trace_wait_sent = true;
+      netdiag::end("system_store", "worker_wait", g_install_trace_since.load(std::memory_order_relaxed));
+    }
+#endif
     hal::semTake(g_step_lock, hal::kForever);
+#if defined(ARCLET_STUDIO_S3)
+    if (g_install_trace_pending.load(std::memory_order_acquire) &&
+        g_install_trace_heartbeat.sample(netdiag::start(), 0, 5000))
+      netdiag::end("system_store", "heartbeat", g_install_trace_since.load(std::memory_order_relaxed));
+#endif
     step();
     hal::semGive(g_step_lock);
     hal::delayMs(100);
@@ -994,12 +1130,14 @@ std::string storeUrl() {
 }
 void setStoreUrl(const std::string &url) { hal::kv::setStr("store_url", url.empty() ? kDefaultStoreUrl : url.c_str()); }
 void storeRefresh() {
+  netdiag::event("worker", "store_queued", 0);
   Locked l;
   g_page_request = 0;
   g_want_store = true;
   g_st.store = Store::Loading;
 }
 void storePage(uint32_t page) {
+  if (page) netdiag::event("worker", "store_queued", 0);
   Locked l;
   ++g_page_token;
   g_page_request = page;
@@ -1031,12 +1169,21 @@ void storeRemoteDetail(const std::string &id) {
   g_st.remote_detail_loading = !id.empty();
 }
 void storeInstall(const std::string &id, volumes::Destination destination) {
-  Locked l;
-  g_want_game = id;
-  g_game_destination = destination;
-  g_st.job = Job::Downloading;
-  g_st.job_id = id;
-  g_st.job_progress = 0;
+  const bool system_store = netdiag::systemStore(id);
+  const uint32_t began = system_store ? netdiag::start() : 0;
+  {
+    Locked l;
+    g_want_game = id;
+    g_game_destination = destination;
+    g_st.job = Job::Downloading;
+    g_st.job_id = id;
+    g_st.job_progress = 0;
+#if defined(ARCLET_STUDIO_S3)
+    g_install_trace_since.store(began, std::memory_order_relaxed);
+    g_install_trace_pending.store(system_store, std::memory_order_release);
+#endif
+  }
+  if (system_store) netdiag::end("system_store", "accepted", began);
 }
 
 std::string updateUrl() {
@@ -1065,7 +1212,9 @@ bool begin() {
   g_step_lock = hal::mutexNew();
   g_st.ssid = configuredNetwork();
   g_st.saved = !g_st.ssid.empty();
-  return g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
+  const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
+  netdiag::event("boot", "network_ready", 0, ready ? 0 : -1);
+  return ready;
 }
 
 Status status() {
@@ -1194,6 +1343,7 @@ int32_t databaseCall(int32_t op, uint32_t arg, ArcLocal *message) {
 }
 
 void checkUpdate() {
+  netdiag::event("worker", "update_queued", 0);
   Locked l;
   g_want_check = true;
   g_st.update = Update::Checking;

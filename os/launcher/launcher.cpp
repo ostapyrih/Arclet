@@ -1079,6 +1079,12 @@ bool storeInstallScreen(const StoreGame &g) {
   InstallWait wait(S->core->millis());
   using Result = InstallWait::Result;
   for (;;) {
+#if defined(ARCLET_STUDIO_S3)
+    // An overdue frame makes next_frame return without blocking. The
+    // system-core launcher outranks the network task, so grant the pending
+    // install at least one scheduler tick even while rendering overruns.
+    S->core->delay_ms(1);
+#endif
     S->core->next_frame();
     const uint32_t nav = H->navigation();
     const StoreInfo st = H->store();

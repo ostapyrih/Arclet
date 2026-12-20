@@ -6,8 +6,6 @@ namespace arclet::studio {
 
 // Shared virtual S3 boot config, beyond the 320x240 RGB565 framebuffer.
 constexpr uintptr_t kConfigAddress = 0x20030000u;
-constexpr uintptr_t kClockAddress = kConfigAddress + 8;
-constexpr uint32_t kClockMagic = 0x41525443u;
 enum class Profile : uint8_t { Kodeck = 0, H1 = 1, Mono = 2 };
 // Bits 0-7: battery; bit 8: SD; bit 10: audio; bits 12-13: profile.
 inline uint32_t peripheralConfig() {

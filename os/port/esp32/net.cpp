@@ -3,6 +3,10 @@
 #include <esp_crt_bundle.h>
 #include <esp_event.h>
 #include <esp_http_client.h>
+#if defined(ARCLET_STUDIO_S3)
+#include <esp_tls_errors.h>
+#endif
+#include "kernel/netdiag.h"
 #include <esp_timer.h>
 #include <esp_netif.h>
 #include <esp_sntp.h>
@@ -12,7 +16,6 @@
 #ifdef ARCLET_STUDIO_QEMU
 #include <esp_eth.h>
 #include <esp_eth_mac_openeth.h>
-#include "port/esp32/studio_peripherals.h"
 #endif
 #include <stdio.h>
 #include <string.h>
@@ -419,24 +422,14 @@ std::vector<Seen> scan() {
 }
 
 void timeSync() {
-#if defined(ARCLET_STUDIO_QEMU) && defined(CONFIG_IDF_TARGET_ESP32S3)
-  if (!timeValid()) {
-    constexpr uint32_t kLastAcceptedUnixTime = 4102444800u;
-    const auto *const record = reinterpret_cast<const volatile uint32_t *>(studio::kClockAddress);
-    const uint32_t epoch = record[0];
-    if (record[1] == studio::kClockMagic && epoch > kMinValidUnixTime &&
-        epoch < kLastAcceptedUnixTime && static_cast<uint64_t>(static_cast<time_t>(epoch)) == epoch) {
-      timeval now{};
-      now.tv_sec = static_cast<time_t>(epoch);
-      if (settimeofday(&now, nullptr) == 0) hal::log("[net] virtual RTC seeded by host\n");
-    }
-  }
-#endif
   if (esp_sntp_enabled()) esp_sntp_stop();
   esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
   esp_sntp_setservername(0, "time.google.com");
   esp_sntp_setservername(1, "pool.ntp.org");
   esp_sntp_init();
+#if defined(ARCLET_STUDIO_S3)
+  netdiag::event("time", "sntp_start", 0, esp_sntp_enabled() ? 0 : -1);
+#endif
 }
 bool timeValid() { return unixTime() > kMinValidUnixTime; }
 int64_t unixTime() { return int64_t(time(nullptr)); }
@@ -445,6 +438,37 @@ int64_t unixTimeMillis() {
   if (gettimeofday(&now, nullptr) != 0 || now.tv_sec <= kMinValidUnixTime) return 0;
   return int64_t(now.tv_sec) * 1000 + now.tv_usec / 1000;
 }
+
+namespace {
+esp_err_t openRequest(const char *service, esp_http_client_handle_t c, int length) {
+  const uint32_t began = netdiag::start();
+  netdiag::event(service, "open_start", 0);
+  const esp_err_t result = esp_http_client_open(c, length);
+  netdiag::end(service, "open_end", began, result);
+#if defined(ARCLET_STUDIO_S3)
+  if (result != ESP_OK) {
+    int mbed = 0;
+    const esp_err_t tls = esp_http_client_get_and_clear_last_tls_error(c, &mbed, nullptr);
+    if (tls == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) {
+      netdiag::end(service, "dns_failed", began, tls);
+    } else if (tls != ESP_OK || mbed) {
+      netdiag::end(service, "tls_error", began, tls == ESP_OK ? mbed : tls);
+    }
+  }
+#endif
+  return result;
+}
+
+int64_t readHeaders(const char *service, esp_http_client_handle_t c) {
+  [[maybe_unused]] const uint32_t began = netdiag::start();
+  netdiag::event(service, "headers_start", 0);
+  const int64_t len = esp_http_client_fetch_headers(c);
+#if defined(ARCLET_STUDIO_S3)
+  netdiag::end(service, "headers_end", began, len < 0 ? int(len) : esp_http_client_get_status_code(c));
+#endif
+  return len;
+}
+}  // namespace
 
 // ---- Arclet Network: one client for every request to it. The client keeps the TLS
 // session, so a new connection resumes it (no key exchange, no certificate chain), and keeps
@@ -517,7 +541,7 @@ esp_http_client_handle_t begin(const char *url, esp_http_client_method_t method,
 // Opens the request; a new connection says how long it took (resumed ones are quick).
 bool open(esp_http_client_handle_t c, size_t length, bool reused) {
   const uint32_t started = nowMs();
-  const bool ok = esp_http_client_open(c, int(length)) == ESP_OK;
+  const bool ok = openRequest("api", c, int(length)) == ESP_OK;
   if (!reused) hal::log("[net] Arclet Network %s in %u ms\n", ok ? "connected" : "not reached", unsigned(nowMs() - started));
   return ok;
 }
@@ -561,9 +585,11 @@ static int post(const char *url, const std::string &body, std::string *response,
     bool answered = false;
     if (api::open(c, body.size(), reused) &&
         esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
-        esp_http_client_fetch_headers(c) >= 0) {
+        readHeaders("api", c) >= 0) {
       answered = true;
       status = esp_http_client_get_status_code(c);
+      const uint32_t body_started = netdiag::start();
+      netdiag::event("api", "body_start", 0);
       if (status == 200 && receive) {
         const auto length = esp_http_client_get_content_length(c);
         if (length <= 0 || length > 4 * 1024 * 1024 + 4096) status = 0;
@@ -591,6 +617,7 @@ static int post(const char *url, const std::string &body, std::string *response,
         if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
         else response->resize(n);
       }
+      netdiag::end("api", "body_end", body_started, status);
     }
     api::done(c, answered && status == 200 && !receive, answered);
     // Only a connection kept from before can fail without the server having seen the
@@ -606,9 +633,11 @@ int apiGet(const char *url, Sink sink, void *ctx) {
     if (!c) return -1;
     int status = -3;
     bool answered = false;
-    if (api::open(c, 0, reused) && esp_http_client_fetch_headers(c) >= 0) {
+    if (api::open(c, 0, reused) && readHeaders("api", c) >= 0) {
       answered = true;
       status = esp_http_client_get_status_code(c);
+      const uint32_t body_started = netdiag::start();
+      netdiag::event("api", "body_start", 0);
       char buf[128];
       for (;;) {
         const int n = esp_http_client_read(c, buf, sizeof buf);
@@ -616,6 +645,7 @@ int apiGet(const char *url, Sink sink, void *ctx) {
         if (n == 0) break;
         if (status == 200 && !sink(ctx, reinterpret_cast<uint8_t *>(buf), size_t(n))) { status = -6; break; }
       }
+      netdiag::end("api", "body_end", body_started, status);
       const auto m = hal::memInfo();
       hal::log("[network] TLS free=%u largest=%u\n", unsigned(m.data_free), unsigned(m.data_largest));
     }
@@ -654,8 +684,8 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
   int status = -2;
   bool retried = false;
   for (int hop = 0; hop < 6;) {
-    const esp_err_t opened = esp_http_client_open(c, 0);
-    const int64_t len = opened == ESP_OK ? esp_http_client_fetch_headers(c) : -1;
+    const esp_err_t opened = openRequest("http", c, 0);
+    const int64_t len = opened == ESP_OK ? readHeaders("http", c) : -1;
     if (len < 0) {
       status = opened == ESP_OK ? -7 : -3;
       hal::log("[net] HTTP %s failed at hop %d: %ld\n", opened == ESP_OK ? "headers" : "open", hop,
@@ -669,6 +699,7 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
     }
     status = esp_http_client_get_status_code(c);
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+      netdiag::event("http", "redirect", 0, status);
       if (probe) break;
       // Discard the redirect response with its socket; a peer may close it even
       // when the next URL has the same host. No redirect body is needed.
@@ -690,11 +721,14 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
     }
     if (content_length) *content_length = int32_t(len);
     if (status != 200) break;
+    const uint32_t body_started = netdiag::start();
+    netdiag::event("http", "body_start", 0);
     constexpr size_t kChunk = 2048;
     std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kChunk]);
     if (!buf) {
       hal::log("[net] not enough RAM for HTTP body buffer\n");
       status = -1;
+      netdiag::end("http", "body_end", body_started, status);
       break;
     }
     for (;;) {
@@ -712,6 +746,7 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
         break;
       }
     }
+    netdiag::end("http", "body_end", body_started, status);
     if (reusable)
       *reusable = status == 200 && hop == 0 && esp_http_client_is_persistent_connection(c);
     break;

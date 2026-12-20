@@ -295,7 +295,8 @@ Error verify(const uint8_t *image, size_t size, const Console &console, Info &in
   return verifyImage(read, signature, size, console, true, info);
 }
 
-Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info, InstallSource source, const uint8_t *localKey) {
+Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info, InstallSource source,
+                    const uint8_t *localKey, InstallProgress progress, void *ctx) {
   auto read = [&](size_t offset, void *out, size_t len) {
     return fseek(file, long(offset), SEEK_SET) == 0 && fread(out, 1, len, file) == len;
   };
@@ -306,11 +307,13 @@ Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info,
     hash.update(sig, 32);
     hash.update(pub, 32);
     uint8_t chunk[512], digest[64];
+    const size_t total = len;
     while (len) {
       const size_t n = len < sizeof(chunk) ? len : sizeof(chunk);
       if (fread(chunk, 1, n, file) != n) return false;
       hash.update(chunk, n);
       len -= n;
+      if (progress && (!len || (total - len) % (16u * 1024) == 0)) progress(ctx, total - len, total);
     }
     hash.final(digest);
     return ed25519::verifyChallenge(pub, sig, digest);

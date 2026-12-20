@@ -1,5 +1,5 @@
 #include <arclet/render3d.h>
-#include "kernel/volumes.h"
+#include "kernel/store/install_storage.h"
 #include "kernel/import_registry.h"
 #include "kernel/network.h"
 #include "kernel/library.h"
@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <string_view>
 #include <vector>
 
 #include "hal/hal.h"
@@ -303,9 +304,13 @@ std::string storePrefix(const std::string &url, const store::Index &index) {
 
 bool fetchIndex(store::Index &out, std::string &out_url) {
   const auto url = storeUrl();
+  // Default stays on v1 until the separate v2 catalog is deployed. An explicit
+  // v2 endpoint must verify as v2; a wrong format/signature never triggers v1.
+  constexpr std::string_view suffix = "/v2/index.json";
+  const uint8_t format = url.size() >= suffix.size() && url.compare(url.size()-suffix.size(),suffix.size(),suffix) == 0 ? 2 : 1;
   store::Index candidate;
   if (!storeGet(url, 1024, [&](const auto &data, const auto &sig) {
-    return store::parseIndex(data, sig, candidate);
+    return store::parseIndex(data, sig, candidate, format);
   })) return false;
   out = std::move(candidate);
   out_url = url;
@@ -380,6 +385,7 @@ struct GameDownload {
   Sha512 hash;
   bool write_failed = false;
   const bool report_progress;
+  int shown = 0;
   GameDownload(hal::Fs &volume, uint32_t size, bool report)
       : fs(volume), total(size), file(fs.openStage(kGameStage)), report_progress(report) {
     hash.init();
@@ -387,6 +393,11 @@ struct GameDownload {
   ~GameDownload() {
     if (file) fclose(file);
     fs.remove(kGameStage);
+  }
+  void progress(int pct) {
+    if (!report_progress || pct <= shown) return;
+    shown = pct;
+    edit([&](Status &s) { s.job_progress = pct; });
   }
   bool close() {
     const bool ok = fclose(file) == 0;
@@ -403,10 +414,10 @@ bool toGame(void *ctx, const uint8_t *d, size_t n) {
   }
   g->hash.update(d, n);
   g->got += uint32_t(n);
-  if (g->report_progress) {
-    const int pct = int(uint64_t(g->got) * 100 / g->total);
-    edit([&](Status &s) { s.job_progress = pct; });
-  }
+  // For large packages reserve the final fifth for the second SD pass:
+  // verifying the package's own signature. Do not display 100% before publish.
+  const unsigned end = g->total > store::kSmallPackageMax ? 80 : 99;
+  g->progress(int(uint64_t(g->got) * end / g->total));
   return true;
 }
 
@@ -427,12 +438,9 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
   hal::Fs *dst = nullptr;
   const auto preflight = [&]() -> std::string {
     if (const auto why = volumes::selectInstall(app ? volumes::Apps : volumes::Games, path, destination, dst)) return why;
-    if (!e->size) return "missing package size";
-    return volumes::capacity(*dst, e->size);
+    return store::packageCapacity(*e, *dst);
   };
-  if (destination != volumes::Destination::DeviceDefault) {
-    if (const auto why = preflight(); !why.empty()) return why;
-  }
+  if (const auto why = preflight(); !why.empty()) return why;
   // A 3D game brings the 3D driver (Store > Drivers) along, the first time.
   // The driver for this console's hardware, by the kernel's rule (driver_pick.h).
   if (!e->system && !e->driver && loader::lists(e->manifest, ARC_IF_R3D)) {
@@ -465,7 +473,11 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
   if (memcmp(digest, e->sha512, 64)) return "the download does not match the catalog (SHA-512)";
   loader::Info info;
   if (fflush(g.file) != 0) return "could not write the game";
-  const loader::Error le = loader::verifyInstall(g.file, g.got, caps::console(), info);
+  const auto verified = +[](void *ctx, size_t checked, size_t total) {
+    static_cast<GameDownload *>(ctx)->progress(80 + int(uint64_t(checked) * 19 / total));
+  };
+  const loader::Error le = loader::verifyInstall(g.file, g.got, caps::console(), info, loader::InstallSource::Normal,
+                                                 nullptr, g.total > store::kSmallPackageMax ? verified : nullptr, &g);
   if (le != loader::Error::None) return loader::errorName(le);
   if (id != info.manifest.id) return "the module is another game";
   const uint8_t kind = e->driver ? ARC_KIND_DRIVER : e->system ? ARC_KIND_SYSTEM : ARC_KIND_GAME;

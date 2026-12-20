@@ -1,4 +1,4 @@
-#include "kernel/volumes.h"
+#include "kernel/store/install_storage.h"
 #include "kernel/kernel.h"
 #include "kernel/import_registry.h"
 #include "kernel/diagnostics.h"
@@ -456,8 +456,9 @@ class FirmwareHost : public launcher::LauncherHost {
             !strcmp(why, "storage unavailable")) return ARC_INSTALL_TARGET_UNMOUNTED;
         return ARC_INSTALL_TARGET_UNKNOWN;
       }
-      const auto lack = volumes::capacity(*fs, e->size);
+      const auto lack = store::packageCapacity(*e, *fs);
       if (lack.empty()) return ARC_INSTALL_TARGET_READY;
+      if (lack == "requires SD") return ARC_INSTALL_TARGET_SD_REQUIRED;
       return lack.rfind("need:", 0) == 0 ? ARC_INSTALL_TARGET_FULL : ARC_INSTALL_TARGET_UNKNOWN;
     };
     return target(volumes::Destination::Internal) | (target(volumes::Destination::SD) << 8);
@@ -744,7 +745,7 @@ class BackgroundEnv final : public background::Env {
       return "incompatible";
     hal::Fs *fs = nullptr;
     if (const auto why = volumes::selectInstall(volumes::Games, "/games/" + entry.id + ".arc", destination, fs)) return why;
-    return volumes::capacity(*fs, entry.size);
+    return store::packageCapacity(entry, *fs);
   }
   void requestDetail(const std::string &id) override { network::storeRemoteDetail(id); }
   bool storeBusy() override { return g_host.storeBusy(); }

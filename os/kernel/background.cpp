@@ -25,7 +25,8 @@ void Service::observe(const network::Status &status) {
   const bool deficit = why.size() > 5 && why.size() <= 25 && why.rfind("need:",0)==0 &&
                        why.find_first_not_of("0123456789",5)==std::string::npos;
   if (!install_ok_ && (deficit || why=="SD unavailable" || why=="internal unavailable" ||
-                       why=="capacity unknown" || why=="installed on other storage")) install_error_=why;
+                       why=="capacity unknown" || why=="installed on other storage" || why=="requires SD"))
+    install_error_=why;
 
 }
 

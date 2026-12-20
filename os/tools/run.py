@@ -199,10 +199,6 @@ def emulator(binary, headless, name, profile, monitor=None, isolated=False, *, f
                 args += ["-chardev", f"socket,id=pcm,fd={audio.fileno()}", "-serial", "chardev:pcm"]
                 fds.append(audio.fileno())
             args += ["-device", f"loader,addr=0x20030000,data={config:#x},data-len=4"]
-            epoch = int(time.time())
-            if 1_700_000_000 < epoch < 4_102_444_800:
-                clock = (0x41525443 << 32) | epoch
-                args += ["-device", f"loader,addr=0x20030008,data={clock:#x},data-len=8,data-be=off"]
         proc = stack.enter_context(subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                     bufsize=0, pass_fds=tuple(fds)))
         if monitor:

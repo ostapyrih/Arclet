@@ -1378,7 +1378,7 @@ int32_t verifyStudioDatabase() {
     {
       Locked lock;
       if (g_paused || !database.validAt(hal::micros64())) return ARC_DATABASE_UNAVAILABLE;
-      const auto code = database.call(ARC_OP_DATABASE_POLL, 0, reply, true);
+      const auto code = database.call(database.available(true) ? ARC_OP_FILES_POLL : ARC_OP_DATABASE_POLL, 0, reply, true);
       if (code) return code;
     }
     hal::delayMs(20);
@@ -1405,16 +1405,19 @@ int32_t databaseCall(int32_t op, uint32_t arg, ArcLocal *message) {
   if (g_paused || !database.validAt(hal::micros64())) return ARC_DATABASE_UNAVAILABLE;
   const auto result = database.call(op,arg,*message,online);
   if (database.tracing() && hal::consoleEnabled()) {
+    const bool files = op >= ARC_OP_FILES_BEGIN && op <= ARC_OP_FILES_CANCEL;
+    if (files) op = ARC_OP_DATABASE_BEGIN + (op - ARC_OP_FILES_BEGIN);
+    const char *tag = files ? "files" : "db";
     if (op == ARC_OP_DATABASE_BEGIN && message->size == sizeof(ArcDatabaseRequest)) {
       ArcDatabaseRequest req{};
       memcpy(&req, message->data, sizeof req);
-      hal::log("[studio-db] begin %u %u\n", unsigned(req.method), unsigned(req.length));
+      hal::log("[studio-%s] begin %u %u\n", tag, unsigned(req.method), unsigned(req.length));
     }
     if (op == ARC_OP_DATABASE_CANCEL || result < 0 || (op == ARC_OP_DATABASE_POLL && result)) {
       ArcDatabaseResult reply{};
       if (op == ARC_OP_DATABASE_POLL && result == 200 && message->size == sizeof reply)
         memcpy(&reply, message->data, sizeof reply);
-      hal::log("[studio-db] end %ld %u\n", long(op == ARC_OP_DATABASE_CANCEL ? ARC_DATABASE_CANCELLED : result), unsigned(reply.length));
+      hal::log("[studio-%s] end %ld %u\n", tag, long(op == ARC_OP_DATABASE_CANCEL ? ARC_DATABASE_CANCELLED : result), unsigned(reply.length));
     }
   }
   return result;

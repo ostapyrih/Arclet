@@ -96,7 +96,8 @@ Response transact(Work &work, std::string_view installation, std::string_view de
   if (!wire.current(wire.ctx)) return {ARC_DATABASE_CANCELLED};
   if (wire.now(wire.ctx) >= lease.expiresUs) { lease.clear(); return {401}; }
   if (work.request.method == 0)
-    return {work.scope.studio && work.scope.developer && !work.scope.job && !work.files ? 204 : ARC_DATABASE_INVALID};
+    return {work.scope.studio && work.scope.developer && !work.scope.job &&
+            work.files == work.scope.allowFiles && work.files != work.scope.allowDatabase ? 204 : ARC_DATABASE_INVALID};
   const auto &r = work.request;
   std::string path(work.files ? "/api/v1/cloud-data/files/" : "/api/v1/cloud-data/database/");
   path += r.collection;

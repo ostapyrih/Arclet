@@ -24,7 +24,7 @@ struct Scope {
   int slot = -1;
   bool allowDatabase = false, allowFiles = false;
   bool developer = false;  // kernel classification, not a game manifest option
-  bool studio = false;  // explicit USB Database launch only
+  bool studio = false;  // explicit USB Cloud Data launch only
   bool active() const { return slot >= 0 && game[0] && version; }
 };
 

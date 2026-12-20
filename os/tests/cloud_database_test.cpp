@@ -229,6 +229,20 @@ int main() {
   // Fixture storage isn't realm/kind scoped; JSON validation still rejects this binary data.
   assert(db.poll() == ARC_DATABASE_PROTOCOL && launches == 6);
   scope.studio = true;
+  queue.stop();
+  queue.start(scope);
+  assert(!queue.preflight()); // Ambiguous service.
+  scope.allowDatabase = false;
+  queue.start(scope);
+  assert(queue.preflight());
+  pump();
+  assert(queue.call(ARC_OP_FILES_POLL,0,preflight,true)==204);
+  assert(db.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
+  assert(files.get("record","hello") == 0);
+  pump();
+  assert(files.poll() == 200 && launches == 7);
+  scope.allowDatabase = true;
+  scope.allowFiles = false;
   for (const int code : {204, 403}) {
     queue.stop();
     queue.start(scope);

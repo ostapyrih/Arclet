@@ -63,6 +63,7 @@ std::unique_ptr<library::Game> g_usbGame;
 std::array<uint8_t,32> g_usbGameKey{};
 bool g_usbGameHasKey = false;
 std::string g_studioDigest;
+bool g_studioFiles = false;
 
 const char *kButtonNames[16] = {"UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y",
                                 "L1", "R1", "L2", "R2", "START", "SELECT", "L3", "R3"};
@@ -888,7 +889,7 @@ bool startStudioGame(const std::string &id) {
 }
 
 // One acknowledged UART chunk at a time fits the console RX buffer on every board.
-bool receiveStudioGame(bool development = false) {
+bool receiveStudioGame(bool development = false, bool files = false) {
   if (!hal::consoleEnabled() || g_usbGame) return false;
   std::string header = consoleLine();
   std::string digest;
@@ -949,7 +950,7 @@ bool receiveStudioGame(bool development = false) {
             (info.manifest.kind == ARC_KIND_GAME || loader::systemTrusted(info)) && id != "j2me";
   if (development && ok)
     ok = info.manifest.kind == ARC_KIND_GAME && info.signer && !strcmp(info.signer, "dev") &&
-         !info.cert_name[0] && (info.manifest.permissions & ARC_PERMIT_CLOUD_DATABASE);
+         !info.cert_name[0] && (info.manifest.permissions & (files ? ARC_PERMIT_CLOUD_FILES : ARC_PERMIT_CLOUD_DATABASE));
   if ((!ARCLET_DEV_MODE || development) && ok) {
     // Official firmware runs this exact USB upload once; it is not an install.
     const bool card = volumes::prefersCard(volumes::Games);
@@ -969,6 +970,7 @@ bool receiveStudioGame(bool development = false) {
       g_usbGameKey = key;
       g_usbGameHasKey = hasKey;
       g_studioDigest = std::move(digest);
+      g_studioFiles = files;
       diagnostics::command('P');
       g_studio_launch = true;
       g_launch = id;
@@ -1046,8 +1048,8 @@ void devCommand(int c) {
   }
 #endif
   if (c == 'I') startStudioGame(consoleLine());
-  if (c == 'V') {
-    if (!receiveStudioGame(true)) hal::log("[studio] rejected: Dev upload\n");
+  if (c == 'V' || c == 'Z') {
+    if (!receiveStudioGame(true, c == 'Z')) hal::log("[studio] rejected: Dev upload\n");
     return;
   }
   if (c == 'T' && !receiveStudioGame()) hal::log("[studio] upload failed\n");
@@ -1204,6 +1206,8 @@ int launch(const std::string &id) {
   }
   std::string studioDigest;
   studioDigest.swap(g_studioDigest);
+  const bool studioFiles = g_studioFiles;
+  g_studioFiles = false;
   auto usbGame = std::move(g_usbGame);
   const auto usbKey = g_usbGameKey;
   const bool usbHasKey = g_usbGameHasKey;
@@ -1406,8 +1410,11 @@ int launch(const std::string &id) {
       actual[2*i+1] = digits[databaseScope.digest[i] & 15];
     }
     databaseScope.studio = true;
-    databaseScope.allowFiles = false;
-    const bool started = usbLaunch && databaseScope.developer && databaseScope.allowDatabase &&
+    // A verified run is scoped to the requested service, even on dual-use builds.
+    databaseScope.allowFiles &= studioFiles;
+    databaseScope.allowDatabase &= !studioFiles;
+    const bool started = usbLaunch && databaseScope.developer &&
+                         (databaseScope.allowDatabase || databaseScope.allowFiles) &&
                          !databaseScope.job && studioDigest == actual && network::startDatabase(databaseScope);
     const int32_t status = started ? network::verifyStudioDatabase() : ARC_DATABASE_UNAVAILABLE;
     if (status != 204) {
@@ -1418,7 +1425,7 @@ int launch(const std::string &id) {
       network::resume();
       return -1;
     }
-    hal::log("[studio] verified %s %lu %s %d\n", id.c_str(), (unsigned long)databaseScope.version,
+    hal::log("[studio] verified%s %s %lu %s %d\n", studioFiles ? "-files" : "", id.c_str(), (unsigned long)databaseScope.version,
              actual, databaseScope.slot);
   } else if (databaseScope.active()) network::startDatabase(databaseScope);
 #ifndef ARCLET_STUDIO_QEMU
@@ -1546,7 +1553,7 @@ void setup() {
     hal::log("[studio] memory: flash=%u psram=%u\n", unsigned(hal::flashSize()),
              unsigned(hal::memInfo().psram_total));
 #endif
-    if (!strcmp(ARCLET_BOARD_ID, "breadboard-mono")) hal::log("[dev] database-v1\n");
+    if (!strcmp(ARCLET_BOARD_ID, "breadboard-mono")) hal::log("[dev] database-v1\n[dev] files-v1\n");
     hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
   }
 }

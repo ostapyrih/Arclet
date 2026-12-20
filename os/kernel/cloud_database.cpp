@@ -128,9 +128,9 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
 // Method zero is reserved for a kernel-only lease check. The game ABI
 // rejects it in begin(), and no collection is accessed during this step.
 bool Queue::preflight() {
-  if (!tracing() || scope_.job || !scope_.allowDatabase || phase_ != Phase::Idle) return false;
+  if (!tracing() || scope_.job || scope_.allowDatabase == scope_.allowFiles || phase_ != Phase::Idle) return false;
   request_ = {};
-  files_ = false;
+  files_ = scope_.allowFiles;
   phase_ = Phase::Queued;
   return true;
 }

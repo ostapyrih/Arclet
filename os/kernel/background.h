@@ -45,7 +45,8 @@ class Env {
   virtual void cloudComplete(const identity::Reply &reply, bool same_profile) = 0;
 
   struct Installed {
-    bool found = false, locked = false, java = false;  // locked: built in or a system app
+    bool found = false, locked = false;  // locked: built in or a system app
+    imported::Runtime runtime = imported::Runtime::Native;
     uint32_t version = 0;
     std::string title;
   };
@@ -53,11 +54,11 @@ class Env {
   virtual std::string title(const store::Entry &entry) = 0;
   virtual bool remove(const std::string &id) = 0;
   virtual void rescan() = 0;
-  virtual std::string misfit(const store::Entry &entry) = 0;  // why it cannot be installed; "" = it can
+  virtual std::string misfit(const store::Entry &entry, volumes::Destination destination) = 0;  // why it cannot be installed; "" = it can
 
   virtual void requestDetail(const std::string &id) = 0;
   virtual bool storeBusy() = 0;  // the player's own Store request comes first
-  virtual void install(const std::string &id) = 0;
+  virtual void install(const std::string &id, volumes::Destination destination) = 0;
   // True once for every new catalog, with the installed system apps it can update.
   virtual bool newAppUpdates(std::vector<std::string> &ids) = 0;
 
@@ -103,7 +104,7 @@ class Service {
   int unread[Profiles::limit] = {};
 
  private:
-  enum class Phase { Idle, Waiting, Refresh, Confirm, Install, Download, Java, Upload, Question, Test, Report, AppUpdate };
+  enum class Phase { Idle, Waiting, Refresh, Confirm, Install, Download, Import, Upload, Question, Test, Report, AppUpdate };
   struct Report { int slot; identity::Request request; };
 
   void idle(const std::string &open_app);
@@ -124,7 +125,7 @@ class Service {
   identity::Reply command_;
   std::vector<Report> reports_;
   std::vector<std::string> app_updates_;
-  std::string install_id_;
+  std::string install_id_, install_error_;
   bool install_done_ = false, install_ok_ = false;
   Progress progress_;
   TestQuestion question_;

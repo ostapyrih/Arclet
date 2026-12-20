@@ -20,12 +20,20 @@ void Service::observe(const network::Status &status) {
   if (!ownsInstall() || status.job_id != install_id_ || status.job == network::Job::Downloading) return;
   install_done_ = true;
   install_ok_ = status.job == network::Job::Installed;
+  // Preserve a bounded, known storage failure through subsequent foreground jobs.
+  const auto &why = status.job_error;
+  const bool deficit = why.size() > 5 && why.size() <= 25 && why.rfind("need:",0)==0 &&
+                       why.find_first_not_of("0123456789",5)==std::string::npos;
+  if (!install_ok_ && (deficit || why=="SD unavailable" || why=="internal unavailable" ||
+                       why=="capacity unknown" || why=="installed on other storage")) install_error_=why;
+
 }
 
 void Service::startInstall(const std::string &id, Phase phase) {
   install_id_ = id;
+  install_error_.clear();
   install_done_ = install_ok_ = false;
-  env_.install(id);
+  env_.install(id, phase == Phase::Download ? command_.destination : volumes::Destination::DeviceDefault);
   phase_ = phase;
 }
 
@@ -142,7 +150,7 @@ void Service::tick(const std::string &open_app) {
       observe(status);
       if (!install_done_) return downloading(status, status.job_id == install_id_ ? status.job_progress : -1);
       env_.rescan();
-      return finish(install_ok_ ? "" : "install failed");
+      return finish(install_ok_ ? "" : install_error_.empty() ? "install failed" : install_error_);
     case Phase::AppUpdate:
       observe(status);
       if (!install_done_) return;
@@ -150,7 +158,7 @@ void Service::tick(const std::string &open_app) {
       phase_ = Phase::Idle;
       next_ = env_.millis();
       return;
-    case Phase::Java: {
+    case Phase::Import: {
       identity::Reply result;
       if (!env_.take(result)) return downloading(status, status.package_progress, status.package_title);
       if (result.status == 0 || result.status == 503 || result.status == 429) {
@@ -158,7 +166,7 @@ void Service::tick(const std::string &open_app) {
         next_ = env_.millis() + kSyncMs;
         return;
       }
-      if (result.status != 200) return finish(result.code.empty() ? "Java ME install failed" : result.code);
+      if (result.status != 200) return finish(result.code.empty() ? "import failed" : result.code);
       env_.rescan();
       return finish("");
     }
@@ -268,6 +276,7 @@ void Service::received() {
 }
 
 void Service::command() {
+  if (command_.destination == volumes::Destination::Invalid) return finish("invalid destination");
   const auto have = env_.installed(command_.game);
   if (have.locked) return finish("protected");
   if (command_.operation == "test") {
@@ -284,18 +293,26 @@ void Service::command() {
   }
   const auto status = env_.status();
   if (command_.operation == "import") {
-    if (command_.game.rfind("java-", 0) != 0 || (have.found && !have.java)) return finish("different game");
+    if (!syncing_ || !command_.owner || slot_ != env_.activeSlot()) return finish("declined");
+    if (!imported::validId(command_.importRuntime, command_.game)) return finish("unsupported import");
+    if (have.found && have.runtime != command_.importRuntime) return finish("different game");
     identity::Request q(identity::Op::Package);
     q.job = command_.job;
     q.game = command_.game;
-    q.javaIcon = std::move(command_.javaIcon);
+    // The local selection follows this matched job; runtime and icon are never
+    // sent to the server as client-controlled package fields.
+    q.operation = command_.operation;
+    q.importRuntime = command_.importRuntime;
+    q.destination = command_.destination;
+    q.packageBytes = command_.packageBytes;
+    q.importIcon = std::move(command_.importIcon);
     if (!env_.submit(slot_, std::move(q))) return finish("busy");
-    phase_ = Phase::Java;
+    phase_ = Phase::Import;
     return downloading(status);
   }
   if (command_.operation == "remove") return finish(!have.found || env_.remove(command_.game) ? "" : "remove failed");
   if (command_.operation != "install" && command_.operation != "update") return finish("unknown action");
-  if (have.java) return finish("different game");
+  if (have.runtime != imported::Runtime::Native) return finish("different game");
   if (!have.found && command_.operation == "update") return finish("not installed");
   env_.requestDetail(command_.game);
   phase_ = Phase::Refresh;
@@ -307,8 +324,8 @@ void Service::refreshed(const network::Status &status) {
       status.remote_detail && status.remote_detail->id == command_.game ? status.remote_detail.get() : nullptr;
   if (!entry || entry->system) return finish("catalog unavailable");
   const auto have = env_.installed(command_.game);
-  const auto why = env_.misfit(*entry);
-  if (why == "incompatible") return finish(why);
+  const auto why = env_.misfit(*entry, command_.destination);
+  if (why == "incompatible" || why == "installed on other storage" || why == "SD unavailable" || why == "internal unavailable") return finish(why);
   if (have.found && have.version >= entry->version) return finish("");
   if (!why.empty()) return finish(why);
   auto q = env_.inventory();

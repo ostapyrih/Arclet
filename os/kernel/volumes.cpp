@@ -11,10 +11,11 @@ std::string marker(const std::string &path) {
 }
 }  // namespace
 
-bool prefersCard(Type type) { return hal::kv::getInt(keys[type], 0) == 1; }
+bool prefersCard(Type type) { return type==Games ? gamePolicy()==GamePolicy::SD : hal::kv::getInt(keys[type], 0) == 1; }
 
 bool setDefault(Type type, bool sd) {
   if (sd && !disk(true).mounted()) return false;
+  if(type==Games) return setGamePolicy(sd ? GamePolicy::SD : GamePolicy::Internal);
   hal::kv::setInt(keys[type], sd);
   return prefersCard(type) == sd;
 }

@@ -47,7 +47,8 @@ bool validGame(const CacheHeader &h) {
   const uint32_t slot = hal::ota::slotSize();
   return h.magic == kCacheMagic && h.version == kCacheVersion && slot >= kCacheImageOffset &&
          h.image_size >= sizeof(ImageHeader) && h.image_size <= slot - kCacheImageOffset &&
-         h.name[sizeof h.name - 1] == 0 && h.vendor[sizeof h.vendor - 1] == 0;
+         h.name[sizeof h.name - 1] == 0 && h.vendor[sizeof h.vendor - 1] == 0 &&
+         h.has_suite_id <= 1;
 }
 
 bool validPackage(const PackageHeader &h) {
@@ -89,7 +90,7 @@ std::string gameId(const CacheHeader &h) {
   return id;
 }
 
-std::string packagePath(const CacheHeader &h) { return "/games/" + gameId(h) + ".j2p"; }
+std::string packagePath(const CacheHeader &h) { return imported::packagePath(imported::Runtime::JavaMe, gameId(h)); }
 
 // Art is not package data. Bind it to the verified raw header (including suite
 // ID, package version and image CRC), not the human-facing name. Power loss
@@ -328,7 +329,7 @@ int gameMain(const ArcHost *) {
 
 static void describe(const CacheHeader &h, library::Game &out) {
   out = library::Game();
-  out.java = true;
+  out.runtime = imported::Runtime::JavaMe;
   ArcManifest &mf = out.manifest;
   mf.kind = ARC_KIND_GAME;
   mf.panels = 1u << ARC_PANEL_MONO | 1u << ARC_PANEL_COLOR;
@@ -345,13 +346,15 @@ void scan(std::vector<library::Game> &out) {
   for (bool card : {false, true}) {
     auto &fs = volumes::disk(card);
     for (const auto &entry : fs.list("/games")) {
-      if (entry.name.size() < 5 || entry.name.compare(entry.name.size() - 4, 4, ".j2p") != 0) continue;
+      const auto suffix = imported::formatOf(imported::Runtime::JavaMe)->suffix;
+      if (entry.name.size() <= suffix.size() ||
+          std::string_view(entry.name).substr(entry.name.size() - suffix.size()) != suffix) continue;
       const std::string path = "/games/" + entry.name;
       PackageHeader pkg;
       if (!readPackage(fs, path.c_str(), pkg) || entry.size != pkg.size || path != packagePath(pkg.game)) continue;
       library::Game game;
       describe(pkg.game, game);
-      if (card && hal::fsStorage().exists(path.c_str())) continue;
+      if (std::any_of(out.begin(), out.end(), [&](const auto &g) { return g.id == game.id; })) continue;
       game.card = card;
       game.path = path;
       game.size = pkg.size;
@@ -363,14 +366,14 @@ void scan(std::vector<library::Game> &out) {
   CacheHeader h;
   if (!readLegacy(h)) return;
   const std::string path = packagePath(h);
-  if (std::any_of(out.begin(), out.end(), [&](const auto &g) { return g.java && g.path == path; })) return;
+  if (std::any_of(out.begin(), out.end(), [&](const auto &g) { return g.id == gameId(h); })) return;
   library::Game game;
   describe(h, game);
   out.push_back(std::move(game));
 }
 
 std::vector<uint8_t> icon(const library::Game &g) {
-  if (!g.java || g.path.empty()) return {};  // legacy cache-only game
+  if (g.runtime != imported::Runtime::JavaMe || g.path.empty()) return {};  // legacy cache-only game
   auto &fs = volumes::disk(g.card);
   PackageHeader pkg;
   JavaIcon art;
@@ -464,22 +467,26 @@ void adoptLegacy() {
   hal::log("[java] legacy install %s: %s\n", h.name, ok ? "saved to games" : "not enough space or write failed");
 }
 
-Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const char *expected,
-                       void (*onTitle)(const char *), const std::vector<uint8_t> &artwork) {
-  if (g_installing.exchange(true)) return Install::WriteFailed;
+imported::InstallResult installPackage(uint32_t size, hal::Fs::Source read, void *ctx,
+                                       const imported::InstallOptions &opts) {
+  using imported::Install;
+  if (g_installing.exchange(true)) return {Install::WriteFailed};
   struct Release { ~Release() { g_installing = false; } } release;
-  if (size <= sizeof(PackageHeader)) return Install::Invalid;
+  if (size <= sizeof(PackageHeader)) return {Install::Invalid};
   PackageHeader pkg;
-  if (!read(ctx, reinterpret_cast<uint8_t *>(&pkg), sizeof pkg)) return Install::Interrupted;
-  if (!validPackage(pkg) || pkg.size != size || pkg.image_version != kImageVersion) return Install::Invalid;
-  if (expected && gameId(pkg.game) != expected) return Install::Invalid;
-  if (onTitle) onTitle(pkg.game.name);
+  if (!read(ctx, reinterpret_cast<uint8_t *>(&pkg), sizeof pkg)) return {Install::Interrupted};
+  if (!validPackage(pkg) || pkg.size != size || pkg.image_version != kImageVersion) return {Install::Invalid};
+  if (opts.expected && gameId(pkg.game) != opts.expected) return {Install::Invalid};
+  if (opts.onTitle) opts.onTitle(pkg.game.name);
   const auto path = packagePath(pkg.game);
-  auto &fs = volumes::target(volumes::Games, path);
-  if (!fs.mounted()) return Install::WriteFailed;
+  hal::Fs *dst = nullptr;
+  if (volumes::selectInstall(volumes::Games, path, opts.destination, dst)) return {Install::WriteFailed};
+  auto &fs = *dst;
   fs.remove(kStage);  // an interrupted validation may have left an unpublished file
   const auto total = fs.totalBytes();
-  if (size > total - std::min(total, fs.usedBytes())) return Install::NoRoom;
+  const auto available = total - std::min(total, fs.usedBytes());
+  const uint64_t need = uint64_t(size) + opts.reserve;
+  if (need > available) return {Install::NoRoom, need - available};
   struct Receive {
     const PackageHeader &header;
     hal::Fs::Source read;
@@ -502,8 +509,8 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const cha
     if (!expandPackage(fs, kStage, pkg, false)) result = Install::Invalid;
     else {
       JavaIcon art;
-      bool hasIcon = artwork.size() == sizeof art.pixels;
-      if (hasIcon) memcpy(art.pixels, artwork.data(), sizeof art.pixels);
+      bool hasIcon = opts.icon && opts.icon->size() == sizeof art.pixels;
+      if (hasIcon) memcpy(art.pixels, opts.icon->data(), sizeof art.pixels);
       else {
         // No override on update: keep only art proven to belong to the
         // previous installation of this suite (including plain USB updates).
@@ -528,7 +535,7 @@ Install installPackage(uint32_t size, hal::Fs::Source read, void *ctx, const cha
       if (lease.held) confirmLegacyAdoption();
     }
   }
-  return result;
+  return {result};
 }
 
 bool installUsb() {
@@ -536,10 +543,16 @@ bool installUsb() {
   PackageHeader pkg;
   if (!hal::consoleReadExact(reinterpret_cast<uint8_t *>(&pkg), sizeof pkg)) return false;
   struct Usb { const PackageHeader &pkg; uint32_t pos = 0; } usb{pkg};
-  return installPackage(pkg.size, [](void *ctx, uint8_t *data, size_t len) {
+  return imported::install(imported::Runtime::JavaMe, pkg.size, [](void *ctx, uint8_t *data, size_t len) {
     auto &s = *static_cast<Usb *>(ctx);
-    if (!s.pos) memcpy(data, &s.pkg, len);
-    else {
+    if (s.pos < sizeof s.pkg) {
+      const auto n = std::min<size_t>(len, sizeof s.pkg - s.pos);
+      memcpy(data, reinterpret_cast<const uint8_t *>(&s.pkg) + s.pos, n);
+      s.pos += n;
+      data += n;
+      len -= n;
+    }
+    if (len) {
       hal::log("[j2me-usb] send %u\n", unsigned(s.pos));
       if (!hal::consoleReadExact(data, len)) {
         hal::log("[java] USB receive interrupted at %u, expected %u bytes\n", unsigned(s.pos), unsigned(len));
@@ -548,7 +561,7 @@ bool installUsb() {
     }
     s.pos += len;
     return true;
-  }, &usb) == Install::Ok;
+  }, &usb).status == imported::Install::Ok;
 }
 
 uint32_t spareOccupied() {
@@ -566,9 +579,10 @@ int run(const library::Game &g) {
   const bool had_cache = hal::ota::spareRead(0, &h, sizeof h);
   PackageHeader pkg;
   if (g.path.empty()) {
-    if (!had_cache || !validGame(h)) return -1;
+    if (!had_cache || !validGame(h) || gameId(h) != g.id) return -1;
   } else {
-    if (!readPackage(volumes::disk(g.card), g.path.c_str(), pkg) || pkg.image_version != kImageVersion) return -1;
+    if (!readPackage(volumes::disk(g.card), g.path.c_str(), pkg) || pkg.image_version != kImageVersion ||
+        pkg.size != g.size || packagePath(pkg.game) != g.path) return -1;
     CacheHeader desired = pkg.game;
     desired.version = kInstalledCacheVersion;
     const bool same = had_cache && memcmp(&h, &desired, sizeof h) == 0;

@@ -56,13 +56,44 @@ void filesScreen(uint32_t kind) {
 }
 
 // ---------------- where new files go
+int games_policy = -1;
+const char *policyLabel(int policy) {
+  switch (policy) {
+    case ARC_GAME_STORAGE_FLASH: return "Flash";
+    case ARC_GAME_STORAGE_SD: return "SD";
+    case ARC_GAME_STORAGE_ASK: return tr("Ask", "Питати");
+  }
+  return "-";
+}
+
+void gamePolicyRow(void *, int i, ui::Row &r) {
+  r.label = i < 3 ? policyLabel(i) : kBackLabel();
+}
+void gamePolicyScreen(int policy) {
+  const char *title = tr("New games", "Нові ігри");
+  int selected = policy & ~ARC_GAME_STORAGE_CONFLICT;
+  const int pick = ui::list({title, &policy, [](void *) { return 4; }, gamePolicyRow, nullptr,
+                            [](void *ctx) {
+                              return *static_cast<int *>(ctx) & ARC_GAME_STORAGE_CONFLICT
+                                  ? tr("Choose a default to sync.", "Вибери місце для синхронізації.") : "";
+                            }}, selected);
+  if (pick < 0 || pick > ARC_GAME_STORAGE_ASK) return;
+  if (!api().game_storage_set_policy(uint32_t(pick)) && !ui::closing())
+    ui::notice(title, tr("Could not save your choice.", "Не вдалося зберегти вибір."));
+}
 int defaultsCount(void *) {
   api().system_info(&info);
+  games_policy = arc_has_game_storage(&api()) && api().game_storage_policy && api().game_storage_set_policy
+      ? api().game_storage_policy() : -1;
   return ARC_FILES_KINDS + 1;
 }
 void defaultsRow(void *, int i, ui::Row &r) {
   if (i == ARC_FILES_KINDS) r.label = kBackLabel();
-  else r.label = kindName(i), r.value = volume(info.on_card >> i & 1);
+  else if (i == ARC_FILES_GAMES && games_policy >= 0) {
+    r.label = kindName(i);
+    r.value = games_policy & ARC_GAME_STORAGE_CONFLICT
+        ? tr("Choose again", "Вибери ще раз") : policyLabel(games_policy);
+  } else r.label = kindName(i), r.value = volume(info.on_card >> i & 1);
 }
 
 void defaultsScreen() {
@@ -71,6 +102,10 @@ void defaultsScreen() {
   for (;;) {
     const int i = ui::list({title, nullptr, defaultsCount, defaultsRow}, selected);
     if (i == ui::kBack || i == ARC_FILES_KINDS) return;
+    if (i == ARC_FILES_GAMES && games_policy >= 0) {
+      gamePolicyScreen(games_policy);
+      continue;
+    }
     if (!api().storage_default(uint32_t(i), !(info.on_card >> i & 1)) && !ui::closing())
       ui::notice(title, tr("SD unavailable", "SD недоступна"));
   }

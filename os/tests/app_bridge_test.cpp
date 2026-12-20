@@ -53,6 +53,21 @@ struct Host : launcher::LauncherHost {
   void padPair() override { note("pair"); }
   void updateInstall() override { note("install"); }
   bool setDefaultCard(volumes::Type type, bool card) override { note("default" + std::to_string(type) + (card ? "+" : "-")); return card; }
+  int gamePolicy = ARC_GAME_STORAGE_ASK;
+  int gamesStoragePolicy() override { mine(); return gamePolicy; }
+  bool setGamesStoragePolicy(uint32_t value) override {
+    note("policy" + std::to_string(value));
+    gamePolicy = int(value);
+    return true;
+  }
+  uint32_t storeGameTargets(const std::string &id) override {
+    note("targets" + id);
+    return id == "game" ? (ARC_INSTALL_TARGET_READY | ARC_INSTALL_TARGET_UNMOUNTED << 8) : 0;
+  }
+  bool storeInstallTo(const std::string &id, uint32_t target) override {
+    note("destination" + id + std::to_string(target));
+    return true;
+  }
   bool formatCard() override { note("format"); return true; }
   std::vector<volumes::Item> files(volumes::Type type) override {
     mine();
@@ -372,6 +387,29 @@ int main() {
     const std::vector<std::string> wanted = {"volume10", "move/a.sav", "delete/b.sav", "default1+", "default1-",
                                              "pair", "install", "format", "reset", "abandon"};
     assert(host.log == wanted);
+  }
+  {
+    Host host;
+    together(bridge, host, ARC_PERM_STORE, [&] {
+      assert(bridge.gamePolicy() == ARC_GAME_STORAGE_ASK);
+      assert(!bridge.call(Op::SetGamePolicy, ARC_GAME_STORAGE_SD));
+      assert(bridge.call(Op::StoreGameTargets, 0, false, "game") ==
+          (ARC_INSTALL_TARGET_READY | ARC_INSTALL_TARGET_UNMOUNTED << 8));
+      assert(!bridge.call(Op::StoreInstallTo, ARC_GAME_STORAGE_ASK, false, "game"));
+      assert(bridge.call(Op::StoreInstallTo, ARC_GAME_STORAGE_FLASH, false, "game"));
+      assert(bridge.gamePolicy() == ARC_GAME_STORAGE_ASK);
+    });
+    assert(host.log == (std::vector<std::string>{"targetsgame", "destinationgame0"}));
+    Host settings;
+    together(bridge, settings, ARC_PERM_STORAGE, [&] {
+      assert(bridge.gamePolicy() == ARC_GAME_STORAGE_ASK);
+      assert(!bridge.call(Op::SetGamePolicy, 255));
+      assert(bridge.call(Op::SetGamePolicy, ARC_GAME_STORAGE_SD));
+      assert(!bridge.call(Op::StoreInstallTo, ARC_GAME_STORAGE_FLASH, false, "game"));
+      assert(bridge.gamePolicy() == ARC_GAME_STORAGE_SD);
+    });
+    assert(settings.log == (std::vector<std::string>{"policy1"}));
+    puts("bridge: game storage is read-only for Store, mutable for Settings, and placement stays per-job");
   }
   std::puts("bridge: settings, files, the console's name and reset, checked by the kernel");
   {

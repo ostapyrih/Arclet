@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 #include "achievement.h"
+#include "storage_types.h"
+#include "kernel/import_registry.h"
 
 namespace arclet::identity {
 inline constexpr uint32_t kCloudChunkBytes = 4096;
@@ -15,6 +17,11 @@ struct PlayReport {
   uint32_t version = 0;
   uint16_t minutes = 0;
 };
+struct StorageVolume {
+  enum class State : uint8_t { Unavailable, Mounted, NeedsFormat, Unknown };
+  State state = State::Unknown;
+  uint64_t total = 0, free = 0;
+};
 struct Request {
   uint8_t sessionLimit = 0, sessionFlags = 0;
   Op op;
@@ -22,9 +29,14 @@ struct Request {
   uint32_t version = 0;
   Achievement award;
   std::shared_ptr<const PlayReport> play;
-  std::vector<uint8_t> javaIcon;  // local only: from the matched import command
+  volumes::Destination destination = volumes::Destination::DeviceDefault;
+  uint32_t packageBytes = 0;
+  imported::Runtime importRuntime = imported::Runtime::Unknown;  // local only
+  std::vector<uint8_t> importIcon;
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
+  bool hasStorage = false;
+  StorageVolume internalStorage, sdStorage;
   std::string games, firmware, outcome, detail, game;
   std::string board;  // Optional virtual board identity, not authorization.
   std::vector<std::pair<std::string, std::string>> titles;
@@ -64,6 +76,9 @@ struct Reply {
   std::string nick, recovery, code, ticket, matchHost;
   std::string playScope, playAck;
   std::shared_ptr<const TestCommand> test;
-  std::vector<uint8_t> javaIcon;
+  volumes::Destination destination = volumes::Destination::DeviceDefault;
+  uint32_t packageBytes = 0;
+  imported::Runtime importRuntime = imported::Runtime::Unknown;
+  std::vector<uint8_t> importIcon;
 };
 }  // namespace arclet::identity

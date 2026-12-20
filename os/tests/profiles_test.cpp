@@ -33,6 +33,8 @@ void setInt(const char *k, int32_t v) { values[k] = std::to_string(v); }
 std::string getStr(const char *k, const char *fallback) {
   return values.count(k) ? values.at(k) : fallback;
 }
+bool failPrefWrites=false;
+bool setStrConfirmed(const char *k,const char *v){if(failPrefWrites) return false;setStr(k,v);return true;}
 void setStr(const char *k, const char *v) { values[k] = v; }
 void clearAll() { values.clear(); }
 }  // namespace kv
@@ -169,17 +171,17 @@ loader::Console console() {
 bool color() { return false; }
 }  // namespace caps
 #ifndef ARCLET_TEST_JAVA_INSTALL
-namespace j2me_host {
+namespace imported {
 std::vector<uint8_t> icon(const library::Game &) { return {}; }
-void removeIcon(hal::Fs &, const std::string &) {}
+void removeIcon(const library::Game &) {}
 void scan(std::vector<library::Game> &out) {
   if (!hal::storage.exists("/games/java.j2p")) return;
   auto &g = out.emplace_back();
-  g.java = true;
+  g.runtime = Runtime::JavaMe;
   g.id = "java";
   g.path = "/games/java.j2p";
 }
-}  // namespace j2me_host
+}  // namespace imported
 #endif
 }  // namespace arclet
 
@@ -475,7 +477,7 @@ int main() {
       assert(game.save_bytes > 0);
       saves::open(game.id.c_str());
       int value = -1;
-      assert(saves::readNamed(game.java ? "rms" : "progress", 0, &value, sizeof value) == sizeof value && value == i);
+      assert(saves::readNamed(game.importedGame() ? "rms" : "progress", 0, &value, sizeof value) == sizeof value && value == i);
       saves::close();
     }
   }
@@ -485,6 +487,29 @@ int main() {
   settings::load();
   assert(hal::storage.files.size() == 1 && p.count == 1 && p.active == 0);
   using namespace volumes;
+  {
+    const std::string path="/games/web-test.arc";
+    hal::Fs *dst=nullptr;
+    assert(!selectInstall(Games,path,Destination::SD,dst) && dst==&hal::card);
+    assert(!selectInstall(Games,path,Destination::Internal,dst) && dst==&hal::storage);
+    assert(selectInstall(Games,path,Destination::Invalid,dst));
+    hal::card.ready=false;
+    assert(selectInstall(Games,path,Destination::SD,dst) && !dst);
+    hal::card.ready=true;
+    hal::card.files[path]={1};
+    assert(selectInstall(Games,path,Destination::Internal,dst) && !dst);
+    assert(!selectInstall(Games,path,Destination::SD,dst));
+    assert(setGamePolicy(GamePolicy::Ask)); // preserve existing volume when updating under Ask
+    assert(!selectInstall(Games,path,Destination::DeviceDefault,dst) && dst==&hal::card);
+    hal::Fs *fresh=nullptr;
+    assert(std::string(selectInstall(Games,"/games/new.arc",Destination::DeviceDefault,fresh))=="choose storage" && !fresh);
+    assert(!selectInstall(Games,"/games/new.arc",Destination::SD,fresh) && fresh==&hal::card && gamePolicy()==GamePolicy::Ask);
+    assert(setGamePolicy(GamePolicy::Internal));
+    assert(capacity(*dst,65536-8192).empty());
+    assert(capacity(*dst,65536-8192+1)=="need:1");
+    assert(capacity(*dst,128u<<20)=="need:134160384");
+    hal::card.files.erase(path);
+  }
   assert(setDefault(Games, true) && !prefersCard(Saves) && !prefersCard(Apps));
   for (auto path : {"/games/java.j2p", "/games/demo.arc", "/apps/j2me.arc", "/saves/test.sav"}) {
     auto data = std::vector<uint8_t>(1025, 37);

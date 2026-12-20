@@ -15,6 +15,8 @@ uint32_t permissionFor(Op op) {
   switch (op) {
     case Op::StorePage:
     case Op::StoreDetail:
+    case Op::StoreGameTargets:
+    case Op::StoreInstallTo:
     case Op::StoreInstall: return ARC_PERM_STORE;
     case Op::WifiScan:
     case Op::WifiJoin:
@@ -35,6 +37,7 @@ uint32_t permissionFor(Op op) {
     case Op::FileMove:
     case Op::FileDelete:
     case Op::DefaultCard:
+    case Op::SetGamePolicy:
     case Op::CardFormat: return ARC_PERM_STORAGE;
     case Op::FactoryReset: return ARC_PERM_RESET;
     case Op::GamesLoad:
@@ -107,6 +110,7 @@ void AppBridge::close() {
   std::lock_guard<std::mutex> lock(mutex_);
   posted_ = served_ = 0;
   net_ = {}, pad_ = {}, update_ = {}, prefs_ = {}, info_ = {}, name_ = {};
+  game_policy_ = {};
   library_ = {}, players_ = {};
   files_.reset(), games_.reset(), awards_.reset(), answer_.reset();
   store_fresh_ = {};
@@ -170,6 +174,7 @@ void AppBridge::service() {
     p.theme_name = host_->themeName(p.theme);
     return p;
   });
+  publish(game_policy_, [&] { return GamePolicy{host_->gamesStoragePolicy()}; });
   publish(info_, [&] {
     Info i;
     i.system = host_->info();
@@ -225,6 +230,9 @@ int AppBridge::run(Request &r) {
       host_->storeDetail(r.text);
       break;
     case Op::StoreInstall: host_->storeInstall(r.text); break;
+    case Op::StoreGameTargets: return int(host_->storeGameTargets(r.text));
+    case Op::StoreInstallTo:
+      return r.number <= ARC_GAME_STORAGE_SD && host_->storeInstallTo(r.text, r.number);
     case Op::WifiScan: host_->netScan(); break;
     case Op::WifiJoin: host_->netJoin(r.text, r.secret); break;
     case Op::WifiForget: host_->netForget(); break;
@@ -250,6 +258,8 @@ int AppBridge::run(Request &r) {
     case Op::FileDelete: return changeFile(r.number, false);
     case Op::DefaultCard:
       return r.number < ARC_FILES_KINDS && host_->setDefaultCard(volumes::Type(r.number), r.flag);
+    case Op::SetGamePolicy:
+      return r.number <= ARC_GAME_STORAGE_ASK && host_->setGamesStoragePolicy(r.number);
     case Op::CardFormat: return host_->formatCard();
     case Op::FactoryReset: host_->factoryReset(); break;
     case Op::GamesLoad: loadGames(r.number); break;
@@ -558,6 +568,10 @@ AppBridge::Shared<T> AppBridge::read(Snapshot<T> &s, uint32_t permission) {
   std::unique_lock<std::mutex> lock(mutex_);
   await(lock, s.fresh);
   return s.data ? s.data : none;
+}
+
+int AppBridge::gamePolicy() {
+  return read(game_policy_, allowed(ARC_PERM_STORAGE) ? ARC_PERM_STORAGE : ARC_PERM_STORE)->value;
 }
 
 AppBridge::Store AppBridge::store() {

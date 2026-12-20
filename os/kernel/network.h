@@ -85,12 +85,12 @@ void storeRefresh();                    // download the catalog again
 void storePage(uint32_t page);  // 0 closes the browser and releases its page
 void storeDetail(const std::string &id);
 void storeRemoteDetail(const std::string &id);
-void storeInstall(const std::string &id);  // download, check and install (or update) a game
+void storeInstall(const std::string &id, volumes::Destination destination = volumes::Destination::DeviceDefault);  // download, check and install (or update) a game
 std::string storeUrl();
 void setStoreUrl(const std::string &url);  // dev console; "" = the default
 
 bool serviceAvailable();
-void downloadJava(const std::string &url, const std::string &body, identity::Reply &out,
+void downloadPackage(const std::string &url, const std::string &body, identity::Reply &out,
                   const std::vector<uint8_t> &icon);
 bool submitSync(int slot, identity::Request request);
 bool takeSync(identity::Reply &reply);

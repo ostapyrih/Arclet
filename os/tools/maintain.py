@@ -114,6 +114,7 @@ def cmd_test(args):
     py(os.path.join("..", "..", "os", "tests", "run_launcher.py"))
     py(os.path.join("..", "..", "os", "tests", "run_system_ui.py"))
     py(os.path.join("..", "..", "os", "tests", "run_settings.py"))
+    py(os.path.join("..", "..", "os", "tests", "run_store_placement.py"))
     py(os.path.join("..", "..", "os", "tests", "run_apps.py"))
     py(os.path.join("..", "..", "os", "tests", "run_mipi_dma.py"))
     py(os.path.join("..", "..", "os", "tests", "run_sim_games.py"))

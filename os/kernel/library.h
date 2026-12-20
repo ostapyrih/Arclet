@@ -9,6 +9,7 @@
 
 #include <arclet/arc_format.h>
 
+#include "kernel/import_registry.h"
 #include "kernel/loader/driver_pick.h"
 
 namespace arclet::library {
@@ -22,8 +23,9 @@ struct Game {
   std::string path;                // installed: on the games volume
   uint32_t save_bytes = 0;
   bool card = false;
-  bool java = false;
+  imported::Runtime runtime = imported::Runtime::Native;
   bool incompatible = false;  // installed for a different emulator image version
+  bool importedGame() const { return runtime != imported::Runtime::Native; }
   loader::DriverFacts driver;  // a driver: what it provides and needs
 };
 

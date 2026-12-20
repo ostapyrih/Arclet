@@ -8,7 +8,7 @@
 #include "hal/hal.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
-#include "kernel/j2me.h"
+#include "kernel/import_registry.h"
 #include "kernel/loader/loader.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
@@ -100,7 +100,7 @@ std::vector<uint8_t> icon(const std::string &id) {
   const auto *g = find(id.c_str());
   Icon icon;
   if (!g || g->builtin || g->manifest.kind != ARC_KIND_GAME) return {};
-  if (g->java) return j2me_host::icon(*g);
+  if (g->importedGame()) return imported::icon(*g);
   if (!readIcon(volumes::disk(g->card), g->id, icon)) return {};
   return {icon.pixels, icon.pixels + sizeof icon.pixels};
 }
@@ -158,7 +158,7 @@ void scan() {
       }
     }
   }
-  j2me_host::scan(g_games);
+  imported::scan(g_games);
   for (auto &g : g_games) g.save_bytes = saves::bytesFor(g.id.c_str());
 }
 
@@ -180,7 +180,7 @@ const Game *find(const char *id) {
 }
 
 const uint8_t *image(const Game &g, std::vector<uint8_t> &buf, size_t &size) {
-  if (g.java) return nullptr;
+  if (g.importedGame()) return nullptr;
   if (g.builtin) {
     size = g.size;
     return g.image;
@@ -192,7 +192,7 @@ const uint8_t *image(const Game &g, std::vector<uint8_t> &buf, size_t &size) {
 
 bool remove(const char *id) {
   const Game *g = find(id);
-  if (!g || (g->java && g->path.empty()) || (g->builtin && g->manifest.kind == ARC_KIND_SYSTEM)) return false;
+  if (!g || (g->importedGame() && g->path.empty()) || (g->builtin && g->manifest.kind == ARC_KIND_SYSTEM)) return false;
   bool ok;
   if (g->builtin) {
     std::string &h = settings::get().hidden;
@@ -203,7 +203,7 @@ bool remove(const char *id) {
   } else {
     ok = volumes::disk(g->card).remove(g->path.c_str());
     if (!ok) return false;
-    if (g->java) j2me_host::removeIcon(volumes::disk(g->card), g->path);
+    if (g->importedGame()) imported::removeIcon(*g);
     else if (g->manifest.kind == ARC_KIND_GAME)
       volumes::disk(g->card).remove(iconPath(g->id).c_str());
   }

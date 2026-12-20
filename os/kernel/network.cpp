@@ -1,6 +1,6 @@
 #include <arclet/render3d.h>
 #include "kernel/volumes.h"
-#include "kernel/j2me.h"
+#include "kernel/import_registry.h"
 #include "kernel/network.h"
 #include "kernel/library.h"
 #include "kernel/arclet_network.h"
@@ -80,6 +80,7 @@ std::string g_detail_request, g_remote_request;
 store::Index g_store_index, g_browse_index;
 std::string g_store_index_url, g_browse_index_url;
 std::string g_want_game;
+volumes::Destination g_game_destination = volumes::Destination::DeviceDefault;
 
 // task-only state
 uint32_t g_connect_started = 0, g_failed_at = 0, g_time_requested_at = 0;
@@ -411,7 +412,7 @@ bool toGame(void *ctx, const uint8_t *d, size_t n) {
 
 // Only the top-level request owns the visible job. A required driver may
 // fail that request, but must never publish an unrelated ID or completion.
-std::string installEntry(const std::string &id, bool primary) {
+std::string installEntry(const std::string &id, bool primary, volumes::Destination destination = volumes::Destination::DeviceDefault) {
   if (hal::net::state() != hal::net::State::Connected || !waitForTime()) return "no Wi-Fi or network time";
   const auto st = status();
   store::Entry fetched;
@@ -421,6 +422,17 @@ std::string installEntry(const std::string &id, bool primary) {
   if (!e && fetchDetail(id, fetched)) e = &fetched;
   if (!e) return "not in the catalog";
   if (store::systemMisfit(*e, uint8_t(hal::arch()), update::parseVersion(version()))) return "incompatible";
+  const bool app = e->system || e->driver;
+  const std::string path = (app ? "/apps/" : "/games/") + id + ".arc";
+  hal::Fs *dst = nullptr;
+  const auto preflight = [&]() -> std::string {
+    if (const auto why = volumes::selectInstall(app ? volumes::Apps : volumes::Games, path, destination, dst)) return why;
+    if (!e->size) return "missing package size";
+    return volumes::capacity(*dst, e->size);
+  };
+  if (destination != volumes::Destination::DeviceDefault) {
+    if (const auto why = preflight(); !why.empty()) return why;
+  }
   // A 3D game brings the 3D driver (Store > Drivers) along, the first time.
   // The driver for this console's hardware, by the kernel's rule (driver_pick.h).
   if (!e->system && !e->driver && loader::lists(e->manifest, ARC_IF_R3D)) {
@@ -438,12 +450,9 @@ std::string installEntry(const std::string &id, bool primary) {
       }
     }
   }
-  const bool app = e->system || e->driver;  // system apps and drivers live in /apps
-  const std::string path = (app ? "/apps/" : "/games/") + id + ".arc";
-  auto &fs = volumes::target(app ? volumes::Apps : volumes::Games, path);
-  if (!fs.mounted()) return "SD unavailable";
-  // An update needs room for the staged copy alongside the installed version.
-  if (!e->size || uint64_t(fs.usedBytes()) + e->size + 8192 > fs.totalBytes()) return "no room";
+  // Driver installation may have consumed space or the card may have been removed.
+  if (const auto why = preflight(); !why.empty()) return why;
+  auto &fs = *dst;
   GameDownload g(fs, e->size, primary);
   if (!g.file) return "could not create the download file";
   hal::log("[store] downloading %s %s (%u B)\n", id.c_str(), e->version_text.c_str(), unsigned(e->size));
@@ -472,14 +481,14 @@ std::string installEntry(const std::string &id, bool primary) {
   return {};
 }
 
-void doInstallGame(const std::string &id) {
+void doInstallGame(const std::string &id, volumes::Destination destination) {
   edit([&](Status &s) {
     s.job = Job::Downloading;
     s.job_id = id;
     s.job_progress = 0;
     s.job_error.clear();
   });
-  const std::string error = installEntry(id, true);
+  const std::string error = installEntry(id, true, destination);
   if (!error.empty()) return jobFail(error);
   edit([](Status &s) {
     s.job = Job::Installed;
@@ -629,9 +638,22 @@ void step() {
     }
   }
   if (syncJob) {
-    auto &fs = volumes::disk(volumes::prefersCard(volumes::Games));
-    const auto usage = fs.usage();
-    syncRequest.available = usage.total > usage.used ? usage.total - usage.used : 0;
+    auto sample = [](bool card) -> identity::StorageVolume {
+      using State = identity::StorageVolume::State;
+      auto &fs = volumes::disk(card);
+      if (!fs.mounted()) {
+        return {card && hal::cardState() == hal::CardState::NeedsFormat ? State::NeedsFormat : State::Unavailable, 0, 0};
+      }
+      const auto u = fs.usage();
+      if (!u.total || u.used > u.total) return {State::Unknown, 0, 0};
+      return {State::Mounted, u.total, u.total - u.used};
+    };
+    syncRequest.internalStorage = sample(false);
+    syncRequest.sdStorage = sample(true);
+    syncRequest.hasStorage = true;
+    const auto policy=volumes::gamePolicy();
+    syncRequest.available = policy==volumes::GamePolicy::Ask ? 0 :
+                            (policy==volumes::GamePolicy::SD ? syncRequest.sdStorage : syncRequest.internalStorage).free;
     auto result = runIdentity(syncSlot, syncRequest);
     Locked l;
     syncResult = std::move(result);
@@ -650,6 +672,7 @@ void step() {
     return;
   }
   bool want_scan, want_join, want_forget, want_check, want_install, want_store;
+  auto destination = volumes::Destination::DeviceDefault;
   std::string join_ssid, join_pass, want_game, want_detail, want_remote;
   uint32_t page = 0, token = 0, detail_token = 0;
   {
@@ -665,6 +688,7 @@ void step() {
     want_detail.swap(g_detail_request); detail_token = g_detail_token;
     want_remote.swap(g_remote_request);
     want_game.swap(g_want_game);
+    std::swap(destination, g_game_destination);
     join_ssid.swap(g_join_ssid);
     join_pass.swap(g_join_pass);
     g_want_scan = g_want_join = g_want_forget = g_want_check = g_want_install = g_want_store = false;
@@ -775,7 +799,7 @@ void step() {
       if (g_detail_request.empty()) g_detail_request.swap(want_detail);
       if (g_remote_request.empty()) g_remote_request.swap(want_remote);
       g_want_install |= want_install;
-      if (g_want_game.empty()) g_want_game.swap(want_game);
+      if (g_want_game.empty()) { g_want_game.swap(want_game); std::swap(destination, g_game_destination); }
       return;
     }
   }
@@ -800,7 +824,7 @@ void step() {
       s.remote_detail_loading = false;
     });
   }
-  if (!want_game.empty()) doInstallGame(want_game);
+  if (!want_game.empty()) doInstallGame(want_game, destination);
   if (want_install) doInstall();
   if (want_install || want_check || want_store || !want_game.empty() ||
       ns != hal::net::State::Connected || !hal::net::timeValid()) return;
@@ -826,13 +850,33 @@ void task(void *) {
 }
 }  // namespace
 
-void downloadJava(const std::string &url, const std::string &body, identity::Reply &out,
+void downloadPackage(const std::string &url, const std::string &body, identity::Reply &out,
                   const std::vector<uint8_t> &icon) {
+  if (out.operation != "test" &&
+      (out.operation != "import" || !imported::validId(out.importRuntime, out.game))) {
+    out.status = 422;
+    return;
+  }
+  if (out.operation == "import" && out.destination != volumes::Destination::DeviceDefault) {
+    hal::Fs *dst = nullptr;
+    if (const auto why = volumes::selectInstall(volumes::Games, imported::packagePath(out.importRuntime,out.game), out.destination, dst)) {
+      out.status = 409; out.code = why; return;
+    }
+    // This ceiling is on private transfer bytes, not a promise that a given
+    // runtime can launch a 128 MiB package. Keep Java's tighter contract.
+    if (!out.packageBytes || out.packageBytes > 128u*1024*1024 ||
+        (out.importRuntime == imported::Runtime::JavaMe && out.packageBytes > (4u<<20)+4096)) {
+      out.status=422; out.code="package size unsupported"; return;
+    }
+    if (auto why = volumes::capacity(*dst, out.packageBytes); !why.empty()) {
+      out.status=507; out.code=why; return;
+    }
+  }
   struct Download { identity::Reply &reply; const std::vector<uint8_t> &icon; } download{out, icon};
   out.status = hal::net::postStream(url.c_str(), body, [](void *ctx, uint32_t size, hal::net::Reader read, void *stream) {
     auto &job = *static_cast<Download *>(ctx);
     auto &reply = job.reply;
-    if (!size) return 422;
+    if (!size || (reply.packageBytes && size != reply.packageBytes)) return 422;
     struct Transfer {
       hal::net::Reader read;
       void *stream;
@@ -862,18 +906,15 @@ void downloadJava(const std::string &url, const std::string &body, identity::Rep
       if (flash.writeStreamAtomic("/.test.arc", size, receive, &transfer)) return 200;
       return transfer.interrupted ? 0 : 507;
     }
-    auto &fs = volumes::target(volumes::Games, "/games/" + reply.game + ".j2p");
-    if (!fs.mounted()) return 507;
-    uint64_t need = uint64_t(fs.usedBytes()) + size + 8192;
-    if (need > fs.totalBytes()) {
-      reply.code = "need:" + std::to_string(need - fs.totalBytes());
-      return 507;
-    }
-    using j2me_host::Install;
     const auto title = [](const char *name) {
       edit([&](Status &s) { s.package_title = name; });
     };
-    switch (j2me_host::installPackage(size, receive, &transfer, reply.game.c_str(), title, job.icon)) {
+    using imported::Install;
+    const auto installed = imported::install(reply.importRuntime, size, receive, &transfer,
+                                              {reply.game.c_str(), title, &job.icon, 8192, reply.destination});
+    if (installed.status == Install::NoRoom)
+      reply.code = "need:" + std::to_string(installed.missing);
+    switch (installed.status) {
       case Install::Ok: return 200;
       case Install::Interrupted: return 0;
       case Install::Invalid: return 422;
@@ -977,9 +1018,10 @@ void storeRemoteDetail(const std::string &id) {
   g_st.remote_detail.reset();
   g_st.remote_detail_loading = !id.empty();
 }
-void storeInstall(const std::string &id) {
+void storeInstall(const std::string &id, volumes::Destination destination) {
   Locked l;
   g_want_game = id;
+  g_game_destination = destination;
   g_st.job = Job::Downloading;
   g_st.job_id = id;
   g_st.job_progress = 0;

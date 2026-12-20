@@ -110,6 +110,24 @@ void storeRefresh() {
   storePage(1);
 }
 void storeInstall(const char *id) { request(Op::StoreInstall, id); }
+int gamesStoragePolicy() {
+  engine::CriticalGameCall guard;
+  return bridge().gamePolicy();
+}
+int setGamesStoragePolicy(uint32_t policy) {
+  engine::CriticalGameCall guard;
+  return bridge().call(Op::SetGamePolicy, policy);
+}
+uint32_t storeGameTargets(const char *id) {
+  if (!id) return 0;
+  engine::CriticalGameCall guard;
+  return uint32_t(bridge().call(Op::StoreGameTargets, 0, false, id));
+}
+int storeInstallTo(const char *id, uint32_t target) {
+  if (!id) return 0;
+  engine::CriticalGameCall guard;
+  return bridge().call(Op::StoreInstallTo, target, false, id);
+}
 
 // ---- the console itself. Each g_* below keeps the strings of its last status alive.
 template <class T> T *held(std::shared_ptr<T> &keep, std::shared_ptr<T> next) {
@@ -256,6 +274,10 @@ int game(uint32_t i, ArcGame *out) {
   *out = ArcGame{g.entry.id.c_str(), g.entry.title.c_str(), g.entry.author.c_str(), g.entry.missing.c_str(),
                  g.icon.empty() ? nullptr : g.icon.data(), g.entry.version, g.entry.size, g.entry.save_bytes};
   return 1;
+}
+uint32_t gameRuntime(uint32_t i) {
+  if (!g_games || i < g_games->first || i - g_games->first >= g_games->list.size()) return ARC_GAME_RUNTIME_NATIVE;
+  return g_games->list[i - g_games->first].entry.runtime;
 }
 int gameDelete(const char *id) { return callText(Op::GameDelete, id); }
 int gameEraseSaves(const char *id) { return callText(Op::GameErase, id); }
@@ -416,6 +438,11 @@ void open(uint32_t permissions) {
   g_api.launch_argument = launchArgument;
   g_api.ui = &arc::ui::firmwareApi();
   g_api.store_driver = storeDriver;
+  g_api.game_runtime = gameRuntime;
+  g_api.game_storage_policy = gamesStoragePolicy;
+  g_api.game_storage_set_policy = setGamesStoragePolicy;
+  g_api.store_game_targets = storeGameTargets;
+  g_api.store_install_to = storeInstallTo;
   g_active = true;
 }
 

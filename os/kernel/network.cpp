@@ -22,6 +22,7 @@
 #include "kernel/loader/loader.h"
 #include "kernel/loader/sha512.h"
 #include "kernel/update/manifest.h"
+#include "kernel/netdiag.h"
 
 #ifndef ARCLET_VERSION
 #define ARCLET_VERSION "0.0.0"
@@ -156,6 +157,7 @@ bool toBuffer(void *ctx, const uint8_t *d, size_t n) {
 bool waitForTime() {
   const uint32_t t0 = hal::millis();
   const bool had = hal::net::timeValid();
+  if (!had) netdiag::event("time", "sntp_wait", 0);
   // The first SNTP request right after joining is often lost, and lwIP asks again only
   // after 15 s: ask again sooner.
   uint32_t next_ask = 3000;
@@ -171,7 +173,9 @@ bool waitForTime() {
     }
   }
   if (!had && hal::net::timeValid()) hal::log("[net] network time after %u ms\n", unsigned(hal::millis() - t0));
-  return hal::net::timeValid();
+  const bool ready = hal::net::timeValid();
+  if (!had) netdiag::end("time", ready ? "sntp_ready" : "sntp_timeout", t0, ready ? 0 : -1);
+  return ready;
 }
 
 void fail(const std::string &why) {
@@ -708,6 +712,7 @@ void step() {
   if (hal::net::state() == hal::net::State::Off && !saved.empty() &&
       (!g_retry_pending || hal::millis() - g_failed_at >= kRetryMs)) {
     g_retry_pending = false;
+    netdiag::event("boot", "link_start", 0);
     join(saved, hal::kv::getStr("wifi_pass", ""));
   }
   if (!g_radio) {
@@ -742,6 +747,7 @@ void step() {
     const uint32_t now = hal::millis();
     if (!was) {
       hal::log("[net] connected to '%s', %s\n", saved.c_str(), ip.c_str());
+      netdiag::end("boot", "link_ready", g_connect_started);
       service.resume(now);
     }
     const bool time_valid = hal::net::timeValid();
@@ -757,6 +763,7 @@ void step() {
   } else if (ns == hal::net::State::Failed ||
              (ns == hal::net::State::Connecting &&
               hal::millis() - g_connect_started >= kConnectTimeoutMs)) {
+    netdiag::end("boot", "link_failed", g_connect_started, int(ns));
     hal::log("[net] could not join '%s'\n", saved.c_str());
     radioOff();
     g_retry_pending = true;
@@ -766,7 +773,10 @@ void step() {
 
   if (want_check) {
     if (g_initial_sync == InitialSync::Update) g_initial_sync = InitialSync::Done;
+    const uint32_t began = netdiag::start();
+    netdiag::event("worker", "update_start", 0);
     doCheck();
+    netdiag::end("worker", "update_end", began);
   }
   {
     Locked l;
@@ -779,7 +789,12 @@ void step() {
       return;
     }
   }
-  if (want_store) doStore(page, token);
+  if (want_store) {
+    const uint32_t began = netdiag::start();
+    netdiag::event("worker", "store_start", 0);
+    doStore(page, token);
+    netdiag::end("worker", "store_end", began);
+  }
   if (!want_detail.empty()) {
     auto entry = std::make_shared<store::Entry>();
     if (hal::net::state() != hal::net::State::Connected || !waitForTime() || !fetchDetail(want_detail, *entry, true))
@@ -812,8 +827,12 @@ void step() {
     auto_check = g_initial_sync == InitialSync::Update;
     if (auto_check) g_initial_sync = InitialSync::Done;
   }
-  if (auto_check) doCheck();
-  else service.poll(hal::millis());
+  if (auto_check) {
+    const uint32_t began = netdiag::start();
+    netdiag::event("worker", "update_start", 0);
+    doCheck();
+    netdiag::end("worker", "update_end", began);
+  } else service.poll(hal::millis());
 }
 
 void task(void *) {
@@ -1011,7 +1030,9 @@ bool begin() {
   g_step_lock = hal::mutexNew();
   g_st.ssid = configuredNetwork();
   g_st.saved = !g_st.ssid.empty();
-  return g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
+  const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
+  netdiag::event("boot", "network_ready", 0, ready ? 0 : -1);
+  return ready;
 }
 
 Status status() {

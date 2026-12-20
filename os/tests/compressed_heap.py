@@ -163,7 +163,7 @@ def main():
     for name in args.profile or PROFILES_TO_TEST:
         profile = PROFILES[name]
         with emulator(str(args.qemu.resolve()), True, "compressed-heap", profile,
-                      isolated=True, filesystem=filesystem(profile, packages, args.mklittlefs)) as (conn, proc):
+                      isolated=True, local_firmware=True, filesystem=filesystem(profile, packages, args.mklittlefs)) as (conn, proc):
             assert studio_reply(conn, proc, 120) == f"ready {profile.env}".encode()
             for mode in packages:
                 measure(conn, proc, profile, mode, expected, len(data) // SPRITE_BYTES * 4)

@@ -9,20 +9,17 @@ on:
       changes_uk:
         description: Що змінилось (українською)
         required: false
-      publish:
-        description: Publish Studio S3 prerelease and advance its OTA channel
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-studio-s3
+  group: ios-open-hal-guest
   cancel-in-progress: false
 
 jobs:
   package:
+    if: github.repository == 'ostapyrih/Arclet' && github.ref_name == 'ios-studio-029-open-hal'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -34,14 +31,36 @@ jobs:
           python-version: "3.12"
       - name: Prepare pinned SDK and Studio sources
         run: ./arclet bootstrap-toolchain
-      - uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: pio-studio-s3-${{ runner.os }}-${{ hashFiles('platformio.ini', 'os/port/esp32/emulator.ini', 'CMakeLists.txt', 'os/sdkconfig.*') }}
       - name: Install PlatformIO and run packager tests
         run: |
           python -m pip install platformio pillow
           python os/tests/studio_release_test.py
+      - name: Install pinned producer packages and rebuild the Studio-only Xtensa HAL
+        run: |
+          set -euo pipefail
+          # env:studio-s3 inherits the package set of kodeck-v05. This installs tools only.
+          # Do not let the moving /stable tag pick different framework headers.
+          python - <<'PYCODE'
+          from pathlib import Path
+          path = Path("platformio.ini")
+          data = path.read_text()
+          old = "/releases/download/stable/platform-espressif32.zip"
+          if data.count(old) != 1:
+              raise SystemExit("Unexpected platform URL")
+          path.write_text(data.replace(old, "/releases/download/61.04.00/platform-espressif32.zip"))
+          PYCODE
+          pio pkg install -e kodeck-v05
+          git init -q "$RUNNER_TEMP/xtensa-hal"
+          git -C "$RUNNER_TEMP/xtensa-hal" fetch -q --depth=1 https://github.com/foss-xtensa/xtensa-hal.git b014610edd0096a0fbba4adbbbe124aa0d4a9158
+          root="$HOME/.platformio/packages"
+          fw="$root/framework-espidf"
+          version() { jq -er .version "$1"; }
+          version "$fw/package.json" | grep -Eq '^3[.]60101([.]0)?$'
+          jq -er .version "$root/toolchain-xtensa-esp-elf/package.json" | grep -Fxq '15.2.0+20251204'
+          archive="$fw/components/xtensa/esp32s3/libxt_hal.a"
+          test "$(git hash-object "$archive")" = c4554e93e872304ca5d9ac01e26533760791182c
+          python os/tools/rebuild-studio-xtensa-hal.py --upstream "$RUNNER_TEMP/xtensa-hal" --idf "$fw" --bin "$root/toolchain-xtensa-esp-elf/bin" --output "$archive"
+          echo "ec695bcf41b70c6864b2f151382301eea2161b0ef4f8957dc1f17166a5f3b35c  $archive" | sha256sum --strict -c -
       - name: Build signed virtual firmware and factory images
         env:
           ARCLET_RELEASE: "1"
@@ -95,68 +114,25 @@ jobs:
             --key "$keys/system.key" --cert "$keys/system.cert" --changes-en "$CHANGES_EN" \
             --changes-uk "$CHANGES_UK"
           (cd dist && sha256sum *.bin > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: studio-s3-signed-release
-          path: dist/*
-          if-no-files-found: error
-
-  publish:
-    needs: package
-    if: inputs.publish && github.repository == 'ostapyrih/Arclet' && github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: studio-s3-signed-release
-          path: dist
-      - name: Publish immutable version then advance the Studio channel
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHANGES_EN: ${{ inputs.changes_en }}
-          CHANGES_UK: ${{ inputs.changes_uk }}
+      - name: Verify the exact archive and signed guest link closure
         run: |
           set -euo pipefail
-          (cd dist && sha256sum --strict -c SHA256SUMS)
-          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' dist/firmware.json)
-          tag="studio-s3-v$version"
-          pointer=studio-s3
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          has_pointer=0
-          if grep -Fxq "$pointer" <<< "$releases"; then
-            has_pointer=1
-            gh release view "$pointer" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
-              --jq '.isPrerelease and (.isDraft | not)' | grep -Fxq true
-            previous=$(mktemp -d)
-            gh release download "$pointer" -R "$GITHUB_REPOSITORY" -p firmware.json -D "$previous"
-            # Never move stable OTA backward; allow repair of the same version.
-            python3 -c 'import json,sys; parts=lambda s:tuple(map(int,s.split("."))); old=json.load(open(sys.argv[1]))["version"]; sys.exit(0 if parts(sys.argv[2]) >= parts(old) else "Studio OTA cannot move backward")' \
-              "$previous/firmware.json" "$version"
-          fi
-          printf '%s\n\n%s\n' "$CHANGES_EN" "$CHANGES_UK" > notes.md
-          if grep -Fxq "$tag" <<< "$releases"; then
-            # A previous run may have created the release but failed to advance the pointer.
-            # Reuse its signed bytes; do not replace any immutable asset.
-            gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish \
-              | jq -e --arg sha "$GITHUB_SHA" '.isPrerelease and (.isDraft | not) and .targetCommitish == $sha' >/dev/null
-            existing=$(mktemp -d)
-            gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$existing"
-            (cd "$existing" && sha256sum --strict -c SHA256SUMS)
-            diff -q <(jq -S '{format,version,abi,images,factory}' dist/firmware.json) \
-              <(jq -S '{format,version,abi,images,factory}' "$existing/firmware.json")
-            cp "$existing"/firmware.json{,.sig} dist/
-          else
-            gh release create "$tag" dist/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --prerelease --latest=false --title "Studio S3 $version" --notes-file notes.md
-          fi
-          # Stable firmware.json points only to immutable assets on the versioned release.
-          if (( has_pointer )); then
-            gh release upload "$pointer" dist/firmware.json dist/firmware.json.sig \
-              -R "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$pointer" dist/firmware.json dist/firmware.json.sig \
-              -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Studio S3 OTA channel" --notes "Signed pointer to the current Studio S3 release. Not for physical boards."
-          fi
+          mkdir -p evidence
+          root="$HOME/.platformio/packages"
+          prefix="$root/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf"
+          build=".pio/studio-build/studio-s3"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$GITHUB_SHA^")" = e926b7759a141642e2d045b11639492321e220b3
+          python3 os/tools/verify-studio-xtensa-hal.py --map "$build/firmware.map" --elf "$build/firmware.elf" --ar "$prefix-ar" --readelf "$prefix-readelf" --archive "$root/framework-espidf/components/xtensa/esp32s3/libxt_hal.a" > evidence/hal-closure.json
+          python3 os/tools/collect_studio_link_evidence.py --build-dir "$build" --factory dist/factory-studio-s3.bin --expected-factory-sha256 "$(sha256sum dist/factory-studio-s3.bin | cut -d' ' -f1)" --manifest dist/firmware.json --source-commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" > evidence/device-link.json
+          python3 os/tools/collect-ios-guest-sources.py --project "$PWD" --packages "$root" --build "$build" --upstream "$RUNNER_TEMP/xtensa-hal" --output evidence/guest-source-and-notices
+          # Print digest-only evidence; default public-run logs contain no package payload.
+          jq -e '.version == "0.2.9"' dist/firmware.json >/dev/null
+          (
+            cd dist
+            LC_ALL=C zip -q -X "$RUNNER_TEMP/studio-s3-signed-release.zip" SHA256SUMS factory-studio-s3.bin firmware-studio-s3.bin firmware.json firmware.json.sig
+            sha256sum firmware.json factory-studio-s3.bin
+          )
+          sha256sum "$RUNNER_TEMP/studio-s3-signed-release.zip"
+      # Intentionally no IPA, no public binary export and no OTA/channel change.
+      # Select the actual authorized firmware artifact destination before dispatch.

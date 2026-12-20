@@ -1,0 +1,3 @@
+# Studio S3 uses the OpenETH virtual NIC, not the physical ESP32-S3 radios.
+# Phone controllers reach the guest over the existing host input adapter.
+CONFIG_APP_NO_BLOBS=y

@@ -9,6 +9,14 @@ on:
       changes_uk:
         description: Що змінилось (українською)
         required: false
+      publish_reviewed_guest:
+        type: boolean
+        default: false
+        description: Publish only the already reviewed, immutable Studio S3 0.2.9 guest release; never change OTA
+      guest_review_reference:
+        type: string
+        required: false
+        description: Review reference specifically approving this public Studio S3 guest and source/notice closure
 
 permissions:
   contents: read
@@ -19,6 +27,8 @@ concurrency:
 
 jobs:
   package:
+    permissions:
+      contents: write
     if: github.repository == 'ostapyrih/Arclet' && github.ref_name == 'ios-studio-029-open-hal'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -26,6 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -122,7 +133,12 @@ jobs:
           prefix="$root/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf"
           build=".pio/studio-build/studio-s3"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse "$GITHUB_SHA^")" = e926b7759a141642e2d045b11639492321e220b3
+          base=e926b7759a141642e2d045b11639492321e220b3
+          git merge-base --is-ancestor "$base" "$GITHUB_SHA"
+          if git diff --name-only "$base..$GITHUB_SHA" | grep -Exv '[.]github/workflows/release-studio-s3[.]yml|os/port/esp32/firmware/idf_component[.]yml|os/sdkconfig[.]studio-s3|os/tools/(collect-ios-guest-sources|collect_studio_link_evidence|rebuild-studio-xtensa-hal|verify-studio-xtensa-hal)[.]py'; then
+            echo 'Unexpected guest source changes' >&2
+            exit 1
+          fi
           python3 os/tools/verify-studio-xtensa-hal.py --map "$build/firmware.map" --elf "$build/firmware.elf" --ar "$prefix-ar" --readelf "$prefix-readelf" --archive "$root/framework-espidf/components/xtensa/esp32s3/libxt_hal.a" > evidence/hal-closure.json
           python3 os/tools/collect_studio_link_evidence.py --build-dir "$build" --factory dist/factory-studio-s3.bin --expected-factory-sha256 "$(sha256sum dist/factory-studio-s3.bin | cut -d' ' -f1)" --manifest dist/firmware.json --source-commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" > evidence/device-link.json
           python3 os/tools/collect-ios-guest-sources.py --project "$PWD" --packages "$root" --build "$build" --upstream "$RUNNER_TEMP/xtensa-hal" --output evidence/guest-source-and-notices
@@ -134,5 +150,74 @@ jobs:
             sha256sum firmware.json factory-studio-s3.bin
           )
           sha256sum "$RUNNER_TEMP/studio-s3-signed-release.zip"
-      # Intentionally no IPA, no public binary export and no OTA/channel change.
-      # Select the actual authorized firmware artifact destination before dispatch.
+      - name: Reject radio blobs and verify ordinary device trust
+        if: inputs.publish_reviewed_guest
+        run: |
+          set -euo pipefail
+          grep -Fxq 'CONFIG_APP_NO_BLOBS=y' sdkconfig.studio-s3
+          grep -Fxq 'CONFIG_ETH_USE_OPENETH=y' sdkconfig.studio-s3
+          python3 - <<'PYCODE'
+          import json
+          from pathlib import Path
+          evidence = json.loads(Path("evidence/device-link.json").read_bytes())
+          def external(part):
+              return {v for v in evidence[part]["observed_nonempty_allocated_section_contributions"] if not v.startswith("idf-built:")}
+          allowed = {"external:libc.a", "external:libgcc.a", "external:libstdc++.a",
+                     "idf-prebuilt:xtensa/libxt_hal.a"}
+          app = evidence["app"]
+          unapproved = [a for a in app["archive_members_selected"] if a.startswith("idf-prebuilt:") and a != "idf-prebuilt:xtensa/libxt_hal.a"]
+          if external("app") != allowed or external("bootloader") or unapproved:
+              raise SystemExit("Linked archive closure differs from radio-free reviewed specimen; no publish")
+          for item in ("idf-built:joltwallet__littlefs/libjoltwallet__littlefs.a",
+                       "idf-built:esp_eth/libesp_eth.a", "idf-built:lwip/liblwip.a",
+                       "idf-built:mbedtls/libmbedtls.a"):
+              if item not in app["observed_nonempty_allocated_section_contributions"]:
+                  raise SystemExit("Expected storage/network component missing: " + item)
+          assert evidence["app"]["idf_version"] == "6.1.1"
+          PYCODE
+          verifier="$RUNNER_TEMP/stage-studio-factory.py"
+          curl -fsSL --retry 2 --max-filesize 65536 'https://raw.githubusercontent.com/ostapyrih/Arclet-iOS/b5191e36da85d42c9c0ae11aa2856500c062e8e0/tools/stage-studio-factory.py' -o "$verifier"
+          echo "f4ba1e3246af54fe809bbd963a0c176348ea5f311f9427fd6ba78a8b0bf702c1  $verifier" | sha256sum --strict -c -
+          python3 "$verifier" --archive "$RUNNER_TEMP/studio-s3-signed-release.zip" --manifest-sha256 "$(sha256sum dist/firmware.json | cut -d' ' -f1)" --output "$RUNNER_TEMP/verified-factory.bin"
+          cmp "$RUNNER_TEMP/verified-factory.bin" dist/factory-studio-s3.bin
+      - name: Assemble matching guest sources and receipts
+        if: inputs.publish_reviewed_guest
+        env:
+          REVIEW: ${{ inputs.guest_review_reference }}
+        run: |
+          set -euo pipefail
+          test -n "$REVIEW"
+          evidence="$RUNNER_TEMP/guest-corresponding-evidence"
+          mkdir -p "$evidence"
+          # The Arclet OS tree includes separately licensed games. Never bundle those directories.
+          git archive --format=tar --prefix=arclet-os/ "$GITHUB_SHA" LICENSE LICENSING.md CMakeLists.txt platformio.ini toolchain.lock.json arclet .github/workflows/release-studio-s3.yml apps drivers engine os third_party | tar -xf - -C "$evidence"
+          mkdir -p "$evidence/arclet-os/keys/publishers" "$evidence/arclet-os/games"
+          git ls-tree -r --name-only "$GITHUB_SHA" keys | while read -r path; do
+            case "$path" in
+              *.pub|*.cert) git show "$GITHUB_SHA:$path" > "$evidence/arclet-os/$path" ;;
+              *) echo 'Unreviewed tracked key-directory member' >&2; exit 1 ;;
+            esac
+          done
+          cp -a evidence/. "$evidence/"
+          cp -a build/toolchain "$evidence/"
+          cp -a managed_components/joltwallet__littlefs "$evidence/"
+          printf '%s\n' "$REVIEW" > "$evidence/public-guest-review-reference.txt"
+          printf '%s\n' "Arclet source commit: $GITHUB_SHA" "Official run: $GITHUB_RUN_ID"             'Espressif IDF 6.1.1 + submodules: https://github.com/pioarduino/esp-idf/tree/01568e1bd7eb406a5378acc693d44ffe4cd14940'             'Espressif compiler and runtime recipes: https://github.com/espressif/crosstool-NG/releases/tag/esp-15.2.0_20251204'             'PlatformIO runtime packages: https://github.com/pioarduino/platform-espressif32/releases/tag/61.04.00'             > "$evidence/PRODUCER.txt"
+          tar -czf "$RUNNER_TEMP/studio-s3-029-source-and-evidence.tar.gz" -C "$evidence" .
+      - name: Publish reviewed immutable guest release only
+        if: inputs.publish_reviewed_guest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=studio-s3-v0.2.9
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$existing"; then
+            echo 'Versioned guest release already exists; never replace it.' >&2
+            exit 1
+          fi
+          cd "$RUNNER_TEMP"
+          sha256sum studio-s3-signed-release.zip studio-s3-029-source-and-evidence.tar.gz > Studio-S3-SHA256SUMS
+          cp "$GITHUB_WORKSPACE/evidence/device-link.json" Studio-S3-device-link.json
+          cp "$GITHUB_WORKSPACE/evidence/hal-closure.json" Studio-S3-hal-closure.json
+          gh release create "$tag" studio-s3-signed-release.zip studio-s3-029-source-and-evidence.tar.gz             Studio-S3-SHA256SUMS Studio-S3-device-link.json Studio-S3-hal-closure.json             "$GITHUB_WORKSPACE/dist/firmware.json" "$GITHUB_WORKSPACE/dist/firmware.json.sig"             "$GITHUB_WORKSPACE/dist/factory-studio-s3.bin" "$GITHUB_WORKSPACE/dist/firmware-studio-s3.bin"             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false             --title 'Studio S3 0.2.9 (iPhone guest)'             --notes 'Signed, versioned Studio S3 guest for the emulator. No change to stable OTA or physical boards.'

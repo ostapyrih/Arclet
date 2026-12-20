@@ -530,6 +530,25 @@ void doInstallGame(const std::string &id) {
   });
 }
 
+#if defined(ARCLET_STUDIO_S3)
+// A system-catalog refresh races the launcher's explicit Store install after
+// first sync. If the already accepted, signed system catalog has a usable
+// entry, install first and then run the queued refresh in this same pass.
+template <class Install, class Refresh>
+void runStudioStoreFront(std::string &wanted, uint32_t page, const store::Catalog *catalog,
+                         bool online, uint8_t arch, uint32_t system, Install install, Refresh refresh) {
+  if (page == 0 && wanted == "store" && online && catalog && !catalog->signer.empty()) {
+    const auto *entry = catalog->find(wanted);
+    if (entry && entry->system && !entry->driver && entry->size &&
+        !store::systemMisfit(*entry, arch, system)) {
+      install(wanted);
+      wanted.clear();
+    }
+  }
+  refresh();
+}
+#endif
+
 // ---- the task
 
 // Protected queue/control live under g_lock. The network task is the sole
@@ -850,11 +869,29 @@ void step() {
     return;
   }
   if (want_store) {
-    noteInstallBlock(InstallBlock::Catalog);
-    const uint32_t began = netdiag::start();
-    netdiag::event("worker", "store_start", 0);
-    doStore(page, token);
-    netdiag::end("worker", "store_end", began);
+    const auto refresh = [&] {
+      noteInstallBlock(InstallBlock::Catalog);
+      const uint32_t began = netdiag::start();
+      netdiag::event("worker", "store_start", 0);
+      doStore(page, token);
+      netdiag::end("worker", "store_end", began);
+    };
+#if defined(ARCLET_STUDIO_S3)
+    if (page == 0 && want_game == "store" && ns == hal::net::State::Connected &&
+        hal::net::timeValid()) {
+      // Snapshot only the immutable, verified system catalog; do not hold
+      // g_lock over either network operation.
+      std::shared_ptr<const store::Catalog> catalog;
+      {
+        Locked l;
+        catalog = g_st.catalog;
+      }
+      runStudioStoreFront(want_game, page, catalog.get(), true, uint8_t(hal::arch()),
+                          update::parseVersion(version()), doInstallGame, refresh);
+    } else refresh();
+#else
+    refresh();
+#endif
   }
   if (!want_detail.empty()) {
     noteInstallBlock(InstallBlock::Detail);

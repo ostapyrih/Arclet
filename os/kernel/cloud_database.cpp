@@ -125,6 +125,16 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
   }
 }
 
+// Method zero is reserved for a kernel-only lease check. The game ABI
+// rejects it in begin(), and no collection is accessed during this step.
+bool Queue::preflight() {
+  if (!tracing() || scope_.job || !scope_.allowDatabase || phase_ != Phase::Idle) return false;
+  request_ = {};
+  files_ = false;
+  phase_ = Phase::Queued;
+  return true;
+}
+
 bool Queue::take(Work &work) {
   if (phase_ != Phase::Queued || !scope_.active()) return false;
   work.scope = scope_;
@@ -140,6 +150,12 @@ bool Queue::take(Work &work) {
 void Queue::finish(Work &work, int32_t status, ArcDatabaseResult response) {
   if (!current(work)) {
     if (phase_ == Phase::Draining) phase_ = Phase::Idle;
+    return;
+  }
+  if (work.request.method == 0) {
+    status_ = status == 200 ? ARC_DATABASE_PROTOCOL : status;
+    result_ = {};
+    phase_ = Phase::Done;
     return;
   }
   const bool deleted = status == 204 && work.request.method == ARC_DATABASE_DELETE;

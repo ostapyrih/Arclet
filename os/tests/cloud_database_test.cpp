@@ -72,11 +72,13 @@ struct Cloud {
   }
 };
 
+static int launchFailure = 0;
 Response localServer(void *ctx, const Request &r, char *out, size_t cap) {
   const auto &work = *static_cast<const Work *>(ctx);
   assert(queue.current(work)); // test executes entirely locally
   if (r.method == Method::Launch) {
     ++launches;
+    if (launchFailure) return {launchFailure};
     assert(r.path == "/api/v1/id/cloud-data-launch" && r.bearer == paired);
     assert(r.body.find("\"game\":\"demo\"") != std::string::npos);
     assert(r.body.find("\"version\":256") != std::string::npos);
@@ -195,6 +197,15 @@ int main() {
   queue.stop();
   scope.developer = expectedDeveloper = true;
   queue.start(scope);
+  assert(!queue.preflight());
+  scope.studio = true;
+  queue.start(scope);
+  assert(queue.preflight() && !queue.preflight());
+  ArcLocal preflight{};
+  const auto before = requests;
+  pump();
+  assert(queue.call(ARC_OP_DATABASE_POLL,0,preflight,true)==204 && requests==before && launches==4);
+  scope.studio = false;
   assert(db.get("record","hello") == 0);
   pump();
   assert(db.poll() == 404 && launches == 4);  // new owner dev session, never reuse Store
@@ -217,6 +228,15 @@ int main() {
   assert(db.get("record","hello") == 0); pump();
   // Fixture storage isn't realm/kind scoped; JSON validation still rejects this binary data.
   assert(db.poll() == ARC_DATABASE_PROTOCOL && launches == 6);
+  scope.studio = true;
+  for (const int code : {204, 403}) {
+    queue.stop();
+    queue.start(scope);
+    launchFailure = code;
+    assert(queue.preflight());
+    pump();
+    assert(queue.call(ARC_OP_DATABASE_POLL,0,preflight,true) == (code == 204 ? ARC_DATABASE_PROTOCOL : 403));
+  }
   puts("Cloud Data Files scoped binary wire and SDK verified with synthetic transport.");
   puts("Cloud Database scoped wire + async SDK: 4096-byte CAS/read/delete, exact identity, busy, cancellation/drain, Wi-Fi loss, lease expiry, separate Development/Testers/Store launches; synthetic transport only.");
 }

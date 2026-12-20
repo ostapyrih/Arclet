@@ -62,6 +62,7 @@ constexpr const char *kUsbGamePath = "/.studio-local.arc";
 std::unique_ptr<library::Game> g_usbGame;
 std::array<uint8_t,32> g_usbGameKey{};
 bool g_usbGameHasKey = false;
+std::string g_studioDigest;
 
 const char *kButtonNames[16] = {"UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y",
                                 "L1", "R1", "L2", "R2", "START", "SELECT", "L3", "R3"};
@@ -887,15 +888,23 @@ bool startStudioGame(const std::string &id) {
 }
 
 // One acknowledged UART chunk at a time fits the console RX buffer on every board.
-bool receiveStudioGame() {
+bool receiveStudioGame(bool development = false) {
   if (!hal::consoleEnabled() || g_usbGame) return false;
-  const std::string header = consoleLine();
+  std::string header = consoleLine();
+  std::string digest;
+  if (development) {
+    if (strcmp(ARCLET_BOARD_ID, "breadboard-mono") || header.size() < 130) return false;
+    const auto pos = header.size() - 129;
+    digest = header.substr(pos + 1);
+    if (header[pos] != ' ' || !cloud_database::hex(digest, 128)) return false;
+    header.resize(pos);
+  }
   unsigned size = 0;
   char hex[65]{};
   int consumed = 0;
   const int fields = sscanf(header.c_str(), "%u %64[0-9a-f]%n", &size, hex, &consumed);
   const bool hasKey = fields == 2;
-  if (fields < 1 || !size ||
+  if ((development && !hasKey) || fields < 1 || !size ||
       (hasKey ? (strlen(hex) != 64 || size_t(consumed) != header.size()) :
                 header.find_first_not_of("0123456789") != std::string::npos)) return false;
   std::array<uint8_t,32> key{};
@@ -931,14 +940,17 @@ bool receiveStudioGame() {
   auto error = loader::Error::Truncated;
   if (received == size && fflush(file) == 0)
     error = loader::verifyInstall(file, size, caps::console(), info,
-        ARCLET_DEV_MODE ? loader::InstallSource::Normal : loader::InstallSource::LocalUsbGame,
+        ARCLET_DEV_MODE && !development ? loader::InstallSource::Normal : loader::InstallSource::LocalUsbGame,
         hasKey ? key.data() : nullptr);
   const bool closed = fclose(file) == 0;
   const std::string id = error == loader::Error::None ? info.manifest.id : "";
   bool ok = closed && error == loader::Error::None && !id.empty() &&
             id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") == std::string::npos &&
             (info.manifest.kind == ARC_KIND_GAME || loader::systemTrusted(info)) && id != "j2me";
-  if (!ARCLET_DEV_MODE && ok) {
+  if (development && ok)
+    ok = info.manifest.kind == ARC_KIND_GAME && info.signer && !strcmp(info.signer, "dev") &&
+         !info.cert_name[0] && (info.manifest.permissions & ARC_PERMIT_CLOUD_DATABASE);
+  if ((!ARCLET_DEV_MODE || development) && ok) {
     // Official firmware runs this exact USB upload once; it is not an install.
     const bool card = volumes::prefersCard(volumes::Games);
     auto &local = volumes::disk(card);
@@ -956,10 +968,11 @@ bool receiveStudioGame() {
       g_usbGame = std::move(game);
       g_usbGameKey = key;
       g_usbGameHasKey = hasKey;
+      g_studioDigest = std::move(digest);
       diagnostics::command('P');
       g_studio_launch = true;
       g_launch = id;
-      hal::log("[studio] launch %s\n", id.c_str());
+      if (!development) hal::log("[studio] launch %s\n", id.c_str());
       return true;
     }
   } else if (ok) {
@@ -1033,6 +1046,10 @@ void devCommand(int c) {
   }
 #endif
   if (c == 'I') startStudioGame(consoleLine());
+  if (c == 'V') {
+    if (!receiveStudioGame(true)) hal::log("[studio] rejected: Dev upload\n");
+    return;
+  }
   if (c == 'T' && !receiveStudioGame()) hal::log("[studio] upload failed\n");
   if (diagnostics::command(c)) return;
   input::consoleKey(c);
@@ -1185,6 +1202,8 @@ int launch(const std::string &id) {
     network::resume();
     return result;
   }
+  std::string studioDigest;
+  studioDigest.swap(g_studioDigest);
   auto usbGame = std::move(g_usbGame);
   const auto usbKey = g_usbGameKey;
   const bool usbHasKey = g_usbGameHasKey;
@@ -1195,7 +1214,7 @@ int launch(const std::string &id) {
   } cleanupUsb{usbGame.get()};
   const bool usbLaunch = hal::consoleEnabled() && usbGame && usbGame->id == id;
   const library::Game *g = usbLaunch ? usbGame.get() : library::find(id.c_str());
-  if (!g || g->incompatible) {
+  if ((!studioDigest.empty() && !usbLaunch) || !g || g->incompatible) {
     g_message = (g ? titleOf(g->manifest) : id) + " " + launcher::uiText(settings::get().language, launcher::S_LOAD_FAILED);
     return -1;
   }
@@ -1379,7 +1398,29 @@ int launch(const std::string &id) {
     g_open_app = id;
     background = [] { g_host.runBackground(g_open_app); };
   }
-  if (databaseScope.active()) network::startDatabase(databaseScope);
+  if (!studioDigest.empty()) {
+    char actual[129]{};
+    constexpr char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof databaseScope.digest; ++i) {
+      actual[2*i] = digits[databaseScope.digest[i] >> 4];
+      actual[2*i+1] = digits[databaseScope.digest[i] & 15];
+    }
+    databaseScope.studio = true;
+    databaseScope.allowFiles = false;
+    const bool started = usbLaunch && databaseScope.developer && databaseScope.allowDatabase &&
+                         !databaseScope.job && studioDigest == actual && network::startDatabase(databaseScope);
+    const int32_t status = started ? network::verifyStudioDatabase() : ARC_DATABASE_UNAVAILABLE;
+    if (status != 204) {
+      if (started) network::stopDatabase();
+      hal::log("[studio] denied %ld\n", long(status));
+      if (driver.entry) { engine::render3dDetach(); loader::unload(driver); }
+      loader::unload(m);
+      network::resume();
+      return -1;
+    }
+    hal::log("[studio] verified %s %lu %s %d\n", id.c_str(), (unsigned long)databaseScope.version,
+             actual, databaseScope.slot);
+  } else if (databaseScope.active()) network::startDatabase(databaseScope);
 #ifndef ARCLET_STUDIO_QEMU
   bindServices(m,settings::get().players.active);
 #endif
@@ -1505,6 +1546,7 @@ void setup() {
     hal::log("[studio] memory: flash=%u psram=%u\n", unsigned(hal::flashSize()),
              unsigned(hal::memInfo().psram_total));
 #endif
+    if (!strcmp(ARCLET_BOARD_ID, "breadboard-mono")) hal::log("[dev] database-v1\n");
     hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
   }
 }
@@ -1534,6 +1576,7 @@ void loop() {
   if (id == kStudioHome) {
     if (g_usbGame) volumes::disk(g_usbGame->card).remove(g_usbGame->path.c_str());
     g_usbGame.reset();
+    g_studioDigest.clear();
     g_usbGameHasKey = false;
     g_studio_launch = false;
     return;

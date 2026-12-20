@@ -1361,6 +1361,31 @@ bool startDatabase(const cloud_database::Scope &scope) {
   return true;
 }
 
+int32_t verifyStudioDatabase() {
+  // Wi-Fi may still be joining after the serial reset. The network task owns
+  // all TLS and credentials. Only the launcher waits for the lease.
+  const uint32_t started = hal::millis();
+  while (hal::net::state() != hal::net::State::Connected || !hal::net::timeValid()) {
+    if (hal::millis() - started >= 15000) return ARC_DATABASE_OFFLINE;
+    hal::delayMs(50);
+  }
+  {
+    Locked lock;
+    if (g_paused || !database.preflight()) return ARC_DATABASE_UNAVAILABLE;
+  }
+  ArcLocal reply{};
+  while (hal::millis() - started < 25000) {
+    {
+      Locked lock;
+      if (g_paused || !database.validAt(hal::micros64())) return ARC_DATABASE_UNAVAILABLE;
+      const auto code = database.call(ARC_OP_DATABASE_POLL, 0, reply, true);
+      if (code) return code;
+    }
+    hal::delayMs(20);
+  }
+  return ARC_DATABASE_OFFLINE;
+}
+
 void stopDatabase() {
   if (!g_lock) return;
   Locked lock;
@@ -1378,7 +1403,21 @@ int32_t databaseCall(int32_t op, uint32_t arg, ArcLocal *message) {
   const bool online = hal::net::state() == hal::net::State::Connected && hal::net::timeValid();
   Locked lock;
   if (g_paused || !database.validAt(hal::micros64())) return ARC_DATABASE_UNAVAILABLE;
-  return database.call(op,arg,*message,online);
+  const auto result = database.call(op,arg,*message,online);
+  if (database.tracing() && hal::consoleEnabled()) {
+    if (op == ARC_OP_DATABASE_BEGIN && message->size == sizeof(ArcDatabaseRequest)) {
+      ArcDatabaseRequest req{};
+      memcpy(&req, message->data, sizeof req);
+      hal::log("[studio-db] begin %u %u\n", unsigned(req.method), unsigned(req.length));
+    }
+    if (op == ARC_OP_DATABASE_CANCEL || result < 0 || (op == ARC_OP_DATABASE_POLL && result)) {
+      ArcDatabaseResult reply{};
+      if (op == ARC_OP_DATABASE_POLL && result == 200 && message->size == sizeof reply)
+        memcpy(&reply, message->data, sizeof reply);
+      hal::log("[studio-db] end %ld %u\n", long(op == ARC_OP_DATABASE_CANCEL ? ARC_DATABASE_CANCELLED : result), unsigned(reply.length));
+    }
+  }
+  return result;
 }
 
 void checkUpdate() {

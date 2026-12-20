@@ -83,7 +83,11 @@ Response transact(Work &work, std::string_view installation, std::string_view de
                                       deviceSession, body}, reply.data(), reply.size());
     erase(body);
     if (!wire.current(wire.ctx)) { erase(reply); return {ARC_DATABASE_CANCELLED}; }
-    if (result.status != 200) { erase(reply); return {result.status}; }
+    if (result.status != 200) {
+      erase(reply);
+      // A successful HTTP status without a credential must never pass preflight.
+      return {result.status >= 200 && result.status < 300 ? ARC_DATABASE_PROTOCOL : result.status};
+    }
     if (result.length == 0 || result.length > reply.size()) { erase(reply); return {ARC_DATABASE_PROTOCOL}; }
     reply.resize(result.length);
     if (!takeLease(reply, lease, work.launch, started)) return {ARC_DATABASE_PROTOCOL};
@@ -91,6 +95,8 @@ Response transact(Work &work, std::string_view installation, std::string_view de
   }
   if (!wire.current(wire.ctx)) return {ARC_DATABASE_CANCELLED};
   if (wire.now(wire.ctx) >= lease.expiresUs) { lease.clear(); return {401}; }
+  if (work.request.method == 0)
+    return {work.scope.studio && work.scope.developer && !work.scope.job && !work.files ? 204 : ARC_DATABASE_INVALID};
   const auto &r = work.request;
   std::string path(work.files ? "/api/v1/cloud-data/files/" : "/api/v1/cloud-data/database/");
   path += r.collection;

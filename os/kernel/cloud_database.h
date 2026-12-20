@@ -24,6 +24,7 @@ struct Scope {
   int slot = -1;
   bool allowDatabase = false, allowFiles = false;
   bool developer = false;  // kernel classification, not a game manifest option
+  bool studio = false;  // explicit USB Database launch only
   bool active() const { return slot >= 0 && game[0] && version; }
 };
 
@@ -85,6 +86,8 @@ class Queue {
   void stop();
   int32_t call(int32_t operation, uint32_t arg, ArcLocal &msg, bool online);
   bool take(Work &work);
+  bool preflight();
+  bool tracing() const { return scope_.studio && scope_.developer && active(); }
   void finish(Work &work, int32_t status, ArcDatabaseResult response);
  private:
   enum class Phase : uint8_t { Idle, Writing, Queued, Busy, Done, Reading, Draining };

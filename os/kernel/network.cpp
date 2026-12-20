@@ -128,6 +128,22 @@ bool g_radio = false, g_time_requested = false;
 // On first getting network time, fetch the catalog before checking for updates.
 enum class InitialSync { Catalog, Update, Done };
 InitialSync g_initial_sync = InitialSync::Catalog;
+
+void scheduleAfterInitialCatalog() {
+#if defined(ARCLET_STUDIO_S3)
+  // The emulator has one network worker and GitHub OTA can stall it during
+  // boot. Let Settings > Updates request a check instead; keep catalog warmup.
+  g_initial_sync = InitialSync::Done;
+#else
+  g_initial_sync = InitialSync::Update;
+#endif
+}
+
+bool takeInitialUpdate() {
+  if (g_initial_sync != InitialSync::Update) return false;
+  g_initial_sync = InitialSync::Done;
+  return true;
+}
 update::Release g_release;
 bool g_release_ok = false;
 
@@ -360,7 +376,7 @@ bool fetchDetail(const std::string &id, store::Entry &out, bool pinned = false) 
 
 void doStore(uint32_t page, uint32_t token) {
   if (hal::net::state() != hal::net::State::Connected || !waitForTime()) return storeFail("no Wi-Fi or network time");
-  if (g_initial_sync == InitialSync::Catalog) g_initial_sync = InitialSync::Update;
+  if (g_initial_sync == InitialSync::Catalog) scheduleAfterInitialCatalog();
   auto &index = page ? g_browse_index : g_store_index;
   auto &path = page ? g_browse_index_url : g_store_index_url;
   if ((!page || index.revision.empty() || (page == 1 && !status().page_catalog)) && !fetchIndex(index, path))
@@ -867,7 +883,7 @@ void step() {
     }
     if (time_valid && g_initial_sync == InitialSync::Catalog) {
       netdiag::end("time", "sntp_ready", g_time_requested_at);
-      g_initial_sync = InitialSync::Update;
+      scheduleAfterInitialCatalog();
       if (!want_store) { want_store = true; page = 0; }
     }
   } else if (ns == hal::net::State::Failed ||
@@ -960,8 +976,7 @@ void step() {
     // A Store request may have arrived while this iteration handled Wi-Fi.
     Locked l;
     if (g_paused || g_want_store || g_want_check || !g_want_game.empty() || g_want_install) return;
-    auto_check = g_initial_sync == InitialSync::Update;
-    if (auto_check) g_initial_sync = InitialSync::Done;
+    auto_check = takeInitialUpdate();
   }
   if (auto_check) {
     noteInstallBlock(InstallBlock::Update);

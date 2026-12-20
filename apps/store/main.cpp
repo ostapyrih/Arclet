@@ -69,8 +69,66 @@ bool online() {
   return st.online;
 }
 
+const char *targetName(int target) { return target == ARC_GAME_STORAGE_SD ? "SD" : "Flash"; }
+const char *targetReason(int state) {
+  switch (state) {
+    case ARC_INSTALL_TARGET_READY: return "";
+    case ARC_INSTALL_TARGET_UNMOUNTED: return tr("Not mounted", "Не підключено");
+    case ARC_INSTALL_TARGET_FULL: return tr("Not enough space", "Бракує місця");
+    case ARC_INSTALL_TARGET_OTHER_VOLUME: return tr("Installed elsewhere", "Встановлено в іншому місці");
+  }
+  return tr("Unavailable", "Недоступно");
+}
+
+bool requestGameInstall(const char *id) {
+  auto &a = api();
+  if (!arc_has_game_storage(&a) || !a.game_storage_policy || !a.store_game_targets || !a.store_install_to) {
+    a.store_install(id);  // older system app interface
+    return true;
+  }
+  const int policy = a.game_storage_policy();
+  if (policy < 0) return false;
+  const int choice = policy & ~ARC_GAME_STORAGE_CONFLICT;
+  const char *title = tr("Install on", "Встановити на");
+  const auto status = [&](int option) { return int(a.store_game_targets(id) >> (8 * option)) & 255; };
+  int destination = choice;
+  if (choice == ARC_GAME_STORAGE_ASK || (policy & ARC_GAME_STORAGE_CONFLICT)) {
+    uint32_t targets = a.store_game_targets(id);
+    int selected = (targets & 255) != ARC_INSTALL_TARGET_READY &&
+                   (targets >> 8 & 255) == ARC_INSTALL_TARGET_READY ? ARC_GAME_STORAGE_SD : ARC_GAME_STORAGE_FLASH;
+    for (;;) {
+      destination = ui::list({title, &targets, [](void *) { return 3; }, [](void *ctx, int i, ui::Row &r) {
+        if (i == 2) {
+          r.label = tr("Back", "Назад");
+        } else {
+          r.label = targetName(i);
+          const int state = int(*static_cast<uint32_t *>(ctx) >> (8 * i)) & 255;
+          r.value = targetReason(state);
+        }
+      }}, selected);
+      if (destination < 0 || destination > ARC_GAME_STORAGE_SD) return false;
+      const int checked = status(destination);
+      if (checked == ARC_INSTALL_TARGET_READY) break;
+      ui::notice(targetName(destination), targetReason(checked));
+      if (ui::closing()) return false;
+      targets = a.store_game_targets(id);
+    }
+  } else if (destination == ARC_GAME_STORAGE_FLASH || destination == ARC_GAME_STORAGE_SD) {
+    const int checked = status(destination);
+    if (checked != ARC_INSTALL_TARGET_READY) {
+      ui::notice(targetName(destination), targetReason(checked));
+      return false;
+    }
+  } else return false;
+  // This choice applies only to the current job. The kernel rechecks it
+  // before writing, including if SD was removed after the picker appeared.
+  if (a.store_install_to(id, uint32_t(destination))) return true;
+  if (!ui::closing()) ui::notice(kStore(), tr("Could not start the install.", "Не вдалося почати встановлення."));
+  return false;
+}
+
 // Observe the request without making the Store unusable if the worker stalls.
-bool installScreen(const char *id, const char *title) {
+bool installScreen(const char *id, const char *title, bool newGame = false, bool *stay = nullptr) {
   ArcStoreStatus before{};
   api().store_status(&before);
   if (before.job == ARC_JOB_DOWNLOADING) {
@@ -78,8 +136,13 @@ bool installScreen(const char *id, const char *title) {
       ui::notice(kStore(), tr("Another install is in progress.", "Вже йде інше встановлення."));
       return false;
     }
+  } else if (newGame) {
+    if (!requestGameInstall(id)) {
+      if (stay) *stay = true;
+      return false;
+    }
   } else {
-    api().store_install(id);
+    api().store_install(id);  // updates retain their volume; drivers keep Apps policy
   }
   arclet::InstallWait wait(sys().core->millis());
   using Result = arclet::InstallWait::Result;
@@ -98,7 +161,16 @@ bool installScreen(const char *id, const char *title) {
       return true;
     }
     if (result == Result::Failed) {
-      ui::notice(tr("Not installed", "Не встановлено"), st.job_error);
+      const char *why = st.job_error ? st.job_error : "";
+      if (!strncmp(why, "need:", 5) || !strcmp(why, "no room"))
+        why = tr("Not enough space on the selected storage.", "Бракує місця в обраному сховищі.");
+      else if (!strcmp(why, "SD unavailable"))
+        why = tr("SD card not mounted.", "SD-карту не підключено.");
+      else if (!strcmp(why, "installed on other storage"))
+        why = tr("Already installed on another volume.", "Вже встановлено в іншому сховищі.");
+      else if (!strcmp(why, "choose storage"))
+        why = tr("Choose Flash or SD to install.", "Вибери Flash або SD для встановлення.");
+      ui::notice(tr("Not installed", "Не встановлено"), why);
       return false;
     }
     if (result == Result::Back) return false;
@@ -178,7 +250,11 @@ void gameScreen(const char *id) {
       char title[64];
       snprintf(title, sizeof title, "%s", g.title);
       // Back or a timeout leaves the job running. Don't start a detail fetch behind it.
-      if (!installScreen(id, title)) return;
+      bool stay = false;
+      if (!installScreen(id, title, g.state == ARC_GAME_GET, &stay)) {
+        if (stay) continue;  // backing out of storage choice returns to the game
+        return;
+      }
       sel = 0;
       if (!gameDetail(id, g)) return;
       continue;

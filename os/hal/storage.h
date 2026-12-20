@@ -55,6 +55,8 @@ int32_t getInt(const char *key, int32_t fallback);
 void setInt(const char *key, int32_t v);
 std::string getStr(const char *key, const char *fallback);
 void setStr(const char *key, const char *v);
+// Returns true only after a successful durable commit.
+bool setStrConfirmed(const char *key,const char *value);
 void clearAll();
 }  // namespace kv
 

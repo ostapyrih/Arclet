@@ -1,6 +1,7 @@
 #include <cassert>
 #include <map>
 #include "kernel/network.h"
+#include "kernel/game_policy.h"
 #include "kernel/json.h"
 #include "hal/net.h"
 #include "hal/storage.h"
@@ -28,6 +29,9 @@ uint32_t random32() { return 123456; }
 uint64_t micros64() { return 1000001; }
 namespace kv {
 std::string getStr(const char *k, const char *fallback) { return nvs.count(k) ? nvs.at(k) : fallback; }
+int32_t getInt(const char *k,int32_t fallback){return nvs.count(k)?std::stoi(nvs[k]):fallback;}
+bool failPrefWrites=false;
+bool setStrConfirmed(const char *k,const char *v){if(failPrefWrites) return false;setStr(k,v);return true;}
 void setStr(const char *k, const char *v) { nvs[k] = v; }
 }
 namespace net {
@@ -48,7 +52,7 @@ int postJson(const char *url, const std::string &body, std::string &response, si
 
 namespace arclet::network {
 static std::vector<uint8_t> downloadIcon;
-void downloadJava(const std::string &url, const std::string &body, identity::Reply &out,
+void downloadPackage(const std::string &url, const std::string &body, identity::Reply &out,
                   const std::vector<uint8_t> &icon) {
   downloadIcon = icon;
   endpoint = url;
@@ -79,12 +83,18 @@ int main() {
   sync.games = "\"snake\":123";
   sync.titles.emplace_back("snake", "Змійка \"Класика\"\\1");
   sync.available = 456;
+  sync.hasStorage = true;
+  using VolumeState = identity::StorageVolume::State;
+  sync.internalStorage = {VolumeState::Mounted, 1024, 456};
+  sync.sdStorage = {VolumeState::NeedsFormat, 0, 0};
   sync.job = 8;
   sync.outcome = "done";
   answer = R"({"command":{"id":9,"operation":"remove","game":"snake","nick":"Player2"}})";
   auto task = network::runIdentity(0, sync);
   assert(task.job == 9 && task.operation == "remove" && task.game == "snake");
   assert(sent["games"]["snake"].num == 123 && sent["free"].num == 456 && sent["job"].num == 8);
+  assert(sent["storage"]["internal"]["free"].num == 456 && sent["storage"]["internal"]["total"].num == 1024);
+  assert(sent["storage"]["sd"]["state"].str == "needs_format" && sent["storage"]["sd"]["free"].isNull());
   assert(sent["titles"]["snake"].str == sync.titles.front().second);
   assert(sent["token"].str == a && nvs.at("aid_token") == a);
   sync.action = "home";
@@ -218,32 +228,62 @@ int main() {
   assert(sent["cursor"].num == identity::kCloudChunkBytes && sent["job"].num == 5);
   identity::Request download(Op::Package);
   download.game = "java-12345678";
+  download.operation = "import";
+  download.importRuntime = imported::Runtime::JavaMe;
   download.job = 9;
   assert(network::runIdentity(0,download).status == 200);
   assert(sent["token"].str == a && sent["job"].num == 9 && sent["device"].str == device);
   assert(endpoint.find("testlease") == std::string::npos);
   const std::string art = "fw" + std::string(340, 'A') + "=="; // one RGB332 pixel, then black
-  auto javaResponse = [&](const std::string &game, int job, const std::string &op, const std::string &icon, bool owner = true) {
-    return std::string(owner ? "{\"owner\":true," : "{\"owner\":false,") + "\"command\":{\"game\":\"" + game + "\",\"id\":" + std::to_string(job) +
-           ",\"operation\":\"" + op + "\",\"cover\":\"ignored\",\"icon\":\"" + icon + "\"}}";
+  auto importResponse = [&](const std::string &game, int job, const std::string &op, const std::string &icon,
+                            bool owner = true, const std::string &pair = "") {
+    return std::string(owner ? R"({"owner":true,)" : R"({"owner":false,)") + R"("command":{"game":")" + game +
+           R"(","id":)" + std::to_string(job) + R"(,"operation":")" + op + R"(","cover":"ignored","icon":")" +
+           icon + '"' + pair + "}}";
   };
-  answer = javaResponse(download.game, download.job, "import", art);
-  auto import = network::runIdentity(0, sync);
-  assert(endpoint.find("&javaicon=1") != std::string::npos);
-  assert(import.job == download.job && import.game == download.game && import.javaIcon.size() == 256 &&
-         import.javaIcon.front() == 127 && import.javaIcon.back() == 0);
-  download.javaIcon = import.javaIcon;
-  assert(network::runIdentity(0, download).status == 200);
-  assert(network::downloadIcon == import.javaIcon && sent["icon"].asString().empty() &&
-         sent["cover"].asString().empty()); // local metadata doesn't travel in the request
-  for (const auto &bad : {javaResponse("native", 9, "import", art), javaResponse(download.game, 0, "import", art),
-                          javaResponse(download.game, 9, "test", art), javaResponse(download.game, 9, "import", "AA=="),
-                          javaResponse(download.game, 9, "import", art, false),
-                          javaResponse(download.game, 9, "import", art + "A"), javaResponse(download.game, 9, "import", "")}) {
-    answer = bad;
-    assert(network::runIdentity(0, sync).javaIcon.empty());
+  using imported::Runtime;
+  const std::string explicitJava = R"(,"format":"j2p","runtime":"j2me")";
+  using Dest = volumes::Destination;
+  answer = importResponse(download.game, download.job, "import", "", true, R"(,"storage_target":"sd","package_bytes":8200)");
+  auto placed=network::runIdentity(0,sync);
+  assert(placed.destination==Dest::SD && placed.packageBytes==8200 && endpoint.find("placement=1")!=std::string::npos);
+  for (const char *bad : {R"(,"storage_target":"sd")", R"(,"storage_target":null,"package_bytes":5)", R"(,"storage_target":"other","package_bytes":5)", R"(,"storage_target":"sd","package_bytes":1.5)", R"(,"storage_target":"sd","package_bytes":134217729)"}) {
+    answer = importResponse(download.game, download.job, "import", "", true, bad);
+    assert(network::runIdentity(0,sync).destination==Dest::Invalid);
   }
-  download.javaIcon.clear();
+  for (const std::string pair : {std::string{}, explicitJava}) {
+    answer = importResponse(download.game, download.job, "import", art, true, pair);
+    auto import = network::runIdentity(0, sync);
+    assert(endpoint.find("&javaicon=1") != std::string::npos);
+    assert(import.job == download.job && import.game == download.game && import.importRuntime == Runtime::JavaMe &&
+           import.importIcon.size() == 256 && import.importIcon.front() == 127 && import.importIcon.back() == 0);
+    download.importIcon = import.importIcon;
+    assert(network::runIdentity(0, download).status == 200);
+    assert(network::downloadIcon == import.importIcon && !sent.fields.count("icon") && !sent.fields.count("cover") &&
+           !sent.fields.count("format") && !sent.fields.count("runtime"));
+  }
+  for (const char *pair : {R"(,"format":"j2p")", R"(,"runtime":"j2me")",
+                           R"(,"format":"j2p","runtime":null)", R"(,"format":null,"runtime":null)",
+                           R"(,"format":"j2p","runtime":"nes")", R"(,"format":"nes","runtime":"j2me")",
+                           R"(,"format":"nes","runtime":"nes")", R"(,"format":"","runtime":"")"}) {
+    answer = importResponse(download.game, download.job, "import", art, true, pair);
+    const auto got = network::runIdentity(0, sync);
+    assert(got.importRuntime == Runtime::Unknown && got.importIcon.empty());
+  }
+  for (const auto &bad : {importResponse("native", 9, "import", art), importResponse("java-123", 9, "import", art),
+                          importResponse(download.game, 0, "import", art), importResponse(download.game, 9, "test", art),
+                          importResponse(download.game, 9, "import", art, false)}) {
+    answer = bad;
+    const auto got = network::runIdentity(0, sync);
+    assert(got.importRuntime == Runtime::Unknown && got.importIcon.empty());
+  }
+  for (const auto &bad : {importResponse(download.game, 9, "import", "AA=="),
+                          importResponse(download.game, 9, "import", art + "A"), importResponse(download.game, 9, "import", "")}) {
+    answer = bad;
+    const auto got = network::runIdentity(0, sync);
+    assert(got.importRuntime == Runtime::JavaMe && got.importIcon.empty());
+  }
+  download.importIcon.clear();
   answer = R"({"owner":true,"command":{"id":12,"operation":"test","game":"snake","serverTime":1797415200,"testPermit":")"
       + std::string(360,'b') + "\"}}";
   auto offer = network::runIdentity(0, sync);
@@ -270,6 +310,48 @@ int main() {
   assert(page.unread == 2 && page.next == 5 && page.items.at(0).text == "Привіт 👋");
   assert(sent["cursor"].num == 9 && sent["action"].str == "history" && sent["token"].str == a);
   assert(nvs.at("aid_token2") == b && nvs.at("aid_token") == a);
+  // Discover the actual owner before sending preference data. Old firmware's
+  // SD choice seeds the device policy; the signed-in owner alone may sync it.
+  using GP=volumes::GamePolicy;
+  nvs["sd_games"]="1";
+  auto prefSync=[&](int ownerSlot,const std::string &reply) { answer=reply;return network::runIdentity(ownerSlot,sync); };
+  auto canonical=[](std::string value) {
+    return R"({"owner":true,"nick":"StoreOwner","gameStorage":)" + value + "}";
+  };
+  sync.action="home";
+  const auto r1=canonical(R"({"policy":"sd","revision":4294967299})");
+  prefSync(0,R"({"owner":true,"nick":"StoreOwner"})");
+  prefSync(0,r1);
+  assert(sent["gameStorage"]["policy"].str=="sd" && !sent["gameStorage"]["dirty"].b);
+  assert(endpoint.find("gameprefs=1")!=std::string::npos && volumes::gamePolicy()==GP::SD);
+  auto r2=canonical(R"({"policy":"sd","revision":4294967299,"pending":{"policy":"ask","revision":4294967300}})");
+  prefSync(1,r2);
+  assert(!sent.fields.count("gameStorage") && volumes::gamePolicy()==GP::SD);
+  // Guest truthfully reports not-owner; even a policy object must be ignored.
+  prefSync(1,R"({"owner":false,"nick":"Player2","gameStorage":{"policy":"internal","revision":4294967301}})");
+  prefSync(0,R"({"owner":true,"nick":"StoreOwner"})");
+  hal::kv::failPrefWrites=true;
+  prefSync(0,r2);
+  assert(volumes::gamePolicy()==GP::SD && !sent["gameStorage"].fields.count("ackRevision"));
+  // A failed persistence attempt cannot be reported as applied.
+  prefSync(0,r2);assert(!sent.fields.count("gameStorage"));
+  hal::kv::failPrefWrites=false;
+  prefSync(0,r2);assert(volumes::gamePolicy()==GP::Ask);
+  // Simulate process restart: desired setting and ACK are read together off NVS.
+  volumes::game_pref::loaded=false; volumes::game_pref::current={};
+  prefSync(0,r2);assert(sent["gameStorage"]["ackRevision"].num==4294967300.);
+  prefSync(0,canonical(R"({"policy":"ask","revision":4294967300})"));
+  assert(volumes::setGamePolicy(GP::Internal));
+  prefSync(0,canonical(R"({"policy":"sd","revision":4294967301,"conflict":true})"));
+  assert(sent["gameStorage"]["dirty"].b && volumes::gamePolicy()==GP::Internal && volumes::gamePolicyConflict());
+  prefSync(0,r2);assert(!sent.fields.count("gameStorage"));
+  assert(volumes::setGamePolicy(GP::Internal));
+  prefSync(0,canonical(R"({"policy":"internal","revision":4294967302})"));
+  assert(sent["gameStorage"]["baseRevision"].num==4294967301. && !volumes::gamePolicyConflict());
+  prefSync(0,R"({"owner":true,"nick":"StoreOwner","gameStorageReset":true})");
+  prefSync(0,R"({"owner":true,"nick":"StoreOwner"})");
+  assert(sent["gameStorage"]["baseRevision"].num==0 && !sent["gameStorage"]["dirty"].b && volumes::gamePolicy()==GP::Internal);
+  assert(nvs.at("sd_games")=="1"); // never destroy the OTA downgrade/migration source
   status = 503;
   call(0,Op::Me);
   assert(sent["token"].asString() == a && nvs.at("aid_token") == a);

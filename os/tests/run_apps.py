@@ -80,6 +80,12 @@ for display in ("color", "mono"):
     plain = run(open_("games").wait(20).snap(), "plain", display, ARCLET_SIM_GAMES=few)[1]
     icons = run(open_("games").wait(20).snap().press("A").snap(), "icons", display, ARCLET_SIM_GAMES=few, ARCLET_SIM_ICONS="1")[1]
     assert plain[0] != icons[0]
+    badged = run(open_("games").wait(20).snap().press("A").snap(), "java-badge", display,
+                 ARCLET_SIM_GAMES=few, ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="game-0")[1]
+    assert all(a != b for a, b in zip(badged, icons))
+    unknown = run(open_("games").wait(20).snap(), "no-java-badge", display,
+                  ARCLET_SIM_GAMES=few, ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="nonexistent")[1]
+    assert unknown[0] == icons[0]
     run(open_("games").snap().press("A B"), "none", display)
 
     # ---------------- Players: rows are the profiles, Add, Arclet ID, Rename, Achievements, Delete, Back

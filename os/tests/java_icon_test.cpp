@@ -52,21 +52,22 @@ std::vector<uint8_t> package(uint8_t suite, uint8_t build) {
   return data;
 }
 
-j2me_host::Install install(const std::vector<uint8_t> &data, const char *id,
-                           const std::vector<uint8_t> &art = {}, bool interrupt = false) {
+imported::Install install(const std::vector<uint8_t> &data, const char *id,
+                           const std::vector<uint8_t> &art = {}, bool interrupt = false,
+                           imported::Runtime runtime = imported::Runtime::JavaMe) {
   struct In { const std::vector<uint8_t> &data; size_t off; bool interrupt; } in{data, 0, interrupt};
-  return j2me_host::installPackage(data.size(), [](void *ctx, uint8_t *dst, size_t size) {
+  return imported::install(runtime, data.size(), [](void *ctx, uint8_t *dst, size_t size) {
     auto &in = *static_cast<In *>(ctx);
-    if ((in.off && in.interrupt) || size > in.data.size() - in.off) return false;
+    if ((in.off >= sizeof(PackageHeader) && in.interrupt) || size > in.data.size() - in.off) return false;
     memcpy(dst, in.data.data() + in.off, size);
     in.off += size;
     return true;
-  }, &in, id, nullptr, art);
+  }, &in, {id, nullptr, &art}).status;
 }
 }
 
 int main() {
-  using j2me_host::Install;
+  using imported::Install;
   const char *a = "java-0100000000000000", *b = "java-0200000000000000",
              *c = "java-0300000000000000";
   const std::string path = std::string("/games/") + a + ".j2p";
@@ -74,6 +75,17 @@ int main() {
   std::vector<uint8_t> red(256), green(256);
   for (int i = 0; i < 128; ++i) { red[i] = 224; green[i] = 28; }
   const auto av1 = package(1, 1), bv1 = package(2, 1), cv1 = package(3, 1), av2 = package(1, 2);
+  assert(install(av1, a, green, false, imported::Runtime::Unknown) == Install::Invalid);
+  auto badMagic = av1;
+  memcpy(badMagic.data(), "ACL0", 4);
+  assert(install(badMagic, a) == Install::Invalid);  // native bytes cannot become an imported game
+  assert(install(std::vector<uint8_t>(av1.begin(), av1.begin() + 125), a) == Install::Invalid);
+  auto legacy = package(4, 3);
+  PackageHeader h{};
+  memcpy(&h, legacy.data(), sizeof h);
+  h.game.has_suite_id = 0;
+  memcpy(legacy.data(), &h, sizeof h);
+  assert(install(legacy, "java-00000067") == Install::Ok);  // unchanged old RMS/save ID
   assert(install(av1, b, green) == Install::Invalid);
   assert(install(av1, a, red) == Install::Ok);
   assert(install(bv1, b, green) == Install::Ok);
@@ -82,11 +94,16 @@ int main() {
   assert(hal::storage.files.at(side).size() == 260);
   library::scan();  // same cold scan used at boot; no identity state or network
   assert(library::find(a) && library::find(b) && library::find(c) && library::icon(c).empty());
+  assert(library::find(a)->runtime == imported::Runtime::JavaMe &&
+         library::find("java-00000067")->runtime == imported::Runtime::JavaMe);
   assert(std::string(library::find(a)->manifest.title_en) == library::find(b)->manifest.title_en);
   assert(library::icon(a) == red && library::icon(b) == green);
   auto wrong = av2;
   wrong.back() ^= 1;
   assert(install(wrong, a, green) == Install::Invalid);
+  auto extra = av2;
+  extra.push_back(1);
+  assert(install(extra, a) == Install::Invalid);
   assert(install(av2, a, green, true) == Install::Interrupted);
   hal::storage.failPublish = true;
   assert(install(av2, a, green) == Install::WriteFailed);
@@ -108,7 +125,7 @@ int main() {
   assert(library::icon(a).empty()); // oversized sidecar
   hal::storage.files[side] = newSide;
   assert(volumes::move(false, path, av2.size()));
-  j2me_host::moveIcon(path, false);
+  imported::moveIcon(*library::find(a));
   library::scan();
   assert(library::find(a)->card && library::icon(a) == green);
   assert(!hal::storage.exists(side.c_str()) && hal::card.exists(side.c_str()));

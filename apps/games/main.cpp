@@ -40,6 +40,21 @@ struct Library {
   }
 } library;
 
+void gameTile(uint32_t index, const ArcGame &g, int x, int y, int size, bool selected) {
+  ui::tile(g.id, g.title, g.icon, !*g.missing, x, y, size, selected);
+  if (arc_game_runtime(&api(), index) != ARC_GAME_RUNTIME_JAVA_ME) return;
+  // A seven-pixel cup with steam and a saucer; contrast does not depend on the icon.
+  constexpr uint8_t cup[] = {0b0001000, 0b0010000, 0b0001000, 0b0111110,
+                             0b0101010, 0b0111100, 0b1111110};
+  const int scale = size >= 36 ? 2 : 1, badge = 7 * scale + 2;
+  const int bx = x + size - badge - 1, by = y + size - badge - 1;
+  ui::box(bx, by, badge, badge, 2, 0);
+  for (int row = 0; row < 7; ++row)
+    for (int col = 0; col < 7; ++col)
+      if (cup[row] & (1u << (6 - col)))
+        ui::box(bx + 1 + col * scale, by + 1 + row * scale, scale, scale, 0, 7);
+}
+
 const char *gamesTitle() { return tr("Games", "Ігри"); }
 
 // Big tile, title, details, actions. True = start the game.
@@ -97,7 +112,7 @@ bool gamePage(int index) {
     ui::frame(gamesTitle());
     const bool compact = look.compact;
     const int ts = compact ? 30 : 52, tx = compact ? 2 : 8, ty = look.bar_h + (compact ? 1 : 6);
-    ui::tile(g.id, g.title, g.icon, !*g.missing, tx, ty, ts, !look.mono);
+    gameTile(uint32_t(index), g, tx, ty, ts, !look.mono);
     const int rx = tx + ts + (compact ? 5 : 8), rw = look.w - rx - 3;
     text(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, 7);
     sys().text->use(sys().text->font(look.small));
@@ -196,7 +211,7 @@ void grid() {
       if (y > bottom || !api().game(uint32_t(i), &g)) continue;
       const bool on = i == sel;
       if (look.mono && on) ui::box(x - 1, y - 1, ts + 2, ts + 2, ts / 6, 0);  // gap inside the ring
-      ui::tile(g.id, g.title, g.icon, !*g.missing, x, y - (on && !look.mono ? 2 : 0), ts, on);
+      gameTile(uint32_t(i), g, x, y - (on && !look.mono ? 2 : 0), ts, on);
     }
     sys().gfx->clip(0, 0, 0, 0);
     if (api().game(uint32_t(sel), &g)) {  // not while a long jump still scrolls

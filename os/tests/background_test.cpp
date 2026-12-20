@@ -64,10 +64,12 @@ struct Fake final : background::Env {
   std::string title(const store::Entry &e) override { return e.name_en; }
   bool remove(const std::string &id) override { removed.push_back(id); return games.erase(id); }
   void rescan() override { ++scans; }
-  std::string misfit(const store::Entry &) override { return why; }
+  volumes::Destination checked=volumes::Destination::Invalid, destination=volumes::Destination::Invalid;
+  std::string misfit(const store::Entry &, volumes::Destination d) override { checked=d; return why; }
   void requestDetail(const std::string &id) override { details.push_back(id); st.remote_detail_loading = true; }
   bool storeBusy() override { return busy || st.job == network::Job::Downloading; }
-  void install(const std::string &id) override {
+  void install(const std::string &id, volumes::Destination d) override {
+    destination=d;
     installs.push_back(id);
     st.job = network::Job::Downloading;
     st.job_id = id;
@@ -153,7 +155,8 @@ void appUpdates() {
 
 void companionInstall(const std::string &app) {
   Bench b;
-  b.deliver(b.command("install", "pong"), app);
+  auto cmd=b.command("install","pong"); cmd.destination=volumes::Destination::SD;
+  b.deliver(cmd, app);
   assert(b.env.details == std::vector<std::string>{"pong"} && b.service.progress().active);
   b.tick(app);
   assert(b.env.installs.empty());
@@ -168,6 +171,7 @@ void companionInstall(const std::string &app) {
   b.env.busy = false;
   b.tick(app);
   assert(b.env.installs == std::vector<std::string>{"pong"});
+  assert(b.env.checked==cmd.destination && b.env.destination==cmd.destination);
   b.env.st.job_progress = 40;
   b.tick(app);
   assert(b.service.progress().progress == 40);
@@ -191,7 +195,7 @@ void refusals() {
                         Case{"sing", "pong", "", 0, "7:unknown action"}}) {
     Bench b;
     b.env.why = c.why;
-    if (c.have) b.env.games["pong"] = {true, false, false, c.have, "Pong"};
+    if (c.have) b.env.games["pong"] = {true, false, imported::Runtime::Native, c.have, "Pong"};
     b.deliver(b.command(c.op, c.game));
     if (!b.env.details.empty()) {
       b.detail("pong", 2);
@@ -200,10 +204,10 @@ void refusals() {
     assert(b.env.receipts == c.receipt && b.env.installs.empty());
   }
   Bench b;
-  b.env.games["store"] = {true, true, false, 1, "Store"};
+  b.env.games["store"] = {true, true, imported::Runtime::Native, 1, "Store"};
   b.deliver(b.command("remove", "store"));
   assert(b.env.receipts == "7:protected" && b.env.removed.empty());
-  b.env.games["pong"] = {true, false, false, 1, "Pong"};
+  b.env.games["pong"] = {true, false, imported::Runtime::Native, 1, "Pong"};
   b.deliver(b.command("remove", "pong"));
   assert(b.env.receipts == "7:" && b.env.removed.size() == 1);
 }
@@ -304,7 +308,7 @@ void cloudAndProfiles() {
   c.later(5000);
   c.service.cancel();
   auto remove = c.command("remove", "pong");
-  c.env.games["pong"] = {true, false, false, 1, "Pong"};
+  c.env.games["pong"] = {true, false, imported::Runtime::Native, 1, "Pong"};
   c.env.reply = remove;
   c.tick();
   assert(c.env.removed.empty() && c.env.receipts.empty() && !c.env.completed);
@@ -332,12 +336,42 @@ void cloudAndProfiles() {
   e.later(5000);
   assert(e.env.sent.size() == 1);
 }
+void companionImport() {
+  using imported::Runtime;
+  using identity::Op;
+  constexpr const char *id = "java-0100000000000000";
+  Bench b;
+  auto cmd = b.command("import", id);
+  cmd.importRuntime = Runtime::JavaMe;
+  cmd.importIcon = {7};
+  cmd.destination=volumes::Destination::Internal; cmd.packageBytes=1200;
+  b.deliver(cmd);
+  const auto &req = b.env.sent.back();
+  assert(req.destination==cmd.destination && req.packageBytes==1200);
+  assert(req.op == Op::Package && req.game == id && req.job == 7 &&
+         req.operation == "import" && req.importRuntime == Runtime::JavaMe && req.importIcon == cmd.importIcon);
+  b.env.reply = identity::Reply{};
+  b.env.reply->status = 200;
+  b.tick();
+  assert(b.env.scans == 1 && b.env.sent.back().job == 7);
+  for (int bad = 0; bad != 3; ++bad) {
+    Bench c;
+    auto wrong = cmd;
+    if (bad == 0) wrong.importRuntime = Runtime::Unknown;
+    if (bad == 1) wrong.owner = false;
+    if (bad == 2) c.env.games[id] = {true, false, Runtime::Native, 1, "Native"};
+    c.deliver(wrong);
+    for (const auto &request : c.env.sent) assert(request.op != Op::Package);
+  }
+  puts("ok   background: only a matching owner-scoped import job reaches package receipt");
+}
 }  // namespace
 
 int main() {
   appUpdates();
   companionInstall("");
   companionInstall("store");
+  companionImport();
   refusals();
   puts("ok   background: Companion install, removal and refusals, on the home screen and in an app");
   trust();

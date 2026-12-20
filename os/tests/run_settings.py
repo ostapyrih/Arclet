@@ -73,10 +73,22 @@ for display in ("color", "mono"):
     # Storage: move a save to the card, delete it; new games go to the card; format.
     s = go("storage").press("A").snap().press(DOWN * 2 + "A").wait(4).snap().press("A").snap().press("A").wait(4)
     s.press("A DOWN A").wait(6).press("RIGHT A").wait(4).snap().press("B")
-    s.press("DOWN A").snap().press("A").wait(4).snap().press("B").press("DOWN A").wait(6).press("RIGHT A").wait(6).snap()
+    s.press("DOWN A").snap().press("A DOWN A").wait(4).snap().press("B").press("DOWN A").wait(6).press("RIGHT A").wait(6).snap()
     s.press("A B B")
     check(f"{display}: storage", run(s, display, "storage")[0],
-          ["moved ardubreakout.sav SD=1", "delete saves of ardubreakout", "default 0 SD=1", "card formatted"])
+          ["moved ardubreakout.sav SD=1", "delete saves of ardubreakout", "game storage policy 1", "card formatted"])
+
+    # Open Defaults twice; Ask is retained, B cancels, Apps and Saves still use
+    # their existing Flash/SD toggles. Finally select Flash from saved Ask.
+    s = go("storage").press("A").press(DOWN * 3 + "A A DOWN DOWN A").snap()
+    s.press("A B B").press("A").snap().press("A DOWN DOWN A").snap()
+    s.press("DOWN A DOWN A B B B")
+    check(f"{display}: Games defaults persist, cancel is neutral and Apps/Saves are independent",
+          run(s, display, "game-policy")[0], ["game storage policy 2", "game storage policy 0",
+                                             "default 1 SD=1", "default 2 SD=1"])
+    s = go("storage").press("A").press(DOWN * 3 + "A A A").snap().press("B B B")
+    check(f"{display}: explicitly reselecting a conflicted Games default resolves it",
+          run(s, display, "game-policy-conflict", ARCLET_SIM_GAME_STORAGE="conflict")[0], ["game storage policy 0"])
 
     s = go("about").press("A").wait(4).snap().press("A").wait(30).press("B " * 8 + "A " + "UP UP " + "LEFT A").wait(30).snap()
     s.press("A B B")

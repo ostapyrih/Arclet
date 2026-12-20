@@ -22,13 +22,13 @@
 namespace arclet::sysapp {
 
 enum class Op : uint8_t {
-  StorePage, StoreDetail, StoreInstall,
+  StorePage, StoreDetail, StoreInstall, StoreGameTargets, StoreInstallTo,
   WifiScan, WifiJoin, WifiForget,
   SetLanguage, SetVolume, SetBrightness, SetTheme,
   NameAsk, NameChange,  // answered by Arclet Network: see name()
   PadPair, PadCancel, PadForget,
   UpdateCheck, UpdateInstall,
-  StorageMeasure, FileList, FileMove, FileDelete, DefaultCard, CardFormat,
+  StorageMeasure, FileList, FileMove, FileDelete, DefaultCard, CardFormat, SetGamePolicy,
   FactoryReset,
   GamesLoad, GameDelete, GameErase,
   PlayerSelect, PlayerAdd, PlayerRename, PlayerCanErase, PlayerErase, AwardsLoad,
@@ -123,6 +123,7 @@ class AppBridge {
   Shared<launcher::UpdateInfo> update() { return read(update_, ARC_PERM_UPDATE); }
   Shared<Prefs> prefs() { return read(prefs_, ARC_PERM_SETTINGS); }
   Shared<Info> info() { return read(info_, ARC_PERM_SETTINGS); }
+  int gamePolicy();
   Shared<Name> name() { return read(name_, ARC_PERM_SETTINGS); }
   Shared<Files> files() { return taken(files_); }  // of the last FileList
   Shared<Library> library() { return read(library_, ARC_PERM_GAMES); }
@@ -204,6 +205,8 @@ class AppBridge {
   Snapshot<launcher::UpdateInfo> update_;
   Snapshot<Prefs> prefs_;
   Snapshot<Info> info_;
+  struct GamePolicy { int value = -1; };
+  Snapshot<GamePolicy> game_policy_;
   Snapshot<Name> name_;
   Snapshot<Library> library_;
   Snapshot<Players> players_;

@@ -1,3 +1,4 @@
+#include "kernel/game_policy.h"
 #include "identity.h"
 #include "game_icon.h"
 #include "kernel/arclet_network.h"
@@ -58,6 +59,38 @@ void field(std::string &body, const char *name, const std::string &value) {
   body += "\":";
   quoted(body, value);
 }
+struct ConfirmedOwner {
+  int slot=-1;
+  std::string token,nick;
+  void forget() {
+    for(volatile char *p=token.data(), *end=p+token.size();p!=end;++p) *p=0;
+    token.clear();nick.clear();slot=-1;
+  }
+};
+ConfirmedOwner syncOwner; // RAM-only; never log or persist the session credential.
+
+void encodeGamePreference(std::string &body,const volumes::GamePreference &p){
+  body += ",\"gameStorage\":{\"policy\":\"" + std::string(volumes::policyName(p.policy)) +
+          "\",\"baseRevision\":" + std::to_string(p.revision) + ",\"dirty\":" + (p.dirty?"true":"false");
+  if(p.ack) body += ",\"ackRevision\":" + std::to_string(p.ack);
+  body += '}';
+}
+bool readGamePreference(const json::Value &value, volumes::RemotePreference &out){
+  auto revision=[](const json::Value &v, uint64_t &n) {
+    const auto d=v.asNumber();
+    if(v.kind!=json::Value::Number||!(d>0&&d<=double(volumes::game_pref::maxRevision))||double(uint64_t(d))!=d) return false;
+    n=uint64_t(d);return true;
+  };
+  if(value.kind!=json::Value::Object || !volumes::parsePolicy(value["policy"].asString(),out.policy) ||
+     !revision(value["revision"],out.revision)) return false;
+  if(value.fields.count("pending")){
+    const auto &v=value["pending"];
+    if(v.kind!=json::Value::Object || !volumes::parsePolicy(v["policy"].asString(),out.pendingPolicy) ||
+       !revision(v["revision"],out.pending) || out.pending<=out.revision)return false;
+  }
+  if(value.fields.count("conflict") && value["conflict"].kind!=json::Value::Bool)return false;
+  out.conflict=value["conflict"].b;return true;
+}
 #ifdef ARCLET_FACTORY_SERIAL_INPUT
 // Only the identity worker accesses this per-profile state. It lives in RAM
 // and is scoped to the exact token the server used to ask the owner for input.
@@ -89,6 +122,10 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   const auto key = Profiles::key("aid_token", slot);
   const auto clock = Profiles::key("aid_clock", slot);
   const auto credential = q.op >= Op::Me ? hal::kv::getStr(key.c_str(), "") : std::string{};
+  const bool preferenceSync = q.op==Op::Sync && q.action=="home" && !credential.empty();
+  volumes::GamePreference sentPreference;
+  const bool sendPreference = preferenceSync && syncOwner.slot==slot && syncOwner.token==credential &&
+                              volumes::gamePolicyForOwner(syncOwner.nick,sentPreference);
 #ifdef ARCLET_FACTORY_SERIAL_INPUT
   const bool homeSync = q.op == Op::Sync && q.action == "home";
   const bool sendFactorySerial = homeSync && !credential.empty() && credential == wantsFactorySerial[slot];
@@ -121,6 +158,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   field(body, "ticket", q.ticket);
   if (q.job) body += ",\"job\":" + std::to_string(q.job);
   if (q.op == Op::Sync) {
+    if(sendPreference) encodeGamePreference(body,sentPreference);
     if (q.action == "home") {
       body += ",\"pull\":true";
       if (q.play) {
@@ -141,6 +179,24 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
       }
     }
     body += ",\"games\":{" + q.games + "},\"free\":" + std::to_string(q.available);
+    if (q.hasStorage) {
+      auto volume = [&body](const identity::StorageVolume &v) {
+        using State = identity::StorageVolume::State;
+        if (v.state == State::Mounted) {
+          body += "{\"state\":\"mounted\",\"total\":" + std::to_string(v.total) + ",\"free\":" + std::to_string(v.free) + "}";
+        } else {
+          const char *state = v.state == State::NeedsFormat ? "needs_format" : v.state == State::Unavailable ? "unavailable" : "unknown";
+          body += "{\"state\":\"";
+          body += state;
+          body += "\"}";
+        }
+      };
+      body += ",\"storage\":{\"internal\":";
+      volume(q.internalStorage);
+      body += ",\"sd\":";
+      volume(q.sdStorage);
+      body += "}";
+    }
     if (!q.titles.empty()) {
       body += ",\"titles\":{";
       for (const auto &[id, title] : q.titles) {
@@ -173,22 +229,26 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
 #else
   if (q.op == Op::Package && q.operation == "test") return out;
 #endif
-  if (q.op == Op::Sync) url += "&javaicon=1";
+  if (q.op == Op::Sync) url += "&javaicon=1&placement=1&gameprefs=1";
+  if (q.op == Op::Pending || q.op == Op::Package) url += url.find('?') == std::string::npos ? "?placement=1" : "&placement=1";
   if (q.op == Op::Package) {
     out.game = q.game;
-    out.operation=q.operation;
-    downloadJava(url, body, out, q.javaIcon);
+    out.destination = q.destination;
+    out.packageBytes = q.packageBytes;
+    out.operation = q.operation;
+    out.importRuntime = q.importRuntime;
+    downloadPackage(url, body, out, q.importIcon);
     return out;
   }
   constexpr size_t cloudPartReply = 2*identity::kCloudChunkBytes + 512;  // hex payload plus JSON envelope
   // Normal 768-byte cap plus one bounded icon and its JSON envelope.
-  constexpr size_t javaSyncReply = 1280;
+  constexpr size_t javaSyncReply = 1536; // includes bounded storage policy/pending revision
   size_t replyLimit = q.op == Op::Sync ? javaSyncReply : 0;
   if (q.action == "cloudPart") replyLimit = cloudPartReply;
   if (q.op == Op::AwardArt) replyLimit = 1400; // 512 packed bytes in hex + envelope
 #ifdef ARCLET_TEST_SIGNER_HEX
   const bool pullsTests = q.op == Op::Sync && q.action == "home";
-  if (pullsTests) replyLimit = 1536; // normal 768-byte cap + signed permit, time and envelope
+  if (pullsTests) replyLimit = 1792; // normal 768-byte cap + signed permit, time and envelope
   const uint64_t requestedUs = pullsTests ? hal::micros64() : 0;
 #endif
   out.status = hal::net::postJson(url.c_str(), body, response, replyLimit);
@@ -197,6 +257,8 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
     hal::kv::setStr(clock.c_str(), "");
     hal::kv::setStr(key.c_str(), "");
   }
+  if(syncOwner.slot==slot && syncOwner.token==credential &&
+     (out.status==401 || (out.status==200 && q.op==Op::Logout))) syncOwner.forget();
   if (out.status != 200) return out;
   json::Value result;
   if (!json::parse(response, result)) return {};
@@ -212,6 +274,22 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   }
   out.nick = result["nick"].asString();
   out.owner = result["owner"].b;
+  if(preferenceSync && out.status==200 && credential==hal::kv::getStr(key.c_str(),"")) {
+    if(!out.owner || !volumes::game_pref::ownerName(out.nick)) {
+      if(syncOwner.slot==slot) syncOwner.forget();
+    } else {
+      if(sendPreference && sentPreference.owner==out.nick) {
+        volumes::RemotePreference incoming;
+        if(result["gameStorageReset"].kind==json::Value::Bool && result["gameStorageReset"].b && !result.fields.count("gameStorage"))
+          volumes::resetGamePolicyCursor(sentPreference);
+        else if(readGamePreference(result["gameStorage"],incoming))
+          volumes::reconcileGamePolicy(sentPreference,incoming);
+      }
+      if(syncOwner.slot!=slot || syncOwner.token!=credential || syncOwner.nick!=out.nick) {
+        syncOwner.forget();syncOwner.slot=slot;syncOwner.token=credential;syncOwner.nick=out.nick;
+      }
+    }
+  }
 #ifdef ARCLET_FACTORY_SERIAL_INPUT
   if (homeSync && out.owner && result["needsFactorySerial"].b)
     wantsFactorySerial[slot] = credential;
@@ -295,13 +373,35 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
             identity::TestCommand{permit.str, uint64_t(now), requestedUs});
     }
 #endif
-    // Import artwork comes only from the same first-party, authenticated job.
-    // No PNG decoder or unbounded art crosses the firmware boundary.
-    const auto &icon = command["icon"];
+    if (q.op == Op::Sync && out.job && command.fields.count("storage_target")) {
+      const auto target = command["storage_target"].asString();
+      using Target = volumes::Destination;
+      out.destination = target == "internal" ? Target::Internal : target == "sd" ? Target::SD : Target::Invalid;
+      if (out.operation != "import" && out.operation != "install" && out.operation != "update") out.destination = Target::Invalid;
+      if (out.operation == "import") {
+        const double n = command["package_bytes"].asNumber();
+        if (n > 0 && n <= 128.0 * 1024 * 1024 && double(uint32_t(n)) == n) out.packageBytes = uint32_t(n);
+        else out.destination = Target::Invalid;
+      }
+    }
+    // Runtime and artwork belong to the authenticated import job, not the
+    // request. Reject explicit nulls, wrong types, partial pairs and unknown IDs.
     if (q.op == Op::Sync && out.owner && out.job && out.operation == "import" &&
-        out.game.rfind("java-", 0) == 0 && icon.kind == json::Value::String &&
-        !credential.empty() && credential == hal::kv::getStr(key.c_str(), ""))
-      out.javaIcon = game_icon::decode(icon.str);
+        !credential.empty() && credential == hal::kv::getStr(key.c_str(), "")) {
+      const auto hint = [&](const char *name, std::string_view &value) -> const std::string_view * {
+        const auto it = command.fields.find(name);
+        if (it == command.fields.end()) return nullptr;
+        if (it->second.kind == json::Value::String) value = it->second.str;
+        return &value;  // a present non-string is invalid, not a missing field
+      };
+      std::string_view format, runtime;
+      const auto declared = imported::declared(hint("format", format), hint("runtime", runtime));
+      if (imported::validId(declared, out.game)) {
+        out.importRuntime = declared;
+        const auto &icon = command["icon"];
+        if (icon.kind == json::Value::String) out.importIcon = game_icon::decode(icon.str);
+      }
+    }
     return out;
   }
   out.code = result["code"].asString();

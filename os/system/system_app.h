@@ -16,6 +16,7 @@
 #ifndef ARCLET_SYSTEM_APP_H
 #define ARCLET_SYSTEM_APP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <arclet/system_api.h>
@@ -94,6 +95,12 @@ typedef struct ArcStoreGame {
   uint8_t reserved[3];
 } ArcStoreGame;
 
+/* Optional game storage operations; these do not change existing ABI structs. */
+enum { ARC_GAME_STORAGE_FLASH = 0, ARC_GAME_STORAGE_SD = 1, ARC_GAME_STORAGE_ASK = 2,
+       ARC_GAME_STORAGE_CONFLICT = 4 };
+enum { ARC_INSTALL_TARGET_UNKNOWN = 0, ARC_INSTALL_TARGET_READY = 1,
+       ARC_INSTALL_TARGET_UNMOUNTED, ARC_INSTALL_TARGET_FULL,
+       ARC_INSTALL_TARGET_OTHER_VOLUME };
 /* ---------------- the console itself ----------------
    Strings in these structs stay valid until the next call of the same function. Without
    the permission a status is all zeros (its strings are "") and a request does nothing. */
@@ -174,6 +181,7 @@ typedef struct ArcConsoleName {
 
 /* ---------------- the library ---------------- */
 #define ARC_GAMES_PAGE 12u
+enum { ARC_GAME_RUNTIME_NATIVE = 0, ARC_GAME_RUNTIME_JAVA_ME = 1 };
 typedef struct ArcGame {
   const char *id, *title, *author;  /* title in the system language */
   const char *missing;              /* "" = playable here, else what this console lacks */
@@ -323,12 +331,33 @@ typedef struct ArcSystemApi {
   /* ---- since 0.1.54: drivers from the system catalog (the 3D driver); store_install
      installs one like a game. A game that draws in 3D brings its driver along. */
   int (*store_driver)(uint32_t i, ArcStoreGame *out); /* 0 = no such driver */
+
+  /* Optional library metadata, on a loaded row. Does not change ArcGame layout. */
+  uint32_t (*game_runtime)(uint32_t i);
+
+  /* Optional storage policy. The getter returns a policy plus conflict flag,
+     or -1 on denial. Store may read but only Settings may set. */
+  int (*game_storage_policy)(void);
+  int (*game_storage_set_policy)(uint32_t policy);
+  /* The low byte is the Flash result, the next byte the SD result. A fresh
+     install may queue one physical target; this never changes the default. */
+  uint32_t (*store_game_targets)(const char *id);
+  int (*store_install_to)(const char *id, uint32_t target);
 } ArcSystemApi;
 
 /* The system interface of a system app; NULL for a game or a host without it. */
 static inline const ArcSystemApi *arc_system_api(const ArcSys *sys) {
   const ArcInterface *t = arc_query(sys->host, ARC_IF_SYSTEM, ARC_SYSTEM_VERSION);
-  return t && t->id == ARC_IF_SYSTEM && t->size >= sizeof(ArcSystemApi) ? (const ArcSystemApi *)t : 0;
+  return t && t->id == ARC_IF_SYSTEM && t->size >= offsetof(ArcSystemApi, game_runtime) ? (const ArcSystemApi *)t : 0;
+}
+
+static inline uint32_t arc_game_runtime(const ArcSystemApi *api, uint32_t i) {
+  return api && api->hdr.size >= offsetof(ArcSystemApi, game_runtime) + sizeof(api->game_runtime) && api->game_runtime
+      ? api->game_runtime(i) : (uint32_t)ARC_GAME_RUNTIME_NATIVE;
+}
+
+static inline int arc_has_game_storage(const ArcSystemApi *api) {
+  return api && api->hdr.size >= offsetof(ArcSystemApi, store_install_to) + sizeof(api->store_install_to);
 }
 
 #ifdef __cplusplus

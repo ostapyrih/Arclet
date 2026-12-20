@@ -1,6 +1,6 @@
 #include "kernel/volumes.h"
 #include "kernel/kernel.h"
-#include "system/java_host.h"
+#include "kernel/import_registry.h"
 #include "kernel/diagnostics.h"
 
 #include <stdio.h>
@@ -118,7 +118,10 @@ class FirmwareHost : public launcher::LauncherHost {
     e.size = g.size;
     e.save_bytes = g.save_bytes;
     e.builtin = g.builtin;
-    e.missing = g.incompatible ? (settings::get().language == ARC_LANG_UK ? "Перевстанови JAR" : "Reinstall JAR")
+    static_assert(uint32_t(imported::Runtime::Native) == ARC_GAME_RUNTIME_NATIVE &&
+                  uint32_t(imported::Runtime::JavaMe) == ARC_GAME_RUNTIME_JAVA_ME);
+    e.runtime = uint32_t(g.runtime);
+    e.missing = g.incompatible ? imported::missing(g, settings::get().language == ARC_LANG_UK)
                                 : missingText(g.manifest);
     return e;
   }
@@ -316,6 +319,7 @@ class FirmwareHost : public launcher::LauncherHost {
   // The Store job the player asked for. It waits while the single slot works for the
   // background service, and its result stays readable for a moment before the slot is reused.
   std::string playerInstall;
+  volumes::Destination playerInstallDestination = volumes::Destination::DeviceDefault;
   bool playerUpdate = false, playerInstallWaits = false;
   uint32_t playerInstallEnded = 0;
   bool storeBusy() {
@@ -373,7 +377,7 @@ class FirmwareHost : public launcher::LauncherHost {
     service().observe(st);
     if (playerInstallWaits && st.job != network::Job::Downloading && !service().ownsInstall()) {
       playerInstallWaits = false;
-      network::storeInstall(playerInstall);
+      network::storeInstall(playerInstall, playerInstallDestination);
       st = network::status();
     }
     static uint32_t seen_installs = 0;
@@ -427,15 +431,56 @@ class FirmwareHost : public launcher::LauncherHost {
   bool canRun(const std::string &id) override { return id != g_failed_app && hasApp(id); }
   void storeRefresh() override { network::storeRefresh(); }
   void storeInstall(const std::string &id) override {
+    queueStoreInstall(id, volumes::Destination::DeviceDefault);
+  }
+  int gamesStoragePolicy() override {
+    static_assert(int(volumes::GamePolicy::Internal) == ARC_GAME_STORAGE_FLASH &&
+                  int(volumes::GamePolicy::SD) == ARC_GAME_STORAGE_SD &&
+                  int(volumes::GamePolicy::Ask) == ARC_GAME_STORAGE_ASK);
+    return int(volumes::gamePolicy()) | (volumes::gamePolicyConflict() ? ARC_GAME_STORAGE_CONFLICT : 0);
+  }
+  bool setGamesStoragePolicy(uint32_t value) override {
+    return value <= ARC_GAME_STORAGE_ASK && volumes::setGamePolicy(volumes::GamePolicy(value));
+  }
+  uint32_t storeGameTargets(const std::string &id) override {
+    const auto st = network::status();
+    const store::Entry *e = st.detail && st.detail->id == id ? st.detail.get()
+                          : st.catalog ? st.catalog->find(id) : nullptr;
+    if (!e || e->system || e->driver || !e->size) return 0;
+    const auto path = "/games/" + e->id + ".arc";
+    const auto target = [&](volumes::Destination dest) -> uint32_t {
+      hal::Fs *fs = nullptr;
+      if (const char *why = volumes::selectInstall(volumes::Games, path, dest, fs)) {
+        if (!strcmp(why, "installed on other storage")) return ARC_INSTALL_TARGET_OTHER_VOLUME;
+        if (!strcmp(why, "SD unavailable") || !strcmp(why, "internal unavailable") ||
+            !strcmp(why, "storage unavailable")) return ARC_INSTALL_TARGET_UNMOUNTED;
+        return ARC_INSTALL_TARGET_UNKNOWN;
+      }
+      const auto lack = volumes::capacity(*fs, e->size);
+      if (lack.empty()) return ARC_INSTALL_TARGET_READY;
+      return lack.rfind("need:", 0) == 0 ? ARC_INSTALL_TARGET_FULL : ARC_INSTALL_TARGET_UNKNOWN;
+    };
+    return target(volumes::Destination::Internal) | (target(volumes::Destination::SD) << 8);
+  }
+  bool storeInstallTo(const std::string &id, uint32_t target) override {
+    if (target > ARC_GAME_STORAGE_SD) return false;
+    // The catalog entry and free space are reread by the network worker before receipt.
+    if ((storeGameTargets(id) >> (8 * target) & 255u) != ARC_INSTALL_TARGET_READY) return false;
+    return queueStoreInstall(id, target == ARC_GAME_STORAGE_SD ? volumes::Destination::SD
+                                                              : volumes::Destination::Internal);
+  }
+  bool queueStoreInstall(const std::string &id, volumes::Destination dest) {
     const auto st = network::status();
     // Returning to an install is not a request to run it twice. Also preserve
     // an already waiting player request if a stale UI tries to submit another.
-    if (playerInstallWaits || (st.job == network::Job::Downloading && st.job_id == id)) return;
+    if (playerInstallWaits || (st.job == network::Job::Downloading && st.job_id == id)) return false;
     playerInstall = id;
+    playerInstallDestination = dest;
     playerUpdate = library::find(id.c_str()) != nullptr;
     playerInstallEnded = 0;
     playerInstallWaits = service().ownsInstall() || st.job == network::Job::Downloading;
-    if (!playerInstallWaits) network::storeInstall(id);
+    if (!playerInstallWaits) network::storeInstall(id, playerInstallDestination);
+    return true;
   }
 
   launcher::NetInfo net() override {
@@ -515,17 +560,18 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   bool changeFile(volumes::Type type, const volumes::Item &item, bool move) override {
     if (network::status().job == network::Job::Downloading) return false;
+    const library::Game *g = nullptr;
     if (type != volumes::Saves) {
       library::scan();
-      const auto *g = library::find(item.id.c_str());
+      g = library::find(item.id.c_str());
       if (!g || g->path != item.path || g->size != item.size || g->card != item.card) return false;
       if (!move) return deleteGame(item.id);
     }
     const bool ok = move ? volumes::move(item.card, item.path, item.size)
                          : volumes::remove(item.card, item.path);
     if (ok && move && type == volumes::Games) {
-      if (item.path == "/games/" + item.id + ".arc") library::moveIcon(item.id, item.card);
-      if (item.path == "/games/" + item.id + ".j2p") j2me_host::moveIcon(item.path, item.card);
+      if (g->importedGame()) imported::moveIcon(*g);
+      else library::moveIcon(item.id, item.card);
     }
     library::scan();
     return ok;
@@ -682,30 +728,29 @@ class BackgroundEnv final : public background::Env {
   Installed installed(const std::string &id) override {
     const auto *g = library::find(id.c_str());
     if (!g) return {};
-    return {true, g->builtin || g->manifest.kind != ARC_KIND_GAME, g->java, g->manifest.game_version, titleOf(g->manifest)};
+    return {true, g->builtin || g->manifest.kind != ARC_KIND_GAME, g->runtime, g->manifest.game_version, titleOf(g->manifest)};
   }
   std::string title(const store::Entry &entry) override {
     return settings::get().language == ARC_LANG_UK ? entry.name_uk : entry.name_en;
   }
   bool remove(const std::string &id) override { return g_host.deleteGame(id); }
   void rescan() override { library::scan(); }
-  std::string misfit(const store::Entry &entry) override {
+  std::string misfit(const store::Entry &entry, volumes::Destination destination) override {
     if (store::systemMisfit(entry, caps::current().arch, update::parseVersion(network::version())) ||
         !missingText(store::manifestOf(entry)).empty()) return "incompatible";
     // A driver for an interface this OS does not speak, or for hardware this console lacks.
     const uint8_t speaks = entry.facts.provides == ARC_DRIVER_RENDER3D ? ARC_R3D_VERSION : 0;
     if (entry.driver && !loader::driverFits(entry.facts, entry.facts.provides, speaks, caps::hardware()))
       return "incompatible";
-    auto &fs = volumes::target(volumes::Games, "/games/" + entry.id + ".arc");
-    if (!fs.mounted()) return "SD unavailable";
-    const uint64_t need = uint64_t(fs.usedBytes()) + entry.size + 8192;
-    return need > fs.totalBytes() ? "need:" + std::to_string(need - fs.totalBytes()) : "";
+    hal::Fs *fs = nullptr;
+    if (const auto why = volumes::selectInstall(volumes::Games, "/games/" + entry.id + ".arc", destination, fs)) return why;
+    return volumes::capacity(*fs, entry.size);
   }
   void requestDetail(const std::string &id) override { network::storeRemoteDetail(id); }
   bool storeBusy() override { return g_host.storeBusy(); }
-  void install(const std::string &id) override {
+  void install(const std::string &id, volumes::Destination destination) override {
     hal::log("[store] background install of %s\n", id.c_str());
-    network::storeInstall(id);
+    network::storeInstall(id, destination);
   }
   bool newAppUpdates(std::vector<std::string> &ids) override {
     const auto st = network::status();
@@ -759,7 +804,7 @@ void printMemory(const char *when) {
 
 void verifyAll() {
   for (auto &g : library::games()) {
-    if (g.java) continue;
+    if (g.importedGame()) continue;
     if (!g.builtin) {
       FILE *file = volumes::disk(g.card).openRead(g.path.c_str());
       if (!file) continue;
@@ -836,7 +881,7 @@ bool receiveStudioGame() {
       key[i] = uint8_t((nibble(hex[i*2]) << 4) | nibble(hex[i*2+1]));
   }
   for (const auto &game : library::games())
-    if (game.java && game.path.empty()) return false;  // sole legacy copy in spare
+    if (game.importedGame() && game.path.empty()) return false;  // sole legacy copy in spare
   struct Scratch {
     hal::Fs *volume = hal::tmpAcquire();
     ~Scratch() { if (volume) hal::tmpRelease(); }
@@ -1156,33 +1201,31 @@ int launch(const std::string &id) {
     g_host.identityCall(q, reply);
     return !g_host.launchCancelled;
   };
-  if (g->java) {  // a J2ME game on the Java machine: no radio, like any offline game
+  if (g->importedGame()) {  // installed packages run through their offline runtime
+    const auto runtime = g->runtime;
     g_host.hideWait();
-    engine::beginGame();
-    const bool ready = launcher::prepareJavaRuntime(&engine::sys(), g_host);
-    engine::endGame();
-    if (!ready) return -1;
-    // Polling the Store can rescan the library and invalidate the old pointer.
+    if (!imported::prepare(runtime, g_host)) return -1;
+    // A runtime fetched from the Store can rescan the library.
     g = library::find(id.c_str());
-    if (!g || !g->java || g->incompatible) return -1;
+    if (!g || g->runtime != runtime || g->incompatible) return -1;
     if (!announce() || !g_host.pauseNetwork()) return -1;
     g_host.hideWait();
-    printMemory("before java");
+    printMemory("before imported game");
     settings::get().last_game = id;
     settings::save();
     playtime::begin(settings::get().players.active, id, g->manifest.game_version);
-    const int code = j2me_host::run(*g);
+    const auto run = imported::run(*g);
     playtime::finish();
-    hal::log("[java] game exited with code %d\n", code);
-    if (code == ARC_JAVA_NO_MEMORY)
+    hal::log("[import] %s exited with code %d\n", id.c_str(), run.code);
+    if (run.noMemory)
       g_message = launcher::uiText(lang, launcher::S_JAVA_NO_MEMORY);
-    else if (code < 0 && !input::homeRequested())
+    else if (run.code < 0 && !input::homeRequested())
       g_message = title + " " + launcher::uiText(lang, launcher::S_LOAD_FAILED);
-    printMemory("after java");
+    printMemory("after imported game");
     network::resume();
     library::scan();
     while (input::update(), input::held()) hal::delayMs(10);
-    return code;
+    return run.code;
   }
   if (id == "j2me") return -1;  // this app requires an open MIDlet session
   // A game that goes online keeps the radio, once the player allowed it (spec 7.4).
@@ -1384,8 +1427,8 @@ void setup() {
   hal::profileLoopHeap("saves");
   settings::load();
   hal::profileLoopHeap("settings_load");
-  j2me_host::adoptLegacy();
-  hal::profileLoopHeap("java_legacy");
+  imported::adoptLegacy();
+  hal::profileLoopHeap("import_legacy");
   hal::audioBegin(d.audio);
   settings::apply();
   hal::profileLoopHeap("audio_settings");

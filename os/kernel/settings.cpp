@@ -1,4 +1,5 @@
 #include "kernel/settings.h"
+#include "kernel/game_policy.h"
 
 #include "boards/board.h"
 #include "engine/mixer.h"
@@ -60,7 +61,10 @@ void apply() {
 }
 
 void factoryReset() {
-  hal::kv::clearAll();
+  { std::lock_guard<std::mutex> g(volumes::game_pref::lock);
+    volumes::game_pref::repair=false; volumes::game_pref::rollback.clear();
+    volumes::game_pref::loaded=false; volumes::game_pref::current={}; hal::kv::clearAll();
+  }
   g_values = Values{};
   apply();
 }

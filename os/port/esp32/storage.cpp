@@ -375,6 +375,10 @@ std::string getStr(const char *key, const char *fallback) {
   s.resize(n - 1);  // without the terminating zero
   return s;
 }
+bool setStrConfirmed(const char *key, const char *v) {
+  const auto h=prefs();
+  return h && nvs_set_str(h,key,v)==ESP_OK && nvs_commit(h)==ESP_OK && getStr(key,"") == v;
+}
 void setStr(const char *key, const char *v) {
   if (!prefs() || getStr(key, "\x01") == v) return;
   nvs_set_str(prefs(), key, v);

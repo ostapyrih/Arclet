@@ -21,6 +21,7 @@ struct GameEntry {
   uint32_t version = 0;           // major << 16 | minor << 8 | patch
   uint32_t size = 0, save_bytes = 0;
   bool builtin = false;
+  uint32_t runtime = ARC_GAME_RUNTIME_NATIVE;
   std::string missing;            // empty = playable here; else what this device lacks ("buttons X, Y")
 };
 
@@ -166,6 +167,10 @@ class LauncherHost {
   virtual void storeDetail(const std::string &) {}
   virtual int storeDetailStatus(StoreGame &) { return -2; }  // old simulator / no detail support
   virtual void storeInstall(const std::string &id) { (void)id; }
+  virtual int gamesStoragePolicy() { return -1; }
+  virtual bool setGamesStoragePolicy(uint32_t) { return false; }
+  virtual uint32_t storeGameTargets(const std::string &) { return 0; }
+  virtual bool storeInstallTo(const std::string &, uint32_t) { return false; }
   // Is this system app (the Store, "store") installed?
   virtual bool appInstalled(const std::string &id) { (void)id; return false; }
   // A built-in or installed app, and whether it is worth starting: it did not fail since boot.

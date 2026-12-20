@@ -78,6 +78,8 @@ class SimHost : public LauncherHost {
     g.description = ua ? duk : den, g.version = ver, g.version_num = vnum, g.size = size;
     for (auto &x : games)
       if (g.id == x.first.id) g.state = x.first.game_version < vnum ? StoreGame::UPDATE : StoreGame::INSTALLED;
+    const char *older = getenv("ARCLET_SIM_UPDATE_GAME");
+    if (older && g.id == older) g.state = StoreGame::UPDATE;
     for (auto &x : installed)
       if (g.id == x) g.state = StoreGame::INSTALLED;
     return g;
@@ -221,6 +223,34 @@ class SimHost : public LauncherHost {
     job_at = frame;
     printf("[launcher] store install %s\n", id.c_str());
   }
+  int gamesStoragePolicy() override {
+    auto it = s.find("game_storage");
+    if (it != s.end()) return it->second;
+    const char *setting = getenv("ARCLET_SIM_GAME_STORAGE");
+    if (setting && !strcmp(setting, "ask")) return ARC_GAME_STORAGE_ASK;
+    if (setting && !strcmp(setting, "sd")) return ARC_GAME_STORAGE_SD;
+    if (setting && !strcmp(setting, "conflict")) return ARC_GAME_STORAGE_FLASH | ARC_GAME_STORAGE_CONFLICT;
+    return defaultCard(volumes::Games) ? ARC_GAME_STORAGE_SD : ARC_GAME_STORAGE_FLASH;
+  }
+  bool setGamesStoragePolicy(uint32_t value) override {
+    if (value > ARC_GAME_STORAGE_ASK) return false;
+    s["game_storage"] = int(value);
+    printf("[launcher] game storage policy %u\n", unsigned(value));
+    return true;
+  }
+  uint32_t storeGameTargets(const std::string &) override {
+    const uint32_t flash = getenv("ARCLET_SIM_GAME_FLASH_FULL") ? ARC_INSTALL_TARGET_FULL : ARC_INSTALL_TARGET_READY;
+    const uint32_t sd = getenv("ARCLET_SIM_GAME_SD_MISSING") ? ARC_INSTALL_TARGET_UNMOUNTED : ARC_INSTALL_TARGET_READY;
+    return flash | (sd << 8);
+  }
+  bool storeInstallTo(const std::string &id, uint32_t dest) override {
+    if (dest > ARC_GAME_STORAGE_SD ||
+        (storeGameTargets(id) >> (8 * dest) & 255) != ARC_INSTALL_TARGET_READY) return false;
+    printf("[launcher] store destination %s %s (policy %d)\n", id.c_str(),
+           dest == ARC_GAME_STORAGE_SD ? "SD" : "Flash", gamesStoragePolicy());
+    storeInstall(id);
+    return true;
+  }
   void updateCheck() override {
     u.state = UpdateInfo::CHECKING;
     upd_at = frame;
@@ -243,6 +273,8 @@ class SimHost : public LauncherHost {
     e.size = games[size_t(i)].second;
     e.builtin = true;
     e.save_bytes = e.id == saved ? 312 : 0;
+    const char *java_game = getenv("ARCLET_SIM_JAVA_GAME");
+    if (java_game && e.id == java_game) e.runtime = ARC_GAME_RUNTIME_JAVA_ME;
     // Pretend this is an Arduboy-class device: six buttons.
     const uint32_t lack = m.buttons_required & ~uint32_t(ARC_BTN_CORE);
     if (lack) e.missing = "buttons";

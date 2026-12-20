@@ -22,14 +22,16 @@ void Queue::cancel() {
   if (phase_ == Phase::Busy || phase_ == Phase::Draining) phase_ = Phase::Draining;
   else phase_ = Phase::Idle;
   payload_.reset();
+  stage_.reset();
   request_ = {};
   result_ = {};
   offset_ = 0;
   status_ = 0;
 }
 
-void Queue::start(const Scope &scope) {
+void Queue::start(const Scope &scope, OpenStage open) {
   cancel();
+  open_ = open;
   scope_ = scope;
   ++launch_;
 }
@@ -50,22 +52,26 @@ int32_t Queue::begin(ArcLocal &msg, bool online, bool files) {
   if (msg.size != sizeof(ArcDatabaseRequest)) return ARC_DATABASE_INVALID;
   ArcDatabaseRequest req{};
   memcpy(&req, msg.data, sizeof req);
-  if (!validLabel(req.collection) || !validLabel(req.key) || req.reserved ||
-      req.length > ARC_DATABASE_MAX_JSON || req.schema > INT32_MAX || req.revision > INT64_MAX ||
+  const uint32_t length = payloadSize(req);
+  if (!validLabel(req.collection) || !validLabel(req.key) ||
+      (req.reserved && (!files || req.method == ARC_DATABASE_DELETE)) ||
+      length > (req.reserved ? kFileLimit : uint32_t(ARC_DATABASE_MAX_JSON)) || req.schema > INT32_MAX || req.revision > INT64_MAX ||
       req.method < ARC_DATABASE_GET || req.method > ARC_DATABASE_DELETE)
     return ARC_DATABASE_INVALID;
-  if ((req.method == ARC_DATABASE_GET && (req.length || req.schema || req.revision)) ||
-      (req.method == ARC_DATABASE_PUT && (req.length < (files ? 1 : 2) || !req.schema)) ||
+  if ((req.method == ARC_DATABASE_GET && (length || req.schema || req.revision)) ||
+      (req.method == ARC_DATABASE_PUT && (length < (files ? 1 : 2) || !req.schema)) ||
       (req.method == ARC_DATABASE_DELETE && (req.length || !req.schema || !req.revision)))
     return ARC_DATABASE_INVALID;
-  if (req.length) {
+  if (length > ARC_DATABASE_MAX_JSON) {
+    if (!open_ || !(stage_ = open_(length))) return ARC_DATABASE_NO_MEMORY;
+  } else if (length) {
     payload_.reset(new(std::nothrow) char[req.length]);
     if (!payload_) return ARC_DATABASE_NO_MEMORY;
   }
   request_ = req;
   files_ = files;
   offset_ = 0;
-  phase_ = req.length ? Phase::Writing : Phase::Queued;
+  phase_ = length ? Phase::Writing : Phase::Queued;
   return 0;
 }
 
@@ -80,15 +86,17 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
     case ARC_OP_DATABASE_WRITE: {
       if (phase_ != Phase::Writing) return ARC_DATABASE_INVALID;
       const uint16_t n = msg.size;
-      if (!n || n > ARC_LOCAL_MAX || arg != offset_ || uint32_t(offset_) + n > request_.length)
+      if (!n || n > ARC_LOCAL_MAX || arg != offset_ || uint32_t(offset_) + n > payloadSize(request_))
         return ARC_DATABASE_INVALID;
       if (!online) {
         cancel();
         return ARC_DATABASE_OFFLINE;
       }
-      memcpy(payload_.get() + offset_, msg.data, n);
+      if (stage_) {
+        if (fwrite(msg.data,1,n,stage_.get()) != n) { cancel(); return ARC_DATABASE_NO_MEMORY; }
+      } else memcpy(payload_.get() + offset_, msg.data, n);
       offset_ += n;
-      if (offset_ == request_.length) phase_ = Phase::Queued;
+      if (offset_ == payloadSize(request_)) phase_ = Phase::Queued;
       return 0;
     }
     case ARC_OP_DATABASE_POLL: {
@@ -100,7 +108,7 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
         msg.size = uint8_t(sizeof result_);
         memcpy(msg.data, &result_, sizeof result_);
       } else msg.size = 0;
-      if (status == 200 && result_.length) {
+      if (status == 200 && receivedSize(result_)) {
         offset_ = 0;
         phase_ = Phase::Reading;
       } else cancel();
@@ -109,11 +117,13 @@ int32_t Queue::call(int32_t op, uint32_t arg, ArcLocal &msg, bool online) {
     case ARC_OP_DATABASE_READ: {
       if (phase_ != Phase::Reading || !msg.size || msg.size > ARC_LOCAL_MAX || arg != offset_)
         return ARC_DATABASE_INVALID;
-      const auto n = std::min<uint16_t>(msg.size, result_.length - offset_);
-      memcpy(msg.data, payload_.get() + offset_, n);
+      const auto n = std::min<uint32_t>(msg.size, receivedSize(result_) - offset_);
+      if (stage_) {
+        if (fread(msg.data,1,n,stage_.get()) != n) { cancel(); return ARC_DATABASE_PROTOCOL; }
+      } else memcpy(msg.data, payload_.get() + offset_, n);
       offset_ += n;
       msg.size = uint8_t(n);
-      if (offset_ == result_.length) cancel();
+      if (offset_ == receivedSize(result_)) cancel();
       return n;
     }
     case ARC_OP_DATABASE_CANCEL:
@@ -143,12 +153,15 @@ bool Queue::take(Work &work) {
   work.generation = generation_;
   work.launch = launch_;
   work.payload = std::move(payload_);
+  work.open = open_;
+  work.stage = std::move(stage_);
   phase_ = Phase::Busy;
   return true;
 }
 
 void Queue::finish(Work &work, int32_t status, ArcDatabaseResult response) {
   if (!current(work)) {
+    work.stage.reset();
     if (phase_ == Phase::Draining) phase_ = Phase::Idle;
     return;
   }
@@ -161,11 +174,15 @@ void Queue::finish(Work &work, int32_t status, ArcDatabaseResult response) {
   const bool deleted = status == 204 && work.request.method == ARC_DATABASE_DELETE;
   if ((status == 200 || status == 204) &&
       ((!deleted && (!response.revision || !response.schema)) || (status == 200 &&
-        (!work.payload || !response.length || response.length > ARC_DATABASE_MAX_JSON)) ||
-        (status == 204 && response.length))) status = ARC_DATABASE_PROTOCOL;
+        (!receivedSize(response) || (work.stage ?
+          (!work.files || !work.request.reserved || receivedSize(response) > kFileLimit) :
+          (!work.payload || receivedSize(response) > ARC_DATABASE_MAX_JSON)))) ||
+        (status == 204 && receivedSize(response)))) status = ARC_DATABASE_PROTOCOL;
   if (deleted) response = {};  // the server returns no post-delete revision
   status_ = status;
   result_ = response;
+  if (status == 200) stage_ = std::move(work.stage);
+  else work.stage.reset();
   payload_ = status == 200 ? std::move(work.payload) : nullptr;
   phase_ = Phase::Done;
 }

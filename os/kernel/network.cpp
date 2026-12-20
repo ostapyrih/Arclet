@@ -608,6 +608,22 @@ void runStudioStoreFront(std::string &wanted, uint32_t page, const store::Catalo
 // Protected queue/control live under g_lock. The network task is the sole
 // owner of the cached launch lease. Testers use this worker exclusively so no
 // general identity/lobby, Store requests, or radio management are admitted.
+constexpr char cloudScratch[] = "/.arclet-transfer.tmp";
+cloud_database::Stage openCloudStage(uint32_t bytes) {
+  // One queue owns this reserved file. A new transfer clears crash residue.
+  for (auto *fs : {&hal::fsCard(), &hal::fsStorage()}) {
+    if (!fs->mounted()) continue;
+    fs->remove(cloudScratch);
+    const auto space = fs->usage();
+    if (space.used + bytes + 8192 > space.total) continue;
+    if (FILE *f = fs->openStage(cloudScratch)) {
+      auto cleanup = fs == &hal::fsCard() ? +[] { hal::fsCard().remove(cloudScratch); }
+                                          : +[] { hal::fsStorage().remove(cloudScratch); };
+      return cloud_database::Stage(f, {cleanup});
+    }
+  }
+  return {};
+}
 cloud_database::Queue database;
 cloud_database::Lease dataLease;
 bool hadScopedDatabase = false;
@@ -701,7 +717,7 @@ bool stepDatabase() {
   struct Context {
     const Work &work;
     uint64_t deadline;
-  } ctx{work, hal::micros64()+7000000};
+  } ctx{work, hal::micros64() + (work.files && work.request.reserved ? 180000000 : 7000000)};
   const auto current = +[](void *opaque) {
     const auto &q = *static_cast<Context *>(opaque);
     const auto now = hal::micros64();
@@ -729,7 +745,7 @@ bool stepDatabase() {
   hal::log("[database] request %d: %ld, schema %lu, revision %s, %u B\n", int(work.request.method), long(got.status),
            (unsigned long)got.schema, got.revision ? "set" : "none", unsigned(got.length));
   Locked lock;
-  database.finish(work,got.status,{got.revision,got.schema,got.length,0});
+  database.finish(work,got.status,{got.revision,got.schema,uint16_t(got.length),uint16_t(got.length >> 16)});
   return true;
 }
 
@@ -1352,7 +1368,7 @@ bool startDatabase(const cloud_database::Scope &scope) {
   {
     Locked lock;
     if (g_paused || database.active()) return false;
-    database.start(scope);
+    database.start(scope, openCloudStage);
   }
   if (scope.job) {
     hal::semTake(g_step_lock, hal::kForever);
@@ -1411,13 +1427,13 @@ int32_t databaseCall(int32_t op, uint32_t arg, ArcLocal *message) {
     if (op == ARC_OP_DATABASE_BEGIN && message->size == sizeof(ArcDatabaseRequest)) {
       ArcDatabaseRequest req{};
       memcpy(&req, message->data, sizeof req);
-      hal::log("[studio-%s] begin %u %u\n", tag, unsigned(req.method), unsigned(req.length));
+      hal::log("[studio-%s] begin %u %u\n", tag, unsigned(req.method), unsigned(cloud_database::payloadSize(req)));
     }
     if (op == ARC_OP_DATABASE_CANCEL || result < 0 || (op == ARC_OP_DATABASE_POLL && result)) {
       ArcDatabaseResult reply{};
       if (op == ARC_OP_DATABASE_POLL && result == 200 && message->size == sizeof reply)
         memcpy(&reply, message->data, sizeof reply);
-      hal::log("[studio-%s] end %ld %u\n", tag, long(op == ARC_OP_DATABASE_CANCEL ? ARC_DATABASE_CANCELLED : result), unsigned(reply.length));
+      hal::log("[studio-%s] end %ld %u\n", tag, long(op == ARC_OP_DATABASE_CANCEL ? ARC_DATABASE_CANCELLED : result), unsigned(cloud_database::receivedSize(reply)));
     }
   }
   return result;

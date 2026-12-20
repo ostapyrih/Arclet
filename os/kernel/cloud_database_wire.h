@@ -10,12 +10,13 @@ struct Request {
   uint64_t revision = 0;
   uint32_t schema = 0;
   bool files = false;
+  Work *stream = nullptr;
 };
 struct Response {
   int32_t status = ARC_DATABASE_PROTOCOL;
   uint64_t revision = 0;
   uint32_t schema = 0;
-  uint16_t length = 0;
+  uint32_t length = 0;
 };
 struct Transport {
   // One fixed first-party TLS origin, with no redirects or ambient credentials.

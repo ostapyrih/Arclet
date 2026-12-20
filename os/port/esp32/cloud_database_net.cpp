@@ -25,14 +25,31 @@ struct Headers {
   char sum[65]{};
 };
 
-bool hashFile(std::string_view data, char (&text)[65]) {
+bool hashFile(std::string_view data, char (&text)[65], FILE *stage, uint32_t length,
+              bool (*active)(void *), void *ctx) {
   uint8_t digest[32];
-  // This buffer was bounded by the fixed native profile before hashing.
-  const auto *bytes = reinterpret_cast<const unsigned char *>(data.data());
   size_t written = 0;
-  if (psa_crypto_init() != PSA_SUCCESS ||
-      psa_hash_compute(PSA_ALG_SHA_256, bytes, data.size(), digest, sizeof digest, &written) != PSA_SUCCESS ||
-      written != sizeof digest) return false;
+  if (psa_crypto_init() != PSA_SUCCESS) return false;
+  if (stage) {
+    if (fflush(stage) || fseek(stage,0,SEEK_SET)) return false;
+    psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
+    if (psa_hash_setup(&hash, PSA_ALG_SHA_256) != PSA_SUCCESS) return false;
+    uint8_t bytes[512];
+    while (length) {
+      const auto n = std::min<size_t>(length,sizeof bytes);
+      if (!active(ctx) || fread(bytes,1,n,stage) != n ||
+          psa_hash_update(&hash,bytes,n) != PSA_SUCCESS) {
+        psa_hash_abort(&hash);
+        return false;
+      }
+      length -= n;
+    }
+    const auto rc = psa_hash_finish(&hash,digest,sizeof digest,&written);
+    psa_hash_abort(&hash);
+    if (rc != PSA_SUCCESS || fseek(stage,0,SEEK_SET)) return false;
+  } else if (psa_hash_compute(PSA_ALG_SHA_256, reinterpret_cast<const uint8_t *>(data.data()),
+                              data.size(), digest, sizeof digest, &written) != PSA_SUCCESS) return false;
+  if (written != sizeof digest) return false;
   constexpr char digits[] = "0123456789abcdef";
   for (size_t i = 0; i < sizeof digest; ++i) {
     text[2*i] = digits[digest[i] >> 4]; text[2*i+1] = digits[digest[i] & 15];
@@ -112,11 +129,13 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
   const bool launch = r.method == Method::Launch || scoped;
   const bool put = r.method == Method::Put;
   const bool read = r.method == Method::Get || launch;
-  if ((launch || put) != !r.body.empty() || (read && !cap) ||
+  FILE *upload = put && r.stream ? r.stream->stage.get() : nullptr;
+  const auto size = upload ? payloadSize(r.stream->request) : r.body.size();
+  if (size > kFileLimit || (launch || put) != (size != 0) || (read && !cap) ||
       (!read && (!r.schema || r.revision > INT64_MAX))) return {ARC_DATABASE_INVALID};
 
   char uploadSum[65]{};
-  if (r.files && put && !hashFile(r.body, uploadSum)) return {ARC_DATABASE_PROTOCOL};
+  if (r.files && put && !hashFile(r.body, uploadSum, upload, size, stillActive, ctx)) return {ARC_DATABASE_PROTOCOL};
   Auth auth(r.bearer);
   std::string url(scoped ? ARCLET_NETWORK_URL : kOrigin);
   url += r.path;
@@ -148,13 +167,19 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
     const auto started = hal::millis();
     const auto result = [&]() -> Response {
       if (!stillActive(ctx)) return {ARC_DATABASE_CANCELLED};
-      if (!api::open(c, r.body.size(), reused)) return {ARC_DATABASE_OFFLINE};
-      for (size_t at = 0; at < r.body.size();) {
+      if (!api::open(c, size, reused)) return {ARC_DATABASE_OFFLINE};
+      char chunk[512];
+      for (size_t at = 0; at < size;) {
         if (!stillActive(ctx)) return {ARC_DATABASE_CANCELLED};
-        const int count = int(std::min<size_t>(512,r.body.size()-at));
-        const auto got = esp_http_client_write(c,r.body.data()+at,count);
-        if (got <= 0 || got > count) return {ARC_DATABASE_OFFLINE};
-        at += size_t(got);
+        const size_t count = std::min<size_t>(sizeof chunk,size-at);
+        if (upload && fread(chunk,1,count,upload) != count) return {ARC_DATABASE_PROTOCOL};
+        const char *part = upload ? chunk : r.body.data()+at;
+        for (size_t sent = 0; sent < count;) {
+          int got = esp_http_client_write(c,part+sent,count-sent);
+          if (got <= 0 || size_t(got) > count-sent) return {ARC_DATABASE_OFFLINE};
+          sent += got;
+        }
+        at += count;
       }
       const int64_t len = esp_http_client_fetch_headers(c);
       if (len < 0) return {ARC_DATABASE_OFFLINE};
@@ -178,24 +203,31 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &r, cha
         return response;
       }
       const bool typeOK = r.files ? headers.binary && headers.seenSum : headers.json;
-      if (r.files && response.status == 200 && typeOK && len > int64_t(cap)) return {413};
+      const bool large = r.files && len > int64_t(cap);
+      if (large && (!r.stream || len > kFileLimit)) return {413};
       if (response.status != 200 || esp_http_client_is_chunked_response(c) || !typeOK || len <= 0 ||
-          len > int64_t(cap)) {
+          (!large && len > int64_t(cap))) {
         why = esp_http_client_is_chunked_response(c) ? "chunked" : !typeOK ? "type" : "length";
         return {ARC_DATABASE_PROTOCOL};
       }
+      FILE *download = nullptr;
+      if (large) {
+        if (!r.stream->open || !(r.stream->stage = r.stream->open(uint32_t(len)))) return {507};
+        download = r.stream->stage.get();
+      }
       for (size_t at = 0; at < size_t(len);) {
         if (!stillActive(ctx)) return {ARC_DATABASE_CANCELLED};
-        const auto n = esp_http_client_read(c,out+at,int(std::min<size_t>(512,size_t(len)-at)));
+        const auto n = esp_http_client_read(c,download ? chunk : out+at,int(std::min<size_t>(512,size_t(len)-at)));
         if (n <= 0) return {ARC_DATABASE_OFFLINE};
+        if (download && fwrite(chunk,1,n,download) != size_t(n)) return {507};
         at += size_t(n);
       }
       if (!esp_http_client_is_complete_data_received(c)) { why = "incomplete"; return {ARC_DATABASE_PROTOCOL}; }
       if (r.files) {
         char digest[65];
-        if (!hashFile({out,size_t(len)},digest) || strcmp(digest,headers.sum)) { why = "checksum"; return {ARC_DATABASE_PROTOCOL}; }
+        if (!hashFile({out,download ? 0u : size_t(len)},digest,download,uint32_t(len),stillActive,ctx) || strcmp(digest,headers.sum)) { why = "checksum"; return {ARC_DATABASE_PROTOCOL}; }
       }
-      response.length = uint16_t(len);
+      response.length = uint32_t(len);
       call.keep = true;
       return response;
     }();

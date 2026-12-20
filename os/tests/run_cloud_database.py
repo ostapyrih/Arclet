@@ -3,9 +3,10 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 root=Path(__file__).resolve().parents[2]
-sdk=root/"build/toolchain/sdk"
+sdk=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/"build/toolchain/sdk"
 with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/"cloud-database"
     subprocess.run(["c++","-std=c++17","-Wall","-Wextra","-Werror","-I",str(sdk/"engine/include"),

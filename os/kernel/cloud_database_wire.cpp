@@ -104,16 +104,17 @@ Response transact(Work &work, std::string_view installation, std::string_view de
   path += '/';
   path += r.key;
   Response result;
+  auto *stream = work.files && r.reserved ? &work : nullptr;
   if (r.method == ARC_DATABASE_GET) {
     work.payload.reset(new(std::nothrow) char[ARC_DATABASE_MAX_JSON]);
     if (!work.payload) return {ARC_DATABASE_NO_MEMORY};
-    result = wire.send(wire.ctx, {Method::Get, path, lease.token, {}, 0, 0, work.files}, work.payload.get(), ARC_DATABASE_MAX_JSON);
+    result = wire.send(wire.ctx, {Method::Get, path, lease.token, {}, 0, 0, work.files, stream}, work.payload.get(), ARC_DATABASE_MAX_JSON);
   } else {
     const bool put = r.method == ARC_DATABASE_PUT;
-    if (put && !work.payload) return {ARC_DATABASE_INVALID};
-    const auto body = put ? std::string_view(work.payload.get(), r.length) : std::string_view{};
+    if (put && !work.payload && !work.stage) return {ARC_DATABASE_INVALID};
+    const auto body = put && !work.stage ? std::string_view(work.payload.get(), r.length) : std::string_view{};
     result = wire.send(wire.ctx, {put ? Method::Put : Method::Delete, path, lease.token, body,
-                         r.revision,r.schema,work.files}, nullptr, 0);
+                         r.revision,r.schema,work.files,stream}, nullptr, 0);
   }
   if (!wire.current(wire.ctx)) return {ARC_DATABASE_CANCELLED};
   // No automatic retry of any operation. Retrying a timed-out PUT can race another device.
@@ -121,7 +122,7 @@ Response transact(Work &work, std::string_view installation, std::string_view de
   if ((result.status == 200 || result.status == 204) &&
       ((r.method == ARC_DATABASE_GET) != (result.status == 200))) return {ARC_DATABASE_PROTOCOL};
   if (result.status == 200) {
-    if (result.length < (work.files ? 1 : 2) || result.length > ARC_DATABASE_MAX_JSON) return {ARC_DATABASE_PROTOCOL};
+    if (result.length < (work.files ? 1 : 2) || result.length > (stream && work.stage ? kFileLimit : uint32_t(ARC_DATABASE_MAX_JSON))) return {ARC_DATABASE_PROTOCOL};
     if (work.files) return result;
     auto data = std::string_view(work.payload.get(), result.length);
     const auto first = data.find_first_not_of(" \t\r\n"), last = data.find_last_not_of(" \t\r\n");

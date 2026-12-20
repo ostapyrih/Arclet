@@ -9,7 +9,14 @@
 
 using namespace arclet::cloud_database;
 const ArcSys *arc_sys;
+bool full = false;
+int staging = 0;
 Queue queue;
+Stage openStage(uint32_t) {
+  if (full) return {};
+  ++staging;
+  return Stage(tmpfile(), {+[] { --staging; }});
+}
 Lease lease;
 bool connected = true;
 uint64_t clockUs = 0;
@@ -97,14 +104,27 @@ Response localServer(void *ctx, const Request &r, char *out, size_t cap) {
   if (!connected) return {ARC_DATABASE_OFFLINE};
   if (r.method == Method::Get) {
     if (!revision) return {404};
-    assert(stored.size() <= cap);
+    if (stored.size() > cap) {
+      if (!r.stream) return {413};
+      r.stream->stage = r.stream->open(stored.size());
+      if (!r.stream->stage) return {507};
+      FILE *file = r.stream->stage.get();
+      assert(fwrite(stored.data(),1,stored.size(),file) == stored.size());
+      rewind(file);
+      return {200,revision,1,uint32_t(stored.size())};
+    }
     memcpy(out,stored.data(),stored.size());
     return {200,revision,1,uint16_t(stored.size())};
   }
   if (r.schema != 1 || r.revision != revision) return {409};
   if (r.method == Method::Delete) { stored.clear(); revision = 0; return {204}; }
   assert(r.method == Method::Put);
-  stored = r.body;
+  if (r.stream && r.stream->stage) {
+    auto *file = r.stream->stage.get();
+    rewind(file);
+    stored.resize(payloadSize(r.stream->request));
+    assert(fread(stored.data(),1,stored.size(),file) == stored.size());
+  } else stored = r.body;
   return {204,++revision,1,0};
 }
 
@@ -114,7 +134,7 @@ void pump() {
   Transport wire{localServer, +[](void *ctx) { return queue.current(*static_cast<Work *>(ctx)); },
                 +[](void *) -> uint64_t { return clockUs; }, &work};
   const auto response = transact(work,device,paired,lease,wire);
-  queue.finish(work,response.status,{response.revision,response.schema,response.length,0});
+  queue.finish(work,response.status,{response.revision,response.schema,uint16_t(response.length),uint16_t(response.length>>16)});
 }
 
 int main() {
@@ -139,7 +159,7 @@ int main() {
   strcpy(scope.game,"demo");
   memset(scope.digest,255,sizeof scope.digest);
   scope.version = 256; scope.job = 17; scope.slot = 3;
-  queue.start(scope);
+  queue.start(scope,openStage);
   assert(queue.active() && queue.scopedOnly());
   assert(db.get("record","../hello") == ARC_DATABASE_INVALID);
   assert(db.get("record","hello") == 0 && db.poll() == 0 && other.get("record","hello") == ARC_DATABASE_BUSY);
@@ -189,17 +209,17 @@ int main() {
   queue.stop();
   assert(db.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
   scope.job = expectedJob = 0;
-  queue.start(scope);
+  queue.start(scope,openStage);
   assert(!queue.scopedOnly());
   assert(db.get("record","hello") == 0); pump();
   assert(db.poll() == 404 && launches == 3);  // new Store launch, do not reuse Testers lease
   assert(sizeof(ArcLocal) == 256 && ARC_GAME_RPC == 12 && ARC_OP_SESSION_BEGIN == 10);
   queue.stop();
   scope.developer = expectedDeveloper = true;
-  queue.start(scope);
+  queue.start(scope,openStage);
   assert(!queue.preflight());
   scope.studio = true;
-  queue.start(scope);
+  queue.start(scope,openStage);
   assert(queue.preflight() && !queue.preflight());
   ArcLocal preflight{};
   const auto before = requests;
@@ -213,7 +233,7 @@ int main() {
   assert(files.get("record","hello") == ARC_DATABASE_UNAVAILABLE);
   queue.stop();
   scope.allowFiles = true;
-  queue.start(scope);
+  queue.start(scope,openStage);
   const char binary[] = {0, 0x7f, 0x10};
   assert(files.put("record","hello",1,0,binary,sizeof binary) == 0);
   assert(db.get("record","hello") == ARC_DATABASE_BUSY);
@@ -230,10 +250,10 @@ int main() {
   assert(db.poll() == ARC_DATABASE_PROTOCOL && launches == 6);
   scope.studio = true;
   queue.stop();
-  queue.start(scope);
+  queue.start(scope,openStage);
   assert(!queue.preflight()); // Ambiguous service.
   scope.allowDatabase = false;
-  queue.start(scope);
+  queue.start(scope,openStage);
   assert(queue.preflight());
   pump();
   assert(queue.call(ARC_OP_FILES_POLL,0,preflight,true)==204);
@@ -241,11 +261,54 @@ int main() {
   assert(files.get("record","hello") == 0);
   pump();
   assert(files.poll() == 200 && launches == 7);
+  assert(files.cancel());
+  std::string large(kFileLimit,0);
+  for (size_t i=0;i<large.size();++i) large[i] = char(i ^ (i>>16));
+  ArcDatabaseRequest put{};
+  strcpy(put.collection,"record");
+  strcpy(put.key,"hello");
+  put.method = ARC_DATABASE_PUT;
+  put.schema = 1;
+  put.revision = revision;
+  put.reserved = 1 + (kFileLimit >> 16);
+  put.length = 1;
+  assert(filesApi.begin(&put) == ARC_DATABASE_INVALID);
+  put.length = 0;
+  full = true;
+  assert(filesApi.begin(&put) == ARC_DATABASE_NO_MEMORY);
+  full = false;
+  assert(filesApi.begin(&put) == 0 && staging == 1);
+  assert(filesApi.write(0,large.data(),4096)==0 && filesApi.cancel()==0 && staging==0);
+#ifdef ARC_FILES_STREAMING
+  assert(files.beginPut("record","hello",1,revision,large.size())==0);
+  for (size_t i=0;i<large.size();i+=4096) assert(!files.write(large.data()+i,4096));
+  pump();
+  assert(files.poll()==204 && stored==large && staging==0);
+  assert(files.get("record","hello")==0);
+  pump();
+  assert(files.poll()==200 && files.result.length==large.size());
+  size_t offset=0;
+  while (files.busy()) {
+    char part[401];
+    auto n=files.read(part,sizeof part);
+    assert(n>0 && !memcmp(part,large.data()+offset,n));
+    offset+=n;
+  }
+  assert(offset==large.size() && staging==0);
+#else
+  assert(!filesApi.begin(&put) && !filesApi.write(0,large.data(),large.size()));
+  pump();
+  ArcDatabaseResult reply{};
+  assert(filesApi.poll(&reply)==204 && stored==large && staging==0);
+  assert(!files.get("record","hello"));
+  pump();
+  assert(files.poll()==413);
+#endif
   scope.allowDatabase = true;
   scope.allowFiles = false;
   for (const int code : {204, 403}) {
     queue.stop();
-    queue.start(scope);
+    queue.start(scope,openStage);
     launchFailure = code;
     assert(queue.preflight());
     pump();

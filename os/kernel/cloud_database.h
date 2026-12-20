@@ -5,6 +5,7 @@
 
 #include "engine/service_ops.h"
 #include <memory>
+#include <cstdio>
 #include <string_view>
 
 namespace arclet::cloud_database {
@@ -62,12 +63,30 @@ inline bool unsignedValue(std::string_view s, uint64_t &out, uint64_t max) {
   return true;
 }
 
+constexpr uint32_t kFileLimit = 8u << 20;
+inline uint32_t payloadSize(const ArcDatabaseRequest &r) {
+  return r.length | (r.reserved ? uint32_t(r.reserved - 1) << 16 : 0u);
+}
+inline uint32_t receivedSize(const ArcDatabaseResult &r) {
+  return r.length | (uint32_t(r.reserved) << 16);
+}
+struct CloseStage {
+  void (*cleanup)() = nullptr;
+  void operator()(FILE *f) const {
+    fclose(f);
+    if (cleanup) cleanup();
+  }
+};
+using Stage = std::unique_ptr<FILE, CloseStage>;
+using OpenStage = Stage (*)(uint32_t bytes);
 using Bytes = std::unique_ptr<char[]>;
 struct Work {
   Scope scope{};
   ArcDatabaseRequest request{};
   uint32_t generation = 0, launch = 0;
   Bytes payload{};
+  Stage stage{};
+  OpenStage open = nullptr;
   bool files = false;
 };
 
@@ -82,7 +101,7 @@ class Queue {
   bool validAt(uint64_t nowUs) const { return active() && (!scope_.deadlineUs || nowUs < scope_.deadlineUs); }
   bool current(const Work &work) const;
   bool scopedOnly() const { return scope_.active() && scope_.job != 0; }
-  void start(const Scope &scope);
+  void start(const Scope &scope, OpenStage open = nullptr);
   void stop();
   int32_t call(int32_t operation, uint32_t arg, ArcLocal &msg, bool online);
   bool take(Work &work);
@@ -94,11 +113,13 @@ class Queue {
   Scope scope_{};
   uint32_t generation_ = 0, launch_ = 0;
   Phase phase_ = Phase::Idle;
-  uint16_t offset_ = 0;
+  uint32_t offset_ = 0;
   int32_t status_ = 0;
   ArcDatabaseRequest request_{};
   ArcDatabaseResult result_{};
   Bytes payload_{};
+  OpenStage open_ = nullptr;
+  Stage stage_{};
   bool files_ = false;
   int32_t begin(ArcLocal &msg, bool online, bool files);
   void cancel();

@@ -26,6 +26,7 @@ struct Request {
   std::string nick, password, email, recovery, ticket;
   uint64_t job = 0, available = 0;
   std::string games, firmware, outcome, detail, game;
+  std::string board;  // Optional virtual board identity, not authorization.
   std::vector<std::pair<std::string, std::string>> titles;
   std::string action, text;
   uint64_t cursor = 0;

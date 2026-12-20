@@ -3,7 +3,7 @@
 // (the ESP32-S3 test bench has A 17, B 18, Y 47, X 0 and the screen and stick turned by 180°).
 #include "boards/board.h"
 
-#if defined(ARCLET_BOARD_KODECK_V05)
+#if defined(ARCLET_BOARD_KODECK_V05) || defined(ARCLET_STUDIO_S3)
 
 namespace arclet {
 
@@ -33,7 +33,11 @@ static const BoardDesc kBoard = {
              .left_as_dpad = true, .initial_span = 300, .invert_x = true},
 };
 
+#if defined(ARCLET_STUDIO_S3)
+const BoardDesc &studioKodeckDesc() { return kBoard; }
+#else
 const BoardDesc &boardDesc() { return kBoard; }
+#endif
 
 }  // namespace arclet
 

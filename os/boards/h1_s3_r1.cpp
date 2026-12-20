@@ -4,7 +4,7 @@
 // Not yet built: pins follow the rev 1 pin map draft. `pio run -e h1-s3-r1`.
 #include "boards/board.h"
 
-#if defined(ARCLET_BOARD_H1_S3_R1)
+#if defined(ARCLET_BOARD_H1_S3_R1) || defined(ARCLET_STUDIO_S3)
 
 namespace arclet {
 
@@ -34,7 +34,11 @@ static const BoardDesc kBoard = {
   .sticks = {.count = 2, .lx = 1, .ly = 2, .rx = 4, .ry = 5, .invert_y = false},
 };
 
+#if defined(ARCLET_STUDIO_S3)
+const BoardDesc &studioH1Desc() { return kBoard; }
+#else
 const BoardDesc &boardDesc() { return kBoard; }
+#endif
 
 }  // namespace arclet
 

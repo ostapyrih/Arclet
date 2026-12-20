@@ -20,7 +20,7 @@
 #include "hal/storage.h"
 #include "port/esp32/sd_card.h"
 
-#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+#if defined(ARCLET_STUDIO_QEMU) && (defined(ARCLET_BOARD_KODECK_V05) || defined(ARCLET_STUDIO_S3))
 #include <driver/sdmmc_host.h>
 #include "port/esp32/studio_peripherals.h"
 #endif
@@ -256,7 +256,7 @@ bool registerCard(const sdmmc_host_t &host) {
 }
 
 void mountCard() {
-#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+#if defined(ARCLET_STUDIO_QEMU) && (defined(ARCLET_BOARD_KODECK_V05) || defined(ARCLET_STUDIO_S3))
   const uint32_t config = studio::peripheralConfig();
   if (!(config & studio::kCard)) return;
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();

@@ -18,7 +18,7 @@
 #include "hal/bus.h"
 #include "hal/hal.h"
 
-#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_BOARD_KODECK_V05)
+#if defined(ARCLET_STUDIO_QEMU) && (defined(ARCLET_BOARD_KODECK_V05) || defined(ARCLET_STUDIO_S3))
 #define ARCLET_STUDIO_AUDIO
 #include <driver/uart.h>
 #include "port/esp32/studio_peripherals.h"

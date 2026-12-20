@@ -2,7 +2,7 @@
 // 1.3" SH1106 OLED on I2C, 6 tact buttons to GND, no speaker. Class "Core".
 #include "boards/board.h"
 
-#if defined(ARCLET_BOARD_BREADBOARD_MONO)
+#if defined(ARCLET_BOARD_BREADBOARD_MONO) || defined(ARCLET_STUDIO_S3)
 
 namespace arclet {
 
@@ -11,7 +11,10 @@ static const ButtonPin kButtons[] = {
 };
 
 static const BoardDesc kBoard = {
-#if defined(ARCLET_STUDIO_BREADBOARD_COLOR)
+#if defined(ARCLET_STUDIO_S3)
+  .id = "breadboard-mono",
+  .name = "Studio Mono (ESP32-S3 + 128x64)",
+#elif defined(ARCLET_STUDIO_BREADBOARD_COLOR)
   .id = "breadboard-color",
   .name = "Breadboard (ESP32 + 128x64 color)",
 #elif defined(ARCLET_STUDIO_QEMU) && !defined(ARCLET_STUDIO_BREADBOARD_MONO)
@@ -32,7 +35,11 @@ static const BoardDesc kBoard = {
   .audio = {hal::AudioKind::NONE, -1, -1, -1, -1},  // a piezo would be {PIEZO, 5, -1, -1, -1}
 };
 
+#if defined(ARCLET_STUDIO_S3)
+const BoardDesc &studioMonoDesc() { return kBoard; }
+#else
 const BoardDesc &boardDesc() { return kBoard; }
+#endif
 
 }  // namespace arclet
 

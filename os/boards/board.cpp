@@ -10,15 +10,44 @@
 #ifdef ARCLET_STUDIO_QEMU
 #include "drivers/qemu_display.h"
 #include "drivers/qemu_input.h"
+#include "port/esp32/studio_peripherals.h"
 #endif
 
 namespace arclet {
+
+#if defined(ARCLET_STUDIO_S3)
+const BoardDesc &studioMonoDesc();
+const BoardDesc &studioH1Desc();
+const BoardDesc &studioKodeckDesc();
+
+const BoardDesc &boardDesc() {
+  static const BoardDesc &desc = []() -> const BoardDesc & {
+    switch (studio::profile()) {
+      case studio::Profile::Mono: return studioMonoDesc();
+      case studio::Profile::H1: return studioH1Desc();
+      case studio::Profile::Kodeck: return studioKodeckDesc();
+    }
+    return studioKodeckDesc();
+  }();
+  return desc;
+}
+#endif
 
 namespace {
 Board g_board;
 
 hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
-#if defined(ARCLET_STUDIO_BREADBOARD_MONO)
+#if defined(ARCLET_STUDIO_S3)
+  if (isSpiColor(d.display)) {
+    static drivers::QemuDisplay display(d.spi.width, d.spi.height);
+    return display.begin() ? &display : nullptr;
+  }
+  static drivers::QemuOledBus bus(d.i2c.addr, d.i2c.hz);
+  auto *oled = new drivers::OledI2c(&bus, d.i2c.addr, true);
+  if (oled->begin()) return oled;
+  delete oled;
+  return nullptr;
+#elif defined(ARCLET_STUDIO_BREADBOARD_MONO)
   static drivers::QemuOledBus bus(d.i2c.addr, d.i2c.hz);
   auto *oled = new drivers::OledI2c(&bus, d.i2c.addr, true);
   if (oled->begin()) return oled;

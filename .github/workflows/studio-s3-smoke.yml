@@ -29,6 +29,10 @@ jobs:
           path: .pio/studio-build/studio-s3/firmware.factory.bin
           if-no-files-found: error
           retention-days: 7
+      - name: Install runtime libraries for Espressif QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 libglib2.0-0t64 libpixman-1-0 libfdt1 libslirp0 libgcrypt20 libusb-1.0-0
       - name: Boot the same image as Kodeck and Mono
         run: |
           mkdir -p "$RUNNER_TEMP/native-qemu"

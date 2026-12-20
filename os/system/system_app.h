@@ -100,7 +100,7 @@ enum { ARC_GAME_STORAGE_FLASH = 0, ARC_GAME_STORAGE_SD = 1, ARC_GAME_STORAGE_ASK
        ARC_GAME_STORAGE_CONFLICT = 4 };
 enum { ARC_INSTALL_TARGET_UNKNOWN = 0, ARC_INSTALL_TARGET_READY = 1,
        ARC_INSTALL_TARGET_UNMOUNTED, ARC_INSTALL_TARGET_FULL,
-       ARC_INSTALL_TARGET_OTHER_VOLUME };
+       ARC_INSTALL_TARGET_OTHER_VOLUME, ARC_INSTALL_TARGET_SD_REQUIRED };
 /* ---------------- the console itself ----------------
    Strings in these structs stay valid until the next call of the same function. Without
    the permission a status is all zeros (its strings are "") and a request does nothing. */

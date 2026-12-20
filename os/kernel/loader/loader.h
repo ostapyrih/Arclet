@@ -88,8 +88,10 @@ Error verify(const uint8_t *image, size_t size, const Console &console, Info &in
 // Same package checks, using bounded reads. Runtime RAM is checked when launching.
 // LocalUsbGame is supplied only by the boot-scoped USB receiver/launcher.
 enum class InstallSource { Normal, LocalUsbGame };
+using InstallProgress = void (*)(void *ctx, size_t checked, size_t total);
 Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info,
-                    InstallSource source = InstallSource::Normal, const uint8_t *localKey = nullptr);
+                    InstallSource source = InstallSource::Normal, const uint8_t *localKey = nullptr,
+                    InstallProgress progress = nullptr, void *ctx = nullptr);
 
 // A detached signature (an ArcSignature, 72 bytes) over msg by a root key: the project
 // key, or the dev key in developer builds. Used for the firmware manifest and the store

@@ -75,6 +75,7 @@ const char *targetReason(int state) {
     case ARC_INSTALL_TARGET_READY: return "";
     case ARC_INSTALL_TARGET_UNMOUNTED: return tr("Not mounted", "Не підключено");
     case ARC_INSTALL_TARGET_FULL: return tr("Not enough space", "Бракує місця");
+    case ARC_INSTALL_TARGET_SD_REQUIRED: return tr("Requires SD card", "Потрібна SD-карта");
     case ARC_INSTALL_TARGET_OTHER_VOLUME: return tr("Installed elsewhere", "Встановлено в іншому місці");
   }
   return tr("Unavailable", "Недоступно");
@@ -164,6 +165,8 @@ bool installScreen(const char *id, const char *title, bool newGame = false, bool
       const char *why = st.job_error ? st.job_error : "";
       if (!strncmp(why, "need:", 5) || !strcmp(why, "no room"))
         why = tr("Not enough space on the selected storage.", "Бракує місця в обраному сховищі.");
+      else if (!strcmp(why, "requires SD"))
+        why = tr("This game needs an SD card.", "Для цієї гри потрібна SD-карта.");
       else if (!strcmp(why, "SD unavailable"))
         why = tr("SD card not mounted.", "SD-карту не підключено.");
       else if (!strcmp(why, "installed on other storage"))

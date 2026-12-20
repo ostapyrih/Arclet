@@ -25,6 +25,11 @@
 
 namespace arclet::store {
 
+// Exact signed package bytes, not installed-code RAM. System modules and
+// internal game downloads retain the prior under-16-MB Store envelope.
+constexpr uint32_t kSmallPackageMax = 15'999'999;
+constexpr uint32_t kNativeGameMax = 128u * 1024 * 1024;
+
 struct Entry {
   std::string id, version_text, name_en, name_uk, desc_en, desc_uk, author, genre, license, source_url;
   std::string icon_base64;  // optional: base64-encoded 16x16 RGB332 icon for the game tile
@@ -57,12 +62,13 @@ const char *checkName(Check c);
 Check parse(const std::string &json, const std::vector<uint8_t> &sig, const std::string &catalog_url, Catalog &out,
             uint8_t arch = 0);
 
-// Signed manifest and bounded projections for Store v1.
+// Signed manifest and bounded projections. V2 alone advertises large native packages.
 struct Index {
   std::string revision, date;
   uint32_t pages = 0, total = 0;
+  uint8_t format = 1;
 };
-Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out);
+Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out, uint8_t expected = 1);
 Check parsePage(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
                 uint32_t page, Catalog &out, uint8_t arch);
 Check parseSystem(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,

@@ -40,8 +40,8 @@ namespace arclet::network {
 
 namespace {
 #if defined(ARCLET_STUDIO_S3)
-const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/download/studio-s3/firmware.json";
-constexpr char kPreviousStudioUrl[] = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware-studio-s3.json";
+const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware-studio-s3.json";
+constexpr char kPreviousStudioUrl[] = "https://github.com/ostapyrih/Arclet/releases/download/studio-s3/firmware.json";
 constexpr char kPhysicalDefaultUrl[] = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";
 #else
 const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";

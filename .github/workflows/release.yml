@@ -15,7 +15,7 @@ on:
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.repository == 'ostapyrih/Arclet' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -36,6 +37,8 @@ jobs:
           if gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::v$v is already released: raise os/version.txt first"; exit 1
           fi
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          python -c 'import re,sys; parts=lambda s:tuple(map(int,s.split("."))); old,new=sys.argv[1:]; assert re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+",old) and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+",new) and parts(new)>parts(old[1:]),"Release version must advance"' "$latest" "$v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
   build:
@@ -83,8 +86,197 @@ jobs:
           path: out/*.bin
           if-no-files-found: error
 
+  studio:
+    name: Firmware (studio-s3)
+    needs: check
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare pinned SDK and Studio sources
+        run: ./arclet bootstrap-toolchain
+      - name: Install PlatformIO and run packager tests
+        run: |
+          python -m pip install platformio pillow cryptography pyyaml
+          python os/tests/studio_release_test.py
+          python os/tests/unified_release_test.py
+      - name: Install pinned producer packages and rebuild the Studio-only Xtensa HAL
+        run: |
+          set -euo pipefail
+          # env:studio-s3 inherits the package set of kodeck-v05. This installs tools only.
+          # Do not let the moving /stable tag pick different framework headers.
+          # Pin the physical base package for this job only; the virtual env inherits it.
+          # The installed PIO platform must not silently drift between package install and build.
+          python - <<'PYCODE'
+          from pathlib import Path
+          path = Path("platformio.ini")
+          data = path.read_text()
+          old = "/releases/download/stable/platform-espressif32.zip"
+          if data.count(old) != 1:
+              raise SystemExit("Unexpected platform URL")
+          path.write_text(data.replace(old, "/releases/download/61.04.00/platform-espressif32.zip"))
+          # The redistribution evidence applies to this exact dependency. Do not
+          # narrow the six physical targets' supported LittleFS range.
+          dep = Path("os/port/esp32/firmware/idf_component.yml")
+          data = dep.read_text()
+          old = 'joltwallet/littlefs: "^1.23.4"'
+          if data.count(old) != 1:
+              raise SystemExit("Studio LittleFS pin requires review")
+          dep.write_text(data.replace(old, 'joltwallet/littlefs: "1.23.4"'))
+          PYCODE
+          pio pkg install -e kodeck-v05
+          git init -q "$RUNNER_TEMP/xtensa-hal"
+          git -C "$RUNNER_TEMP/xtensa-hal" fetch -q --depth=1 https://github.com/foss-xtensa/xtensa-hal.git b014610edd0096a0fbba4adbbbe124aa0d4a9158
+          root="$HOME/.platformio/packages"
+          fw="$root/framework-espidf"
+          version() { jq -er .version "$1"; }
+          version "$fw/package.json" | grep -Eq '^3[.]60101([.]0)?$'
+          jq -er .version "$root/toolchain-xtensa-esp-elf/package.json" | grep -Fxq '15.2.0+20251204'
+          archive="$fw/components/xtensa/esp32s3/libxt_hal.a"
+          test "$(git hash-object "$archive")" = c4554e93e872304ca5d9ac01e26533760791182c
+          python os/tools/rebuild-studio-xtensa-hal.py --upstream "$RUNNER_TEMP/xtensa-hal" --idf "$fw" --bin "$root/toolchain-xtensa-esp-elf/bin" --output "$archive"
+          echo "ec695bcf41b70c6864b2f151382301eea2161b0ef4f8957dc1f17166a5f3b35c  $archive" | sha256sum --strict -c -
+      - name: Build signed virtual firmware and factory images
+        env:
+          ARCLET_RELEASE: "1"
+          STORE_KEY: ${{ secrets.ARCLET_STORE_KEY }}
+          STORE_CERT: ${{ secrets.ARCLET_STORE_CERT }}
+        run: |
+          set -euo pipefail
+          test -n "$STORE_KEY" && test -n "$STORE_CERT"
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          umask 077
+          printf '%s\n' "$STORE_KEY" > "$keys/store.key"
+          printf '%s' "$STORE_CERT" | base64 -d > "$keys/store.cert"
+          ARCLET_SIGN_KEY="$keys/store.key" ARCLET_SIGN_CERT="$keys/store.cert" \
+            pio run -c os/port/esp32/emulator.ini -e studio-s3
+      - name: Install runtime libraries for Espressif QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 libglib2.0-0t64 libpixman-1-0 libfdt1 libslirp0 libgcrypt20 libusb-1.0-0
+      - name: Boot the same image as Kodeck and Mono
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-qemu"
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/native-qemu.tar.xz" 'https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz'
+          echo 'fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  '"$RUNNER_TEMP/native-qemu.tar.xz" | sha256sum --check
+          tar -xf "$RUNNER_TEMP/native-qemu.tar.xz" -C "$RUNNER_TEMP/native-qemu"
+          QEMU=$(find "$RUNNER_TEMP/native-qemu" -type f -name qemu-system-xtensa -print -quit)
+          test -x "$QEMU"
+          factory=.pio/studio-build/studio-s3/firmware.factory.bin
+          status=0
+          for profile in kodeck mono; do
+            python os/tools/check-studio-s3-boot.py --qemu "$QEMU" --factory "$factory" --profile "$profile" || status=1
+          done
+          exit "$status"
+      - name: Sign release manifest with the system key
+        env:
+          SYSTEM_KEY: ${{ secrets.ARCLET_SYSTEM_KEY }}
+          SYSTEM_CERT: ${{ secrets.ARCLET_SYSTEM_CERT }}
+          CHANGES_EN: ${{ inputs.changes_en }}
+          CHANGES_UK: ${{ inputs.changes_uk }}
+        run: |
+          set -euo pipefail
+          test -n "$SYSTEM_KEY" && test -n "$SYSTEM_CERT"
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          umask 077
+          printf '%s\n' "$SYSTEM_KEY" > "$keys/system.key"
+          printf '%s' "$SYSTEM_CERT" | base64 -d > "$keys/system.cert"
+          umask 022
+          file=.pio/studio-build/studio-s3/firmware
+          python os/tools/studiorelease.py --out dist --ota "$file.bin" --factory "$file.factory.bin" \
+            --key "$keys/system.key" --cert "$keys/system.cert" --changes-en "$CHANGES_EN" \
+            --changes-uk "$CHANGES_UK"
+          (cd dist && sha256sum *.bin > SHA256SUMS)
+      - name: Verify the exact archive and signed guest link closure
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          root="$HOME/.platformio/packages"
+          prefix="$root/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf"
+          build=".pio/studio-build/studio-s3"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 os/tools/verify-studio-xtensa-hal.py --map "$build/firmware.map" --elf "$build/firmware.elf" --ar "$prefix-ar" --readelf "$prefix-readelf" --archive "$root/framework-espidf/components/xtensa/esp32s3/libxt_hal.a" > evidence/hal-closure.json
+          python3 os/tools/collect_studio_link_evidence.py --build-dir "$build" --factory dist/factory-studio-s3.bin --expected-factory-sha256 "$(sha256sum dist/factory-studio-s3.bin | cut -d' ' -f1)" --manifest dist/firmware.json --source-commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" > evidence/device-link.json
+          python3 os/tools/collect-ios-guest-sources.py --project "$PWD" --packages "$root" --build "$build" --upstream "$RUNNER_TEMP/xtensa-hal" --output evidence/guest-source-and-notices
+          # Print digest-only evidence; default public-run logs contain no package payload.
+          jq -e --arg v "$(cat os/version.txt)" '.version == $v' dist/firmware.json >/dev/null
+          (
+            cd dist
+            LC_ALL=C zip -q -X "$RUNNER_TEMP/studio-s3-signed-release.zip" SHA256SUMS factory-studio-s3.bin firmware-studio-s3.bin firmware.json firmware.json.sig
+            sha256sum firmware.json factory-studio-s3.bin
+          )
+          sha256sum "$RUNNER_TEMP/studio-s3-signed-release.zip"
+      - name: Reject radio blobs and verify ordinary device trust
+        run: |
+          set -euo pipefail
+          grep -Fxq 'CONFIG_APP_NO_BLOBS=y' sdkconfig.studio-s3
+          grep -Fxq 'CONFIG_ETH_USE_OPENETH=y' sdkconfig.studio-s3
+          python3 - <<'PYCODE'
+          import json
+          from pathlib import Path
+          evidence = json.loads(Path("evidence/device-link.json").read_bytes())
+          def external(part):
+              return {v for v in evidence[part]["observed_nonempty_allocated_section_contributions"] if not v.startswith("idf-built:")}
+          allowed = {"external:libc.a", "external:libgcc.a", "external:libstdc++.a",
+                     "idf-prebuilt:xtensa/libxt_hal.a"}
+          app = evidence["app"]
+          unapproved = [a for a in app["archive_members_selected"] if a.startswith("idf-prebuilt:") and a != "idf-prebuilt:xtensa/libxt_hal.a"]
+          if external("app") != allowed or external("bootloader") or unapproved:
+              raise SystemExit("Linked archive closure differs from radio-free reviewed specimen; no publish")
+          for item in ("idf-built:joltwallet__littlefs/libjoltwallet__littlefs.a",
+                       "idf-built:esp_eth/libesp_eth.a", "idf-built:lwip/liblwip.a",
+                       "idf-built:mbedtls/libmbedtls.a"):
+              if item not in app["observed_nonempty_allocated_section_contributions"]:
+                  raise SystemExit("Expected storage/network component missing: " + item)
+          assert evidence["app"]["idf_version"] == "6.1.1"
+          PYCODE
+          python3 os/tools/check_release_assets.py --studio dist --version "$(cat os/version.txt)"
+      - name: Assemble matching guest sources and receipts
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/guest-corresponding-evidence"
+          mkdir -p "$evidence"
+          # The Arclet OS tree includes separately licensed games. Never bundle those directories.
+          git archive --format=tar --prefix=arclet-os/ "$GITHUB_SHA" LICENSE LICENSING.md CMakeLists.txt platformio.ini toolchain.lock.json arclet .github/workflows/release.yml apps drivers engine os third_party | tar -xf - -C "$evidence"
+          mkdir -p "$evidence/arclet-os/keys/publishers" "$evidence/arclet-os/games"
+          git ls-tree -r --name-only "$GITHUB_SHA" keys | while read -r path; do
+            case "$path" in
+              *.pub|*.cert) git show "$GITHUB_SHA:$path" > "$evidence/arclet-os/$path" ;;
+              *) echo 'Unreviewed tracked key-directory member' >&2; exit 1 ;;
+            esac
+          done
+          cp -a evidence/. "$evidence/"
+          cp -a build/toolchain "$evidence/"
+          cp -a managed_components/joltwallet__littlefs "$evidence/"
+          printf '%s\n' "Arclet source commit: $GITHUB_SHA" "Official run: $GITHUB_RUN_ID"             'Espressif IDF 6.1.1 + submodules: https://github.com/pioarduino/esp-idf/tree/01568e1bd7eb406a5378acc693d44ffe4cd14940'             'Espressif compiler and runtime recipes: https://github.com/espressif/crosstool-NG/releases/tag/esp-15.2.0_20251204'             'PlatformIO runtime packages: https://github.com/pioarduino/platform-espressif32/releases/tag/61.04.00'             > "$evidence/PRODUCER.txt"
+          mkdir -p package
+          tar -czf package/studio-s3-source-and-evidence.tar.gz -C "$evidence" .
+          cp evidence/device-link.json package/Studio-S3-device-link.json
+          cp evidence/hal-closure.json package/Studio-S3-hal-closure.json
+          cp "$RUNNER_TEMP/studio-s3-signed-release.zip" package/
+          cp dist/*.bin package/
+          cp dist/firmware.json package/firmware-studio-s3.json
+          cp dist/firmware.json.sig package/firmware-studio-s3.json.sig
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-s3-release
+          path: package/
+          if-no-files-found: error
+
   release:
-    needs: [check, build]
+    permissions:
+      contents: write
+    needs: [check, build, studio]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -98,6 +290,12 @@ jobs:
           pattern: image-*
           merge-multiple: true
           path: images
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-s3-release
+          path: studio
+      - name: Install release signature verifier
+        run: python -m pip install cryptography
       - name: Sign the release
         env:
           SYSTEM_KEY: ${{ secrets.ARCLET_SYSTEM_KEY }}
@@ -125,5 +323,14 @@ jobs:
         run: |
           printf '%s\n\n%s\n' "$CHANGES_EN" "$CHANGES_UK" > notes.md
           cp images/factory-*.bin dist/
-          (cd dist && sha256sum *.bin > SHA256SUMS)
-          gh release create "v$V" dist/* --target "$GITHUB_SHA" --title "Arclet $V" --notes-file notes.md
+          python3 os/tools/check_release_assets.py --physical dist --studio studio --version "$V" --source "$GITHUB_SHA"
+          cp studio/* dist/
+          (cd dist && sha256sum *.bin > SHA256SUMS && sha256sum --strict -c SHA256SUMS)
+          # --target only sets the commit for a NEW tag; never publish against a
+          # pre-existing tag pointing elsewhere.
+          refs=$(git ls-remote --tags origin "refs/tags/v$V" "refs/tags/v$V^{}")
+          if [ -n "$refs" ]; then
+            existing=$(printf '%s\n' "$refs" | tail -1 | cut -f1)
+            test "$existing" = "$GITHUB_SHA" || { echo "::error::Existing tag points elsewhere"; exit 1; }
+          fi
+          gh release create "v$V" dist/* --latest --target "$GITHUB_SHA" --title "Arclet $V" --notes-file notes.md

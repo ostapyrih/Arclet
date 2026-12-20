@@ -21,12 +21,17 @@ jobs:
       - name: Prepare pinned SDK and Studio sources
         run: ./arclet bootstrap-toolchain
       - name: Install SDL2, zlib and Pillow
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev zlib1g-dev clang lld && pip install pillow
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev zlib1g-dev clang lld && pip install pillow cryptography pyyaml
       - name: Build the WASM example
         run: clang++ --target=wasm32 -Oz -nostdlib -Ibuild/toolchain/sdk/sdk/include -Wl,--no-entry,--strip-all,--max-memory=262144 build/toolchain/sdk/sdk/examples/online-race/server/race.cpp -o /tmp/race.wasm
       - name: Build the Sessions server example
         run: |
           clang++ --target=wasm32 -mbulk-memory -Oz -nostdlib -Ibuild/toolchain/sdk/sdk/include -fno-exceptions -fno-rtti -Wl,--no-entry,--strip-all,--max-memory=262144 build/toolchain/sdk/sdk/examples/session-lab/server/count.cpp -o /tmp/session-lab.wasm
+      - name: Check unified release packaging without publishing
+        run: |
+          python os/tests/studio_release_test.py
+          python os/tests/unified_release_test.py
+          python os/tests/run_studio_factory.py
       - name: Run host tests
         run: ./arclet test
 

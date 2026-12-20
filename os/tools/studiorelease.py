@@ -18,7 +18,7 @@ def release_tag(version):
     if (not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version)
             or any(int(part) > 255 for part in version.split(".")) or version == "0.0.0"):
         raise ValueError(f"invalid firmware version: {version}")
-    return f"{BOARD}-v{version}"
+    return f"v{version}"
 
 
 def package(out, ota, factory, key, cert, version, changes):

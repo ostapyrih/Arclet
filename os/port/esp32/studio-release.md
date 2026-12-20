@@ -1,31 +1,22 @@
-# Studio S3 firmware releases
+# Arclet OS releases
 
-The Studio S3 virtual hardware runs one platform image on desktop and iOS, regardless
-of the selected Mono, H1 or Kodeck controls. This firmware is built from Arclet OS
-and versioned by `os/version.txt`, not by the iOS app or desktop Studio version.
+After bumping `os/version.txt`, run **Actions → Release** on main. One version, source
+commit and GitHub Release (`vX.Y.Z`) cover all physical boards and one virtual
+`studio-s3` board. Mono, H1 and Kodeck on the emulator share this factory; no
+device setting, extra release, or second manual publish is needed.
 
-On the default branch, run **Actions → Release Studio S3**. Leave **Publish**
-off to build and inspect the signed Actions artifact. Enable **Publish** only
-to create the virtual GitHub release. The six physical-board builds and their
-`vX.Y.Z` release workflow remain independent and unchanged.
-
-* Stable signed discovery:
-  `https://github.com/ostapyrih/Arclet/releases/download/studio-s3/firmware.json`
-  and the adjacent `firmware.json.sig` (the established ArcCert + ArcSignature).
-* Versioned Studio prerelease: `studio-s3-vX.Y.Z`. Its signed manifest points to
-  `factory-studio-s3.bin` in `factory.studio-s3` and `firmware-studio-s3.bin`
-  in `images.studio-s3`. Both entries include SHA-512, exact size, absolute
-  immutable release URL and the `arclet_16mb_fs` layout. Both releases use
-  prerelease/non-latest settings. Do not query GitHub's generic latest endpoint
-  for virtual firmware.
-* The factory image initializes a **new** virtual flash. Normal launches reuse
-  existing virtual flash, never rebuild OS locally or overwrite saves. The OTA
-  application image is for the guest's inactive slot and leaves storage intact;
-  it is not a factory image and is not installable on physical boards.
-* Verify the manifest against the existing production project root and the
-  `system` certificate, then verify the exact asset length and SHA-512. During
-  pointer publication the two stable objects can briefly be out of sync. Reject
-  the pair, retry with a short bound, or use a previously verified cached image.
-  Do not disable or bypass verification. If the publication step fails after
-  creating the immutable release, rerun the failed job (same signed artifact)
-  to repair the stable pointer without replacing the versioned assets.
+* Physical boards keep the existing signed `firmware.json` and per-board images.
+* Studio discovers `releases/latest/download/firmware-studio-s3.json` and its
+  adjacent `.sig`. Its signed manifest points at this same immutable version's
+  `factory-studio-s3.bin` (initialize new flash) and `firmware-studio-s3.bin`
+  (in-guest OTA, preserving saves). Never flash these images to a physical board.
+* The same release contains the signed guest ZIP, link receipts, and corresponding
+  sources/notices. The build rejects unexpected linked archives and tests boot as
+  both Mono and Kodeck before any target is published.
+* Old version tags and their signed assets are not rewritten. Existing clients
+  hard-coded to `releases/download/studio-s3/firmware.json` retain the last
+  legacy channel; update the launcher to discover future OS releases. Existing
+  virtual consoles can alternatively set a **versioned** URL such as
+  `releases/download/vX.Y.Z/firmware-studio-s3.json` for one update, then
+  restore the default URL in the updated guest.
+  A pinned IPA never silently switches to another image.

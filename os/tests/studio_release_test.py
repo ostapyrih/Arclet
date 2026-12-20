@@ -40,7 +40,7 @@ class StudioReleaseTest(unittest.TestCase):
                 self.assertEqual((manifest["format"], manifest["version"], manifest["abi"]), (0, "0.2.6", "1.0"))
                 self.assertEqual(set(manifest["images"]), {"studio-s3"})
                 self.assertEqual(set(manifest["factory"]), {"studio-s3"})
-                base = "https://github.com/ostapyrih/Arclet/releases/download/studio-s3-v0.2.6/"
+                base = "https://github.com/ostapyrih/Arclet/releases/download/v0.2.6/"
                 for key, name, source in (
                     ("images", "firmware-studio-s3.bin", ota),
                     ("factory", "factory-studio-s3.bin", factory),

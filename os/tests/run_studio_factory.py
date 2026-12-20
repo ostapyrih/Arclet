@@ -46,6 +46,26 @@ class SignedFactory(unittest.TestCase):
         self.key.write_text(self.pub.hex())
         self.sig = b"ARSG" + self.pub[:4] + self.root_key.sign(self.meta)
 
+    def test_unified_channel_and_legacy_transition(self):
+        cache = self.root / "cache"
+        url = factory._CHANNEL
+        def error(n): return factory.HTTPError(url,n,"HTTP error",None,None)
+        for response, first_channel in ((self.meta.replace(b"/studio-s3-v", b"/v"), url),
+                                       (self.meta, factory._LEGACY_CHANNEL)):
+            signature = b"ARSG" + self.pub[:4] + self.root_key.sign(response)
+            replies = ([error(404)] if first_channel != url else []) + [response,signature,self.image]
+            with patch.object(factory,"download",side_effect=replies) as fetch:
+                self.assertEqual(factory.official_factory(cache,self.key),self.image)
+                calls = [call.args[0] for call in fetch.call_args_list]
+                self.assertEqual(calls[:2] if first_channel == url else calls[:3],
+                                 [url,url+".sig"] if first_channel == url else [url,first_channel,first_channel+".sig"])
+        with patch.object(factory,"download",side_effect=error(503)) as fetch:
+            with self.assertRaises(factory.HTTPError): factory.official_factory(cache,self.key)
+            self.assertEqual(fetch.call_count,1)
+        with patch.object(factory,"download",side_effect=[self.meta,b"not a signature"]) as fetch:
+            with self.assertRaisesRegex(ValueError,"signature"): factory.official_factory(cache,self.key)
+            self.assertEqual(fetch.call_count,2)
+
     def test_signed_download_cache_tampering_and_signed_metadata(self):
         cache = self.root / "cache"
         with patch.object(factory, "download", side_effect=[self.meta, self.sig, self.image]) as get:

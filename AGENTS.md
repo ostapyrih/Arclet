@@ -45,7 +45,8 @@ too when you touched shared drivers or the port. Report the firmware size from t
   `sdk/compatibility.json`; the admission rule lives in `os/kernel/loader/fit.h` and the
   SDK's `arclet_compat`, and the two must agree on the fixtures in `os/tests`.
 - Release: raise `os/version.txt`, push, wait for CI, then run Actions → Release with
-  English and Ukrainian notes (only on the owner's word).
+  English and Ukrainian notes (only on the owner's word). The same versioned release
+  owns the physical-board assets and the Studio S3 emulator package.
 - Device logs: `pio device monitor` shows nothing until the developer console is enabled
   (`os/tools/devconsole.py --boot`).
 

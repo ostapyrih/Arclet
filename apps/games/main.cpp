@@ -47,7 +47,8 @@ void gameTile(uint32_t index, const ArcGame &g, int x, int y, int size, bool sel
   constexpr uint8_t cup[] = {0b0001000, 0b0010000, 0b0001000, 0b0111110,
                              0b0101010, 0b0111100, 0b1111110};
   const int scale = size >= 36 ? 2 : 1, badge = 7 * scale + 2;
-  const int bx = x + size - badge - 1, by = y + size - badge - 1;
+  constexpr int edgeOverhang = 3;
+  const int bx = x + size - badge + edgeOverhang, by = y + size - badge + edgeOverhang;
   ui::box(bx, by, badge, badge, 2, 0);
   for (int row = 0; row < 7; ++row)
     for (int col = 0; col < 7; ++col)

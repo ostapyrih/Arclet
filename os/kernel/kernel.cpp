@@ -31,6 +31,7 @@
 #include "kernel/loader/flash_module.h"
 #include "kernel/loader/sha512.h"
 #include "kernel/network.h"
+#include "kernel/netdiag.h"
 #include "kernel/online.h"
 #include "kernel/update/boot.h"
 #include "kernel/update/manifest.h"
@@ -373,6 +374,7 @@ class FirmwareHost : public launcher::LauncherHost {
     service().observe(st);
     if (playerInstallWaits && st.job != network::Job::Downloading && !service().ownsInstall()) {
       playerInstallWaits = false;
+      if (netdiag::systemStore(playerInstall)) netdiag::event("system_store", "slot_ready", 0);
       network::storeInstall(playerInstall);
       st = network::status();
     }
@@ -435,6 +437,11 @@ class FirmwareHost : public launcher::LauncherHost {
     playerUpdate = library::find(id.c_str()) != nullptr;
     playerInstallEnded = 0;
     playerInstallWaits = service().ownsInstall() || st.job == network::Job::Downloading;
+    if (netdiag::systemStore(id)) {
+      netdiag::event("system_store", "queued", 0);
+      if (playerInstallWaits) netdiag::event("system_store", "wait_slot", 0);
+      else netdiag::event("system_store", "slot_ready", 0);
+    }
     if (!playerInstallWaits) network::storeInstall(id);
   }
 

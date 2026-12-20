@@ -62,7 +62,7 @@ def sign(data, key_path):
     return struct.pack("<II", ARC_SIG_MAGIC, struct.unpack_from("<I", pub)[0]) + ed25519.sign(seed, data)
 
 
-def make(out, key, version, date, changes, images, base_url="", cert=None):
+def make(out, key, version, date, changes, images, base_url="", cert=None, *, factories=None):
     """images: {board: (path, partitions)}. Returns the manifest bytes."""
     os.makedirs(out, exist_ok=True)
     entries = {}
@@ -74,6 +74,23 @@ def make(out, key, version, date, changes, images, base_url="", cert=None):
         entries[board] = {"url": base_url + name, "size": len(blob), "sha512": hashlib.sha512(blob).hexdigest(),
                           "partitions": parts}
     manifest = {"format": 0, "version": version, "date": date, "abi": abi(), "changes": changes, "images": entries}
+    if factories:
+        factory_entries = {}
+        for board, path in sorted(factories.items()):
+            if board not in entries:
+                raise ValueError(f"factory image without matching OTA board: {board}")
+            with open(path, "rb") as image:
+                blob = image.read()
+            if not blob:
+                raise ValueError(f"empty factory image: {path}")
+            name = f"factory-{board}.bin"
+            destination = os.path.join(out, name)
+            if os.path.abspath(path) != os.path.abspath(destination):
+                shutil.copyfile(path, destination)
+            factory_entries[board] = {"url": base_url + name, "size": len(blob),
+                                      "sha512": hashlib.sha512(blob).hexdigest(),
+                                      "partitions": entries[board]["partitions"]}
+        manifest["factory"] = factory_entries
     data = (json.dumps(manifest, ensure_ascii=False, indent=1) + "\n").encode()
     open(os.path.join(out, "firmware.json"), "wb").write(data)
     open(os.path.join(out, "firmware.json.sig"), "wb").write((open(cert, "rb").read() if cert else b"") + sign(data, key))

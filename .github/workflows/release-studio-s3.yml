@@ -95,68 +95,22 @@ jobs:
             --key "$keys/system.key" --cert "$keys/system.cert" --changes-en "$CHANGES_EN" \
             --changes-uk "$CHANGES_UK"
           (cd dist && sha256sum *.bin > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: studio-s3-signed-release
-          path: dist/*
-          if-no-files-found: error
-
-  publish:
-    needs: package
-    if: inputs.publish && github.repository == 'ostapyrih/Arclet' && github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: studio-s3-signed-release
-          path: dist
-      - name: Publish immutable version then advance the Studio channel
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHANGES_EN: ${{ inputs.changes_en }}
-          CHANGES_UK: ${{ inputs.changes_uk }}
+      - name: Record sanitized same-build link evidence only
         run: |
           set -euo pipefail
-          (cd dist && sha256sum --strict -c SHA256SUMS)
-          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' dist/firmware.json)
-          tag="studio-s3-v$version"
-          pointer=studio-s3
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          has_pointer=0
-          if grep -Fxq "$pointer" <<< "$releases"; then
-            has_pointer=1
-            gh release view "$pointer" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
-              --jq '.isPrerelease and (.isDraft | not)' | grep -Fxq true
-            previous=$(mktemp -d)
-            gh release download "$pointer" -R "$GITHUB_REPOSITORY" -p firmware.json -D "$previous"
-            # Never move stable OTA backward; allow repair of the same version.
-            python3 -c 'import json,sys; parts=lambda s:tuple(map(int,s.split("."))); old=json.load(open(sys.argv[1]))["version"]; sys.exit(0 if parts(sys.argv[2]) >= parts(old) else "Studio OTA cannot move backward")' \
-              "$previous/firmware.json" "$version"
-          fi
-          printf '%s\n\n%s\n' "$CHANGES_EN" "$CHANGES_UK" > notes.md
-          if grep -Fxq "$tag" <<< "$releases"; then
-            # A previous run may have created the release but failed to advance the pointer.
-            # Reuse its signed bytes; do not replace any immutable asset.
-            gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish \
-              | jq -e --arg sha "$GITHUB_SHA" '.isPrerelease and (.isDraft | not) and .targetCommitish == $sha' >/dev/null
-            existing=$(mktemp -d)
-            gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$existing"
-            (cd "$existing" && sha256sum --strict -c SHA256SUMS)
-            diff -q <(jq -S '{format,version,abi,images,factory}' dist/firmware.json) \
-              <(jq -S '{format,version,abi,images,factory}' "$existing/firmware.json")
-            cp "$existing"/firmware.json{,.sig} dist/
-          else
-            gh release create "$tag" dist/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --prerelease --latest=false --title "Studio S3 $version" --notes-file notes.md
-          fi
-          # Stable firmware.json points only to immutable assets on the versioned release.
-          if (( has_pointer )); then
-            gh release upload "$pointer" dist/firmware.json dist/firmware.json.sig \
-              -R "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$pointer" dist/firmware.json dist/firmware.json.sig \
-              -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Studio S3 OTA channel" --notes "Signed pointer to the current Studio S3 release. Not for physical boards."
-          fi
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${{ inputs.publish }}" = false
+          mkdir -p link-evidence
+          build=.pio/studio-build/studio-s3
+          factory=dist/factory-studio-s3.bin
+          python os/tools/collect_studio_link_evidence.py \
+            --build-dir "$build" --factory "$factory" \
+            --expected-factory-sha256 "$(sha256sum "$factory" | cut -d' ' -f1)" \
+            --manifest dist/firmware.json --source-commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" \
+            > link-evidence/studio-s3-device-link-evidence.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-s3-device-link-evidence
+          path: link-evidence/studio-s3-device-link-evidence.json
+          if-no-files-found: error
+          retention-days: 7

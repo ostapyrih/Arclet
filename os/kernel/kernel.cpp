@@ -319,6 +319,10 @@ class FirmwareHost : public launcher::LauncherHost {
   std::string playerInstall;
   bool playerUpdate = false, playerInstallWaits = false;
   uint32_t playerInstallEnded = 0;
+#if defined(ARCLET_STUDIO_S3)
+  netdiag::TraceGate playerInstallTrace;
+  uint32_t playerInstallTraceBegan = 0;
+#endif
   bool storeBusy() {
     const auto st = network::status();
     if (playerInstallWaits || st.job == network::Job::Downloading) return true;
@@ -370,7 +374,15 @@ class FirmwareHost : public launcher::LauncherHost {
   // the library after an install. Runs from every background step too, so nothing waits for
   // a Store screen that the player has closed.
   network::Status settleStore() {
+#if defined(ARCLET_STUDIO_S3)
+    const bool traceStore = netdiag::systemStore(playerInstall);
+    const bool traceTick = traceStore && playerInstallTrace.sample(netdiag::start(), 0, 5000);
+#endif
     network::Status st = network::status();
+#if defined(ARCLET_STUDIO_S3)
+    if (traceTick && (playerInstallWaits || st.job == network::Job::Downloading))
+      netdiag::end("system_store", "ui_heartbeat", playerInstallTraceBegan, playerInstallWaits ? 1 : 0);
+#endif
     service().observe(st);
     if (playerInstallWaits && st.job != network::Job::Downloading && !service().ownsInstall()) {
       playerInstallWaits = false;
@@ -438,6 +450,10 @@ class FirmwareHost : public launcher::LauncherHost {
     playerInstallEnded = 0;
     playerInstallWaits = service().ownsInstall() || st.job == network::Job::Downloading;
     if (netdiag::systemStore(id)) {
+#if defined(ARCLET_STUDIO_S3)
+      playerInstallTrace.clear();
+      playerInstallTraceBegan = netdiag::start();
+#endif
       netdiag::event("system_store", "queued", 0);
       if (playerInstallWaits) netdiag::event("system_store", "wait_slot", 0);
       else netdiag::event("system_store", "slot_ready", 0);

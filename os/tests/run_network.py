@@ -12,6 +12,10 @@ with tempfile.TemporaryDirectory() as tmp:
                     "-I.", "-Ios", "-Ibuild/toolchain/sdk/engine/include",
                     "os/tests/game_service_lane_test.cpp", "os/kernel/json.cpp", "-o", exe], cwd=root, check=True)
     subprocess.run([exe], check=True)
+    subprocess.run(["c++", "-std=c++17", "-O1", "-ffunction-sections", "-fdata-sections", link,
+                    "-I.", "-Ios", "-Ibuild/toolchain/sdk/engine/include", "-Ibuild/toolchain/sdk/sdk/include",
+                    "os/tests/store_readiness_priority_test.cpp", "-o", exe], cwd=root, check=True)
+    subprocess.run([exe], check=True)
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I.", "-Ios", "-Ibuild/toolchain/sdk/engine/include",
                     "os/tests/playtime_test.cpp", "-o", exe], cwd=root, check=True)
     subprocess.run([exe], check=True)

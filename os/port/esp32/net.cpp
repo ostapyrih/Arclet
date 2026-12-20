@@ -626,34 +626,6 @@ static int post(const char *url, const std::string &body, std::string *response,
   }
 }
 
-int apiGet(const char *url, Sink sink, void *ctx) {
-  for (int attempt = 0;; ++attempt) {
-    bool reused = false;
-    auto c = api::begin(url, HTTP_METHOD_GET, 6000, reused, nullptr);
-    if (!c) return -1;
-    int status = -3;
-    bool answered = false;
-    if (api::open(c, 0, reused) && readHeaders("api", c) >= 0) {
-      answered = true;
-      status = esp_http_client_get_status_code(c);
-      const uint32_t body_started = netdiag::start();
-      netdiag::event("api", "body_start", 0);
-      char buf[128];
-      for (;;) {
-        const int n = esp_http_client_read(c, buf, sizeof buf);
-        if (n < 0) { status = -4; break; }
-        if (n == 0) break;
-        if (status == 200 && !sink(ctx, reinterpret_cast<uint8_t *>(buf), size_t(n))) { status = -6; break; }
-      }
-      netdiag::end("api", "body_end", body_started, status);
-      const auto m = hal::memInfo();
-      hal::log("[network] TLS free=%u largest=%u\n", unsigned(m.data_free), unsigned(m.data_largest));
-    }
-    api::done(c, answered && status == 200, answered);
-    if (answered || !reused || attempt) return status;
-  }
-}
-
 int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit) {
   return post(url, body, &response, nullptr, nullptr, responseLimit);
 }

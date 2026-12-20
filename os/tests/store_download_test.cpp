@@ -10,6 +10,7 @@ namespace fs = std::filesystem;
 static fs::path fixtures;
 static uint32_t gets = 0, legacyRequests = 0, v2Requests = 0;
 static std::string configuredCatalog;
+static bool checkPriority=false, checkAuto=false, interrupted=false;
 enum class Reply { Good, Truncated, Corrupted, Untrusted, BadResource, RenameError, CardRemoved, BadIndex, WrongVersion };
 static Reply reply;
 constexpr const char *kPath = "/games/big.arc";
@@ -144,6 +145,39 @@ namespace arclet::library {
 void cacheIcon(const std::string &, const std::string &) {}
 }
 
+// A healthy independent Store, with the background readiness reply held until
+// the user presses Install. Use the actual dispatcher on both iterations.
+namespace arclet::hal {
+uint64_t micros64() {return uint64_t(millis())*1000;}
+void reboot() {std::abort();}
+CardState cardState() {return CardState::Unavailable;}
+namespace ota {
+bool begin(uint32_t) {std::abort();}
+bool write(const uint8_t*,size_t) {std::abort();}
+bool end() {std::abort();}
+void abort() {std::abort();}
+bool activate() {std::abort();}
+}
+namespace net {
+int backgroundGet(const char *url,Sink,void*,bool (*yield)(),bool follow) {
+  assert(checkPriority && !interrupted && !yield());
+  assert(follow==checkAuto);
+  if (!checkAuto) assert(std::string(url)==ARCLET_NETWORK_URL "/api/v1/status");
+  else assert(std::string(url)==network::updateUrl());
+  network::storeInstall("big",volumes::Destination::DeviceDefault);
+  assert(yield()); interrupted=true; return kYieldToForeground;
+}
+void stop() {std::abort();}
+void connect(const char*,const char*,bool) {std::abort();}
+std::vector<Seen> scan(){std::abort();}
+State poll() {return State::Connected;}
+std::string ip() {return "192.0.2.1";}
+cloud_database::Response cloudDatabaseHttp(const cloud_database::Request&,char*,size_t,bool(*)(void*),void*) {std::abort();}
+}
+}
+namespace arclet::network {
+identity::Reply runIdentity(int,const identity::Request&) {std::abort();}
+}
 using Dest = volumes::Destination;
 static void run(Dest dest, Reply mode, const char *error, bool downloaded) {
   reply=mode;
@@ -259,7 +293,25 @@ int main(int argc, char **argv) {
   run(Dest::SD,Reply::RenameError,"could not publish the game",true);
   checkPlaceholder(sd);
   assert(volumes::setGamePolicy(volumes::GamePolicy::Internal));
-  run(Dest::DeviceDefault,Reply::Good,nullptr,true); // SD upgrade remains on SD despite Flash preference
+  reply=Reply::Good; gets=0; checkPriority=true;
+  network::g_radio=true; network::g_st.wifi=network::Wifi::Connected;
+  network::g_initial_sync=network::InitialSync::Done; network::g_time_requested=true;
+  network::step(); // status in flight, user posts Install before it can return
+  assert(interrupted && network::g_want_game=="big");
+  network::step(); // actual worker dequeues and installs from the signed Store
+  assert(gets==1 && network::status().job==network::Job::Installed && network::status().job_progress==100);
+  // Same foreground request while an automatic (read-only) update check has
+  // already started: defer and preserve prior state, never mark OTA failed.
+  interrupted=false; checkAuto=true; gets=0;
+  network::g_initial_sync=network::InitialSync::Update;
+  network::step();
+  assert(interrupted && network::g_initial_sync==network::InitialSync::Update);
+  assert(network::status().update==network::Update::Idle);
+  network::step(); assert(gets==1 && network::status().job==network::Job::Installed);
+  checkAuto=false; checkPriority=false;
+  puts("PASS automatic OTA check yields mid-request, Store publishes first; auto check remains pending");
+  puts("PASS blocked Arclet API yields; queued Store Install reaches verified SD publish via real worker");
+
   assert(!internal.exists(kPath) && fs::file_size(sd.file(kPath))==kMax);
 
   // The actual file loader seeks over the 128 MiB package and only allocates

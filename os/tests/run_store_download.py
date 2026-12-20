@@ -120,7 +120,7 @@ def run(tmp):
                     '-DARCLET_VERSION="0.2.7"', "-I.", "-Ios", f"-I{tmp}",
                     "-Ibuild/toolchain/sdk/engine/include", "-Ibuild/toolchain/sdk/sdk/include",
                     "os/tests/store_download_test.cpp", *(str(kernel / p) for p in (
-                        "json.cpp", "volumes.cpp", "store/catalog.cpp", "update/manifest.cpp",
+                        "json.cpp", "cloud_database.cpp", "cloud_database_wire.cpp", "volumes.cpp", "store/catalog.cpp", "update/manifest.cpp",
                         "loader/loader.cpp", "loader/flash_module.cpp", "loader/ed25519_verify.cpp", "loader/sha512.cpp")),
                     "-o", str(exe)], cwd=ROOT, check=True)
     subprocess.run([exe, tmp], cwd=ROOT, check=True)

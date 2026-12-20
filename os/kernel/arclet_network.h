@@ -17,10 +17,8 @@ class Service {
   void disconnect() { available = last_ready = checked = false; interval = 5000; }
   void suspend() { available = false; }
   void resume(uint32_t now) { available = last_ready && now - last < interval; }
-  bool poll(uint32_t now) {
+  bool poll(uint32_t now, bool (*preempt)()) {
     if (checked && now - last < interval) return false;
-    last = now;
-    checked = true;
     std::string_view reply = R"({"protocol":1,"ready":true})";
     auto sink = [](void *ctx, const uint8_t *bytes, size_t n) {
       auto &rest = *static_cast<std::string_view *>(ctx);
@@ -28,7 +26,10 @@ class Service {
       rest.remove_prefix(n);
       return true;
     };
-    int code = hal::net::apiGet(ARCLET_NETWORK_URL "/api/v1/status", sink, &reply);
+    int code = hal::net::backgroundGet(ARCLET_NETWORK_URL "/api/v1/status", sink, &reply, preempt, false);
+    if (code == hal::net::kYieldToForeground) return false; // no stale failure/backoff
+    last = now;
+    checked = true;
     available = last_ready = code == 200 && reply.empty();
     interval = last_ready ? 60000 : interval >= 60000 ? 120000 : interval * 2;
     return true;

@@ -167,6 +167,13 @@ void join(const std::string &ssid, const std::string &pass, bool use_recent_scan
   });
 }
 
+// Called from the sole network worker at background I/O boundaries. The UI
+// never manipulates a transport handle. Scope/seat handoff keeps precedence.
+bool storePendingLocked() {
+  return g_want_store || !g_want_game.empty() || !g_detail_request.empty() || !g_remote_request.empty();
+}
+bool backgroundMustYield();
+
 // ---- downloads
 
 struct Buffer {
@@ -219,19 +226,45 @@ std::string imageId(const uint8_t *sha512) {
   return hex;
 }
 
-void doCheck() {
-  edit([](Status &s) {
+void doCheck(bool background = false) {
+  // A manual check may wait for SNTP; automatic work must not hold Store
+  // if the clock became invalid between background admission and this call.
+  if (background && !hal::net::timeValid()) { g_initial_sync = InitialSync::Update; return; }
+  Update previous = Update::Idle;
+  std::string previousError;
+  edit([&](Status &s) {
+    previous = s.update;
+    if (background) previousError.swap(s.error);
     s.update = Update::Checking;
     s.error.clear();
   });
+  const bool was_ok = g_release_ok;
   g_release_ok = false;
+  auto get = [&](const std::string &path, Buffer &out) {
+    if (!background) return hal::net::httpGet(path.c_str(), toBuffer, &out);
+    int status = hal::net::backgroundGet(path.c_str(), toBuffer, &out, backgroundMustYield, true);
+    if (status == hal::net::kYieldToForeground) {
+      // Read-only auto check, not an initiated firmware install. Retry later
+      // from byte zero; no partial manifest or signature can be accepted.
+      g_release_ok = was_ok;
+      g_initial_sync = InitialSync::Update;
+      Locked lock;
+      if (!g_want_check && !g_want_install) {
+        g_st.update = previous;
+        g_st.error.swap(previousError);
+      }
+    }
+    return status;
+  };
   if (hal::net::state() != hal::net::State::Connected) return fail("no Wi-Fi");
-  if (!waitForTime()) return fail("no network time (SNTP)");
+  if (!background && !waitForTime()) return fail("no network time (SNTP)");
   const std::string url = updateUrl();
   Buffer manifest, sig;
-  int st = hal::net::httpGet(url.c_str(), toBuffer, &manifest);
+  int st = get(url, manifest);
+  if (st == hal::net::kYieldToForeground) return;
   if (st != 200) return fail("manifest download: " + std::to_string(st));
-  st = hal::net::httpGet((url + ".sig").c_str(), toBuffer, &sig);
+  st = get(url + ".sig", sig);
+  if (st == hal::net::kYieldToForeground) return;
   if (st != 200) return fail("signature download: " + std::to_string(st));
   const std::vector<uint8_t> sigv(sig.data.begin(), sig.data.end());
   const update::Check c = update::checkManifest(manifest.data, sigv, url, ARCLET_BOARD_ID, ARCLET_PARTITIONS,
@@ -593,6 +626,12 @@ struct GameLane {
   bool valid(uint64_t now) const { return proof.slot>=0 && proof.game[0] && (!proof.deadlineUs || now<proof.deadlineUs); }
   void revoke() { ++epoch; proof={}; command={}; result={}; state=IdState::Idle; renewAt=seatUntil=0; }
 } lane;
+bool backgroundMustYield() {
+  Locked l;
+  return g_paused || storePendingLocked() || g_want_scan || g_want_join || g_want_forget ||
+         g_want_check || g_want_install || idState == IdState::Queued ||
+         syncState == IdState::Queued || database.scopedOnly() || lane.privateOnly;
+}
 bool stepGameService() {
   struct Work { cloud_database::Scope scope; gs::Command command; uint32_t epoch, seatGeneration; uint64_t until; } w;
   auto now=hal::micros64();
@@ -708,7 +747,7 @@ void step() {
       // The game's scoped data worker and normal interactive Sessions controls
       // still run; opportunistic launcher work can resume after the game.
       seat = true;
-    } else if (syncState == IdState::Queued) {
+    } else if (syncState == IdState::Queued && !storePendingLocked()) {
       syncState = IdState::Busy;
       syncJob = true;
     }
@@ -953,13 +992,13 @@ void step() {
   }
   if (!want_game.empty()) doInstallGame(want_game, destination);
   if (want_install) doInstall();
-  if (want_install || want_check || want_store || !want_game.empty() ||
+  if (want_install || want_check || want_store || !want_game.empty() || !want_detail.empty() || !want_remote.empty() ||
       ns != hal::net::State::Connected || !hal::net::timeValid()) return;
   bool auto_check;
   {
     // A Store request may have arrived while this iteration handled Wi-Fi.
     Locked l;
-    if (g_paused || g_want_store || g_want_check || !g_want_game.empty() || g_want_install) return;
+    if (g_paused || storePendingLocked() || g_want_check || g_want_install) return;
     auto_check = g_initial_sync == InitialSync::Update;
     if (auto_check) g_initial_sync = InitialSync::Done;
   }
@@ -967,9 +1006,9 @@ void step() {
     noteInstallBlock(InstallBlock::Update);
     const uint32_t began = netdiag::start();
     netdiag::event("worker", "update_start", 0);
-    doCheck();
+    doCheck(true);
     netdiag::end("worker", "update_end", began);
-  } else service.poll(hal::millis());
+  } else service.poll(hal::millis(), backgroundMustYield);
 }
 
 void task(void *) {

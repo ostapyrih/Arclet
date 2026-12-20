@@ -62,11 +62,13 @@ struct GetPairStatus {
 // Fetch two resources on the same origin in order, reusing the connection where possible.
 GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second);
 
-// Arclet Network: postJson, postStream and apiGet share one client. Its TLS session lets a
+// Arclet Network: postJson and postStream share one client. Its TLS session lets a
 // new connection skip the key exchange and the certificate chain, and its connection stays
 // open while requests follow each other. Only the network task calls these.
 int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit = 0);
-int apiGet(const char *url, Sink sink, void *ctx);  // a short GET, the status probe
+// Only the unauthenticated readiness probe and automatic update manifests are preemptible.
+constexpr int kYieldToForeground = -100;
+int backgroundGet(const char *url, Sink sink, void *ctx, bool (*preempt)(), bool follow);
 void apiRelease();  // closes the connection and keeps the session; stop() calls it
 
 // Authenticated POST with a pull reader for packages too large for RAM.

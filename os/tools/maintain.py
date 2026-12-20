@@ -68,12 +68,13 @@ def cmd_sim(args):
 def cmd_studio(command, args):
     # Use the actual parser: --profile, --port and other values may come
     # before the positional project. Do not mistake them for paths.
-    verify()
     if command == "run":
         import run as adapter
     else:
         import match as adapter
     _, opts = adapter.parse_args(args)
+    if command != "run" or opts.local_firmware or not opts.headless and not opts.port and not opts.devices and not opts.profiles:
+        verify()
     if opts.game is not None and not bundled(opts.game):
         developer(command, *args)
     os.execv(sys.executable, [sys.executable, adapter.__file__, *args])

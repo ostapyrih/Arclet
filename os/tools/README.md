@@ -59,3 +59,18 @@ For a pin update, review upstream releases, verify both archive and required
 file hashes, update the lock, and exercise fresh online and preseeded offline
 builds plus the board CI matrix. Store uses the OS builder and signing APIs;
 the Network integration test uses CLI and the pinned SDK header helper.
+
+### Signed Studio system boot
+
+Run `./arclet run --profile kodeck-v05`, `--profile h1`, or
+`--profile breadboard-mono`. These profiles use one official Studio S3
+firmware. First boot needs network access and Python `cryptography`
+to verify and cache the signed factory. A normal boot never invokes PlatformIO.
+Subsequent boots use the existing profile flash without fetching firmware or
+rewriting it; update the guest from its System Updates screen. Make a backup
+before migrating incompatible flash. The graphical panel still needs the
+pinned Studio tools; use `--headless` for UART-only operation.
+
+Use `--local-firmware` for explicit PlatformIO developer builds (including
+game upload, installed-ID launch, or `--test-build`). It uses separate local
+developer flash, or a fresh isolated image for `--test-build`.

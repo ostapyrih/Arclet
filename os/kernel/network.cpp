@@ -37,7 +37,9 @@ namespace arclet::network {
 
 namespace {
 #if defined(ARCLET_STUDIO_S3)
-const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware-studio-s3.json";
+const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/download/studio-s3/firmware.json";
+constexpr char kPreviousStudioUrl[] = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware-studio-s3.json";
+constexpr char kPhysicalDefaultUrl[] = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";
 #else
 const char *kDefaultUrl = "https://github.com/ostapyrih/Arclet/releases/latest/download/firmware.json";
 #endif
@@ -45,6 +47,16 @@ constexpr uint32_t kConnectTimeoutMs = 20000, kRetryMs = 5000, kTimeWaitMs = 300
 const char *kDefaultStoreUrl = "https://ostapyrih.github.io/Arclet-Store/v1/index.json";
 constexpr size_t kManifestMax = 16 * 1024, kSigMax = 256;
 constexpr char kGameStage[] = "/.store-download.tmp";
+
+std::string configuredNetwork() {
+#if defined(ARCLET_STUDIO_S3)
+  // The host provides an open, private virtual Ethernet link. A missing setting
+  // is first boot; an explicitly saved empty SSID (Forget) must remain offline.
+  return hal::kv::getStr("wifi_ssid", "Arclet Studio NAT");
+#else
+  return hal::kv::getStr("wifi_ssid", "");
+#endif
+}
 
 bool validUpdateUrl(const std::string &url) {
   size_t host;
@@ -692,7 +704,7 @@ void step() {
   }
 
   // join the saved network
-  const std::string saved = hal::kv::getStr("wifi_ssid", "");
+  const std::string saved = configuredNetwork();
   if (hal::net::state() == hal::net::State::Off && !saved.empty() &&
       (!g_retry_pending || hal::millis() - g_failed_at >= kRetryMs)) {
     g_retry_pending = false;
@@ -975,6 +987,11 @@ void storeInstall(const std::string &id) {
 
 std::string updateUrl() {
   const std::string url = hal::kv::getStr("upd_url", "");
+#if defined(ARCLET_STUDIO_S3)
+  // Migrate built-in defaults from old virtual images without changing genuine
+  // custom endpoints or saved data.
+  if (url == kPreviousStudioUrl || url == kPhysicalDefaultUrl) return kDefaultUrl;
+#endif
   return validUpdateUrl(url) ? url : kDefaultUrl;
 }
 
@@ -992,8 +1009,8 @@ bool begin() {
   for (bool sd : {false, true}) volumes::disk(sd).remove(kGameStage);  // reclaim an interrupted download after power loss
   g_lock = hal::mutexNew();
   g_step_lock = hal::mutexNew();
-  g_st.saved = !hal::kv::getStr("wifi_ssid", "").empty();
-  g_st.ssid = hal::kv::getStr("wifi_ssid", "");
+  g_st.ssid = configuredNetwork();
+  g_st.saved = !g_st.ssid.empty();
   return g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
 }
 

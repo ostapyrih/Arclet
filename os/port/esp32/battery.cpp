@@ -158,11 +158,18 @@ int batteryPercent() { return percent.load(std::memory_order_relaxed); }
 bool externalPower() { return usbPower.load(std::memory_order_relaxed); }
 #elif defined(ARCLET_STUDIO_QEMU) && (defined(ARCLET_BOARD_KODECK_V05) || defined(ARCLET_STUDIO_S3))
 void batteryBegin() {}
-int batteryPercent() {
-  const int charge = studio::peripheralConfig() & 0xff;
-  return charge <= 100 ? charge : -1;
+int batteryPercent() { return studio::batteryReading().percent; }
+bool externalPower() {
+#if defined(ARCLET_STUDIO_S3)
+  const auto power = studio::batteryReading().power;
+  return power == studio::BatteryPower::Charging || power == studio::BatteryPower::Full;
+#else
+  return false;
+#endif
 }
-bool externalPower() { return false; }
+#if defined(ARCLET_STUDIO_S3)
+bool studioBatteryFull() { return studio::batteryReading().power == studio::BatteryPower::Full; }
+#endif
 #else
 void batteryBegin() {}
 int batteryPercent() { return -1; }

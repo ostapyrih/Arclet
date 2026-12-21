@@ -48,7 +48,15 @@ void statusBar(const char *title) {
   else snprintf(b, sizeof b, "%d%%", int(st.battery));
   text(b, x - 3, y, ink, ARC_ALIGN_RIGHT);
   int right = x - 3 - S->text->width(b) - 4;
-  if (st.power) {  // USB power: a 3x5 lightning bolt
+  if (st.power == ARC_POWER_FULL) {
+    const int lx = right - 5;
+    fill(lx, y + 2, 1, 1, ink);
+    fill(lx + 1, y + 3, 1, 1, ink);
+    fill(lx + 2, y + 2, 1, 1, ink);
+    fill(lx + 3, y + 1, 1, 1, ink);
+    fill(lx + 4, y, 1, 1, ink);
+    right -= 6;
+  } else if (st.power == ARC_POWER_CONNECTED) {  // USB power: a 3x5 lightning bolt
     right -= 1;
     fill(right + 2, y, 1, 1, ink);
     fill(right + 1, y + 1, 1, 1, ink);

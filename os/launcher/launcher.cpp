@@ -223,7 +223,7 @@ struct StatusBarState {
   NetInfo::State wifi;
   bool blink;
   int clock;  // minutes since midnight, -1 = unknown
-  bool power = false;  // USB power connected
+  uint8_t power = ARC_POWER_NONE_OR_UNKNOWN;
 
   bool operator==(const StatusBarState &other) const {
     return battery == other.battery && wifi == other.wifi && blink == other.blink &&
@@ -234,7 +234,7 @@ struct StatusBarState {
 StatusBarState statusBarState(uint32_t now) {
   const auto wifi = H->netState();
   return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0, H->clock(),
-          H->externalPower()};
+          H->powerStatus()};
 }
 
 // A 3x5 lightning bolt left of `right`, for USB power. Returns its left edge.
@@ -249,7 +249,7 @@ int boltIcon(int right, int y, uint32_t c) {
 }
 
 // Returns the left edge of the battery indicator.
-int battery(int right, int y, int reading, bool power) {
+int battery(int right, int y, int reading, uint8_t power) {
   const bool unknown = reading < 0;
   const int bat = std::clamp(reading, 0, 100);
   const uint32_t c = L.mono ? 7 : (!unknown && bat <= 15 ? 8 : 6);
@@ -265,7 +265,18 @@ int battery(int right, int y, int reading, bool power) {
   S->text->use(S->text->font(L.small));
   S->text->draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
   const int left = x - 3 - S->text->width(b);
-  return power ? boltIcon(left - 2, y, L.mono ? 7 : 6) : left;
+  if (power == ARC_POWER_FULL) {
+    // A check mark means full on external power, not actively charging.
+    const int lx = left - 7;
+    const uint32_t ink = L.mono ? 7 : 6;
+    S->gfx->fill_rect(lx, y + 2, 1, 1, ink);
+    S->gfx->fill_rect(lx + 1, y + 3, 1, 1, ink);
+    S->gfx->fill_rect(lx + 2, y + 2, 1, 1, ink);
+    S->gfx->fill_rect(lx + 3, y + 1, 1, 1, ink);
+    S->gfx->fill_rect(lx + 4, y, 1, 1, ink);
+    return lx;
+  }
+  return power == ARC_POWER_CONNECTED ? boltIcon(left - 2, y, L.mono ? 7 : 6) : left;
 }
 
 // Wi-Fi: three rising bars while connected (one blinking while it connects), nothing when off.

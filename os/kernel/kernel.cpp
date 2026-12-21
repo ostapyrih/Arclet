@@ -658,6 +658,11 @@ class FirmwareHost : public launcher::LauncherHost {
   }
   int battery() override { return hal::batteryPercent(); }
   bool externalPower() override { return hal::externalPower(); }
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_STUDIO_S3)
+  uint8_t powerStatus() override {
+    return hal::studioBatteryFull() ? uint8_t(ARC_POWER_FULL) : launcher::LauncherHost::powerStatus();
+  }
+#endif
   int64_t unixTime() override {
     return hal::net::unixTimeMillis() / 1000;
   }

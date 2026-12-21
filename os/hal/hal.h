@@ -123,5 +123,8 @@ const char *audioName();
 void batteryBegin();
 int batteryPercent();  // -1 = unknown
 bool externalPower();  // USB power is connected (the battery may be charging); false = no or unknown
+#if defined(ARCLET_STUDIO_QEMU) && defined(ARCLET_STUDIO_S3)
+bool studioBatteryFull();  // The host explicitly reports full on external power.
+#endif
 
 }  // namespace arclet::hal

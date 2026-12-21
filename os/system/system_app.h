@@ -60,12 +60,14 @@ typedef struct ArcSystemManifest {
 
 /* ---------------- the console's state: no permission needed ---------------- */
 enum { ARC_WIFI_OFF = 0, ARC_WIFI_CONNECTING = 1, ARC_WIFI_CONNECTED = 2, ARC_WIFI_FAILED = 3 };
+/* Nonzero is external power, preserving earlier boolean clients. */
+enum { ARC_POWER_NONE_OR_UNKNOWN = 0, ARC_POWER_CONNECTED = 1, ARC_POWER_FULL = 2 };
 typedef struct ArcSystemState {
   int16_t clock;      /* local time, minutes since midnight; -1 = not known yet */
   int8_t battery;     /* 0..100; -1 = unknown */
   uint8_t wifi;       /* ARC_WIFI_* */
   uint8_t language;   /* ARC_LANG_* */
-  uint8_t power;      /* 1 = USB power connected (may be charging); 0 = no or unknown. Was reserved. */
+  uint8_t power;      /* ARC_POWER_*; layout and nonzero external-power convention unchanged. */
   uint8_t reserved[2];
 } ArcSystemState;
 

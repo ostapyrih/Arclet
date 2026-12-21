@@ -195,6 +195,7 @@ class LauncherHost {
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown
   virtual bool externalPower() { return false; }  // USB power connected: draw the charging mark
+  virtual uint8_t powerStatus() { return externalPower() ? ARC_POWER_CONNECTED : ARC_POWER_NONE_OR_UNKNOWN; }
   virtual int64_t unixTime() { return 0; }  // UTC seconds; 0 before clock sync
   virtual int clock() { return localMinutes(unixTime(), setting("lang")); }
 };

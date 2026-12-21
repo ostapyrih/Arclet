@@ -32,6 +32,8 @@ jobs:
           python os/tests/studio_release_test.py
           python os/tests/unified_release_test.py
           python os/tests/run_studio_factory.py
+      - name: Check Studio S3 battery register decoding
+        run: c++ -std=c++17 -Wall -Wextra -Werror -I os os/tests/studio_battery_test.cpp -o "$RUNNER_TEMP/studio-battery" && "$RUNNER_TEMP/studio-battery"
       - name: Run host tests
         run: ./arclet test
 

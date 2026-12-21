@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
-"""Store catalog (spec 7.1): catalog.json + catalog.json.sig + the games, as static files
-for GitHub Pages.
-
-  arccatalog.py --out site --key KEY [--cert CERT] [--date 2026-12-12] [--base-url URL]
-                game_dir[=path.arc] ...
-
-  game_dir    a game with its game.json (name, description, genre, license, source_url,
-               min_system, optional cover and icon); the .arc defaults to build/games/<id>.arc
-  --key       signs catalog.json: a root key (project, or keys/dev.key for testing), or the
-              store's own key together with --cert, a certificate by a root for the name "store"
-              (arckeys.py cert <root.key> <store.pub> store store.cert). The CI then holds only
-              the store key; the root stays offline.
-  --base-url  prefix for game urls; default none (relative: next to catalog.json)
-
-Compatibility (architectures, ABI, display, required buttons, axes and features, RAM)
-is read from each .arc, so the catalog cannot disagree with the module. Games are copied
-to site/games/<id>-<version>.arc; old versions are not kept.
+"""Read manifests and prepare signed-package metadata/assets for Arclet-Store.
+The Store owns the sole public catalog writer; this module never emits an index.
 """
-import argparse
 import base64
-import datetime
 import hashlib
 import json
 import os
@@ -30,7 +13,6 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "build/toolchain/sdk/sdk/tools"))
-import arcrelease  # noqa: E402
 import arclet_compat  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -204,8 +186,8 @@ def entry(game_dir, arc_path, base_url, out):
     return e
 
 
-def make(out, key, cert, date, games, base_url=""):
-    """games: [(game_dir, arc path or None)]. Writes catalog.json(.sig) and games/ under out."""
+def prepare_entries(out, games, base_url=""):
+    """Build entry records and stage package assets; out is a fresh staging directory."""
     if os.path.isdir(os.path.join(out, "games")):
         shutil.rmtree(os.path.join(out, "games"))
     os.makedirs(out, exist_ok=True)
@@ -213,27 +195,4 @@ def make(out, key, cert, date, games, base_url=""):
     ids = [e["id"] for e in entries]
     if len(set(ids)) != len(ids):
         sys.exit("arccatalog: a game id is listed twice")
-    data = json.dumps({"format": 0, "date": date, "games": entries}, ensure_ascii=False, indent=1).encode() + b"\n"
-    open(os.path.join(out, "catalog.json"), "wb").write(data)
-    sig = (open(cert, "rb").read() if cert else b"") + arcrelease.sign(data, key)
-    open(os.path.join(out, "catalog.json.sig"), "wb").write(sig)
     return entries
-
-
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--key", required=True)
-    ap.add_argument("--cert")
-    ap.add_argument("--date", default=datetime.date.today().isoformat())
-    ap.add_argument("--base-url", default="")
-    ap.add_argument("games", nargs="+")
-    a = ap.parse_args()
-    games = [(g.split("=", 1)[0], g.split("=", 1)[1] if "=" in g else None) for g in a.games]
-    entries = make(a.out, a.key, a.cert, a.date, games, a.base_url)
-    signer = "the store key (" + os.path.basename(a.cert) + ")" if a.cert else os.path.basename(a.key)
-    print(f"arccatalog: {a.out}: {len(entries)} games, signed with {signer}")
-
-
-if __name__ == "__main__":
-    main()

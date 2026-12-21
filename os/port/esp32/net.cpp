@@ -638,6 +638,7 @@ namespace {
 esp_http_client_handle_t getClient(const char *url, bool probe) {
   esp_http_client_config_t cfg = {};
   cfg.url = url;
+  cfg.disable_auto_redirect = true;  // get() enforces each caller's redirect policy
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
   cfg.timeout_ms = probe ? 3000 : 20000;
   cfg.buffer_size = 2048;
@@ -652,7 +653,7 @@ esp_http_client_handle_t getClient(const char *url, bool probe) {
 }
 
 int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_length, bool probe,
-        bool *reusable = nullptr) {
+        bool *reusable = nullptr, bool allowRedirect = true) {
   int status = -2;
   bool retried = false;
   for (int hop = 0; hop < 6;) {
@@ -672,7 +673,7 @@ int get(esp_http_client_handle_t c, Sink sink, void *ctx, int32_t *content_lengt
     status = esp_http_client_get_status_code(c);
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
       netdiag::event("http", "redirect", 0, status);
-      if (probe) break;
+      if (probe || !allowRedirect) break;
       // Discard the redirect response with its socket; a peer may close it even
       // when the next URL has the same host. No redirect body is needed.
       esp_http_client_close(c);
@@ -739,17 +740,20 @@ GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second) {
   auto c = getClient(first.url, false);
   if (!c) return {-1, 0};
   bool reusable = false;
-  GetPairStatus status{get(c, first.sink, first.ctx, nullptr, false, &reusable), 0};
+  GetPairStatus status{get(c, first.sink, first.ctx, nullptr, false, &reusable, false), 0};
   if (reusable) {
     // The first body is complete and the connection is still on the original origin.
     esp_http_client_clear_response_buffer(c);
     status.second = esp_http_client_set_url(c, second.url) == ESP_OK
-                        ? get(c, second.sink, second.ctx, nullptr, false)
+                        ? get(c, second.sink, second.ctx, nullptr, false, nullptr, false)
                         : -1;
   }
   esp_http_client_cleanup(c);
-  if (status.first == 200 && !reusable)
-    status.second = httpGet(second.url, second.sink, second.ctx);
+  if (status.first == 200 && !reusable) {
+    auto signatureClient = getClient(second.url, false);
+    status.second = signatureClient ? get(signatureClient, second.sink, second.ctx, nullptr, false, nullptr, false) : -1;
+    if (signatureClient) esp_http_client_cleanup(signatureClient);
+  }
   return status;
 }
 

@@ -13,6 +13,7 @@ namespace arclet::json {
 struct Value {
   enum Kind : uint8_t { Null, Bool, Number, String, Array, Object } kind = Null;
   bool b = false;
+  bool unsigned_integer = false;  // unsigned decimal JSON token, not a coerced float
   double num = 0;
   std::string str;
   std::vector<Value> items;               // Array
@@ -27,6 +28,6 @@ struct Value {
 };
 
 // false on a syntax error (err says where). Nesting is limited to 16 levels.
-bool parse(const std::string &text, Value &out, std::string *err = nullptr);
+bool parse(const std::string &text, Value &out, std::string *err = nullptr, bool reject_duplicate_keys = false);
 
 }  // namespace arclet::json

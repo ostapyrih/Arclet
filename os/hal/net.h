@@ -59,7 +59,7 @@ struct GetPairStatus {
   int first;
   int second;  // 0 if the first request failed and the second was skipped
 };
-// Fetch two resources on the same origin in order, reusing the connection where possible.
+// Fetch two exact resources in order, without redirects; reuse the connection where possible.
 GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second);
 
 // Arclet Network: postJson and postStream share one client. Its TLS session lets a

@@ -10,6 +10,7 @@ const Value kNull;
 struct Parser {
   const char *p, *end, *start;
   std::string err;
+  bool reject_duplicate_keys;
 
   bool fail(const char *what) {
     if (err.empty()) err = std::string(what) + " at offset " + std::to_string(p - start);
@@ -92,6 +93,7 @@ struct Parser {
     while (q < end && ((*q >= '0' && *q <= '9') || *q == '.' || *q == 'e' || *q == 'E' || *q == '+' || *q == '-')) q++;
     const std::string s(p, q);
     char *stop = nullptr;
+    v.unsigned_integer = s.find_first_not_of("0123456789") == std::string::npos && (s.size() == 1 || s[0] != '0');
     v.kind = Value::Number;
     v.num = strtod(s.c_str(), &stop);
     if (!stop || *stop) return fail("bad number");
@@ -116,6 +118,7 @@ struct Parser {
           ws();
           if (p >= end || *p != ':') return fail("expected ':'");
           p++;
+          if (reject_duplicate_keys && v.fields.count(key)) return fail("duplicate key");
           if (!value(v.fields[key], depth + 1)) return false;
           ws();
           if (p < end && *p == ',') { p++; continue; }
@@ -155,8 +158,8 @@ const Value &Value::operator[](const char *key) const {
 
 const Value &Value::operator[](size_t i) const { return kind == Array && i < items.size() ? items[i] : kNull; }
 
-bool parse(const std::string &text, Value &out, std::string *err) {
-  Parser ps{text.data(), text.data() + text.size(), text.data(), {}};
+bool parse(const std::string &text, Value &out, std::string *err, bool reject_duplicate_keys) {
+  Parser ps{text.data(), text.data() + text.size(), text.data(), {}, reject_duplicate_keys};
   out = Value{};
   bool ok = ps.value(out, 0);
   if (ok) {

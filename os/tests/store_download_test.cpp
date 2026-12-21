@@ -8,7 +8,7 @@
 using namespace arclet;
 namespace fs = std::filesystem;
 static fs::path fixtures;
-static uint32_t gets = 0, legacyRequests = 0, v2Requests = 0;
+static uint32_t gets = 0, catalogRequests = 0;
 static std::string configuredCatalog;
 static bool checkPriority=false, checkAuto=false, interrupted=false;
 enum class Reply { Good, Truncated, Corrupted, Untrusted, BadResource, RenameError, CardRemoved, BadIndex, WrongVersion };
@@ -114,11 +114,11 @@ static std::string fixture(const char *name) {
   return {std::istreambuf_iterator<char>(in), {}};
 }
 GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second) {
-  const bool v2=strstr(first.url,"/v2/") != nullptr;
-  ++(v2 ? v2Requests : legacyRequests);
+  assert(strstr(first.url, "/v1/") != nullptr);
+  ++catalogRequests;
   const bool index=strstr(first.url,"index.json") != nullptr;
-  std::string type = index ? (v2 && reply != Reply::WrongVersion ? "index" : "legacy-index") :
-                     !v2 ? "legacy-detail-over" : reply == Reply::Untrusted ? "bad-sig" :
+  std::string type = index ? (reply == Reply::WrongVersion ? "old-v1-index" : "index") :
+                     reply == Reply::Untrusted ? "bad-sig" :
                      reply == Reply::BadResource ? "bad-resource" : "detail";
   auto a=fixture((type+".json").c_str());
   auto b=fixture((type+".json.sig").c_str());
@@ -181,7 +181,7 @@ identity::Reply runIdentity(int,const identity::Request&) {std::abort();}
 using Dest = volumes::Destination;
 static void run(Dest dest, Reply mode, const char *error, bool downloaded) {
   reply=mode;
-  gets=legacyRequests=v2Requests=0;
+  gets=catalogRequests=0;
   network::storeInstall("big", dest);  // the public entry used by the Store and ID
   assert(network::status().job==network::Job::Downloading);
   // Drain this job on the real worker; no device/OTA or unrelated sync jobs.
@@ -226,18 +226,16 @@ int main(int argc, char **argv) {
   };
   store::Index idx;
   using Check=store::Check;
-  assert(store::parseIndex(read("index.json"),sig("index"),idx)==Check::BadCatalog);
-  assert(store::parseIndex(read("index.json"),sig("index"),idx,2)==Check::Ok && idx.format==2);
-  store::Index legacy;
-  assert(store::parseIndex(read("legacy-index.json"),sig("legacy-index"),legacy)==Check::Ok && legacy.format==1);
-  assert(store::parseIndex(read("legacy-index.json"),sig("legacy-index"),legacy,2)==Check::BadCatalog);
-  store::Catalog legacyPage;
-  assert(store::parsePage(read("legacy-page.json"),sig("legacy-page"),legacy,1,legacyPage,1)==Check::Ok);
-  assert(store::parsePage(read("legacy-page-over.json"),sig("legacy-page-over"),legacy,1,legacyPage,1)==Check::BadCatalog);
-  assert(store::parsePage(read("legacy-page.json"),sig("legacy-page"),idx,1,legacyPage,1)==Check::BadCatalog);
-  store::Entry legacyDetail;
-  assert(store::parseDetail(read("legacy-detail-over.json"),sig("legacy-detail-over"),legacy,"big",legacyDetail,1)==Check::BadCatalog);
-  assert(store::parseDetail(read("legacy-detail-over.json"),sig("legacy-detail-over"),idx,"big",legacyDetail,1)==Check::BadCatalog);
+  assert(store::parseIndex(read("index.json"),sig("index"),idx)==Check::Ok);
+  for (const std::string name : {"old-v1-index", "old-v2-index", "wrong-cap", "float-cap", "non-integer-cap"}) {
+    store::Index rejected;
+    assert(store::parseIndex(read((name+".json").c_str()),sig(name),rejected)==Check::BadCatalog);
+    assert(rejected.revision.empty());
+  }
+  store::Catalog wrongPage;
+  store::Entry wrongDetail;
+  assert(store::parsePage(read("old-v2-page.json"),sig("old-v2-page"),idx,1,wrongPage,1)==Check::BadCatalog);
+  assert(store::parseDetail(read("old-v2-detail.json"),sig("old-v2-detail"),idx,"big",wrongDetail,1)==Check::BadCatalog);
   for (auto good : {true,false}) {
     const std::string name=good ? "page" : "page-over";
     store::Catalog cat;
@@ -258,15 +256,32 @@ int main(int argc, char **argv) {
       if(good) assert(c.games[0].size==store::kSmallPackageMax);
     }
   }
-  // Legacy remains the normal path; only explicit, verified v2 may offer this game.
-  run(Dest::SD,Reply::Good,"not in the catalog",false);
-  assert(legacyRequests==2 && !v2Requests);
   assert(network::storeUrl().find("/v1/index.json")!=std::string::npos);
-  network::setStoreUrl("https://fixture.invalid/v2/index.json");
-  run(Dest::SD,Reply::BadIndex,"not in the catalog",false);
-  assert(!legacyRequests && v2Requests==1);
+  for (const char *oldUrl : {"https://fixture.invalid/v2/index.json", "https://fixture.invalid/catalog.json"}) {
+    network::setStoreUrl(oldUrl);
+    run(Dest::SD,Reply::Good,"not in the catalog",false);
+    assert(catalogRequests==0); // refuse retired endpoints, never probe another
+  }
+  network::setStoreUrl("https://fixture.invalid/v1/index.json");
+  assert(network::storeAsset(network::storeUrl(),"https://fixture.invalid/package.arc"));
+  for (const char *unexpected : {"https://other.invalid/pkg.arc","https://fixture.invalid/../pkg.arc",
+                                  "https://fixture.invalid/%2e%2e/pkg.arc","https://fixture.invalid/pkg.arc?x=1"})
+    assert(!network::storeAsset(network::storeUrl(),unexpected));
+  for (auto mode : {Reply::BadIndex, Reply::WrongVersion}) {
+    run(Dest::SD,mode,"not in the catalog",false);
+    assert(catalogRequests==1); // only this index, no second attempt on legacy catalog
+  }
+  // Populate a legitimate detail, then force a bad signed refresh. No queue or
+  // detail path may still install from the earlier verified entry afterward.
+  reply=Reply::Good;
+  auto previous=std::make_shared<store::Entry>();
+  assert(network::fetchDetail("big",*previous));
+  network::edit([&](network::Status &s){ s.detail=s.remote_detail=previous; });
+  reply=Reply::WrongVersion;
+  network::doStore(0,0);
+  assert(!network::status().detail && !network::status().remote_detail);
   run(Dest::SD,Reply::WrongVersion,"not in the catalog",false);
-  assert(!legacyRequests && v2Requests==1);
+  assert(catalogRequests==1);
   run(Dest::Internal,Reply::Good,"requires SD",false); // even artificially large Flash cannot receive it
   sd.online=false;
   run(Dest::SD,Reply::Good,"SD unavailable",false);
@@ -336,5 +351,5 @@ int main(int argc, char **argv) {
     if (line.rfind("VmHWM:",0)==0) { printf("host installer/loader %s (32 MiB address-space cap)\n",line.c_str()); break; }
   }
 #endif
-  printf("PASS signed native Store: exact %u bytes, explicit signed v2, no downgrade, SD only, bounded assets, boundary/preflight/cleanup/upgrade\n",kMax);
+  printf("PASS signed native Store: exact %u bytes, signed single v1, no downgrade, SD only, bounded assets, boundary/preflight/cleanup/upgrade\n",kMax);
 }

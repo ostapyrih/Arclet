@@ -347,6 +347,58 @@ void storeFail(const std::string &why) {
   });
 }
 
+// Called by the serialized network worker (or the dev URL setter while holding
+// its step lock). Once a signed response is explicitly rejected, cached
+// metadata must not turn a subsequent Install into success for an old revision.
+void invalidateStoreSnapshot() {
+  g_store_index = {}; g_browse_index = {};
+  g_store_index_url.clear(); g_browse_index_url.clear();
+  edit([](Status &s) {
+    s.catalog.reset(); s.page_catalog.reset(); s.detail.reset(); s.remote_detail.reset();
+    s.page = s.pages = 0; ++s.page_epoch;
+    s.store = Store::Failed;
+  });
+}
+
+bool validStoreIndex(const std::string &url) {
+  constexpr std::string_view suffix = "/v1/index.json";
+  return validUpdateUrl(url) && url.compare(0, 8, "https://") == 0 &&
+         url.find_first_of("?#@\\") == std::string::npos && url.size() > suffix.size() &&
+         url.compare(url.size()-suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// Package URLs must remain under the Store site that authenticated the index.
+// Reject encoded separators and traversal; allow percent-encoded file names.
+bool storeAsset(const std::string &index_url, const std::string &url) {
+  if (!validStoreIndex(index_url) || url.size() > 512) return false;
+  const auto base = index_url.substr(0, index_url.size() - std::string_view("v1/index.json").size());
+  if (url.size() <= base.size() || url.compare(0, base.size(), base) != 0) return false;
+  auto hexDigit = [](unsigned char ch) -> int {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    ch |= 32;
+    return ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : -1;
+  };
+  std::string segment;
+  for (size_t i = base.size(); i <= url.size(); ++i) {
+    if (i == url.size() || url[i] == '/') {
+      if (segment.empty() || segment == "." || segment == "..") return false;
+      segment.clear();
+      continue;
+    }
+    unsigned char ch = url[i];
+    if (ch == '%') {
+      if (i + 2 >= url.size()) return false;
+      const int hi = hexDigit(url[i + 1]), lo = hexDigit(url[i + 2]);
+      if (hi < 0 || lo < 0) return false;
+      ch = static_cast<unsigned char>((hi << 4) | lo);
+      i += 2;
+    }
+    if (ch <= ' ' || ch == 127 || ch == '/' || ch == '\\' || ch == '?' || ch == '#') return false;
+    segment += char(ch);
+  }
+  return true;
+}
+
 template<class Parse>
 bool storeGet(const std::string &url, size_t limit, Parse parse) {
   Buffer json, sig;
@@ -354,8 +406,15 @@ bool storeGet(const std::string &url, size_t limit, Parse parse) {
   sig.max = kSigMax;
   const std::string sig_url = url + ".sig";
   const auto status = hal::net::httpGetPair({url.c_str(), toBuffer, &json}, {sig_url.c_str(), toBuffer, &sig});
-  if (status.first != 200 || status.second != 200) return false;
-  return parse(json.data, std::vector<uint8_t>(sig.data.begin(), sig.data.end())) == store::Check::Ok;
+  if (status.first != 200 || status.second != 200) {
+    // A transient disconnect/5xx doesn't revoke a previously verified snapshot.
+    const auto rejected = [](int code) { return code == -6 || (code >= 300 && code < 500 && code != 429); };
+    if (rejected(status.first) || rejected(status.second)) invalidateStoreSnapshot();
+    return false;
+  }
+  if (parse(json.data, std::vector<uint8_t>(sig.data.begin(), sig.data.end())) == store::Check::Ok) return true;
+  invalidateStoreSnapshot();
+  return false;
 }
 
 std::string storePrefix(const std::string &url, const store::Index &index) {
@@ -365,13 +424,11 @@ std::string storePrefix(const std::string &url, const store::Index &index) {
 
 bool fetchIndex(store::Index &out, std::string &out_url) {
   const auto url = storeUrl();
-  // Default stays on v1 until the separate v2 catalog is deployed. An explicit
-  // v2 endpoint must verify as v2; a wrong format/signature never triggers v1.
-  constexpr std::string_view suffix = "/v2/index.json";
-  const uint8_t format = url.size() >= suffix.size() && url.compare(url.size()-suffix.size(),suffix.size(),suffix) == 0 ? 2 : 1;
+  // Mirrors may change the origin, not select a different wire contract.
+  if (!validStoreIndex(url)) { invalidateStoreSnapshot(); return false; }
   store::Index candidate;
   if (!storeGet(url, 1024, [&](const auto &data, const auto &sig) {
-    return store::parseIndex(data, sig, candidate, format);
+    return store::parseIndex(data, sig, candidate);
   })) return false;
   out = std::move(candidate);
   out_url = url;
@@ -387,7 +444,8 @@ bool fetchDetail(const std::string &id, store::Entry &out, bool pinned = false) 
   std::string &path = browsing ? g_browse_index_url : g_store_index_url;
   if ((!browsing || index.revision.empty()) && !fetchIndex(index, path)) return false;
   return storeGet(storePrefix(path, index) + "games/" + id + ".json", 16384, [&](const auto &data, const auto &sig) {
-    return store::parseDetail(data, sig, index, id, out, uint8_t(hal::arch()));
+    const auto check = store::parseDetail(data, sig, index, id, out, uint8_t(hal::arch()));
+    return check == store::Check::Ok && !storeAsset(path, out.url) ? store::Check::BadCatalog : check;
   });
 }
 
@@ -405,7 +463,10 @@ void doStore(uint32_t page, uint32_t token) {
         return store::parsePage(data, sig, index, page, *c, uint8_t(hal::arch()));
       })
     : storeGet(storePrefix(path, index) + "system.json", 16384, [&](const auto &data, const auto &sig) {
-        return store::parseSystem(data, sig, index, *c, uint8_t(hal::arch()));
+        const auto check = store::parseSystem(data, sig, index, *c, uint8_t(hal::arch()));
+        if (check == store::Check::Ok)
+          for (const auto &item : c->games) if (!storeAsset(path, item.url)) return store::Check::BadCatalog;
+        return check;
       });
   // Backfill older and USB installs as their verified page is viewed. No
   // extra HTTP, no saved catalog, and no filesystem work under the status lock.
@@ -1180,10 +1241,14 @@ const char *version() { return ARCLET_VERSION; }
 
 std::string storeUrl() {
   const std::string url = hal::kv::getStr("store_url", kDefaultStoreUrl);
-  // Clearing an override used to store the old default literally.
-  return url.empty() || url == "https://ostapyrih.github.io/Arclet-Store/catalog.json" ? kDefaultStoreUrl : url;
+  return url.empty() ? kDefaultStoreUrl : url;
 }
-void setStoreUrl(const std::string &url) { hal::kv::setStr("store_url", url.empty() ? kDefaultStoreUrl : url.c_str()); }
+void setStoreUrl(const std::string &url) {
+  if (g_step_lock) hal::semTake(g_step_lock, hal::kForever);
+  hal::kv::setStr("store_url", url.empty() ? kDefaultStoreUrl : url.c_str());
+  invalidateStoreSnapshot();
+  if (g_step_lock) hal::semGive(g_step_lock);
+}
 void storeRefresh() {
   netdiag::event("worker", "store_queued", 0);
   Locked l;

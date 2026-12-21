@@ -1,18 +1,5 @@
-// Store catalog (spec 7.1): catalog.json + catalog.json.sig on GitHub Pages.
-// Portable: parsing, the signature, and whether a game suits this console.
-//
-//   {"format": 0, "date": "2026-12-12",
-//    "games": [{"id": "snake", "version": "0.1.0",
-//               "name": {"en": "Snake", "uk": "Змійка"}, "description": {"en": "...", "uk": "..."},
-//               "author": "Arclet", "genre": "arcade", "license": "MIT", "source_url": "https://...",
-//               "abi": "1.0", "arch": ["esp32", "esp32s3"],
-//               "manifest": "<hex of the package's signed ArcManifest>",
-//               "url": "games/snake-0.1.0.arc", "size": 2152, "sha512": "<128 hex>"}]}
-//
-// The .sig file is an ArcSignature over the exact bytes of catalog.json, by a root key
-// or by a key a root vouched for under the name "store" (ArcCert first). A relative
-// game url is resolved against the catalog's own url. The .arc itself is signed too:
-// the console checks the hash from the catalog and then the module's own signature.
+// Store's only public catalog: a signed /v1/index.json and signed projections
+// bound to its revision. Installers verify both listed hashes and .arc signatures.
 #pragma once
 #include <stdint.h>
 
@@ -58,17 +45,12 @@ struct Catalog {
 enum class Check { Ok, Unsigned, UntrustedKey, BadSignature, BadCatalog };
 const char *checkName(Check c);
 
-// Entries with a malformed field are skipped, not fatal: one bad game must not hide the rest.
-Check parse(const std::string &json, const std::vector<uint8_t> &sig, const std::string &catalog_url, Catalog &out,
-            uint8_t arch = 0);
-
-// Signed manifest and bounded projections. V2 alone advertises large native packages.
+// Signed index and bounded projections for the canonical v1 catalog.
 struct Index {
   std::string revision, date;
   uint32_t pages = 0, total = 0;
-  uint8_t format = 1;
 };
-Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out, uint8_t expected = 1);
+Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out);
 Check parsePage(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,
                 uint32_t page, Catalog &out, uint8_t arch);
 Check parseSystem(const std::string &text, const std::vector<uint8_t> &sig, const Index &index,

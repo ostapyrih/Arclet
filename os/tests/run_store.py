@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Store catalog test on the host: catalogs made by arccatalog.py (and broken or forged
+"""Store catalog test on the host: signed single-v1 fixtures (including broken and forged
 ones) must be accepted or refused by the console's C++ code."""
 import base64
 import json
@@ -11,10 +11,10 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "os", "tools"))
+import arcpack  # noqa: E402
 import arccatalog  # noqa: E402
 from arccatalog import arclet_compat  # noqa: E402
 import arckeys  # noqa: E402
-import arcpack  # noqa: E402
 import arcrelease  # noqa: E402
 import ed25519  # noqa: E402
 
@@ -96,30 +96,11 @@ GAMES = [game("bounce", icon=True),
          game("future", min_os=(9, 0, 0)), game("store", kind=1)]
 DRIVER = game("soft3d", kind=2, panels=("color",))
 
-cases = []
-
-
-def catalog(name, key="project", cert_path=None, tamper=None, resign=False):
-    out = os.path.join(tmp, name)
-    arccatalog.make(out, os.path.join(tmp, key + ".key"), cert_path, "2026-12-12", GAMES)
-    p = os.path.join(out, "catalog.json")
-    if tamper:
-        data = tamper(open(p, "rb").read())
-        open(p, "wb").write(data)
-    if resign:
-        open(p + ".sig", "wb").write(arcrelease.sign(open(p, "rb").read(), os.path.join(tmp, key + ".key")))
-    return out
-
-
-def case(name, cat, expect, games=0, mode="-"):
-    cases.extend([name, os.path.join(cat, "catalog.json"), os.path.join(cat, "catalog.json.sig"), str(expect),
-                  str(games), mode])
-
-
-good = catalog("good")
-bounce = next(g for g in json.load(open(os.path.join(good, "catalog.json")))["games"] if g["id"] == "bounce")
+good = os.path.join(tmp, "good")
+entries = arccatalog.prepare_entries(good, GAMES)
+bounce = next(g for g in entries if g["id"] == "bounce")
 assert base64.b64decode(bounce["icon_base64"]) == bytes([0xE0]) * 256, "icon should be 16x16 RGB332"
-sessions = next(g["sessions"] for g in json.load(open(os.path.join(good, "catalog.json")))["games"] if g["id"] == "s3only")
+sessions = next(g["sessions"] for g in entries if g["id"] == "s3only")
 assert sessions == relay_policy, "the signed Store catalog contains only active Sessions policy"
 relay_out = os.path.join(tmp, "sessions-only")
 relay_dir, relay_arc = GAMES[1]
@@ -128,7 +109,7 @@ with open(relay_meta) as source:
     manifest = json.load(source)
 with open(relay_meta, "w") as target:
     json.dump(dict(manifest, sessions=dict(relay_policy, save=True)), target)
-assert arccatalog.make(relay_out, os.path.join(tmp, "project.key"), None, "2026-12-12", [GAMES[1]])[0]["sessions"] == relay_policy
+assert arccatalog.prepare_entries(relay_out, [GAMES[1]])[0]["sessions"] == relay_policy
 with open(relay_meta, "w") as target:
     json.dump(dict(manifest, sessions=dict(relay_policy, max_players=5)), target)
 try:
@@ -139,25 +120,6 @@ else:
     raise AssertionError("unsigned metadata changed the signed Sessions capacity")
 with open(relay_meta, "w") as target:
     json.dump(manifest, target)
-case("signed_by_project", good, OK, 4, os.path.join(good, "games", "bounce-0.1.0.arc"))
-case("store_key_with_cert", catalog("store", key="store", cert_path=cert("project", "store")), OK, 4)
-case("cert_for_other_name", catalog("acme", key="store", cert_path=cert("project", "acme")), UNTRUSTED)
-case("cert_by_unknown_root", catalog("rogue", key="store", cert_path=cert("other", "store")), UNTRUSTED)
-case("store_key_without_cert", catalog("nocert", key="store"), UNTRUSTED)
-case("dev_key_in_release", catalog("dev", key="dev"), UNTRUSTED)
-case("game_edited", catalog("edited", tamper=lambda b: b.replace(b'"version": "0.1.0"', b'"version": "0.1.1"', 1)),
-     BAD_SIG)
-nosig = catalog("nosig")
-os.remove(os.path.join(nosig, "catalog.json.sig"))
-case("no_signature", nosig, UNSIGNED)
-case("not_json", catalog("notjson", tamper=lambda b: b[:-9], resign=True), BAD_CATALOG)
-case("unknown_format", catalog("fmt", tamper=lambda b: b.replace(b'"format": 0', b'"format": 1'), resign=True),
-     BAD_CATALOG)
-case("bad_manifest_skips_game",
-     catalog("btn", tamper=lambda b: b.replace(b'"manifest": "', b'"manifest": "zz', 1), resign=True), OK, 3)
-case("bad_hash_skips_game", catalog("hash", tamper=lambda b: b.replace(b'"sha512": "', b'"sha512": "zz', 1),
-                                    resign=True), OK, 3)
-
 exe = os.path.join(tmp, "store_test")
 K = os.path.join(ROOT, "os", "kernel")
 subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-I", os.path.join(ROOT, "os"),
@@ -166,11 +128,9 @@ subprocess.run(["c++", "-std=c++17", "-O1", "-DARCLET_DEV_MODE=0", "-I", tmp, "-
                 os.path.join(K, "store", "catalog.cpp"), os.path.join(K, "update", "manifest.cpp"),
                 os.path.join(K, "loader", "loader.cpp"), os.path.join(K, "loader", "ed25519_verify.cpp"),
                 os.path.join(K, "loader", "sha512.cpp"), "-o", exe], check=True)
-subprocess.run([exe] + cases, check=True)
 
 rev = "a" * 64
 v1 = {"format": 1, "revision": rev}
-original = json.load(open(os.path.join(good, "catalog.json")))
 
 def absolute(g):
     g = dict(g)
@@ -181,12 +141,12 @@ def absolute(g):
     return g
 
 summary = {k:v for k,v in bounce.items() if k not in ("url", "sha512", "downloads")}
-system = absolute(next(g for g in original["games"] if g["id"] == "store"))
+system = absolute(next(g for g in entries if g["id"] == "store"))
 driver_out = os.path.join(tmp, "drivers")
-arccatalog.make(driver_out, os.path.join(tmp, "project.key"), None, "2026-12-12", [DRIVER])
-driver = absolute(json.load(open(os.path.join(driver_out, "catalog.json")))["games"][0])
-fixtures = {"index": dict(v1, pages=1, total=1, date="2026-12-12"),
-            "page": dict(v1, page=1, games=[summary]),
+driver = absolute(arccatalog.prepare_entries(driver_out, [DRIVER])[0])
+fixtures = {"index": dict(v1, pages=1, total=3, date="2026-12-12", max_game_package_bytes=134217728),
+            "page": dict(v1, page=1, games=[{k:v for k,v in g.items() if k not in ("url","downloads","sha512")}
+                                            for g in entries if g.get("kind") != "system"]),
             "wrong": dict(v1, revision="b"*64, page=1, games=[summary]),
             "oversized": dict(v1, page=1, games=[dict(summary, padding="x"*8192)]),
             "system": dict(v1, games=[system, driver]),
@@ -199,4 +159,28 @@ for name, data in fixtures.items():
         target.write(raw)
     with open(path + ".sig", "wb") as target:
         target.write(arcrelease.sign(raw, os.path.join(tmp, "project.key")))
+# Exercise the exact signed index reader with every former signing trust case.
+index = open(os.path.join(tmp, "index.json"), "rb").read()
+cases = []
+for name, key, signer_cert, data, expected in (
+        ("project", "project", None, index, OK),
+        ("certified-store", "store", cert("project", "store"), index, OK),
+        ("wrong-cert-name", "store", cert("project", "acme"), index, UNTRUSTED),
+        ("unknown-root", "store", cert("other", "store"), index, UNTRUSTED),
+        ("uncertified-store", "store", None, index, UNTRUSTED),
+        ("dev-in-release", "dev", None, index, UNTRUSTED),
+        ("missing-signature", None, None, index, UNSIGNED),
+        ("duplicate-index-key", "project", None, index.replace(b'"pages": 1', b'"pages": 1, "pages": 1'), BAD_CATALOG),
+        ("not-json", "project", None, index[:-9], BAD_CATALOG),
+        ("unknown-format", "project", None, index.replace(b'"format": 1', b'"format": 99'), BAD_CATALOG),
+        ("old-signed-monolith", "project", None, b'{"format":0,"games":[]}', BAD_CATALOG)):
+    path = os.path.join(tmp, name+"-auth.json")
+    open(path,"wb").write(data)
+    if key:
+        detached = arcrelease.sign(data, os.path.join(tmp, key+".key"))
+        if signer_cert:
+            detached = open(signer_cert,"rb").read() + detached
+        open(path+".sig","wb").write(detached)
+    cases.extend([path, str(expected)])
+subprocess.run([exe, "--auth", *cases], check=True)
 sys.exit(subprocess.run([exe, "--v1", tmp]).returncode)

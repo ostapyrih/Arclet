@@ -86,13 +86,12 @@ bool safeId(const std::string &id) {  // it becomes a file name
 
 bool boundedInt(const json::Value &value, uint32_t min, uint32_t max, uint32_t &out) {
   const double n = value.asNumber(-1);
-  if (!(n >= double(min) && n <= double(max)) || n != double(uint32_t(n))) return false;
+  if (!value.unsigned_integer || !(n >= double(min) && n <= double(max)) || n != double(uint32_t(n))) return false;
   out = uint32_t(n);
   return true;
 }
 
-bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e, bool summary = false,
-           uint32_t gameMax = kSmallPackageMax) {
+bool entry(const json::Value &g, uint8_t arch, Entry &e, bool summary) {
   e.id = g["id"].asString();
   if (e.id.empty() || e.id.size() >= sizeof(ArcManifest{}.id) || !safeId(e.id)) return false;
   e.version_text = g["version"].asString();
@@ -119,7 +118,7 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   e.driver = g["kind"].asString() == "driver";
   const uint8_t expectedKind = e.system ? ARC_KIND_SYSTEM : e.driver ? ARC_KIND_DRIVER : ARC_KIND_GAME;
   ok &= e.manifest.kind == expectedKind;
-  const uint32_t max = expectedKind == ARC_KIND_GAME ? gameMax : kSmallPackageMax;
+  const uint32_t max = expectedKind == ARC_KIND_GAME ? kNativeGameMax : kSmallPackageMax;
   if (e.driver) {  // an unknown interface or hardware name: a driver for a newer OS, skipped
     const json::Value &d = g["driver"];
     for (const auto &p : kProvides)
@@ -136,7 +135,7 @@ bool entry(const json::Value &g, const std::string &base, uint8_t arch, Entry &e
   const json::Value *download = &g;
   for (const auto &a : kArchs)
     if (a.bits == (1u << arch) && !g["downloads"][a.name].isNull()) download = &g["downloads"][a.name];
-  e.url = update::resolveUrl(base, (*download)["url"].asString());
+  e.url = (*download)["url"].asString();
   return !(*download)["url"].asString().empty() && boundedInt((*download)["size"], 1, max, e.size) &&
          hex((*download)["sha512"].asString(), e.sha512, 64);
 }
@@ -171,45 +170,29 @@ static Check signedStore(const std::string &text, const std::vector<uint8_t> &si
   return Check::Ok;
 }
 
-Check parse(const std::string &text, const std::vector<uint8_t> &sig, const std::string &url, Catalog &out, uint8_t arch) {
-  out = Catalog{};
-  const char *signer = nullptr;
-  const auto status = signedStore(text, sig, signer);
-  if (status != Check::Ok) return status;
-  out.signer = signer ? signer : "";
-  json::Value root;
-  if (!json::parse(text, root) || root["format"].asNumber(-1) != 0 || root["games"].kind != json::Value::Array)
-    return Check::BadCatalog;
-  out.date = root["date"].asString();
-  for (auto &g : root["games"].items) {
-    Entry e;
-    if (entry(g, url, arch, e) && !out.find(e.id)) out.games.push_back(e);
-  }
-  return Check::Ok;
-}
-
-static Check signedProjection(const std::string &text, const std::vector<uint8_t> &sig, uint8_t expected,
+static Check signedProjection(const std::string &text, const std::vector<uint8_t> &sig,
                               size_t limit, json::Value &root, const char *&signer) {
-  if ((expected != 1 && expected != 2) || text.empty() || text.size() > limit) return Check::BadCatalog;
+  if (text.empty() || text.size() > limit) return Check::BadCatalog;
   const auto status = signedStore(text, sig, signer);
   if (status != Check::Ok) return status;
-  return json::parse(text, root) && root["format"].asNumber(-1) == expected ? Check::Ok : Check::BadCatalog;
+  return json::parse(text, root, nullptr, true) && root["format"].unsigned_integer && root["format"].asNumber(-1) == 1 ? Check::Ok : Check::BadCatalog;
 }
 
-Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out, uint8_t expected) {
+Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index &out) {
   json::Value root;
   const char *signer = nullptr;
-  const auto status = signedProjection(text, sig, expected, 1024, root, signer);
+  const auto status = signedProjection(text, sig, 1024, root, signer);
   if (status != Check::Ok) return status;
   Index index;
-  index.format = expected;
+  uint32_t declaredMax;
+  if (!boundedInt(root["max_game_package_bytes"], kNativeGameMax, kNativeGameMax, declaredMax)) return Check::BadCatalog;
   index.revision = root["revision"].asString();
   uint8_t digest[32];
   for (const char c : index.revision)
     if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return Check::BadCatalog;
   index.date = root["date"].asString();
   if (!hex(index.revision, digest, sizeof digest) || index.date.size() != 10 ||
-      !boundedInt(root["total"], 0, 1000000, index.total) ||
+      !boundedInt(root["total"], 0, 4096, index.total) ||
       !boundedInt(root["pages"], 0, index.total, index.pages) ||
       index.pages < (index.total + 7)/8) return Check::BadCatalog;
   out = std::move(index);
@@ -220,10 +203,10 @@ static Check parseGroup(const std::string &text, const std::vector<uint8_t> &sig
                         uint32_t page, bool system, Catalog &out, uint8_t arch) {
   json::Value root;
   const char *signer = nullptr;
-  const auto status = signedProjection(text, sig, index.format, system ? 16384 : 8192, root, signer);
+  const auto status = signedProjection(text, sig, system ? 16384 : 8192, root, signer);
   if (status != Check::Ok) return status;
   if (root["revision"].asString() != index.revision ||
-      (!system && (page == 0 || page > index.pages || root["page"].asNumber(-1) != page)))
+      (!system && (page == 0 || page > index.pages || !root["page"].unsigned_integer || root["page"].asNumber(-1) != page)))
     return Check::BadCatalog;
   const auto &games = root["games"];
   if (games.kind != json::Value::Array || games.items.size() > 8 || (!system && games.items.empty()))
@@ -231,10 +214,9 @@ static Check parseGroup(const std::string &text, const std::vector<uint8_t> &sig
   Catalog result;
   result.date = index.date;
   result.signer = signer ? signer : "";
-  const auto gameMax = index.format == 2 ? kNativeGameMax : kSmallPackageMax;
   for (const auto &game : games.items) {
     Entry e;
-    if (!entry(game, "", arch, e, !system, gameMax) || (e.system || e.driver) != system || result.find(e.id) ||
+    if (!entry(game, arch, e, !system) || (e.system || e.driver) != system || result.find(e.id) ||
         (system && e.url.compare(0, 8, "https://") != 0)) return Check::BadCatalog;
     result.games.push_back(std::move(e));
   }
@@ -256,11 +238,10 @@ Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, cons
                   const std::string &id, Entry &out, uint8_t arch) {
   json::Value root;
   const char *signer = nullptr;
-  const auto status = signedProjection(text, sig, index.format, 16384, root, signer);
+  const auto status = signedProjection(text, sig, 16384, root, signer);
   if (status != Check::Ok) return status;
   Entry e;
-  const auto gameMax = index.format == 2 ? kNativeGameMax : kSmallPackageMax;
-  if (root["revision"].asString() != index.revision || !entry(root["game"], "", arch, e, false, gameMax) ||
+  if (root["revision"].asString() != index.revision || !entry(root["game"], arch, e, false) ||
       e.id != id || e.system || e.driver || e.url.compare(0, 8, "https://") != 0) return Check::BadCatalog;
   out = std::move(e);
   return Check::Ok;

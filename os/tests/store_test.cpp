@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -57,8 +58,48 @@ static void hostTests() {
          "online: other hosts refused");
 }
 
-// usage: store_test <name> <catalog.json> <sig> <expected Check> <games> <module of "bounce" or -> ...
+// Verify the exact Store-produced directory with firmware verification code.
 int main(int argc, char **argv) {
+  if (argc == 3 && !strcmp(argv[1], "--site")) {
+    const std::string dir = argv[2];
+    auto verify = [&](const std::string &name, auto parse) {
+      auto bytes = readFile((dir+"/"+name).c_str());
+      auto sig = readFile((dir+"/"+name+".sig").c_str());
+      auto result = parse(std::string(bytes.begin(), bytes.end()), sig);
+      if (result != store::Check::Ok) fprintf(stderr, "%s: %s\n", name.c_str(), store::checkName(result));
+      return result == store::Check::Ok;
+    };
+    store::Index idx;
+    if (!verify("index.json",[&](const auto &t,const auto &s){return store::parseIndex(t,s,idx);})) return 1;
+    for (const uint8_t arch : {ARC_ARCH_XTENSA_ESP32, ARC_ARCH_XTENSA_ESP32S3}) {
+      std::set<std::string> ids;
+      store::Catalog system;
+      if (!verify(idx.revision+"/system.json",[&](const auto &t,const auto &s){return store::parseSystem(t,s,idx,system,arch);})) return 1;
+      for (uint32_t n=1;n<=idx.pages;++n) {
+        store::Catalog page;
+        if (!verify(idx.revision+"/pages/"+std::to_string(n)+".json",[&](const auto &t,const auto &s){return store::parsePage(t,s,idx,n,page,arch);})) return 1;
+        for (const auto &g : page.games) {
+          store::Entry d;
+          if (!ids.insert(g.id).second || !verify(idx.revision+"/games/"+g.id+".json",
+              [&](const auto &t,const auto &s){return store::parseDetail(t,s,idx,g.id,d,arch);}) ||
+              d.version_text!=g.version_text) return 1;
+        }
+      }
+      if (ids.size()!=idx.total) return 1;
+      printf("verified v1 revision %s, arch %u, %zu games, %zu system entries\n",
+             idx.revision.c_str(), arch, ids.size(), system.games.size());
+    }
+    return 0;
+  }
+  if (argc > 2 && !strcmp(argv[1], "--auth") && (argc % 2)==0) {
+    for (int i=2;i+1<argc;i+=2) {
+      store::Index idx;
+      const auto bytes=readFile(argv[i]);
+      const auto sig=readFile((std::string(argv[i])+".sig").c_str());
+      expect(int(store::parseIndex(std::string(bytes.begin(),bytes.end()),sig,idx))==atoi(argv[i+1]), argv[i]);
+    }
+    return fails ? 1 : 0;
+  }
   if (argc == 3 && !strcmp(argv[1], "--v1")) {
     const std::string dir = argv[2];
     auto read = [&](const char *name) {
@@ -71,12 +112,12 @@ int main(int argc, char **argv) {
     store::Entry detail;
     using store::Check;
     constexpr uint8_t arch = ARC_ARCH_XTENSA_ESP32;
-    expect(store::parseIndex(read("index"), sig("index"), index) == Check::Ok && index.total == 1 && index.pages == 1,
+    expect(store::parseIndex(read("index"), sig("index"), index) == Check::Ok && index.total == 3 && index.pages == 1,
            "v1 signed index");
     expect(store::parseIndex(read("index") + " ", sig("index"), index) == Check::BadSignature,
            "v1 tampered index rejected");
     expect(store::parsePage(read("page"), sig("page"), index, 1, page, arch) == Check::Ok &&
-           page.games.size() == 1 && page.games[0].id == "bounce" && page.games[0].url.empty(), "v1 summary without package fields");
+           page.games.size() == 3 && page.games[0].id == "bounce" && page.games[0].url.empty(), "v1 summary without package fields");
     expect(store::parsePage(read("page"), sig("page"), index, 2, page, arch) == Check::BadCatalog,
            "v1 wrong page rejected");
     expect(store::parsePage(read("wrong"), sig("wrong"), index, 1, page, arch) == Check::BadCatalog,
@@ -130,35 +171,20 @@ int main(int argc, char **argv) {
            detail.url.find("https://example.org/") == 0, "v1 verified install by ID");
     expect(store::parseDetail(read("detail"), sig("detail"), index, "wrong", detail, arch) == Check::BadCatalog,
            "v1 rejects another ID's signed install details");
-    return fails ? 1 : 0;
-  }
-  hostTests();
-  for (int i = 1; i + 5 < argc; i += 6) {
-    const char *name = argv[i];
-    const std::vector<uint8_t> js = readFile(argv[i + 1]), sig = readFile(argv[i + 2]);
-    store::Catalog c;
-    const store::Check r =
-        store::parse(std::string(js.begin(), js.end()), sig, "https://example.org/store/catalog.json", c, ARC_ARCH_XTENSA_ESP32);
-    bool ok = int(r) == atoi(argv[i + 3]) && (r != store::Check::Ok || int(c.games.size()) == atoi(argv[i + 4]));
-    char what[200];
-    snprintf(what, sizeof what, "catalog %s: %s, %u games, signer %s", name, store::checkName(r),
-             unsigned(c.games.size()), c.signer.c_str());
-    expect(ok, what);
-    if (!ok || strcmp(argv[i + 5], "-") == 0) continue;
-    // the full check on one good catalog
-    const store::Entry *b = c.find("bounce"), *s3 = c.find("s3only"), *fut = c.find("future");
-    const store::Entry *app = c.find("store");
+    hostTests();
+    const store::Entry *b = &detail, *s3 = page.find("s3only"), *fut = page.find("future");
+    const store::Entry *app = system.find("store");
     expect(app && app->system && b && !b->system, "catalog: \"kind\": \"system\" marks the Store app, not the games");
     expect(app && app->url == "https://example.org/store/games/store-0.1.0.esp32.arc",
            "catalog: a per-chip download uses this ESP32's signed package");
-    const std::vector<uint8_t> arc = readFile(argv[i + 5]);
+    const std::vector<uint8_t> arc = readFile((dir + "/good/games/bounce-0.1.0.arc").c_str());
     Sha512 h;
     uint8_t d[64];
     h.init();
     h.update(arc.data(), arc.size());
     h.final(d);
     expect(b && b->size == arc.size() && !memcmp(d, b->sha512, 64), "catalog: hash and size match the module");
-    expect(b && b->url == "https://example.org/store/games/bounce-0.1.0.arc", "catalog: relative game url resolved");
+    expect(b && b->url == "https://example.org/store/games/bounce-0.1.0.arc", "catalog: absolute signed download URL");
     expect(b && b->name_uk == "Гра bounce" && b->author == "Tester" && b->manifest.buttons_required == ARC_BTN_UP &&
                b->manifest.panels == ((1u << ARC_PANEL_MONO) | (1u << ARC_PANEL_COLOR)) && b->manifest.ram_min == 9000,
            "catalog: the signed manifest comes with the entry");
@@ -179,6 +205,7 @@ int main(int argc, char **argv) {
     expect(misfit && !strcmp(misfit, "abi"), "fit: a pre-release ABI never runs");
     const ArcManifest &m = store::manifestOf(*b);
     expect(!strcmp(m.id, "bounce"), "fit: manifest for the console check");
+    return fails ? 1 : 0;
   }
-  return fails ? 1 : 0;
+  return 2;
 }

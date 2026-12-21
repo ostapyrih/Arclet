@@ -82,7 +82,7 @@ void frameRowRgb565(const FrameRef &, int y, int w, int, int, uint16_t, uint16_t
 
 struct Panel : hal::SpiPanelBus {
   drivers::MipiDcs *driver;
-  int y0 = 0, y1 = 0, sent = 0, fail = 0, enabled = 0;
+  int y0 = 0, bottom = 0, sent = 0, windows = 0, fail = 0, enabled = 0, setup = 0;
   bool configured = false;
   const void *pending = nullptr;
   uint8_t snapshot[sizeof lines[0]];
@@ -105,13 +105,20 @@ struct Panel : hal::SpiPanelBus {
     if (op == 0x2b) {
       assert(n == 4);
       y0 = d[0] * 256 + d[1];
-      y1 = d[2] * 256 + d[3];
+      bottom = d[2] * 256 + d[3];
+      ++windows;
     }
+    if (op == 0xb1) { assert(n == 2 && d[1] == 0x13); ++setup; }  // the ILI9341 list is walked whole
+    if (op == 0xe1) { assert(n == 15 && d[14] == 0x0f && !configured); ++setup; }
     return true;
   }
   bool pixels(uint8_t op, const void *data, size_t size) override {
-    assert(!pending && op == 0x2c && y1 < H && size == size_t(y1 - y0 + 1) * W * 2);
+    finish();  // like esp_lcd, which waits for queued pixels before the next command byte
+    // 0x3c continues after the previous rows, 0x2c starts at the window's top.
+    assert(!pending && (op == 0x2c || op == 0x3c) && bottom == H - 1 && size == size_t(Rows) * W * 2);
     if (fail == op) { fail = 0; return false; }
+    const int y1 = y0 + Rows - 1;
+    assert(y1 < H);
     ++sent;
     pending = data;
     bytes = size;
@@ -120,6 +127,7 @@ struct Panel : hal::SpiPanelBus {
     for (int y = y0; y <= y1; ++y)
       for (int x = 0; x < W; ++x, p += 2)
         assert((p[0] * 256 + p[1]) == color(x, H - 1 - y, mono));
+    y0 = y1 + 1;
     return true;
   }
 };
@@ -132,10 +140,11 @@ int main() {
   cfg.rst = 14;
   cfg.backlight = 21;
   cfg.backlight_pwm_hz = 20000;
+  cfg.ili9341 = true;
   drivers::MipiDcs driver(cfg);
   Panel panel;
   panel.driver = &driver;
-  assert(driver.begin(&panel) && allocations == 2 && !lit && !panel.enabled);
+  assert(driver.begin(&panel) && allocations == 2 && !lit && !panel.enabled && panel.setup == 2);
   auto present = [&](int expected) {
     panel.sent = 0;
     uint8_t frame[hal::kMonoBytes] = {};
@@ -148,6 +157,7 @@ int main() {
     assert(hal::dma.count == (panel.pending ? 1u : 2u));
   };
   present(60);
+  assert(panel.windows == 1);  // one window for the whole frame
   ++changes[0];  // last panel band (flipped)
   present(1);
   ++changes[H - 1];
@@ -173,6 +183,11 @@ int main() {
     present(1);
     present(0);
   }
+  for (auto &c : changes) ++c;
+  panel.fail = 0x3c;  // a refused continuation starts a new window after it
+  present(59);
+  present(1);
+  present(0);
   mono = true;
   driver.setTheme(0xffff, 0);
   panel.fail = 0x2c;

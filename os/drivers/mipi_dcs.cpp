@@ -8,7 +8,7 @@ namespace arclet::drivers {
 namespace {
 // Plain MIPI DCS, understood by ST7789, ILI9341 and ST7735 alike.
 enum : uint8_t { SWRESET = 0x01, SLPOUT = 0x11, INVOFF = 0x20, INVON = 0x21, DISPOFF = 0x28, DISPON = 0x29,
-                 CASET = 0x2A, RASET = 0x2B, RAMWR = 0x2C, MADCTL = 0x36, COLMOD = 0x3A };
+                 CASET = 0x2A, RASET = 0x2B, RAMWR = 0x2C, RAMWRC = 0x3C, MADCTL = 0x36, COLMOD = 0x3A };
 
 // Swaps the band's pixels to the panel's big-endian order and hashes them (FNV-1a).
 uint32_t finishBand(uint16_t *p, int n) {
@@ -31,11 +31,21 @@ uint32_t restMs(uint32_t busy_us, uint32_t idle_us) {
 
 void MipiDcs::onDmaDone(void *self) { hal::semGiveFromIsr(static_cast<MipiDcs *>(self)->dma_free_); }
 
-bool MipiDcs::sendRect(int x, int y, int w, int h, const void *px, size_t bytes) {
-  const int x0 = x + cfg_.x_gap, x1 = x0 + w - 1, y0 = y + cfg_.y_gap, y1 = y0 + h - 1;
-  const uint8_t ca[] = {uint8_t(x0 >> 8), uint8_t(x0), uint8_t(x1 >> 8), uint8_t(x1)};
-  const uint8_t ra[] = {uint8_t(y0 >> 8), uint8_t(y0), uint8_t(y1 >> 8), uint8_t(y1)};
-  return cmd(CASET, ca, 4) && cmd(RASET, ra, 4) && bus_->pixels(RAMWR, px, bytes);
+// Full-width rows. The window reaches the bottom of the panel, so rows that follow the
+// previous ones only continue the write: five fewer blocking transactions per band, and
+// the frame spends less time on the bus with two pictures on the screen.
+bool MipiDcs::sendRows(int y, int rows, const void *px, size_t bytes) {
+  const bool follows = y == next_row_ && !cfg_.st7735;  // ST7735 has no "memory write continue"
+  next_row_ = -1;
+  if (!follows) {
+    const int x0 = cfg_.x_gap, x1 = x0 + cfg_.width - 1, y0 = y + cfg_.y_gap, y1 = cfg_.y_gap + cfg_.height - 1;
+    const uint8_t ca[] = {uint8_t(x0 >> 8), uint8_t(x0), uint8_t(x1 >> 8), uint8_t(x1)};
+    const uint8_t ra[] = {uint8_t(y0 >> 8), uint8_t(y0), uint8_t(y1 >> 8), uint8_t(y1)};
+    if (!cmd(CASET, ca, 4) || !cmd(RASET, ra, 4)) return false;
+  }
+  if (!bus_->pixels(follows ? RAMWRC : RAMWR, px, bytes)) return false;
+  next_row_ = y + rows;
+  return true;
 }
 
 void MipiDcs::initPanel() {
@@ -47,6 +57,30 @@ void MipiDcs::initPanel() {
     cmd(SWRESET);
   }
   hal::delayMs(120);
+  if (cfg_.ili9341) {
+    // The controller's reset values leave the glass flickering: the common module values for
+    // power, VCOM and gamma, and a 100 Hz refresh. Length-prefixed: command, count, data.
+    static const uint8_t kSetup[] = {
+        0xEF, 3, 0x03, 0x80, 0x02,
+        0xCF, 3, 0x00, 0xC1, 0x30,
+        0xED, 4, 0x64, 0x03, 0x12, 0x81,
+        0xE8, 3, 0x85, 0x00, 0x78,
+        0xCB, 5, 0x39, 0x2C, 0x00, 0x34, 0x02,
+        0xF7, 1, 0x20,
+        0xEA, 2, 0x00, 0x00,
+        0xC0, 1, 0x23,              // power
+        0xC1, 1, 0x10,
+        0xC5, 2, 0x3E, 0x28,        // VCOM
+        0xC7, 1, 0x86,
+        0xB1, 2, 0x00, 0x13,        // 100 Hz
+        0xB6, 3, 0x08, 0x82, 0x27,  // scan direction as after reset: the boards' mirroring relies on it
+        0xF2, 1, 0x00,
+        0x26, 1, 0x01,              // gamma
+        0xE0, 15, 0x0F, 0x31, 0x2B, 0x0C, 0x0E, 0x08, 0x4E, 0xF1, 0x37, 0x07, 0x10, 0x03, 0x0E, 0x09, 0x00,
+        0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F,
+    };
+    for (size_t i = 0; i < sizeof kSetup; i += 2 + kSetup[i + 1]) cmd(kSetup[i], kSetup + i + 2, kSetup[i + 1]);
+  }
   cmd(SLPOUT);
   hal::delayMs(120);
   const uint8_t colmod = cfg_.st7735 ? 0x05 : 0x55;  // 16 bpp RGB565
@@ -108,7 +142,7 @@ void MipiDcs::render(const Job &j) {
       hal::semGive(dma_free_);  // unchanged: nothing to send
       continue;
     }
-    if (!sendRect(0, y0, w, rows, dst, size_t(rows) * w * 2)) {
+    if (!sendRows(y0, rows, dst, size_t(rows) * w * 2)) {
       // No ISR will release an unqueued buffer. Keep its slot and the old
       // hash so the next present retries the band, even for a static frame.
       hal::semGive(dma_free_);

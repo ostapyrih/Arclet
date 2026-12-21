@@ -18,6 +18,7 @@ struct DcsConfig {
   bool st7735;        // 16 bpp is COLMOD 0x05 there
   uint32_t backlight_pwm_hz;
   bool flip_frame_y = false;
+  bool ili9341 = false;  // needs its own power, VCOM, frame rate and gamma values
 };
 
 class MipiDcs : public hal::DisplayDevice {
@@ -50,7 +51,7 @@ class MipiDcs : public hal::DisplayDevice {
   void render(const Job &j);
   void submit(const Job &j);
   bool cmd(uint8_t c, const uint8_t *d = nullptr, size_t n = 0) { return bus_->command(c, d, n); }
-  bool sendRect(int x, int y, int w, int h, const void *px, size_t bytes);
+  bool sendRows(int y, int rows, const void *px, size_t bytes);
   void initPanel();
   void applyBacklight();
 
@@ -67,6 +68,7 @@ class MipiDcs : public hal::DisplayDevice {
   // FIFO completion makes the next unused slot the oldest when both are
   // busy. Keep the cursor across frames: an odd final band may still be live.
   uint8_t next_line_ = 0;
+  int next_row_ = -1;  // where the panel's write pointer stands, -1 = unknown
   uint32_t busy_us_ = 0, idle_us_ = 0;  // of the frame being rendered
   uint8_t brightness_ = 255;
 };

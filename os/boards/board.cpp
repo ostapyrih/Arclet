@@ -81,6 +81,7 @@ hal::DisplayDevice *makeDisplay(const BoardDesc &d) {
     c.x_gap = s.x_gap;
     c.y_gap = s.y_gap;
     c.st7735 = d.display == DisplayKind::ST7735_SPI;
+    c.ili9341 = d.display == DisplayKind::ILI9341_SPI;
     auto *panel = new drivers::MipiDcs(c);
     const hal::SpiPanelPins pins = {s.sclk, s.mosi, s.cs, s.dc, s.hz,
                                     size_t(s.width) * drivers::MipiDcs::kBandRows * 2, s.sd_miso, s.sd_cs};

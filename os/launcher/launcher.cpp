@@ -321,11 +321,63 @@ void statusBar(const std::string &title) { statusBar(title, statusBarState(S->co
 
 // ---- icons, drawn with primitives so they scale to any screen
 
-enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_PLAYER, I_CHAT };
+enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_PLAYER, I_CHAT, I_FRIENDS };
+
+constexpr int kCompactIconSize = 20;
+
+// At 20px, rounding the scalable primitives can punch through an outline or
+// merge nearby details. Draw these Home glyphs directly on the Mono pixel grid.
+bool compactMonoHomeIcon(int kind, int cx, int cy, uint32_t c) {
+  constexpr int height = 16;
+  static constexpr uint32_t kGames[height] = {
+      0b00000000000000000000, 0b00000000000000000000, 0b00000000000000000000, 0b00000111111111100000,
+      0b00011111111111111000, 0b00111111111111111100, 0b00111001111111001100, 0b01111001111111001110,
+      0b01100000011111111110, 0b01111001111110011110, 0b01111111111110011110, 0b01111111100111111110,
+      0b00111111000011111100, 0b00011110000001111000, 0b00000000000000000000, 0b00000000000000000000,
+  };
+  static constexpr uint32_t kNetwork[height] = {
+      0b00000000000000000000, 0b00000001111110000000, 0b00001110000001110000, 0b00110000000000001100,
+      0b01000000000000000010, 0b00000001111110000000, 0b00000110000001100000, 0b00001000000000010000,
+      0b00000000111100000000, 0b00000011000011000000, 0b00000000000000000000, 0b00000000011000000000,
+      0b00000000111100000000, 0b00000000111100000000, 0b00000000011000000000, 0b00000000000000000000,
+  };
+  static constexpr uint32_t kChat[height] = {
+      0b00000000000000000000, 0b00000000000000000000, 0b00011111111111111000, 0b00111111111111111100,
+      0b01111111111111111110, 0b01111111111111111110, 0b01110011100111001110, 0b01110011100111001110,
+      0b01111111111111111110, 0b00111111111111111100, 0b00011111111111111000, 0b00001111000000000000,
+      0b00001110000000000000, 0b00001100000000000000, 0b00001000000000000000, 0b00000000000000000000,
+  };
+  static constexpr uint32_t kSettings[height] = {
+      0b00000000011000000000, 0b00000000011000000000, 0b00000110011001100000, 0b00001111111111110000,
+      0b00001111111111110000, 0b00000111100111100000, 0b00001111000011110000, 0b01111110000001111110,
+      0b01111110000001111110, 0b00001111000011110000, 0b00000111100111100000, 0b00001111111111110000,
+      0b00001111111111110000, 0b00000110011001100000, 0b00000000011000000000, 0b00000000011000000000,
+  };
+
+  const uint32_t *rows;
+  switch (kind) {
+    case I_GAMES: rows = kGames; break;
+    case I_NETWORK: rows = kNetwork; break;
+    case I_CHAT: rows = kChat; break;
+    case I_SETTINGS: rows = kSettings; break;
+    default: return false;
+  }
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < kCompactIconSize; ++x) {
+      if (rows[y] & (1u << (kCompactIconSize - 1 - x)))
+        S->gfx->pixel(cx - kCompactIconSize / 2 + x, cy - height / 2 + y, c);
+    }
+  }
+  return true;
+}
 
 void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
   cx += OX;
   cy += OY;
+  if (L.mono && s == kCompactIconSize && compactMonoHomeIcon(kind, cx, cy, c)) {
+    OX = OY = 0;
+    return;
+  }
   switch (kind) {
     case I_PLAY: {  // a triangle pointing right
       const int h = s * 7 / 10, w = s * 6 / 10, x0 = cx - w / 3;
@@ -376,6 +428,18 @@ void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
         S->gfx->fill_rect(cx - half, cy + s / 20 + y, half * 2 + 1, 1, c);
       }
       break;
+    case I_FRIENDS: {  // two people; Players keeps the single profile silhouette
+      const int offset = s / 5, head = s / 8;
+      for (int side : {-1, 1}) {
+        const int x = cx + side * offset;
+        S->gfx->fill_circle(x, cy - s / 5, head, c);
+        for (int y = 0; y <= s / 5; ++y) {
+          const int half = head + y / 2;
+          S->gfx->fill_rect(x - half, cy + s / 20 + y, half * 2 + 1, 1, c);
+        }
+      }
+      break;
+    }
     case I_CHAT: {  // a speech bubble with three dots
       const int w = s * 4 / 5, h = s / 2, top = cy - h * 3 / 5, dot = s / 16 + 1;
       OX = OY = 0;
@@ -665,7 +729,7 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
     pos = approach(pos, float(sel), 0.18f);
 
     const int cw = L.compact ? 84 : 108, ch = L.compact ? 44 : 84, cy0 = L.compact ? 10 : 15;
-    const int step = cw + (L.compact ? 8 : 10), isz = L.compact ? 20 : 38;
+    const int step = cw + (L.compact ? 8 : 10), isz = L.compact ? kCompactIconSize : 38;
     const auto status = statusBarState(now);
     const int bob = L.mono ? 0 : int(sinf(float(now % 1750) * (6.2831853f / 1750)) * 1.6f);
     const bool download_changed = download.active != last_download.active ||
@@ -1323,7 +1387,7 @@ std::string home() {
           add(NETWORK, S_NETWORK, I_NETWORK, 3, linked ? "" : T(S_SIGN_IN));
           if (linked) {
             const int unread = H->unread();
-            add(FRIENDS, S_FRIENDS, I_PLAYER, 14, "");
+            add(FRIENDS, S_FRIENDS, I_FRIENDS, 14, "");
             add(CHAT, S_CHAT, I_CHAT, 10, unread ? std::to_string(unread) + " " + T(S_UNREAD) : "");
             if (L.compact && unread) v.back().title += " (" + std::to_string(unread) + ")";
           }

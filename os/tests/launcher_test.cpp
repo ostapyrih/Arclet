@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 using namespace arclet;
@@ -129,6 +130,91 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
     assert(!engine::gfxActive());                 // no launcher buffers stay in the game budget
   }
 }
+
+// Inspect the ink on a focused Mono Home card, excluding the label and frame.
+constexpr int glyphW = 24, glyphH = 24;
+bool glyphInk(int x, int y) {
+  const int px = x + 64 - glyphW / 2, py = y + 26 - glyphH / 2;
+  assert(lastPixels.size() == 1024);
+  return !(lastPixels[px + 128 * (py / 8)] & (1u << (py % 8)));
+}
+
+int glyphComponents(bool ink, bool diagonal) {
+  bool visited[glyphH][glyphW]{};
+  int components = 0;
+  for (int y = 0; y < glyphH; ++y) {
+    for (int x = 0; x < glyphW; ++x) {
+      if (visited[y][x] || glyphInk(x, y) != ink) continue;
+      ++components;
+      std::vector<std::pair<int, int>> queue{{x, y}};
+      visited[y][x] = true;
+      for (size_t i = 0; i < queue.size(); ++i) {
+        const auto [qx, qy] = queue[i];
+        for (int dy = -1; dy <= 1; ++dy) {
+          for (int dx = -1; dx <= 1; ++dx) {
+            if ((!dx && !dy) || (!diagonal && dx && dy)) continue;
+            const int nx = qx + dx, ny = qy + dy;
+            if (nx < 0 || nx >= glyphW || ny < 0 || ny >= glyphH ||
+                visited[ny][nx] || glyphInk(nx, ny) != ink) continue;
+            visited[ny][nx] = true;
+            queue.emplace_back(nx, ny);
+          }
+        }
+      }
+    }
+  }
+  return components;
+}
+
+struct GlyphHost : Host {
+  Profiles activePlayers;
+  Profiles *profiles() override { return &activePlayers; }
+  bool idLinked() override { return true; }  // Include Friends and Chat in Home.
+  std::string launchRequest() override { return ticks >= 210 ? "done" : ""; }
+  uint32_t navigation() override {
+    if (++ticks % 30 != 0) return 0;  // sample each card after its slide settles
+    switch (ticks / 30) {
+      case 1: // Games: solid outer shape, separate D-pad and two buttons.
+      case 5: // Chat: solid bubble with three separate dots.
+        assert(glyphComponents(true, true) == 1);
+        assert(glyphComponents(false, false) == 4);  // background plus three holes
+        break;
+      case 3: // Arclet ID: three continuous arcs and a dot, no clipped specks.
+        assert(glyphComponents(true, true) == 4);
+        break;
+      case 4: // Friends: two separate heads, with empty space between them.
+        assert(glyphInk(glyphW / 2 - 4, glyphH / 2 - 4));
+        assert(glyphInk(glyphW / 2 + 4, glyphH / 2 - 4));
+        assert(!glyphInk(glyphW / 2, glyphH / 2 - 4));
+        break;
+      case 7: // Players keeps its single, centered head.
+        assert(!glyphInk(glyphW / 2 - 4, glyphH / 2 - 4));
+        assert(!glyphInk(glyphW / 2 + 4, glyphH / 2 - 4));
+        assert(glyphInk(glyphW / 2, glyphH / 2 - 4));
+        break;
+      case 6: // Settings: a hole and balanced teeth on both axes.
+        assert(glyphComponents(false, false) == 2);
+        for (int y = 0; y < glyphH; ++y)
+          for (int x = 0; x < glyphW; ++x) {
+            assert(glyphInk(x, y) == glyphInk(glyphW - 1 - x, y));
+            assert(glyphInk(x, y) == glyphInk(x, glyphH - 1 - y));
+          }
+        break;
+    }
+    return ARC_BTN_RIGHT;
+  }
+};
+
+void checkHomeGlyphs() {
+  bind(ARC_PANEL_MONO);
+  resetCapture();
+  GlyphHost host;
+  engine::beginGame();
+  assert(launcher::run(&engine::sys(), host) == "done");
+  engine::endGame();
+  puts("mono Home glyphs: complete outlines, distinct details, symmetric gear, separate Friends and Players");
+}
+
 void checkInstallWait() {
   using Result = InstallWait::Result;
   constexpr uint32_t idle = InstallWait::kIdleMs;
@@ -153,6 +239,7 @@ void checkInstallWait() {
 int main(int argc, char **argv) {
   checkInstallWait();
   const bool metricsOnly = argc > 1 && strcmp(argv[1], "--metrics-only") == 0;
+  if (!metricsOnly) checkHomeGlyphs();
   for (uint32_t display : {ARC_PANEL_MONO, ARC_PANEL_COLOR}) {
     check(display, false, metricsOnly);
     check(display, true, metricsOnly);

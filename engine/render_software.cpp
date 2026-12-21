@@ -290,6 +290,60 @@ void rowWithoutEffects(const FrameRef &f, int out_y, int out_w, int out_h, int s
 }
 }  // namespace
 
+void frameColumnsRgb565(const FrameRef &f, int out_x, int cols, int out_w, int out_h, int scale, uint16_t border,
+                        uint16_t *out) {
+  constexpr int kMaxColumns = 16;
+  const int n = f.pixelate, stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
+  const bool fit = f.fit_to_panel || f.w > out_w || f.h > out_h;
+  const int w = fit ? std::max(1, std::min(out_w, f.w * out_h / f.h)) : f.w * scale;
+  const int h = fit ? std::max(1, std::min(out_h, f.h * out_w / f.w)) : f.h * scale;
+  const int left = (out_w - w) / 2, top = (out_h - h) / 2;
+  int source[kMaxColumns];  // canvas column of each output column, -1 = border
+  for (int c = 0; c < cols; c++) {
+    const int x = out_x + c - left;
+    source[c] = x < 0 || x >= w ? -1 : block(fit ? x * f.w / w : x / scale, n);
+  }
+  int drawn = -1;  // the canvas row the previous output row came from
+  for (int y = 0; y < out_h; y++) {
+    uint16_t *px = out + y;
+    const int in = y - top;
+    if (in < 0 || in >= h) {
+      for (int c = 0; c < cols; c++, px += out_h) *px = border;
+      drawn = -1;
+    } else {
+      const int row = fit ? in * f.h / h : in / scale;
+      if (row == drawn && !f.scanlines) {
+        for (int c = 0; c < cols; c++, px += out_h) *px = px[-1];
+      } else {
+        const uint8_t *src = f.pixels + block(row, n) * stride;
+        for (int c = 0; c < cols; c++, px += out_h) {
+          const int i = source[c];
+          *px = i < 0 ? border : f.palette[f.bpp == 8 ? src[i] : (i & 1) ? src[i >> 1] & 15 : src[i >> 1] >> 4];
+        }
+        drawn = row;
+      }
+    }
+    if (f.scanlines && (scale > 1 ? y % scale == scale - 1 : y & 1))
+      for (int c = 0; c < cols; c++) darken(out + c * out_h + y, 1, f.scanlines);
+  }
+}
+
+void monoColumnsRgb565(const uint8_t *frame, int out_x, int cols, int out_w, int out_h, int scale, uint16_t fg,
+                       uint16_t bg, uint16_t border, uint16_t *out) {
+  const int ox = (out_w - 128 * scale) / 2, oy = (out_h - 64 * scale) / 2;
+  for (int c = 0; c < cols; c++) {
+    const int sx = out_x + c - ox;
+    const bool inside = sx >= 0 && sx < 128 * scale;
+    int y = 0;
+    for (; y < oy; y++) *out++ = border;
+    for (int i = 0; i < 64; i++) {
+      const uint16_t color = !inside ? border : (frame[(i >> 3) * 128 + sx / scale] >> (i & 7)) & 1 ? fg : bg;
+      for (int k = 0; k < scale; k++, y++) *out++ = color;
+    }
+    for (; y < out_h; y++) *out++ = border;
+  }
+}
+
 void monoRowRgb565(const uint8_t *frame, int out_y, int out_w, int out_h, int scale, uint16_t fg,
                    uint16_t bg, uint16_t border, uint16_t *row) {
   const int ox = (out_w - 128 * scale) / 2, oy = (out_h - 64 * scale) / 2;

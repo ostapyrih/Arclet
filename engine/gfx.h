@@ -89,6 +89,12 @@ void frameToMono(const FrameRef &f, uint8_t out[1024]);  // canvas up to 128x64,
 // One output row of `out_w` RGB565 pixels: the frame scaled by `scale`, centred, border elsewhere.
 void frameRowRgb565(const FrameRef &f, int out_y, int out_w, int out_h, int scale, uint16_t border,
                     uint16_t *row);
+// The same picture turned for a panel written column by column: `cols` output columns from
+// `out_x`, each `out_h` pixels long, one after another in `out`. Up to 16 columns.
+void frameColumnsRgb565(const FrameRef &f, int out_x, int cols, int out_w, int out_h, int scale, uint16_t border,
+                        uint16_t *out);
+void monoColumnsRgb565(const uint8_t *frame, int out_x, int cols, int out_w, int out_h, int scale, uint16_t fg,
+                       uint16_t bg, uint16_t border, uint16_t *out);
 // Same for a 1 KB Arduboy mono frame with a two-colour theme.
 void monoRowRgb565(const uint8_t *frame, int out_y, int out_w, int out_h, int scale, uint16_t fg,
                    uint16_t bg, uint16_t border, uint16_t *row);

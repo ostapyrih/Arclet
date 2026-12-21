@@ -7,6 +7,13 @@
 #include <esp_adc/adc_cali_scheme.h>
 #include <esp_adc/adc_oneshot.h>
 #include <esp_lcd_panel_io.h>
+#if defined(ARCLET_BOARD_KODECK_V05) && !defined(ARCLET_STUDIO_QEMU)
+#include <esp_rom_sys.h>
+#include <soc/gpio_reg.h>
+#include <soc/gpio_sig_map.h>
+#include <soc/soc.h>
+#define ARCLET_PANEL_READ 1
+#endif
 
 #include <map>
 #include <mutex>
@@ -173,6 +180,46 @@ class LcdIoBus : public SpiPanelBus {
   bool pixels(uint8_t cmd, const void *px, size_t bytes) override {
     return esp_lcd_panel_io_tx_color(io, cmd, px, bytes) == ESP_OK;
   }
+#ifdef ARCLET_PANEL_READ
+  // Reads need a slower clock than the panel link has, so they go through a second device
+  // on the bus. It has no chip select of its own: the pin is lent to it while it owns the bus.
+  spi_device_handle_t reader = nullptr;
+  int cs = -1, dc = -1;
+  bool openReader() {
+    spi_device_interface_config_t c = {};
+    c.clock_speed_hz = 5000000;
+    c.mode = 0;
+    c.spics_io_num = -1;
+    c.queue_size = 1;
+    return spi_bus_add_device(SPI2_HOST, &c, &reader) == ESP_OK;
+  }
+  int scanLine() override {
+    if (!reader || spi_device_acquire_bus(reader, portMAX_DELAY) != ESP_OK) return -1;
+    const uint32_t route = GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * cs, routed = REG_READ(route);
+    gpio_set_level(gpio_num_t(cs), 1);
+    REG_WRITE(route, SIG_GPIO_OUT_IDX | GPIO_FUNC0_OEN_SEL);
+    gpio_set_level(gpio_num_t(dc), 0);
+    gpio_set_level(gpio_num_t(cs), 0);
+    spi_transaction_t ask = {};
+    ask.flags = SPI_TRANS_USE_TXDATA;
+    ask.length = 8;
+    ask.tx_data[0] = 0x45;  // Get_Scanline
+    bool ok = spi_device_polling_transmit(reader, &ask) == ESP_OK;
+    esp_rom_delay_us(3);
+    gpio_set_level(gpio_num_t(dc), 1);
+    spi_transaction_t answer = {};
+    answer.flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA;
+    answer.length = 24;
+    ok = ok && spi_device_polling_transmit(reader, &answer) == ESP_OK;
+    gpio_set_level(gpio_num_t(cs), 1);
+    REG_WRITE(route, routed);
+    spi_device_release_bus(reader);
+    if (!ok) return -1;
+    // One dummy clock, then 16 bits with the line in the low ones.
+    const uint32_t bits = uint32_t(answer.rx_data[0]) << 16 | uint32_t(answer.rx_data[1]) << 8 | answer.rx_data[2];
+    return int(bits >> 7 & 0xFFFF);
+  }
+#endif
 };
 
 bool IRAM_ATTR onTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *ctx) {
@@ -238,6 +285,11 @@ SpiPanelBus *spiPanelOpen(const SpiPanelPins &p, DoneFn on_done, void *arg) {
     delete b;
     return nullptr;
   }
+#ifdef ARCLET_PANEL_READ
+  b->cs = p.cs;
+  b->dc = p.dc;
+  if (p.sd_miso < 0 || !b->openReader()) b->reader = nullptr;
+#endif
   return b;
 }
 

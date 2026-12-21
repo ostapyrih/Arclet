@@ -41,6 +41,8 @@ class SpiPanelBus {
   // Accepted transfers complete exactly once in FIFO order. On false the
   // caller still owns the buffer and no callback will follow.
   virtual bool pixels(uint8_t cmd, const void *px, size_t bytes) = 0;
+  // The line the panel is refreshing now; -1 = this board cannot read from the panel.
+  virtual int scanLine() { return -1; }
 };
 using DoneFn = void (*)(void *arg);  // called from an ISR
 SpiPanelBus *spiPanelOpen(const SpiPanelPins &pins, DoneFn on_done, void *arg);

@@ -22,7 +22,8 @@ static const BoardDesc kBoard = {
           // vertical one (flipped again in software by flip_frame_y). v0.5 showed the
           // picture mirrored left to right with MY set.
           .swap_xy = true, .mirror_x = true, .mirror_y = false, .invert_colors = true,
-          .x_gap = 0, .y_gap = 0, .bgr = false, .sd_miso = 41, .sd_cs = 39, .backlight_pwm_hz = 20000, .flip_frame_y = true},
+          .x_gap = 0, .y_gap = 0, .bgr = false, .sd_miso = 41, .sd_cs = 39, .backlight_pwm_hz = 20000, .flip_frame_y = true,
+          .scan_sync = true},
   .buttons = kButtons,
   .button_count = sizeof(kButtons) / sizeof(kButtons[0]),
   .home_combo = BTN_L1 | BTN_R1,

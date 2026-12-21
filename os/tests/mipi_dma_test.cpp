@@ -59,6 +59,7 @@ void delayMs(uint32_t ms) { slept_ms += ms; }
 uint32_t micros() { return clock_us; }
 bool backlightPwmBegin(int, uint32_t) { return true; }
 void backlightPwmWrite(uint8_t v) { lit = v != 0; }
+void log(const char *, ...) {}
 }  // namespace arclet::hal
 
 namespace arclet::diagnostics {
@@ -77,6 +78,11 @@ void monoRowRgb565(const uint8_t *, int y, int w, int, int, uint16_t, uint16_t, 
 void frameRowRgb565(const FrameRef &, int y, int w, int, int, uint16_t, uint16_t *row) {
   clock_us += row_us;
   for (int x = 0; x < w; ++x) row[x] = color(x, y, false);
+}
+// Only panels that follow the refresh are written by columns: scan_sync_test.
+void frameColumnsRgb565(const FrameRef &, int, int, int, int, int, uint16_t, uint16_t *) { assert(false); }
+void monoColumnsRgb565(const uint8_t *, int, int, int, int, int, uint16_t, uint16_t, uint16_t, uint16_t *) {
+  assert(false);
 }
 }  // namespace arclet::engine
 

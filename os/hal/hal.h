@@ -69,8 +69,9 @@ inline void profileLoopHeap(const char *, bool = false) {}
 constexpr int kCoreSystem = 0;  // launcher, game supervisor, display, input, audio and radio
 constexpr int kCoreGame = 1;    // game task; single-core builds map both to 0
 constexpr int kPrioGame = 3, kPrioDisplay = 5, kPrioAudio = 7;
-// Above the launcher (2), which shares the core and may redraw without a pause.
-constexpr int kPrioNetwork = 3;
+// The launcher and the network share a core as equals, tick by tick: a launcher that redraws
+// without a pause must not stop the network, nor a TLS handshake or a signature the menu.
+constexpr int kPrioLauncher = 2, kPrioNetwork = kPrioLauncher;
 struct Task;
 using TaskFn = void (*)(void *);
 Task *taskSpawn(const char *name, TaskFn fn, void *arg, uint32_t stack_bytes, int prio, int core);

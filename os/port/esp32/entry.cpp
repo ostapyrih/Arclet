@@ -25,5 +25,5 @@ extern "C" void app_main() {
   // The launcher verifies signed modules and restores Java ME packages on this
   // stack in both release firmware and Studio.
   constexpr uint32_t loop_stack = 12 * 1024;
-  xTaskCreatePinnedToCore(loopTask, "loop", loop_stack, nullptr, 2, nullptr, arclet::hal::kCoreSystem);
+  xTaskCreatePinnedToCore(loopTask, "loop", loop_stack, nullptr, arclet::hal::kPrioLauncher, nullptr, arclet::hal::kCoreSystem);
 }

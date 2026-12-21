@@ -31,7 +31,7 @@ def check(qemu, factory, timeout, profile):
         fuse[64] = 1  # Studio's S3 factory ADC calibration setting.
         efuse.write_bytes(fuse)
         cmd = [qemu, "-M", "esp32s3", "-m", "8M", "-global", "ssi_psram.is_octal=true",
-               "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio",
+               "-nic", "user,model=open_eth", "-display", "none", "-monitor", "none", "-serial", "stdio",
                "-drive", f"file={flash},if=mtd,format=raw",
                "-drive", f"file={efuse},if=none,format=raw,id=efuse",
                "-global", "driver=nvram.esp32s3.efuse,property=drive,value=efuse",

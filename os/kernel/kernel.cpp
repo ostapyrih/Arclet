@@ -1544,13 +1544,15 @@ void setup() {
   hal::profileLoopHeap("boot_status");
   gamepad::begin();  // before Wi-Fi: the radio's buffers then sit together, not between Wi-Fi's
   hal::profileLoopHeap("bluetooth_gamepad");
+  const bool watched = runner::beginWatchdog();
+  if (!watched) hal::log("[runner] watchdog did not start\n");
   const bool networkReady = network::begin();
   if (!networkReady) hal::log("[network] task did not start\n");
   hal::profileLoopHeap("network_task");
   sysapp::begin(g_host);
   sysapp::setTaps(input::navigation);
   hal::profileLoopHeap("system_apps");
-  const auto boot = update::afterBoot(otaState, checksPassed && networkReady, network::version());
+  const auto boot = update::afterBoot(otaState, checksPassed && watched && networkReady, network::version());
   const int lang = settings::get().language;
   if (boot == update::Boot::Updated) {
     char b[120];

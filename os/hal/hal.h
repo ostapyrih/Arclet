@@ -66,11 +66,11 @@ inline void profileLoopHeap(const char *, bool = false) {}
 #endif
 
 // ---- tasks and synchronisation (an RTOS underneath, one or two cores)
-constexpr int kCoreSystem = 0;  // launcher, game supervisor, display, input, audio and radio
-constexpr int kCoreGame = 1;    // game task; single-core builds map both to 0
+constexpr int kCoreSystem = 0;  // display, input, audio, radio, network and the game watchdog
+constexpr int kCoreGame = 1;    // launcher and game task; single-core builds map both to 0
 constexpr int kPrioGame = 3, kPrioDisplay = 5, kPrioAudio = 7;
-// The launcher and the network share a core as equals, tick by tick: a launcher that redraws
-// without a pause must not stop the network, nor a TLS handshake or a signature the menu.
+// Equals, for single-core builds: a launcher that redraws without a pause must not stop the
+// network, nor a TLS handshake or a signature the menu. With two cores they do not meet.
 constexpr int kPrioLauncher = 2, kPrioNetwork = kPrioLauncher;
 struct Task;
 using TaskFn = void (*)(void *);

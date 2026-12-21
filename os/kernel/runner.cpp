@@ -563,14 +563,74 @@ void gameTask(void *arg) {
   hal::semGive(ctx->done);
   hal::taskSuspendSelf();  // the runner deletes this task; never return from an RTOS task
 }
+constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
+
+// One run at a time: the kernel fills this in, gives `start` and waits for `ended`.
+struct Watch {
+  hal::Sem *start = nullptr, *ended = nullptr;
+  RunCtx *ctx = nullptr;
+  hal::Task *task = nullptr;
+  bool ready = false, stopped = false;
+} watch;
+
+// Returns once the game task is suspended for good.
+void watchGame() {
+  RunCtx &ctx = *watch.ctx;
+  const loader::Module &m = *ctx.m;
+  uint32_t exit_since = 0;
+  bool finished = false;
+  for (;;) {
+    finished = finished || hal::semTake(ctx.done, 20);
+    if (finished) {
+      // The game can still be between signaling completion and suspending itself.
+      if (stopGameTask(watch.task)) return;
+      hal::delayMs(1);
+      continue;
+    }
+    // Bound a test that is already running, even if the radio is off. Use
+    // normal HOME teardown, giving saves the same short grace period.
+    const bool expired = m.privateTest && m.testExpired(hal::micros64());
+    if (!engine::exitRequested() && (input::homeRequested() || expired)) {
+#ifdef ARCLET_STUDIO_QEMU
+      homeStart = hal::micros();
+      hal::runtimeMemory("HOME");
+#endif
+      engine::requestExit();  // ask nicely first: should_exit() turns true, EXIT event
+      exit_since = hal::millis();
+    }
+    if (engine::exitRequested() && !exit_since) exit_since = hal::millis();  // exit_to_launcher()
+    if (exit_since && hal::millis() - exit_since > kGraceMs && stopGameTask(watch.task)) {
+      if (hal::semTake(ctx.done, 0)) return;  // returned while the stop was being sent
+      watch.stopped = true;
+      return;
+    }
+  }
+}
+
+void watchdogTask(void *) {
+  // The game-core stop callback inherits this priority so it can preempt a
+  // busy game. On single-core builds the watchdog preempts it directly.
+  for (;;) {
+    if (!hal::semTake(watch.start, hal::kForever)) continue;
+    watchGame();
+    hal::semGive(watch.ended);
+  }
+}
 }  // namespace
+
+bool beginWatchdog() {
+  watch.start = hal::semBinary(false);
+  watch.ended = hal::semBinary(false);
+  watch.ready = watch.start && watch.ended &&
+                hal::taskSpawn("watchdog", watchdogTask, nullptr, 3072, hal::kPrioGame + 1, hal::kCoreSystem);
+  return watch.ready;
+}
 
 int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, LaunchStatus *status,
         void (*background)()) {
   hal::profileLoopHeap("prepare_game_image");
-  constexpr uint32_t kGraceMs = 500;  // time a game gets to return by itself after HOME
 
-  RunCtx ctx{&m, -1, hal::semBinary(false)};
+  RunCtx ctx{&m, -1, watch.ready ? hal::semBinary(false) : nullptr};
   if (!ctx.done) {
     if (status) status->error = LaunchStatus::TaskMemory;
     return no_task_memory;
@@ -588,70 +648,59 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
 #endif
   online::beginGame(m.info.manifest);
   hal::crashSet(m.name);
-  // The game-core stop callback inherits this priority so it can preempt a
-  // busy game. On single-core builds the runner preempts it directly.
+  // Next to a busy game on its own core, this task still gets its turn.
   const int old_prio = hal::taskSelfPriority();
-  hal::taskSetSelfPriority(hal::kPrioGame + 1);
+  hal::taskSetSelfPriority(hal::kPrioGame);
   hal::profileLoopHeap("runner_saves_engine");
   game_module = &m;
   hal::Task *task = hal::taskSpawn("game", gameTask, &ctx, stack_bytes, hal::kPrioGame, hal::kCoreGame);
   hal::profileLoopHeap("create_game_task");
 
-  uint32_t exit_since = 0;
-  bool finished = false, observedEntry = false;
-  if (!task) ctx.error = LaunchStatus::TaskMemory;
+  bool observedEntry = false, leaving = false;
+  if (task) {
+    watch.ctx = &ctx;
+    watch.task = task;
+    watch.stopped = false;
+    hal::semGive(watch.start);
+  } else {
+    ctx.error = LaunchStatus::TaskMemory;
+  }
+  // The watchdog ends the run. Everything else that goes on next to a module happens here.
   while (task) {
-    finished = finished || hal::semTake(ctx.done, 20);
+    const bool ended = hal::semTake(watch.ended, 20);
     if (observedEntry || ctx.entered.load(std::memory_order_acquire)) {
       if (!observedEntry) playtime::tick(ctx.entry_ms,false);
       observedEntry = true;
       playtime::tick(hal::millis(),g_playHeld.load(std::memory_order_relaxed));
     }
-    if (finished) {
-      // The game can still be between signaling completion and suspending itself.
-      if (stopGameTask(task)) break;
-      hal::delayMs(1);
-      continue;
-    }
+    if (ended) break;
 #ifndef ARCLET_STUDIO_QEMU
     switchRadio();
 #endif
     if (background && !engine::exitRequested() && !input::homeRequested()) background();
 
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
-    bool serial_q = false;
     diagnostics::pollProfile();
     for (int c; (c = hal::consoleCommand()) >= 0;) {
       if (diagnostics::command(c)) continue;
-      if (c == 'q') serial_q = true;
+      if (c == 'q') input::requestHome();
       input::consoleKey(c);
     }
-    // Bound a test that is already running, even if the radio is off. Use
-    // normal HOME teardown, giving saves the same short grace period.
-    const bool testExpired = m.privateTest && m.testExpired(hal::micros64());
-    if (!engine::exitRequested() && (input::homeRequested() || serial_q || testExpired)) {
-#ifdef ARCLET_STUDIO_QEMU
-      homeStart = hal::micros();
-      hal::runtimeMemory("HOME");
-#endif
+    if (!leaving && engine::exitRequested()) {
+      leaving = true;
 #ifndef ARCLET_STUDIO_QEMU
       network::revokeGameServices();
 #endif
-      engine::requestExit();  // ask nicely first: should_exit() turns true, EXIT event
-      exit_since = hal::millis();
     }
-    if (engine::exitRequested() && !exit_since) exit_since = hal::millis();  // exit_to_launcher()
-    if (exit_since && hal::millis() - exit_since > kGraceMs && stopGameTask(task)) {
-      if (hal::semTake(ctx.done, 0)) break;  // returned while the stop was being sent
-      const uint32_t pc = hal::taskPc(task), text = m.textAddress();
-      if (pc >= text && pc < text + m.text_size)
-        hal::log("[runner] game did not exit in time, stopped at text+%x\n", unsigned(pc - text));
-      else
-        hal::log("[runner] game did not exit in time, stopped in system code at %08x\n", unsigned(pc));
-      ctx.result = -1;
-      if (status) status->stopped = true;
-      break;
-    }
+  }
+  if (task && watch.stopped) {
+    const uint32_t pc = hal::taskPc(task), text = m.textAddress();
+    if (pc >= text && pc < text + m.text_size)
+      hal::log("[runner] game did not exit in time, stopped at text+%x\n", unsigned(pc - text));
+    else
+      hal::log("[runner] game did not exit in time, stopped in system code at %08x\n", unsigned(pc));
+    ctx.result = -1;
+    if (status) status->stopped = true;
   }
   const uint32_t stack_free = task ? hal::taskStackFree(task) : 0;
   if (task) hal::taskDelete(task);  // the game is suspended and can no longer submit a frame

@@ -97,6 +97,7 @@ uint32_t pressed() { return g_now & ~g_prev; }
 uint32_t released() { return g_prev & ~g_now; }
 
 bool homeRequested() { return g_home; }
+void requestHome() { g_home = true; }
 void clearHome() { g_home = false; }
 
 void setSource(Source src, uint32_t buttons, bool connected) {

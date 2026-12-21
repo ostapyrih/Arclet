@@ -23,9 +23,14 @@ void *resizeTagged(void *ptr, size_t bytes, bool prefer_external, engine::GameMe
 void release(void *ptr);
 void memoryStats(ArcMemoryStats *stats);
 
+// The watchdog is a small task of its own on the system core. It only waits for the game to
+// return, watches HOME and stops a game that does not leave; nothing the kernel does next to
+// a running module can delay it. Started once at boot; no module runs without it.
+bool beginWatchdog();
+
 // Blocks the caller until the game returns or is stopped after HOME.
 // Returns the game's exit code (-1 if it was stopped). `background` is called from the
-// supervising loop while the module runs; it must return quickly, HOME waits for it.
+// calling task while the module runs; it shares the game core and must return quickly.
 struct LaunchStatus {
   enum Error { Ok, TaskMemory, HeapBudget };
   Error error = Ok;

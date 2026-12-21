@@ -20,6 +20,7 @@ uint32_t released();  // went up since the previous update()
 // HOME (button or system combo), caught in the 1 kHz sampler itself, so it works
 // even when nobody calls update() -- e.g. a game stuck in its own loop.
 bool homeRequested();
+void requestHome();  // as if HOME was pressed
 void clearHome();
 
 enum class Source : uint8_t { Gamepad, Console, Count };  // Console = the serial dev console

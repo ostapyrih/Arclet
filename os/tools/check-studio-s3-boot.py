@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Boot one Studio S3 image as Kodeck or Mono and check its UART profile."""
+"""Boot one Studio S3 image as Kodeck or Mono, check its UART profile, then open a system app
+from the launcher and leave it with HOME, twice."""
 import argparse
 import os
 from pathlib import Path
@@ -41,19 +42,46 @@ def check(qemu, factory, timeout, profile):
                               stderr=subprocess.STDOUT) as proc, selectors.DefaultSelector() as selector:
             selector.register(proc.stdout, selectors.EVENT_READ)
             data = bytearray()
+
+            def read_more():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    return False
+                chunk = os.read(proc.stdout.fileno(), 8192)
+                data.extend(chunk)
+                return bool(chunk)
+
+            def send(text):
+                proc.stdin.write(text)
+                proc.stdin.flush()
+
+            def wait(mark):
+                while mark not in data:
+                    if b"Guru Meditation" in data or b"assert failed" in data or not read_more():
+                        raise RuntimeError(f"no {mark.decode()!r} after:\n" +
+                                           data[-8192:].decode("utf-8", "replace"))
+                del data[:data.index(mark) + len(mark)]
+
+            def open_and_leave():
+                for _ in range(2):
+                    send(b"Isettings\n")
+                    wait(b"[launcher] start settings")
+                    wait(b"loaded in")
+                    time.sleep(1)
+                    send(b"q")
+                    wait(b"[loader] game exited with code")
+                    wait(b"after unload")
+                    time.sleep(1)
+
             try:
-                while (remaining := deadline - time.monotonic()) > 0:
-                    if not selector.select(remaining):
-                        break
-                    chunk = os.read(proc.stdout.fileno(), 8192)
-                    if not chunk:
-                        break
-                    data.extend(chunk)
+                while read_more():
                     if any(b"[studio] ready " in line for line in data.splitlines()) and any(
                             line.startswith(b"[caps] ") and expected in line
                             for line in data.splitlines()) and re.search(
                             rb"\[studio\] memory: flash=16777216 psram=[1-9][0-9]+", data):
-                        print(f"Verified {profile}: {expected.decode()}.")
+                        time.sleep(2)
+                        open_and_leave()
+                        print(f"Verified {profile}: {expected.decode()}, app opened and left twice.")
                         return
                     del data[:-65536]
             finally:
@@ -70,7 +98,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True, help="Espressif qemu-system-xtensa executable")
     parser.add_argument("--factory", required=True, type=Path)
-    parser.add_argument("--timeout", type=int, default=60, choices=range(5, 301), metavar="5–300")
+    parser.add_argument("--timeout", type=int, default=120, choices=range(5, 301), metavar="5–300")
     parser.add_argument("--profile", required=True, choices=PROFILES)
     args = parser.parse_args()
     check(args.qemu, args.factory, args.timeout, args.profile)

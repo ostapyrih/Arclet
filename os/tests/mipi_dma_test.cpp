@@ -108,7 +108,7 @@ struct Panel : hal::SpiPanelBus {
       bottom = d[2] * 256 + d[3];
       ++windows;
     }
-    if (op == 0xb1) { assert(n == 2 && d[1] == 0x13); ++setup; }  // the ILI9341 list is walked whole
+    if (op == 0xb1) { assert(n == 2 && d[1] == 0x1b); ++setup; }  // the ILI9341 list is walked whole
     if (op == 0xe1) { assert(n == 15 && d[14] == 0x0f && !configured); ++setup; }
     return true;
   }
@@ -141,6 +141,7 @@ int main() {
   cfg.backlight = 21;
   cfg.backlight_pwm_hz = 20000;
   cfg.ili9341 = true;
+  cfg.invert_colors = true;  // IPS glass, like Kodeck
   drivers::MipiDcs driver(cfg);
   Panel panel;
   panel.driver = &driver;

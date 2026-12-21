@@ -75,6 +75,10 @@ When a checklist item is done, mark it there with what was verified, where and o
 - **Build, do not preserve.** Arclet is in development. Until 1.0 the game ABI
   (`SystemApi`, `ArcSystemApi`, the `.arc` format), the SDK and the tools change freely:
   rebuild games and apps instead of adding compatibility shims for old builds.
+- **Publication is `.arcb` only (PLAN Phase 13).** Authors submit one source package; servers
+  build each target. `.arc` is an output and a local build, never a publishing input. When a
+  format, schema or command changes, delete the old one in the same change: no pilot flags,
+  parallel paths, fallbacks or support for old versions.
 - **System apps are apps.** Settings, Games, Players, Arclet ID, Friends, Chat, Store and
   Java ME are `.arc` modules on the internal System API (`os/system/system_app.h` in
   Arclet). It is not part of the public SDK. The kernel performs system operations; an app

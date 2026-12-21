@@ -1,5 +1,5 @@
 {"id": "store", "name": {"en": "Store", "uk": "Магазин"}, "type": "native", "kind": "system",
- "version": "0.4.3", "min_system": "0.2.0", "permissions": ["store", "launch", "wifi"],
+ "version": "0.4.4", "min_system": "0.2.13", "permissions": ["store", "launch", "wifi"],
  "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
  "description": {"en": "The Arclet Store: games from the catalog, installed and updated over Wi-Fi.",
                  "uk": "Магазин Arclet: ігри з каталогу, встановлення й оновлення по Wi-Fi."},

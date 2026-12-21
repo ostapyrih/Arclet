@@ -91,7 +91,7 @@ def arc_facts(path, stream):
         "manifest": raw.hex(), "min_system": ".".join(map(str, m["min_os"])), "display": m["panels"],
         "requires": {k: v for k, v in m["requires"].items() if v},
         "interfaces": sorted(name for name, (_, req) in m["interfaces"].items() if req),
-        "permissions": m["permissions"], "ram": m["ram"], "net_hosts": m["net_hosts"],
+        "sdk_version": ".".join(map(str, m["sdk"])), "permissions": m["permissions"], "ram": m["ram"], "net_hosts": m["net_hosts"],
         "size": file_size, "sha512": digest.hexdigest(),
         **({"kind": "system"} if m["kind"] == "system" else {}),
         **({"kind": "driver", "driver": driver_facts(path, stream, m_off, m_size)} if m["kind"] == "driver" else {}),
@@ -141,7 +141,7 @@ def encode_icon(source):
                  for r, g, b in zip(raw[0::3], raw[1::3], raw[2::3]))
 
 
-def stage_arc(source, games, expected_id, variant=None, parent=None):
+def stage_arc(source, games, expected_id, target):
     """Stage a stable snapshot before reading the metadata or calculating the hash."""
     with tempfile.TemporaryDirectory(dir=games) as work:
         snapshot = Path(work) / "package.arc"
@@ -151,20 +151,34 @@ def stage_arc(source, games, expected_id, variant=None, parent=None):
             sys.exit(f'arccatalog: {source}: set "version" in game.json (the store needs one to offer updates)')
         if arc["id"] != expected_id:
             sys.exit(f"arccatalog: {source}: game.json says {expected_id}, the module says {arc['id']}")
-        if variant and (arc["arch"] != [variant] or any(arc[k] != parent[k] for k in ("id", "version", "abi"))):
-            sys.exit(f"arccatalog: inconsistent {variant} module for {expected_id}")
-        suffix = "." + variant + ".arc" if variant else ".arc"
-        name = f"{arc['id']}-{arc['version']}{suffix}"
+        if arc.pop("arch") != [target]:
+            sys.exit(f"arccatalog: {source}: not a package for {target} alone")
+        name = f"{arc['id']}-{arc['version']}.{target}.arc"
         snapshot.replace(games / name)
-        return arc, name
+        return arc, {"url": "games/" + name, "size": arc.pop("size"), "sha512": arc.pop("sha512")}
 
 
-def entry(game_dir, arc_path, base_url, out):
+def stage_targets(packages, games, expected_id, prefix=""):
+    """One release: equal signed facts everywhere, one exact package for each target."""
+    if not packages:
+        sys.exit(f"arccatalog: {expected_id}: no target was built")
+    release, targets = None, {}
+    for target, source in sorted(packages.items()):
+        arc, targets[target] = stage_arc(source, games, expected_id, target)
+        if arc != (release or arc):
+            sys.exit(f"arccatalog: {expected_id}: the {target} package describes another release")
+        release = arc
+        targets[target]["url"] = prefix + targets[target]["url"]
+    return dict(release, targets=targets)
+
+
+def entry(game_dir, packages, base_url, out):
+    """The catalog record of one release; packages is {target: path of its .arc}."""
     meta = json.loads((Path(game_dir)/"game.json").read_text(encoding="utf-8"))
-    arc_path = arc_path or os.path.join(ROOT, "build", "games", meta["id"] + ".arc")
     games = Path(out) / "games"
     games.mkdir(parents=True, exist_ok=True)
-    arc, fname = stage_arc(arc_path, games, meta["id"])
+    prefix = base_url.rstrip("/") + "/" if base_url else ""
+    arc = stage_targets(packages, games, meta["id"], prefix)
     name = meta.get("name", {})
     e = {"id": arc["id"], "version": arc["version"],
          "name": {"en": name.get("en", arc["id"]), "uk": name.get("uk", name.get("en", arc["id"]))},
@@ -182,8 +196,6 @@ def entry(game_dir, arc_path, base_url, out):
         e["sessions"] = sessions
     if "world" in meta:
         sys.exit("Worlds is retired; use sessions and Cloud Database")
-    prefix = base_url.rstrip("/") + "/" if base_url else ""
-    e["url"] = prefix + "games/" + fname
     if "cover" in meta:
         cover = meta["cover"]
         root = Path(game_dir).resolve()
@@ -208,12 +220,6 @@ def entry(game_dir, arc_path, base_url, out):
         if root not in source.parents or not source.is_file() or suffix not in {".png", ".jpg", ".jpeg"}:
             sys.exit(f"arccatalog: {game_dir}: icon must be an existing PNG or JPEG inside the game folder")
         e["icon_base64"] = base64.b64encode(encode_icon(source)).decode("ascii")
-    if meta.get("per_arch_download"):
-        e["downloads"] = {}
-        for arch_name in arc["arch"]:
-            suffix = "." + arch_name + ".arc"
-            part, _ = stage_arc(os.path.splitext(arc_path)[0] + suffix, games, arc["id"], arch_name, arc)
-            e["downloads"][arch_name] = {"url": e["url"][:-4] + suffix, "size": part["size"], "sha512": part["sha512"]}
     return e
 
 
@@ -222,7 +228,7 @@ def prepare_entries(out, games, base_url=""):
     if os.path.isdir(os.path.join(out, "games")):
         shutil.rmtree(os.path.join(out, "games"))
     os.makedirs(out, exist_ok=True)
-    entries = [entry(d, a, base_url, out) for d, a in games]
+    entries = [entry(d, packages, base_url, out) for d, packages in games]
     ids = [e["id"] for e in entries]
     if len(set(ids)) != len(ids):
         sys.exit("arccatalog: a game id is listed twice")

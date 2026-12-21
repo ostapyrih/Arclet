@@ -92,12 +92,13 @@ if sys.platform == "linux":
     cap = 32 * 1024 * 1024
     resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
 tmp = Path(sys.argv[1])
-print(json.dumps(arccatalog.entry(tmp, tmp / "native.arc", "https://fixture.invalid", tmp / "publisher")))
+print(json.dumps(arccatalog.entry(tmp, {"esp32": tmp / "native.arc"}, "https://fixture.invalid", tmp / "publisher")))
 """, tmp], cwd=ROOT, env=dict(os.environ, PYTHONPATH=str(ROOT/"os/tools")), text=True)
     staged = json.loads(staged)
-    assert staged["size"] == PAYLOAD and staged["sha512"] == digest
-    assert staged["url"] == "https://fixture.invalid/games/big-0.1.0.arc" and "blob" not in staged
-    print(f"PASS publisher staged signed native game: {staged['size']} bytes", flush=True)
+    staged_package = staged["targets"]["esp32"]
+    assert staged_package["size"] == PAYLOAD and staged_package["sha512"] == digest
+    assert staged_package["url"] == "https://fixture.invalid/games/big-0.1.0.esp32.arc" and "blob" not in staged
+    print(f"PASS publisher staged signed native game: {staged_package['size']} bytes", flush=True)
     bad_resource_digest, _ = native("bad-resource.arc", 4096, True)
     rev = "a" * 64
     def signed(name, data, fmt=1):
@@ -106,9 +107,11 @@ print(json.dumps(arccatalog.entry(tmp, tmp / "native.arc", "https://fixture.inva
         (tmp / f"{name}.json.sig").write_bytes(cert + sighead + ed25519.sign(leaf, raw))
 
     entry = dict(id="big", abi=".".join(map(str, abi)), version="0.1.0",
-                 arch=["esp32"], manifest=manifest.hex(), size=PAYLOAD)
-    download = dict(url=staged["url"], sha512=digest)
-    game = dict(entry, **download)
+                 manifest=manifest.hex())
+    download = dict(url=staged_package["url"], sha512=digest, size=PAYLOAD)
+    def package(row, **facts):
+        return dict(row, targets={"esp32": {**row.get("targets", {}).get("esp32", {}), **facts}})
+    game = package(entry, **download)
     index = dict(date="2026-12-20", total=1, pages=1)
     schema = {"schema": "arclet-store-v1"}
     signed("index", dict(index, **schema))
@@ -117,30 +120,25 @@ print(json.dumps(arccatalog.entry(tmp, tmp / "native.arc", "https://fixture.inva
     signed("old-v2-index", dict(index, **schema), fmt=2)
     signed("wrong-schema", dict(index, schema="another-store-v1"))
     signed("non-text-schema", dict(index, schema=True))
-    signed("page", dict(page=1, games=[entry]))
-    signed("page-limit", dict(page=1, games=[dict(entry, size=MAX_FILE)]))
-    signed("page-over", dict(page=1, games=[dict(entry, size=MAX_FILE+1)]))
-    signed("old-v2-page", dict(page=1, games=[entry]), fmt=2)
+    signed("page", dict(page=1, games=[package(entry, size=PAYLOAD)]))
+    signed("page-limit", dict(page=1, games=[package(entry, size=MAX_FILE)]))
+    signed("page-over", dict(page=1, games=[package(entry, size=MAX_FILE+1)]))
+    signed("old-v2-page", dict(page=1, games=[package(entry, size=PAYLOAD)]), fmt=2)
     signed("old-v2-detail", dict(game=game), fmt=2)
     signed("detail", dict(game=game))
     for label, size in (("limit", MAX_FILE), ("over", MAX_FILE+1), ("overflow", 1 << 32),
                         ("fraction", 1024.5), ("negative", -1), ("zero", 0), ("string", "1024")):
-        signed("detail-"+label, dict(game=dict(game, size=size)))
-    signed("bad-sig", dict(game=dict(game, sha512=invalid_signature_digest)))
-    signed("bad-resource", dict(game=dict(game, size=4096, sha512=bad_resource_digest)))
+        signed("detail-"+label, dict(game=package(game, size=size)))
+    signed("bad-sig", dict(game=package(game, sha512=invalid_signature_digest)))
+    signed("bad-resource", dict(game=package(game, size=4096, sha512=bad_resource_digest)))
     signed("detail-kind", dict(game=dict(game, kind="driver")))
-    for name, size in (("arch-ok", PAYLOAD), ("arch-limit", MAX_FILE), ("arch-over", MAX_FILE+1)):
-        signed(name, dict(game=dict(game, size=1024, downloads={"esp32": dict(download, size=size)})))
     for kind in ("system", "driver"):
         extra = {"driver": dict(provides="render3d", priority=1, version=1)} if kind == "driver" else {}
         meta.write_text(json.dumps({"id": "big", "version": "0.1.0", "kind": kind, "permissions": [], "min_system": "0.2.0", **extra}))
         manifest = arcpack.pack_manifest("big", meta, 0)[:len(bytes.fromhex(entry["manifest"]))]
-        module = dict(game, kind=kind, manifest=manifest.hex(), size=SMALL, **extra)
+        module = package(dict(game, kind=kind, manifest=manifest.hex(), **extra), size=SMALL)
         signed(kind, dict(games=[module]))
-        signed(kind+"-over", dict(games=[dict(module, size=SMALL+1)]))
-        signed(kind+"-variant-over", dict(games=[
-            dict(module, downloads={"esp32": dict(download, size=SMALL+1)})
-        ]))
+        signed(kind+"-over", dict(games=[package(module, size=SMALL+1)]))
 
     # Two distinct, genuinely signed modules: a game requiring r3d and its driver.
     # Sign the catalog projections as well; the network worker resolves the dependency.
@@ -152,8 +150,8 @@ print(json.dumps(arccatalog.entry(tmp, tmp / "native.arc", "https://fixture.inva
         meta.write_text(json.dumps(dict(id=gid, version="0.1.0", **fields)))
         module = arcpack.pack_manifest(gid, meta, 0)
         digest, _ = native(gid+".arc", size, module=module)
-        dep_rows[gid] = dict(game, id=gid, manifest=module[:len(bytes.fromhex(entry["manifest"]))].hex(),
-                             size=size, sha512=digest, url="https://fixture.invalid/games/"+gid+".arc")
+        dep_rows[gid] = package(dict(game, id=gid, manifest=module[:len(bytes.fromhex(entry["manifest"]))].hex()),
+                                size=size, sha512=digest, url="https://fixture.invalid/games/"+gid+".arc")
         if gid=="renderer":
             dep_rows[gid].update(kind="driver", driver=fields["driver"])
     signed("dep-game", dict(game=dep_rows["game3d"]))

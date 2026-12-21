@@ -225,6 +225,7 @@ class FirmwareHost : public launcher::LauncherHost {
   static identity::Request inventory() {
     identity::Request q(identity::Op::Sync);
     q.firmware = network::version();
+    q.target = hal::arch() == hal::kArchXtensaEsp32s3 ? "esp32s3" : "esp32";
 #if defined(ARCLET_STUDIO_S3)
     q.board = "studio-s3";
 #endif

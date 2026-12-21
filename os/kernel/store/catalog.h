@@ -25,7 +25,7 @@ struct Entry {
   // The package's own signed manifest, copied by the publisher: the console admits the
   // catalog entry by the same rule as the package (loader/fit.h fitManifest).
   ArcManifest manifest = {};
-  std::string url;
+  std::string url;          // this console's package; empty with size 0 when built only for others
   bool system = false;  // "kind": "system": an app such as the Store, not a game
   bool driver = false;  // "kind": "driver": a driver such as soft3d (in the system list)
   // A driver's "driver": {"provides": "render3d", "version": 1, "priority": 0,

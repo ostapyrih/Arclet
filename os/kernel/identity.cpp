@@ -212,6 +212,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
 #endif
     field(body, "firmware", q.firmware);
     if (!q.board.empty()) field(body, "board", q.board);
+    if (!q.target.empty()) field(body, "target", q.target);
     field(body, "outcome", q.outcome);
     field(body, "detail", q.detail);
   }

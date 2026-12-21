@@ -2,7 +2,6 @@
   "id": "os-selftest",
   "name": {"en": "Self-test", "uk": "Самоперевірка"},
   "type": "native",
-  "per_arch_download": true,
   "version": "1.0.0",
   "author": "Arclet",
   "license": "GPL-3.0-or-later",

@@ -39,6 +39,7 @@ struct Request {
   StorageVolume internalStorage, sdStorage;
   std::string games, firmware, outcome, detail, game;
   std::string board;  // Optional virtual board identity, not authorization.
+  std::string target;  // Which build of a release this console runs: "esp32" or "esp32s3".
   std::vector<std::pair<std::string, std::string>> titles;
   std::string action, text;
   uint64_t cursor = 0;

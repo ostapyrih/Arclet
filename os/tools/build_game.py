@@ -284,7 +284,7 @@ def main():
              *(["-Wl,--export=arc_world"] if "world" in meta or meta.get("sessions", {}).get("save") else []), source, "-o", wasm])
         pack += ["--server", wasm]
     run(pack)
-    if meta.get("per_arch_download") or (meta.get("kind") == "system" and meta.get("embedded")):
+    if meta.get("kind") in ("system", "driver"):  # the Store and the firmware take one target each
         for arch in arches:
             out = os.path.join(BUILD, "games", f"{game_id}.{arch}.arc")
             elf = os.path.join(BUILD, "games", f"{game_id}.{arch}.elf")

@@ -111,7 +111,12 @@ bool entry(const json::Value &g, uint8_t arch, Entry &e, bool summary) {
   e.abi_major = uint16_t(atoi(abi.c_str()));
   e.abi_minor = uint16_t(atoi(abi.c_str() + dot + 1));
   bool ok = true;
-  e.archs = bits(g["arch"], kArchs, ok);
+  const json::Value &targets = g["targets"], *package = nullptr;
+  for (const auto &a : kArchs)
+    if (!targets[a.name].isNull()) {
+      e.archs |= a.bits;
+      if (a.bits == 1u << arch) package = &targets[a.name];
+    }
   ok &= manifestHex(g["manifest"].asString(), e.manifest) && e.manifest.game_version == e.version &&
         e.id == e.manifest.id;
   e.system = g["kind"].asString() == "system";
@@ -131,13 +136,10 @@ bool entry(const json::Value &g, uint8_t arch, Entry &e, bool summary) {
     e.facts.game_version = e.version;
   }
   if (!ok || !e.version || !e.archs) return false;
-  if (summary) return boundedInt(g["size"], 1, max, e.size);
-  const json::Value *download = &g;
-  for (const auto &a : kArchs)
-    if (a.bits == (1u << arch) && !g["downloads"][a.name].isNull()) download = &g["downloads"][a.name];
-  e.url = (*download)["url"].asString();
-  return !(*download)["url"].asString().empty() && boundedInt((*download)["size"], 1, max, e.size) &&
-         hex((*download)["sha512"].asString(), e.sha512, 64);
+  if (!package) return true;  // listed as built for other consoles (systemMisfit "arch")
+  if (!boundedInt((*package)["size"], 1, max, e.size)) return false;
+  e.url = (*package)["url"].asString();
+  return summary || (e.url.compare(0, 8, "https://") == 0 && hex((*package)["sha512"].asString(), e.sha512, 64));
 }
 }  // namespace
 
@@ -215,8 +217,7 @@ static Check parseGroup(const std::string &text, const std::vector<uint8_t> &sig
   result.signer = signer ? signer : "";
   for (const auto &game : games.items) {
     Entry e;
-    if (!entry(game, arch, e, !system) || (e.system || e.driver) != system || result.find(e.id) ||
-        (system && e.url.compare(0, 8, "https://") != 0)) return Check::BadCatalog;
+    if (!entry(game, arch, e, !system) || (e.system || e.driver) != system || result.find(e.id)) return Check::BadCatalog;
     result.games.push_back(std::move(e));
   }
   out = std::move(result);
@@ -241,7 +242,7 @@ Check parseDetail(const std::string &text, const std::vector<uint8_t> &sig, cons
   if (status != Check::Ok) return status;
   Entry e;
   if (root["revision"].asString() != index.revision || !entry(root["game"], arch, e, false) ||
-      e.id != id || e.system || e.driver || e.url.compare(0, 8, "https://") != 0) return Check::BadCatalog;
+      e.id != id || e.system || e.driver) return Check::BadCatalog;
   out = std::move(e);
   return Check::Ok;
 }

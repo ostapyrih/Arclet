@@ -103,8 +103,8 @@ int httpGet(const char *url, Sink sink, void *user, int32_t *, bool) {
     assert(in.eof());
     return 200;
   }
-  assert(strstr(url, "/games/big-0.1.0.arc") != nullptr);
-  const char *file = reply == Reply::BadResource ? "bad-resource.arc" : "publisher/games/big-0.1.0.arc";
+  assert(strstr(url, "/games/big-0.1.0.esp32.arc") != nullptr);
+  const char *file = reply == Reply::BadResource ? "bad-resource.arc" : "publisher/games/big-0.1.0.esp32.arc";
   auto *f = fopen((fixtures / file).c_str(),"rb");
   assert(f);
   uint8_t bytes[2048];
@@ -264,15 +264,14 @@ int main(int argc, char **argv) {
     if(good) assert(cat.games[0].size==(name=="page" ? kPayload : INT32_MAX));
   }
   for(const std::string name : {"detail","detail-limit","detail-over","detail-overflow","detail-fraction",
-                                "detail-negative","detail-zero","detail-string","detail-kind",
-                                "arch-ok","arch-limit","arch-over"}) {
-    const bool good=name=="detail" || name=="arch-ok" || name=="detail-limit" || name=="arch-limit";
+                                "detail-negative","detail-zero","detail-string","detail-kind"}) {
+    const bool good=name=="detail" || name=="detail-limit";
     store::Entry e;
     assert(store::parseDetail(read((name+".json").c_str()),sig(name),idx,"big",e,1)==(good?Check::Ok:Check::BadCatalog));
-    if(good) assert(e.size==(name=="detail" || name=="arch-ok" ? kPayload : INT32_MAX));
+    if(good) assert(e.size==(name=="detail" ? kPayload : INT32_MAX));
   }
   for(const std::string kind : {"system","driver"}) {
-    for(const std::string suffix : {"", "-over", "-variant-over"}) {
+    for(const std::string suffix : {"", "-over"}) {
       const std::string name=kind+suffix;
       store::Catalog c;
       assert(store::parseSystem(read((name+".json").c_str()),sig(name),idx,c,1)==Check::Ok);

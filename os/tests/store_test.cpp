@@ -171,20 +171,28 @@ int main(int argc, char **argv) {
            detail.url.find("https://example.org/") == 0, "v1 verified install by ID");
     expect(store::parseDetail(read("detail"), sig("detail"), index, "wrong", detail, arch) == Check::BadCatalog,
            "v1 rejects another ID's signed install details");
+    store::Entry other;
+    expect(store::parseDetail(read("otherchip"), sig("otherchip"), index, "s3only", other, arch) == Check::Ok &&
+           other.url.empty() && !other.size && !strcmp(store::systemMisfit(other, arch, 0x000200), "arch"),
+           "v1 a game for another chip opens but has no package here");
+    expect(store::parseDetail(read("otherchip"), sig("otherchip"), index, "s3only", other, ARC_ARCH_XTENSA_ESP32S3) == Check::Ok &&
+           other.url == "https://example.org/store/games/s3only-0.1.0.esp32s3.arc", "v1 the other chip gets its own package");
+    expect(store::parseDetail(read("untargeted"), sig("untargeted"), index, "bounce", other, arch) == Check::BadCatalog ||
+           (!other.archs && other.url.empty()), "v1 a record without targets is refused");
     hostTests();
     const store::Entry *b = &detail, *s3 = page.find("s3only"), *fut = page.find("future");
     const store::Entry *app = system.find("store");
     expect(app && app->system && b && !b->system, "catalog: \"kind\": \"system\" marks the Store app, not the games");
     expect(app && app->url == "https://example.org/store/games/store-0.1.0.esp32.arc",
            "catalog: a per-chip download uses this ESP32's signed package");
-    const std::vector<uint8_t> arc = readFile((dir + "/good/games/bounce-0.1.0.arc").c_str());
+    const std::vector<uint8_t> arc = readFile((dir + "/good/games/bounce-0.1.0.esp32.arc").c_str());
     Sha512 h;
     uint8_t d[64];
     h.init();
     h.update(arc.data(), arc.size());
     h.final(d);
     expect(b && b->size == arc.size() && !memcmp(d, b->sha512, 64), "catalog: hash and size match the module");
-    expect(b && b->url == "https://example.org/store/games/bounce-0.1.0.arc", "catalog: absolute signed download URL");
+    expect(b && b->url == "https://example.org/store/games/bounce-0.1.0.esp32.arc", "catalog: absolute signed download URL");
     expect(b && b->name_uk == "Гра bounce" && b->author == "Tester" && b->manifest.buttons_required == ARC_BTN_UP &&
                b->manifest.panels == ((1u << ARC_PANEL_MONO) | (1u << ARC_PANEL_COLOR)) && b->manifest.ram_min == 9000,
            "catalog: the signed manifest comes with the entry");

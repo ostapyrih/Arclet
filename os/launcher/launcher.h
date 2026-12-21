@@ -191,6 +191,9 @@ class LauncherHost {
   virtual bool offerCardFormat() { return false; }
   virtual bool canFormatCard() { return false; }
   virtual bool formatCard() { return false; }
+  // The internal storage holds another firmware's data and cannot be used until formatted.
+  virtual bool offerStorageFormat() { return false; }
+  virtual bool formatStorage() { return false; }
   virtual void refreshStorageInfo() {}
   virtual SystemInfo info() = 0;
   virtual int battery() = 0;  // -1 = unknown

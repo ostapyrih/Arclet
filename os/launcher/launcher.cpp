@@ -1286,6 +1286,18 @@ void formatCard() {
     notice(title, ua ? "Перевір SD і повтори спробу." : "Check the SD card and try again.");
 }
 
+// At boot, when another firmware's data fills the internal storage: no saves until formatted.
+void formatStorage() {
+  const bool ua = lang() == ARC_LANG_UK;
+  const std::string title = ua ? "Внутрішня пам'ять" : "Internal storage";
+  const char *question = ua ? "Там дані іншої прошивки.\nСтерти їх для Arclet?"
+                            : "Another firmware's data.\nErase it for Arclet?";
+  if (dialog(title, question, {T(S_NO), T(S_YES)}, 0) != 1) return;
+  showText(S, *H, title.c_str(), ua ? "Форматуємо..." : "Formatting...");
+  notice(title, H->formatStorage() ? (ua ? "Пам'ять готова до роботи." : "The storage is ready.")
+                                   : (ua ? "Не вдалося відформатувати." : "Formatting failed."));
+}
+
 // Settings are a system app (apps/settings) built into the firmware. When it cannot run,
 // these screens still connect the console and bring a working system (PLAN.md 6.5).
 // Returns the id to start ("settings": try once more) or "".
@@ -1444,6 +1456,7 @@ std::string run(const ArcSys *sys, LauncherHost &host) {
     notice("Arclet", msg);
     H->clearMessage();
   }
+  if (H->offerStorageFormat()) formatStorage();
   if (H->offerCardFormat()) formatCard();
   const auto update = H->update().state;
   if (update == UpdateInfo::DOWNLOADING || update == UpdateInfo::RESTARTING) installScreen();

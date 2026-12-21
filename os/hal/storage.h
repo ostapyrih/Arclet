@@ -46,6 +46,10 @@ enum class CardState { Unavailable, NeedsFormat, Mounted };
 CardState cardState();
 bool formatCard();
 bool fsBegin();
+// The internal volume did not mount and holds nothing of littlefs: another firmware used
+// that Flash (an Arduino FAT partition, say). Formatting it cannot lose Arclet data.
+bool storageForeign();
+bool formatStorage();  // only when storageForeign()
 // Temporary LittleFS holds an exclusive lease on the inactive OTA slot.
 Fs *tmpAcquire();
 void tmpRelease();

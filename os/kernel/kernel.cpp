@@ -607,6 +607,20 @@ class FirmwareHost : public launcher::LauncherHost {
     card_offer_shown_ = true;
     return true;
   }
+  bool offerStorageFormat() override {
+    if (storage_offer_shown_ || !hal::storageForeign()) return false;
+    storage_offer_shown_ = true;
+    return true;
+  }
+  bool formatStorage() override {
+    network::pause();  // no install may choose a volume meanwhile
+    const bool ok = hal::formatStorage();
+    if (ok) saves::begin();
+    library::scan();
+    network::resume();
+    refreshStorageInfo();
+    return ok;
+  }
   bool canFormatCard() override { return hal::cardState() != hal::CardState::Unavailable; }
   bool formatCard() override {
     const auto st = network::status();
@@ -1472,7 +1486,9 @@ int launch(const std::string &id) {
 // showBoot has submitted a frame. DisplayDevice has no transfer result:
 // this checks driver initialization, not a successful physical panel refresh.
 bool healthy() {
-  const bool display = board().display != nullptr, files = hal::fsStorage().mounted();
+  // Another firmware's data in the storage is no fault of this system: rolling back would
+  // keep the console on the old one for good. The launcher offers to format it.
+  const bool display = board().display != nullptr, files = hal::fsStorage().mounted() || hal::storageForeign();
   hal::log("[update] self-check: display driver %s, files %s\n", display ? "ok" : "MISSING", files ? "ok" : "MISSING");
   return probeLoader() && display && files;
 }

@@ -10,6 +10,7 @@
 #include <esp_littlefs.h>
 #include <nvs.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -48,6 +49,17 @@ esp_err_t checkBlank(const esp_partition_t *part, bool &blank) {
     blank = std::all_of(std::begin(bytes), std::end(bytes), [](uint8_t v) { return v == 0xff; });
   }
   return ESP_OK;
+}
+
+// True when no block looks like a littlefs superblock ("littlefs" 8 bytes in). All blocks:
+// an older split layout or a damaged volume may keep one away from the start.
+bool withoutLittlefs(const esp_partition_t *part) {
+  constexpr size_t kBlock = 4096;
+  char magic[8];
+  for (size_t at = 0; at + kBlock <= part->size; at += kBlock)
+    if (esp_partition_read(part, at + 8, magic, sizeof magic) != ESP_OK || !memcmp(magic, "littlefs", sizeof magic))
+      return false;
+  return true;
 }
 
 class Volume : public Fs {
@@ -345,14 +357,38 @@ void tmpRelease() {
   ota::spareRelease();
 }
 
+namespace {
+bool g_foreign = false;
+const esp_partition_t *storagePartition() {
+  return esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "fs");
+}
+void makeFolders() {
+  for (auto dir : {"/games", "/apps", "/saves", "/store"}) g_storage.mkdir(dir);
+}
+}  // namespace
+
 bool fsBegin() {
-  const auto *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "fs");
+  const auto *part = storagePartition();
   if (!g_storage.begin(part)) {
-    hal::log("[fs] cannot mount unified fs; check layout and backup\n");
+    g_foreign = part && withoutLittlefs(part);
+    hal::log("[fs] cannot mount unified fs; %s\n",
+             g_foreign ? "it holds another firmware's data" : "check layout and backup");
     return false;
   }
   mountCard();
-  for (auto dir : {"/games", "/apps", "/saves", "/store"}) g_storage.mkdir(dir);
+  makeFolders();
+  return true;
+}
+
+bool storageForeign() { return g_foreign; }
+
+bool formatStorage() {
+  if (!g_foreign || g_storage.mounted()) return false;
+  const bool ok = g_storage.begin(storagePartition(), true);
+  hal::log("[fs] format internal storage: %s\n", ok ? "ok" : "failed");
+  if (!ok) return false;
+  g_foreign = false;
+  makeFolders();
   return true;
 }
 

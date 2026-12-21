@@ -51,6 +51,9 @@ jobs:
           factory=.pio/studio-build/studio-s3/firmware.factory.bin
           status=0
           for profile in kodeck mono; do
-            python os/tools/check-studio-s3-boot.py --qemu "$QEMU" --factory "$factory" --profile "$profile" || status=1
+            python os/tools/check-studio-s3-boot.py --qemu "$QEMU" --factory "$factory" --profile "$profile" 2>&1 | tee "$profile.log" || true
+            grep -q Verified "$profile.log" || status=1
+            A2L=$(find ~/.platformio -name 'xtensa-esp32s3-elf-addr2line' | head -1)
+            grep -o '0x4[0-9a-f]*:0x3[0-9a-f]*' "$profile.log" | cut -d: -f1 | xargs -r "$A2L" -pfiaC -e "$(find .pio/studio-build/studio-s3 -maxdepth 1 -name '*.elf' | head -1)" || true
           done
           exit "$status"

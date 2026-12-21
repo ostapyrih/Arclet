@@ -51,15 +51,21 @@ def check(qemu, factory, timeout, profile):
                 data.extend(chunk)
                 return bool(chunk)
 
+            def failure(what):
+                while read_more():
+                    pass
+                return RuntimeError(f"{what}:\n" + data[-8192:].decode("utf-8", "replace"))
+
             def send(text):
-                proc.stdin.write(text)
-                proc.stdin.flush()
+                try:
+                    os.write(proc.stdin.fileno(), text)
+                except BrokenPipeError:
+                    raise failure("the console restarted") from None
 
             def wait(mark):
                 while mark not in data:
                     if b"Guru Meditation" in data or b"assert failed" in data or not read_more():
-                        raise RuntimeError(f"no {mark.decode()!r} after:\n" +
-                                           data[-8192:].decode("utf-8", "replace"))
+                        raise failure(f"no {mark.decode()!r}")
                 del data[:data.index(mark) + len(mark)]
 
             def open_and_leave():

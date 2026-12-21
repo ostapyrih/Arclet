@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+RUNNER = [os.environ["ARCLET_LOADER_TEST_RUNNER"]] if os.environ.get("ARCLET_LOADER_TEST_RUNNER") else []
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "os", "tools"))
 import arcpack  # noqa: E402
@@ -74,7 +76,7 @@ def case(name, blob, expect, system=""):
     cases.extend([path, str(expect) + system])  # system: "s" may run as a system app, "n" may not
 
 
-case("root_signed", sign(module(), root), OK, "s")
+case("root_signed", sign(module(), root), OK, "p0s")
 case("older_abi", sign(module(abi=(0, 3)), root), BAD_ABI)
 case("newer_minor", sign(module(abi=(major, minor + 1)), root), BAD_ABI)
 case("different_abi_family", sign(module(abi=(major + 1, 0)), root), BAD_ABI)
@@ -166,8 +168,24 @@ case("local_signed_system_usb", sign(app(), dev), UNTRUSTED)
 local_tamper = bytearray(sign(module(), dev))
 local_tamper[40] ^= 2
 case("local_signed_tampered", local_tamper, UNTRUSTED)
-case("app_without_permissions", sign(app(permissions=[]), root), OK, "p0")
-case("app_before_permissions", sign(app(block=lambda b: b""), root), OK, "p15")
+case("app_explicit_zero_permissions", sign(app(permissions=[]), root), OK, "p0s")
+case("app_missing_permissions_block", sign(app(block=lambda b: b""), root), BAD_HEADER, "p0")
+
+
+def driver_without_system_block(missing):
+    code = {"provides": "render3d", "version": 1}
+    meta.write_text(json.dumps({"kind": "driver", "permissions": [], "min_system": "0.2.0", "driver": code}))
+    manifest = arcpack.pack_manifest("driver", meta, 0)
+    if missing:
+        start = len(manifest) - struct.calcsize(arcpack.SYSTEM_FMT) - struct.calcsize(arcpack.DRIVER_FMT)
+        manifest = manifest[:start] + manifest[start + struct.calcsize(arcpack.SYSTEM_FMT):]
+    return module(manifest=manifest)
+
+
+case("driver_explicit_zero_permissions",
+     sign(driver_without_system_block(False) + cert(root, pk["pub"], b"store"), pub), OK, "p0s")
+case("driver_missing_permissions_block",
+     sign(driver_without_system_block(True) + cert(root, pk["pub"], b"store"), pub), BAD_HEADER, "p0")
 case("app_for_newer_os", sign(app(min_system="0.2.2"), root), NEEDS_SYSTEM)
 case("app_for_next_major", sign(app(min_system="1.0.0"), root), NEEDS_SYSTEM)
 case("app_unknown_permission", sign(app(block=lambda b: b[:8] + struct.pack("<I", 1 << 20) + b[12:]), root), NEEDS_SYSTEM)
@@ -211,11 +229,11 @@ def build_loader(output, api_include, signer=True):
 
 
 build_loader(exe, include)
-subprocess.run([exe] + cases, check=True)
+subprocess.run(RUNNER + [exe] + cases, check=True)
 # A firmware without a configured test signer refuses private tests.
 unconfigured_exe = os.path.join(tmp, "unconfigured_loader_test")
 build_loader(unconfigured_exe, include, signer=False)
-subprocess.run([unconfigured_exe, os.path.join(tmp, "unsigned.arc"), str(UNSIGNED)], check=True)
+subprocess.run(RUNNER + [unconfigured_exe, os.path.join(tmp, "unsigned.arc"), str(UNSIGNED)], check=True)
 
 # A newer OS with ABI 1.1 still runs a package built for 1.0: a minor only appends.
 future_include = Path(tmp) / "future-sdk"
@@ -227,4 +245,4 @@ assert new != old
 header.write_text(new)
 future_exe = os.path.join(tmp, "future_loader_test")
 build_loader(future_exe, future_include, signer=False)
-subprocess.run([future_exe, os.path.join(tmp, "root_signed.arc"), f"{OK}s"], check=True)
+subprocess.run(RUNNER + [future_exe, os.path.join(tmp, "root_signed.arc"), f"{OK}s"], check=True)

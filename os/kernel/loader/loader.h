@@ -57,8 +57,8 @@ struct Info {
   DriverFacts driver = {};       // a driver: what it provides and needs (driver_pick.h)
 };
 
-// The system app's own part of the manifest (system_app.h): what it may do. block: the manifest_size - sizeof(ArcManifest) bytes after ArcManifest; none for an
-// app published before permissions existed.
+// System apps and drivers must explicitly declare permissions (zero is valid).
+// `block` is the part of the signed manifest after ArcManifest (system_app.h).
 Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions);
 
 // May a module, as verified, use the system apps' privileged API (system_app.h)? Signed by

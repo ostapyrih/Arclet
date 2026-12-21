@@ -150,8 +150,12 @@ bool hasManifest(const ArcHeader &header, size_t size) {
 }
 bool checkManifest(ArcManifest &manifest) { return manifest.magic == ARC_MANIFEST_MAGIC; }
 uint32_t systemVersion() { return 0x000200; }  // the real one: loader_test
-Error checkSystem(const uint8_t *block, size_t size, uint32_t &) {  // the real one: loader_test
-  return size && block[0] ? Error::NeedsSystem : Error::None;
+Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions) {  // the real one: loader_test
+  if (size < sizeof(ArcSystemManifest)) return Error::BadHeader;
+  ArcSystemManifest manifest;
+  memcpy(&manifest, block, sizeof manifest);
+  permissions = manifest.permissions;
+  return manifest.permissions & ~uint32_t(ARC_PERM_ALL) ? Error::NeedsSystem : Error::None;
 }
 }  // namespace loader
 namespace caps {
@@ -281,6 +285,16 @@ static void testInstalledAbi() {
   segment.abi_minor = ARC_ABI_MINOR;
   memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
   library::scan();
+  assert(!library::find("store"));  // right ABI is insufficient without an explicit permissions block
+  header.manifest_size += sizeof(ArcSystemManifest);
+  header.segment_offset += sizeof(ArcSystemManifest);
+  file.assign(header.segment_offset + sizeof segment, 0);
+  memcpy(file.data() + header.manifest_offset, &manifest, sizeof manifest);
+  constexpr ArcSystemManifest permissions{ARC_SYSTEM_MANIFEST_MAGIC, sizeof(ArcSystemManifest), 0, 0, 0x000200};
+  memcpy(file.data(), &header, sizeof header);
+  memcpy(file.data() + header.manifest_offset + sizeof manifest, &permissions, sizeof permissions);
+  memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
+  library::scan();
   assert(library::find("store"));
 
   // Legacy/USB package with no art. Backfill is limited to installed games.
@@ -332,13 +346,13 @@ static void testBuiltinApp() {
   assert(library::find("panel") && library::find("panel")->builtin);
   const char *path = "/apps/panel.arc";
   constexpr size_t kBlock = sizeof(ArcSystemManifest);
-  for (bool fits : {true, false}) {
+  for (int block : {0, 1, 2}) {  // missing, valid, unsupported
     for (uint32_t version : {1u, 2u, 3u}) {  // built in: 2
       ArcHeader header{};
       header.magic = ARC_MAGIC;
   header.format_version = ARC_FORMAT_VERSION;
       header.manifest_offset = sizeof header;
-      header.manifest_size = sizeof(ArcManifest) + kBlock;
+      header.manifest_size = sizeof(ArcManifest) + (block ? kBlock : 0);
       header.segment_offset = header.manifest_offset + header.manifest_size;
       header.segment_count = 1;
       ArcManifest manifest{};
@@ -358,11 +372,15 @@ static void testBuiltinApp() {
       file.assign(header.segment_offset + sizeof segment, 0);
       memcpy(file.data(), &header, sizeof header);
       memcpy(file.data() + header.manifest_offset, &manifest, sizeof manifest);
-      file[header.manifest_offset + sizeof manifest] = !fits;
+      if (block) {
+        const ArcSystemManifest permissions{ARC_SYSTEM_MANIFEST_MAGIC, kBlock, 0,
+                                            block == 2 ? 1u << 31 : 0, 0x000200};
+        memcpy(file.data() + header.manifest_offset + sizeof manifest, &permissions, sizeof permissions);
+      }
       memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
       library::scan();
       const auto *g = library::find("panel");
-      const bool installed = fits && version >= 2;
+      const bool installed = block == 1 && version >= 2;
       assert(g && g->builtin == !installed && g->manifest.game_version == (installed ? version : 2));
     }
   }

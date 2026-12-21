@@ -414,13 +414,13 @@ int main() {
   std::puts("bridge: settings, files, the console's name and reset, checked by the kernel");
   {
     Host host;
-    together(bridge, host, ARC_PERM_LEGACY, [&] {
+    together(bridge, host, ARC_PERM_STORE | ARC_PERM_LAUNCH | ARC_PERM_WIFI | ARC_PERM_JAVA, [&] {
       for (int op = int(Op::SetLanguage); op <= int(Op::FactoryReset); ++op) assert(!bridge.call(Op(op), 1));
       assert(!bridge.prefs()->themes && bridge.info()->name.empty() && !bridge.files());
     });
     assert(host.log.empty());
   }
-  std::puts("bridge: an app from the catalog's early days gets none of it");
+  std::puts("bridge: an app without Settings permissions gets none of it");
   {
     // The main task stopped serving (HOME, closing): a waiting app comes back at once, and
     // what it had asked for is still done when the app is gone.

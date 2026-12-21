@@ -43,12 +43,9 @@ enum {
   ARC_PERM_ACCOUNT = 1u << 11, /* Arclet ID: sign in and out, requests from the web Store */
   ARC_PERM_SOCIAL = 1u << 12,  /* Arclet ID: friends and chat */
   ARC_PERM_ALL = (1u << 13) - 1,
-  /* Apps published before permissions existed: the Store and Java ME. Fixed. */
-  ARC_PERM_LEGACY = ARC_PERM_STORE | ARC_PERM_LAUNCH | ARC_PERM_WIFI | ARC_PERM_JAVA,
 };
 
-/* Follows ArcManifest inside the module's manifest (header.manifest_size covers both). An
-   OS from before this block skips it. */
+/* Required after ArcManifest for each system app and driver, even with zero permissions. */
 #define ARC_SYSTEM_MANIFEST_MAGIC 0x50535241u /* "ARSP" */
 typedef struct ArcSystemManifest {
   uint32_t magic;

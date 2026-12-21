@@ -167,10 +167,8 @@ void misfitText(const Fit &f, char *out, size_t size) {
 }
 
 Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions) {
-  permissions = ARC_PERM_LEGACY;
-  if (!size) return Error::None;
-  ArcSystemManifest m;
   permissions = 0;
+  ArcSystemManifest m;
   if (size < sizeof m) return Error::BadHeader;
   memcpy(&m, block, sizeof m);
   if (m.magic != ARC_SYSTEM_MANIFEST_MAGIC || m.size < sizeof m || m.size > size) return Error::BadHeader;

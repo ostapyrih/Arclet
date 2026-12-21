@@ -9,7 +9,8 @@ namespace arclet::store {
 inline std::string packageCapacity(const Entry &entry, hal::Fs &volume) {
   if (!entry.size) return "missing package size";
   if (entry.size > kSmallPackageMax) {
-    if (entry.system || entry.driver || entry.size > kNativeGameMax) return "package size unsupported";
+    if (entry.system || entry.driver) return "package size unsupported";
+    if (entry.size > kMaxSeekablePackageBytes) return "package exceeds file offset range";
     if (&volume != &volumes::disk(true)) return "requires SD";
   }
   return volumes::capacity(volume, entry.size);

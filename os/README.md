@@ -116,7 +116,7 @@ cd dist && python3 -m http.server 8000      # then on the console's serial: @htt
 
 The store is the [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) repository.
 Its CI signs the packages and publishes the version 1 catalog to GitHub Pages:
-`v1/index.json` pins a revision, under which `pages/<number>.json` contains up to eight
+`v1/index.json` (signed `schema: "arclet-store-v1"`) pins a revision, under which `pages/<number>.json` contains up to eight
 listing summaries, `games/<id>.json` contains one full game record, and `system.json`
 contains just system apps. Each document has a matching detached `.sig` from the
 project key or its certified Store publisher. The firmware limits the index to 1 KiB,
@@ -127,7 +127,10 @@ closing Store or dropping Wi-Fi releases the page. No catalog data is saved to f
 Installed games and saves still work offline. Installations, including those queued
 from the web, resolve a current signed record by game ID; package bytes are streamed to a
 temporary file, checked against size and SHA-512, then verified with the package
-signature before moving to games/ or apps/. Updates keep the existing location and saves.
+signature before moving to games/ or apps/. Store chooses the publication limit; firmware
+enforces the target's seekable file range and available space, including staging overhead.
+Native games above 15,999,999 bytes require SD; system/driver packages keep their
+15,999,999-byte limit. Updates keep the existing location and saves.
 
 Games that list `net` in `game.json` (requires or uses) and the hosts they talk to
 (`"net": {"hosts": [...]}`) get the online API: network state, time, HTTPS GET to those hosts

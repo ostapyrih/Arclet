@@ -9,6 +9,7 @@ import os
 import shutil
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,15 +27,32 @@ def names(mask, table):
     return [n for i, n in enumerate(table) if mask & (1 << i)]
 
 
+def read_at(stream, offset, size):
+    stream.seek(offset)
+    data = stream.read(size)
+    if len(data) != size:
+        sys.exit(f"arccatalog: {stream.name}: truncated .arc metadata")
+    return data
+
+
 def read_arc(path):
-    """The manifest and segment fields the catalog repeats."""
-    blob = Path(path).read_bytes()
-    magic, fmt, _, m_off, m_size, s_off, s_count, policy = struct.unpack_from(HEADER_FMT, blob)
+    """Read small manifest fields and hash the exact package with bounded memory."""
+    with Path(path).open("rb") as stream:
+        return arc_facts(path, stream)
+
+
+def arc_facts(path, stream):
+    file_size = os.fstat(stream.fileno()).st_size
+    magic, fmt, _, m_off, m_size, s_off, s_count, policy = struct.unpack(
+        HEADER_FMT, read_at(stream, 0, struct.calcsize(HEADER_FMT)))
     if magic != 0x304C4341:
         sys.exit(f"arccatalog: {path}: not an .arc module")
     if fmt != 1 or m_size < MANIFEST_SIZE:
         sys.exit(f"arccatalog: {path}: not an ABI 1.0 package; rebuild it")
-    raw = blob[m_off:m_off + MANIFEST_SIZE]
+    seg_size = struct.calcsize(SEGMENT_FMT)
+    if m_off + m_size > file_size or not 1 <= s_count <= 4 or s_off + s_count * seg_size > file_size:
+        sys.exit(f"arccatalog: {path}: invalid .arc manifest or segment bounds")
+    raw = read_at(stream, m_off, MANIFEST_SIZE)
     try:
         m = arclet_compat.parse_manifest(raw)
     except ValueError as e:
@@ -43,7 +61,7 @@ def read_arc(path):
     archs, abis = [], set()
     server = False
     for i in range(s_count):
-        arch, major, minor = struct.unpack_from(SEGMENT_FMT, blob, s_off + i * struct.calcsize(SEGMENT_FMT))[:3]
+        arch, major, minor = struct.unpack(SEGMENT_FMT, read_at(stream, s_off + i * seg_size, seg_size))[:3]
         if arch == 128:
             server = True
             continue
@@ -59,6 +77,10 @@ def read_arc(path):
             sys.exit(f"invalid sessions header in {path}")
         extra["sessions"] = dict(max_players=capacity, player_create=bool(policy & 1),
                                  relay=bool(policy & 2), wasm=server)
+    stream.seek(0)
+    digest = hashlib.sha512()
+    for chunk in iter(lambda: stream.read(256 * 1024), b""):
+        digest.update(chunk)
     return {
         **extra,
         "id": m["id"], "version": ".".join(map(str, m["version"])),
@@ -70,9 +92,9 @@ def read_arc(path):
         "requires": {k: v for k, v in m["requires"].items() if v},
         "interfaces": sorted(name for name, (_, req) in m["interfaces"].items() if req),
         "permissions": m["permissions"], "ram": m["ram"], "net_hosts": m["net_hosts"],
-        "size": len(blob), "sha512": hashlib.sha512(blob).hexdigest(), "blob": blob,
+        "size": file_size, "sha512": digest.hexdigest(),
         **({"kind": "system"} if m["kind"] == "system" else {}),
-        **({"kind": "driver", "driver": driver_facts(path, blob, m_off, m_size)} if m["kind"] == "driver" else {}),
+        **({"kind": "driver", "driver": driver_facts(path, stream, m_off, m_size)} if m["kind"] == "driver" else {}),
     }
 
 
@@ -80,15 +102,15 @@ DRIVER_PROVIDES = {1: "render3d"}
 HARDWARE = ["color-display", "mono-display", "psram", "sd", "speaker", "piezo", "wifi", "gamepad"]
 
 
-def driver_facts(path, blob, m_off, m_size):
+def driver_facts(path, stream, m_off, m_size):
     """A driver's ArcDriverManifest, after its ArcSystemManifest: what the Store picks it by."""
     at = m_off + MANIFEST_SIZE
     end = m_off + m_size
-    system_size = struct.unpack_from("<H", blob, at + 4)[0] if at + 8 <= end else 0
+    system_size = struct.unpack("<H", read_at(stream, at + 4, 2))[0] if at + 8 <= end else 0
     at += system_size
     if not system_size or at + 16 > end:
         sys.exit(f"arccatalog: {path}: a driver without its driver block")
-    magic, size, provides, version, hardware, priority, _ = struct.unpack_from("<IHBBIHH", blob, at)
+    magic, size, provides, version, hardware, priority, _ = struct.unpack("<IHBBIHH", read_at(stream, at, 16))
     if magic != 0x56524441 or size < 16 or provides not in DRIVER_PROVIDES or not version:
         sys.exit(f"arccatalog: {path}: invalid driver block")
     if hardware & ~((1 << len(HARDWARE)) - 1):
@@ -119,18 +141,31 @@ def encode_icon(source):
                  for r, g, b in zip(raw[0::3], raw[1::3], raw[2::3]))
 
 
+def stage_arc(source, games, expected_id, variant=None, parent=None):
+    """Stage a stable snapshot before reading the metadata or calculating the hash."""
+    with tempfile.TemporaryDirectory(dir=games) as work:
+        snapshot = Path(work) / "package.arc"
+        shutil.copyfile(source, snapshot)
+        arc = read_arc(snapshot)
+        if arc["version"] == "0.0.0":
+            sys.exit(f'arccatalog: {source}: set "version" in game.json (the store needs one to offer updates)')
+        if arc["id"] != expected_id:
+            sys.exit(f"arccatalog: {source}: game.json says {expected_id}, the module says {arc['id']}")
+        if variant and (arc["arch"] != [variant] or any(arc[k] != parent[k] for k in ("id", "version", "abi"))):
+            sys.exit(f"arccatalog: inconsistent {variant} module for {expected_id}")
+        suffix = "." + variant + ".arc" if variant else ".arc"
+        name = f"{arc['id']}-{arc['version']}{suffix}"
+        snapshot.replace(games / name)
+        return arc, name
+
+
 def entry(game_dir, arc_path, base_url, out):
     meta = json.loads((Path(game_dir)/"game.json").read_text(encoding="utf-8"))
     arc_path = arc_path or os.path.join(ROOT, "build", "games", meta["id"] + ".arc")
-    arc = read_arc(arc_path)
-    if arc["version"] == "0.0.0":
-        sys.exit(f"arccatalog: {game_dir}: set \"version\" in game.json (the store needs one to offer updates)")
-    if arc["id"] != meta["id"]:
-        sys.exit(f"arccatalog: {game_dir}: game.json says {meta['id']}, the module says {arc['id']}")
+    games = Path(out) / "games"
+    games.mkdir(parents=True, exist_ok=True)
+    arc, fname = stage_arc(arc_path, games, meta["id"])
     name = meta.get("name", {})
-    fname = f"{arc['id']}-{arc['version']}.arc"
-    os.makedirs(os.path.join(out, "games"), exist_ok=True)
-    (Path(out)/"games"/fname).write_bytes(arc.pop("blob"))
     e = {"id": arc["id"], "version": arc["version"],
          "name": {"en": name.get("en", arc["id"]), "uk": name.get("uk", name.get("en", arc["id"]))},
          "description": meta.get("description", {}), "author": arc["author"] or meta.get("author", ""),
@@ -177,11 +212,7 @@ def entry(game_dir, arc_path, base_url, out):
         e["downloads"] = {}
         for arch_name in arc["arch"]:
             suffix = "." + arch_name + ".arc"
-            part = read_arc(os.path.splitext(arc_path)[0] + suffix)
-            if part["arch"] != [arch_name] or any(part[k] != arc[k] for k in ("id", "version", "abi")):
-                sys.exit(f"arccatalog: inconsistent {arch_name} module for {arc['id']}")
-            name = fname[:-4] + suffix
-            open(os.path.join(out, "games", name), "wb").write(part["blob"])
+            part, _ = stage_arc(os.path.splitext(arc_path)[0] + suffix, games, arc["id"], arch_name, arc)
             e["downloads"][arch_name] = {"url": e["url"][:-4] + suffix, "size": part["size"], "sha512": part["sha512"]}
     return e
 

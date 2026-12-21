@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the actual signed Store installer with a file-backed 128 MiB native game."""
+"""Exercise the actual signed Store installer with a file-backed native game above the retired 128 MiB cut-off."""
 from pathlib import Path
 import hashlib
 import json
@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / "os/tools"))
 import arcpack
 import ed25519
 
-CAP = 128 * 1024 * 1024
+PAYLOAD = 128 * 1024 * 1024 + 1
+MAX_FILE = (1 << 31) - 1
 SMALL = 15_999_999
 
 
@@ -77,7 +78,25 @@ def run(tmp):
         assert (tmp / name).stat().st_size == wanted
         return good.hexdigest(), hasher.hexdigest()
 
-    digest, invalid_signature_digest = native("native.arc", CAP)
+    digest, invalid_signature_digest = native("native.arc", PAYLOAD)
+    # Stage the same actual >128 MiB package through the writer's OS helper,
+    # also too large to buffer in this independently constrained process.
+    staged = subprocess.check_output([sys.executable, "-B", "-c", """
+import json
+from pathlib import Path
+import sys
+import arccatalog
+if sys.platform == "linux":
+    import resource
+    cap = 32 * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+tmp = Path(sys.argv[1])
+print(json.dumps(arccatalog.entry(tmp, tmp / "native.arc", "https://fixture.invalid", tmp / "publisher")))
+""", tmp], cwd=ROOT, env=dict(os.environ, PYTHONPATH=str(ROOT/"os/tools")), text=True)
+    staged = json.loads(staged)
+    assert staged["size"] == PAYLOAD and staged["sha512"] == digest
+    assert staged["url"] == "https://fixture.invalid/games/big-0.1.0.arc" and "blob" not in staged
+    print(f"PASS publisher staged signed native game: {staged['size']} bytes", flush=True)
     bad_resource_digest, _ = native("bad-resource.arc", 4096, True)
     rev = "a" * 64
     def signed(name, data, fmt=1):
@@ -86,27 +105,30 @@ def run(tmp):
         (tmp / f"{name}.json.sig").write_bytes(cert + sighead + ed25519.sign(leaf, raw))
 
     entry = dict(id="big", abi=".".join(map(str, abi)), version="0.1.0",
-                 arch=["esp32"], manifest=manifest.hex(), size=CAP)
-    download = dict(url="https://fixture.invalid/package.arc", sha512=digest)
+                 arch=["esp32"], manifest=manifest.hex(), size=PAYLOAD)
+    download = dict(url=staged["url"], sha512=digest)
     game = dict(entry, **download)
     index = dict(date="2026-12-20", total=1, pages=1)
-    signed("index", dict(index, max_game_package_bytes=CAP))
+    schema = {"schema": "arclet-store-v1"}
+    signed("index", dict(index, **schema))
     signed("old-v1-index", index)
-    signed("old-v2-index", dict(index, max_game_package_bytes=CAP), fmt=2)
-    signed("float-cap", dict(index, max_game_package_bytes=float(CAP)))
-    signed("wrong-cap", dict(index, max_game_package_bytes=CAP+1))
-    signed("non-integer-cap", dict(index, max_game_package_bytes=str(CAP)))
+    signed("capped-v1-index", dict(index, max_game_package_bytes=128 * 1024 * 1024))
+    signed("old-v2-index", dict(index, **schema), fmt=2)
+    signed("wrong-schema", dict(index, schema="another-store-v1"))
+    signed("non-text-schema", dict(index, schema=True))
     signed("page", dict(page=1, games=[entry]))
-    signed("page-over", dict(page=1, games=[dict(entry, size=CAP+1)]))
+    signed("page-limit", dict(page=1, games=[dict(entry, size=MAX_FILE)]))
+    signed("page-over", dict(page=1, games=[dict(entry, size=MAX_FILE+1)]))
     signed("old-v2-page", dict(page=1, games=[entry]), fmt=2)
     signed("old-v2-detail", dict(game=game), fmt=2)
     signed("detail", dict(game=game))
-    signed("detail-over", dict(game=dict(game, size=CAP+1)))
-    signed("detail-fraction", dict(game=dict(game, size=1024.5)))
+    for label, size in (("limit", MAX_FILE), ("over", MAX_FILE+1), ("overflow", 1 << 32),
+                        ("fraction", 1024.5), ("negative", -1), ("zero", 0), ("string", "1024")):
+        signed("detail-"+label, dict(game=dict(game, size=size)))
     signed("bad-sig", dict(game=dict(game, sha512=invalid_signature_digest)))
     signed("bad-resource", dict(game=dict(game, size=4096, sha512=bad_resource_digest)))
     signed("detail-kind", dict(game=dict(game, kind="driver")))
-    for name, size in (("arch-ok", CAP), ("arch-over", CAP+1)):
+    for name, size in (("arch-ok", PAYLOAD), ("arch-limit", MAX_FILE), ("arch-over", MAX_FILE+1)):
         signed(name, dict(game=dict(game, size=1024, downloads={"esp32": dict(download, size=size)})))
     for kind in ("system", "driver"):
         extra = {"driver": dict(provides="render3d", priority=1, version=1)} if kind == "driver" else {}
@@ -115,6 +137,9 @@ def run(tmp):
         module = dict(game, kind=kind, manifest=manifest.hex(), size=SMALL, **extra)
         signed(kind, dict(games=[module]))
         signed(kind+"-over", dict(games=[dict(module, size=SMALL+1)]))
+        signed(kind+"-variant-over", dict(games=[
+            dict(module, downloads={"esp32": dict(download, size=SMALL+1)})
+        ]))
 
     exe = tmp / "store-download"
     kernel = Path("os/kernel")

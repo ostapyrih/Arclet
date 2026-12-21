@@ -118,7 +118,7 @@ bool entry(const json::Value &g, uint8_t arch, Entry &e, bool summary) {
   e.driver = g["kind"].asString() == "driver";
   const uint8_t expectedKind = e.system ? ARC_KIND_SYSTEM : e.driver ? ARC_KIND_DRIVER : ARC_KIND_GAME;
   ok &= e.manifest.kind == expectedKind;
-  const uint32_t max = expectedKind == ARC_KIND_GAME ? kNativeGameMax : kSmallPackageMax;
+  const uint32_t max = expectedKind == ARC_KIND_GAME ? kMaxSeekablePackageBytes : kSmallPackageMax;
   if (e.driver) {  // an unknown interface or hardware name: a driver for a newer OS, skipped
     const json::Value &d = g["driver"];
     for (const auto &p : kProvides)
@@ -184,8 +184,7 @@ Check parseIndex(const std::string &text, const std::vector<uint8_t> &sig, Index
   const auto status = signedProjection(text, sig, 1024, root, signer);
   if (status != Check::Ok) return status;
   Index index;
-  uint32_t declaredMax;
-  if (!boundedInt(root["max_game_package_bytes"], kNativeGameMax, kNativeGameMax, declaredMax)) return Check::BadCatalog;
+  if (root["schema"].asString() != "arclet-store-v1") return Check::BadCatalog;
   index.revision = root["revision"].asString();
   uint8_t digest[32];
   for (const char c : index.revision)

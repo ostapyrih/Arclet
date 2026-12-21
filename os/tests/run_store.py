@@ -144,7 +144,7 @@ summary = {k:v for k,v in bounce.items() if k not in ("url", "sha512", "download
 system = absolute(next(g for g in entries if g["id"] == "store"))
 driver_out = os.path.join(tmp, "drivers")
 driver = absolute(arccatalog.prepare_entries(driver_out, [DRIVER])[0])
-fixtures = {"index": dict(v1, pages=1, total=3, date="2026-12-12", max_game_package_bytes=134217728),
+fixtures = {"index": dict(v1, pages=1, total=3, date="2026-12-12", schema="arclet-store-v1"),
             "page": dict(v1, page=1, games=[{k:v for k,v in g.items() if k not in ("url","downloads","sha512")}
                                             for g in entries if g.get("kind") != "system"]),
             "wrong": dict(v1, revision="b"*64, page=1, games=[summary]),

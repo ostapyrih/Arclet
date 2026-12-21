@@ -11,15 +11,15 @@ static fs::path fixtures;
 static uint32_t gets = 0, catalogRequests = 0;
 static std::string configuredCatalog;
 static bool checkPriority=false, checkAuto=false, interrupted=false;
-enum class Reply { Good, Truncated, Corrupted, Untrusted, BadResource, RenameError, CardRemoved, BadIndex, WrongVersion };
+enum class Reply { Good, Truncated, Excess, Corrupted, Untrusted, BadResource, RenameError, CardRemoved, BadIndex, WrongVersion };
 static Reply reply;
 constexpr const char *kPath = "/games/big.arc";
-constexpr uint32_t kMax = store::kNativeGameMax;
+constexpr uint32_t kPayload = 128u * 1024 * 1024 + 1;
 
 class Disk final : public hal::Fs {
  public:
   bool online = true;
-  uint64_t free = 2ull*kMax + 8192;
+  uint64_t free = 2ull*kPayload + 8192;
   fs::path root;
   fs::path file(const char *p) { return root / (p + 1); }
   bool mounted() override { return online; }
@@ -35,7 +35,7 @@ class Disk final : public hal::Fs {
   FILE *openRead(const char *p) override { return online ? fopen(file(p).c_str(), "rb") : nullptr; }
   bool writeStreamAtomic(const char *, size_t, Source, void *) override { return false; }
   bool renameFile(const char *from, const char *to) override {
-    if (fs::file_size(file(from))==kMax) assert(network::status().job_progress==99);
+    if (fs::file_size(file(from))==kPayload) assert(network::status().job_progress==99);
     if (reply == Reply::RenameError) return false;
     fs::rename(file(from), file(to));
     return true;
@@ -89,8 +89,8 @@ bool timeValid() { return true; }
 void timeSync() {}
 int httpGet(const char *url, Sink sink, void *user, int32_t *, bool) {
   ++gets;
-  assert(strstr(url, "package.arc") != nullptr);
-  const char *file = reply == Reply::BadResource ? "bad-resource.arc" : "native.arc";
+  assert(strstr(url, "/games/big-0.1.0.arc") != nullptr);
+  const char *file = reply == Reply::BadResource ? "bad-resource.arc" : "publisher/games/big-0.1.0.arc";
   auto *f = fopen((fixtures / file).c_str(),"rb");
   assert(f);
   uint8_t bytes[2048];
@@ -99,13 +99,18 @@ int httpGet(const char *url, Sink sink, void *user, int32_t *, bool) {
     if (reply == Reply::Truncated && sent >= 4096) { fclose(f); return -5; }
     // Same transport fault, two catalog fixtures: either checksum mismatch or
     // checksum matches these bytes and the real package verifier rejects them.
-    if ((reply == Reply::Corrupted || reply == Reply::Untrusted) && n == 2048 && sent+n == kMax)
+    if ((reply == Reply::Corrupted || reply == Reply::Untrusted) && sent+n == kPayload)
       bytes[n-1] ^= 1;
     sent += n;
     if (!sink(user,bytes,n)) { fclose(f); return -6; }
   }
   fclose(f);
-  if (sent==kMax) assert(network::status().job_progress==80);
+  if (sent==kPayload) assert(network::status().job_progress==80);
+  const uint8_t extra = 0;
+  if (reply == Reply::Excess) {
+    assert(!sink(user,&extra,1));
+    return -6;
+  }
   return 200;
 }
 static std::string fixture(const char *name) {
@@ -117,7 +122,7 @@ GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second) {
   assert(strstr(first.url, "/v1/") != nullptr);
   ++catalogRequests;
   const bool index=strstr(first.url,"index.json") != nullptr;
-  std::string type = index ? (reply == Reply::WrongVersion ? "old-v1-index" : "index") :
+  std::string type = index ? (reply == Reply::WrongVersion ? "capped-v1-index" : "index") :
                      reply == Reply::Untrusted ? "bad-sig" :
                      reply == Reply::BadResource ? "bad-resource" : "detail";
   auto a=fixture((type+".json").c_str());
@@ -205,7 +210,7 @@ static void checkPlaceholder(Disk &volume) {
 int main(int argc, char **argv) {
   assert(argc==2);
 #if defined(__linux__)
-  // Applies after exec: the signed 128 MiB package cannot fit in process memory.
+  // Applies after exec: the signed package cannot fit in process memory.
   constexpr rlim_t cap=32u*1024*1024;
   rlimit budget{cap,cap};
   assert(!setrlimit(RLIMIT_AS,&budget));
@@ -227,7 +232,7 @@ int main(int argc, char **argv) {
   store::Index idx;
   using Check=store::Check;
   assert(store::parseIndex(read("index.json"),sig("index"),idx)==Check::Ok);
-  for (const std::string name : {"old-v1-index", "old-v2-index", "wrong-cap", "float-cap", "non-integer-cap"}) {
+  for (const std::string name : {"old-v1-index", "capped-v1-index", "old-v2-index", "wrong-schema", "non-text-schema"}) {
     store::Index rejected;
     assert(store::parseIndex(read((name+".json").c_str()),sig(name),rejected)==Check::BadCatalog);
     assert(rejected.revision.empty());
@@ -236,26 +241,44 @@ int main(int argc, char **argv) {
   store::Entry wrongDetail;
   assert(store::parsePage(read("old-v2-page.json"),sig("old-v2-page"),idx,1,wrongPage,1)==Check::BadCatalog);
   assert(store::parseDetail(read("old-v2-detail.json"),sig("old-v2-detail"),idx,"big",wrongDetail,1)==Check::BadCatalog);
-  for (auto good : {true,false}) {
-    const std::string name=good ? "page" : "page-over";
+  for (const std::string name : {"page", "page-limit", "page-over"}) {
+    const bool good=name!="page-over";
     store::Catalog cat;
     assert(store::parsePage(read((name+".json").c_str()),sig(name),idx,1,cat,1)==(good?Check::Ok:Check::BadCatalog));
-    if(good) assert(cat.games[0].size==kMax);
+    if(good) assert(cat.games[0].size==(name=="page" ? kPayload : INT32_MAX));
   }
-  for(const std::string name : {"detail","detail-over","detail-fraction","detail-kind","arch-ok","arch-over"}) {
-    const bool good=name=="detail" || name=="arch-ok";
+  for(const std::string name : {"detail","detail-limit","detail-over","detail-overflow","detail-fraction",
+                                "detail-negative","detail-zero","detail-string","detail-kind",
+                                "arch-ok","arch-limit","arch-over"}) {
+    const bool good=name=="detail" || name=="arch-ok" || name=="detail-limit" || name=="arch-limit";
     store::Entry e;
     assert(store::parseDetail(read((name+".json").c_str()),sig(name),idx,"big",e,1)==(good?Check::Ok:Check::BadCatalog));
-    if(good) assert(e.size==kMax);
+    if(good) assert(e.size==(name=="detail" || name=="arch-ok" ? kPayload : INT32_MAX));
   }
   for(const std::string kind : {"system","driver"}) {
-    for(bool good : {true,false}) {
-      const std::string name=kind+(good?"":"-over");
+    for(const std::string suffix : {"", "-over", "-variant-over"}) {
+      const bool good=suffix.empty();
+      const std::string name=kind+suffix;
       store::Catalog c;
       assert(store::parseSystem(read((name+".json").c_str()),sig(name),idx,c,1)==(good?Check::Ok:Check::BadCatalog));
       if(good) assert(c.games[0].size==store::kSmallPackageMax);
     }
   }
+  // Check storage values independently from the JSON cap, with a large
+  // enough SD volume that capacity can reach the signed offset boundary.
+  store::Entry maxFile;
+  maxFile.size=INT32_MAX;
+  sd.free=uint64_t(INT32_MAX)+8191;
+  assert(store::packageCapacity(maxFile,sd)=="need:1");
+  ++sd.free;
+  assert(store::packageCapacity(maxFile,sd).empty());
+  ++maxFile.size;
+  assert(store::packageCapacity(maxFile,sd)=="package exceeds file offset range");
+  maxFile.size=store::kSmallPackageMax+1;
+  maxFile.system=true;
+  assert(store::packageCapacity(maxFile,sd)=="package size unsupported");
+  maxFile.system=false; maxFile.driver=true;
+  assert(store::packageCapacity(maxFile,sd)=="package size unsupported");
   assert(network::storeUrl().find("/v1/index.json")!=std::string::npos);
   for (const char *oldUrl : {"https://fixture.invalid/v2/index.json", "https://fixture.invalid/catalog.json"}) {
     network::setStoreUrl(oldUrl);
@@ -286,9 +309,9 @@ int main(int argc, char **argv) {
   sd.online=false;
   run(Dest::SD,Reply::Good,"SD unavailable",false);
   sd.online=true;
-  sd.free=kMax+8191;
+  sd.free=kPayload+8191;
   run(Dest::SD,Reply::Good,"need:1",false);
-  sd.free=kMax+8192; // exact reserve threshold
+  sd.free=kPayload+8192; // exact reserve threshold
   placeholder(internal);
   assert(volumes::setGamePolicy(volumes::GamePolicy::SD));
   run(Dest::DeviceDefault,Reply::Good,"requires SD",false);
@@ -300,7 +323,9 @@ int main(int argc, char **argv) {
   sd.online=true;
   assert(!sd.exists(network::kGameStage));
   checkPlaceholder(sd);
-  run(Dest::SD,Reply::Truncated,"download: -5, 4096 of 134217728",true);
+  const std::string total=std::to_string(kPayload);
+  run(Dest::SD,Reply::Truncated,("download: -5, 4096 of "+total).c_str(),true);
+  run(Dest::SD,Reply::Excess,("download: -6, "+total+" of "+total).c_str(),true);
   run(Dest::SD,Reply::Corrupted,"the download does not match the catalog (SHA-512)",true);
   run(Dest::SD,Reply::Untrusted,"signature does not match (damaged or modified)",true);
   run(Dest::SD,Reply::BadResource,"bad header",true);
@@ -327,13 +352,13 @@ int main(int argc, char **argv) {
   puts("PASS automatic OTA check yields mid-request, Store publishes first; auto check remains pending");
   puts("PASS blocked Arclet API yields; queued Store Install reaches verified SD publish via real worker");
 
-  assert(!internal.exists(kPath) && fs::file_size(sd.file(kPath))==kMax);
+  assert(!internal.exists(kPath) && fs::file_size(sd.file(kPath))==kPayload);
 
-  // The actual file loader seeks over the 128 MiB package and only allocates
+  // The actual file loader seeks over the large package and only allocates
   // executable text and mutable data. Read both edges of the file-backed assets.
   auto *file=sd.openRead(kPath);
   loader::Module m;
-  assert(file && loader::loadNativeFile(file,kMax,caps::console(),m)==loader::Error::None);
+  assert(file && loader::loadNativeFile(file,kPayload,caps::console(),m)==loader::Error::None);
   assert(m.info.segment.text_size==8 && m.info.flash.resource_size>127u*1024*1024);
   char bytes[8]{};
   const auto end=m.info.flash.resource_size;
@@ -351,5 +376,5 @@ int main(int argc, char **argv) {
     if (line.rfind("VmHWM:",0)==0) { printf("host installer/loader %s (32 MiB address-space cap)\n",line.c_str()); break; }
   }
 #endif
-  printf("PASS signed native Store: exact %u bytes, signed single v1, no downgrade, SD only, bounded assets, boundary/preflight/cleanup/upgrade\n",kMax);
+  printf("PASS signed native Store: exact %u bytes, signed single v1, no downgrade, SD only, bounded assets, boundary/preflight/cleanup/upgrade\n",kPayload);
 }

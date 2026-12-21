@@ -1097,6 +1097,8 @@ void step() {
 }
 
 void task(void *) {
+  // Created below the system loop so that the radio waits until the boot has finished.
+  hal::taskSetSelfPriority(hal::kPrioNetwork);
   for (;;) {
 #if defined(ARCLET_STUDIO_S3)
     const bool pending = g_install_trace_pending.load(std::memory_order_acquire);
@@ -1340,7 +1342,7 @@ bool begin() {
   g_step_lock = hal::mutexNew();
   g_st.ssid = configuredNetwork();
   g_st.saved = !g_st.ssid.empty();
-  const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, hal::kPrioNetwork, hal::kCoreSystem);
+  const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
   netdiag::event("boot", "network_ready", 0, ready ? 0 : -1);
   return ready;
 }

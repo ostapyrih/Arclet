@@ -89,7 +89,7 @@ class FirmwareHost : public launcher::LauncherHost {
   std::mutex usage_mutex_, card_mutex_;
   hal::Fs::Usage storage_usage_, card_usage_;
   bool usage_running_ = false, usage_requested_ = false, usage_ready_ = false;
-  bool card_offer_shown_ = false;
+  bool card_offer_shown_ = false, storage_offer_shown_ = false;
 
   static void measureStorage(void *arg) {
     auto &host = *static_cast<FirmwareHost *>(arg);

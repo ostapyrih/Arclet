@@ -17,7 +17,7 @@ static const BoardDesc kBoard = {
   .display = DisplayKind::ILI9341_SPI,
   .i2c = {},
   .spi = {.sclk = 12, .mosi = 11, .cs = 10, .dc = 13, .rst = 14, .backlight = 21,
-          .width = 320, .height = 240, .hz = 80000000,  // v0.5 has no TE line: a fast frame tears less
+          .width = 320, .height = 240, .hz = 40000000,
           // With MV set, MY controls the horizontal direction in landscape and MX the
           // vertical one (flipped again in software by flip_frame_y). v0.5 showed the
           // picture mirrored left to right with MY set.

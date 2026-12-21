@@ -1340,7 +1340,7 @@ bool begin() {
   g_step_lock = hal::mutexNew();
   g_st.ssid = configuredNetwork();
   g_st.saved = !g_st.ssid.empty();
-  const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);
+  const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, hal::kPrioNetwork, hal::kCoreSystem);
   netdiag::event("boot", "network_ready", 0, ready ? 0 : -1);
   return ready;
 }

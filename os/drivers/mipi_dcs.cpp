@@ -10,10 +10,22 @@ namespace {
 enum : uint8_t { SWRESET = 0x01, SLPOUT = 0x11, INVOFF = 0x20, INVON = 0x21, DISPOFF = 0x28, DISPON = 0x29,
                  CASET = 0x2A, RASET = 0x2B, RAMWR = 0x2C, MADCTL = 0x36, COLMOD = 0x3A };
 
-uint32_t hashBand(const uint16_t *p, int n) {  // FNV-1a over the band's pixels
+// Swaps the band's pixels to the panel's big-endian order and hashes them (FNV-1a).
+uint32_t finishBand(uint16_t *p, int n) {
   uint32_t h = 2166136261u;
-  for (int i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+  for (int i = 0; i < n; i++) {
+    const uint32_t c = p[i];
+    p[i] = uint16_t((c >> 8) | (c << 8));
+    h = (h ^ c) * 16777619u;
+  }
   return h;
+}
+
+// After a frame that took `busy_us` of processor time and `idle_us` of waiting for the
+// panel: how long to sleep so that the tasks below this one get a fifth of the core.
+uint32_t restMs(uint32_t busy_us, uint32_t idle_us) {
+  const uint32_t share = busy_us / 4;
+  return share > idle_us ? (share - idle_us + 999) / 1000 : 0;
 }
 }  // namespace
 
@@ -72,7 +84,10 @@ void MipiDcs::render(const Job &j) {
   bool complete = true;
   for (int band = 0; band * kBandRows < h; band++) {
     const int y0 = band * kBandRows, rows = (h - y0) < kBandRows ? h - y0 : kBandRows;
+    const uint32_t waiting = hal::micros();
     hal::semTake(dma_free_, hal::kForever);  // a free line buffer
+    const uint32_t started = hal::micros();
+    idle_us_ += started - waiting;
     uint16_t *dst = line_[next_line_];
     for (int r = 0; r < rows; r++) {
       const int y = y0 + r;
@@ -85,9 +100,9 @@ void MipiDcs::render(const Job &j) {
         const int s = engine::frameScale(j.frame, w, h);
         engine::frameRowRgb565(j.frame, source_y, w, h, s, border_, row);
       }
-      for (int x = 0; x < w; x++) row[x] = uint16_t((row[x] >> 8) | (row[x] << 8));  // panel wants big-endian
     }
-    const uint32_t hh = hashBand(dst, rows * w);
+    const uint32_t hh = finishBand(dst, rows * w);
+    busy_us_ += hal::micros() - started;
     if (capture) diagnostics::captureBytes(reinterpret_cast<const uint8_t *>(dst), rows * w * 2);
     if (hash_valid_ && band < kMaxBands && band_hash_[band] == hh) {
       hal::semGive(dma_free_);  // unchanged: nothing to send
@@ -115,6 +130,7 @@ void MipiDcs::loop() {
     hal::semTake(ready_, hal::kForever);
     const bool profile = diagnostics::profiling();
     const uint32_t start = profile ? hal::micros() : 0;
+    busy_us_ = idle_us_ = 0;
     render(work_);
     if (!panel_on_) {
       cmd(DISPON);  // the command waits for the initial pixel transfers to finish
@@ -123,6 +139,9 @@ void MipiDcs::loop() {
     }
     if (profile && diagnostics::profiling()) diagnostics::frameRendered(start);
     hal::semGive(slot_free_);
+    // Unchanged bands never wait for the panel. Without a pause a screen redrawn at 60 FPS
+    // holds the core, and Wi-Fi and downloads on it stand still.
+    if (const uint32_t rest = restMs(busy_us_, idle_us_)) hal::delayMs(rest);
   }
 }
 

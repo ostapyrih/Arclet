@@ -254,8 +254,15 @@ void rowWithoutEffects(const FrameRef &f, int out_y, int out_w, int out_h, int s
     std::fill_n(row, out_w, border);
     if (y >= 0 && y < h) {
       const int sy = y * f.h / h, stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
-      for (int x = 0; x < w; x++)
-        row[left + x] = f.palette[get(f.pixels, stride, f.bpp, block(x * f.w / w, n), block(sy, n))];
+      const uint8_t *src = f.pixels + block(sy, n) * stride;
+      // sx = x * f.w / w, stepped without a division per pixel.
+      const int whole = f.w / w, part = f.w % w;
+      for (int x = 0, sx = 0, rest = 0; x < w; x++) {
+        const int px = block(sx, n);
+        row[left + x] = f.palette[f.bpp == 8 ? src[px] : (px & 1) ? src[px >> 1] & 15 : src[px >> 1] >> 4];
+        sx += whole;
+        if ((rest += part) >= w) { rest -= w; sx++; }
+      }
     }
     return;
   }
@@ -265,10 +272,20 @@ void rowWithoutEffects(const FrameRef &f, int out_y, int out_w, int out_h, int s
   const int y = sy / scale, stride = f.bpp == 8 ? f.w : (f.w + 1) / 2;
   int x = 0;
   for (; x < ox; x++) row[x] = border;
-  for (int i = 0; i < f.w; i++) {
-    const uint16_t c = f.palette[get(f.pixels, stride, f.bpp, block(i, n), block(y, n))];
-    for (int k = 0; k < scale; k++) row[x++] = c;
+  // Runs for every panel pixel of every frame on the core shared with the radio: no calls
+  // or divisions here (the size-optimised build does not inline get()).
+  const uint8_t *src = f.pixels + block(y, n) * stride;
+  uint16_t *out = row + x;
+  if (n <= 1 && f.bpp == 8 && scale == 1) {
+    for (int i = 0; i < f.w; i++) *out++ = f.palette[src[i]];
+  } else {
+    for (int i = 0; i < f.w; i++) {
+      const int px = block(i, n);
+      const uint16_t c = f.palette[f.bpp == 8 ? src[px] : (px & 1) ? src[px >> 1] & 15 : src[px >> 1] >> 4];
+      for (int k = 0; k < scale; k++) *out++ = c;
+    }
   }
+  x += f.w * scale;
   for (; x < out_w; x++) row[x] = border;
 }
 }  // namespace

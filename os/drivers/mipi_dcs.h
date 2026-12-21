@@ -67,6 +67,7 @@ class MipiDcs : public hal::DisplayDevice {
   // FIFO completion makes the next unused slot the oldest when both are
   // busy. Keep the cursor across frames: an odd final band may still be live.
   uint8_t next_line_ = 0;
+  uint32_t busy_us_ = 0, idle_us_ = 0;  // of the frame being rendered
   uint8_t brightness_ = 255;
 };
 

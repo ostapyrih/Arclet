@@ -18,6 +18,7 @@ uint16_t color(int x, int y, bool isMono) {
 }
 struct Idle {};
 bool lit;
+uint32_t clock_us, row_us, slept_ms;
 }  // namespace
 
 namespace arclet::hal {
@@ -54,8 +55,8 @@ Task *taskSpawn(const char *, TaskFn fn, void *arg, uint32_t, int, int) {
 }
 void gpioOutput(int, bool) {}
 void gpioWrite(int, bool) {}
-void delayMs(uint32_t) {}
-uint32_t micros() { return 0; }
+void delayMs(uint32_t ms) { slept_ms += ms; }
+uint32_t micros() { return clock_us; }
 bool backlightPwmBegin(int, uint32_t) { return true; }
 void backlightPwmWrite(uint8_t v) { lit = v != 0; }
 }  // namespace arclet::hal
@@ -74,6 +75,7 @@ void monoRowRgb565(const uint8_t *, int y, int w, int, int, uint16_t, uint16_t, 
   for (int x = 0; x < w; ++x) row[x] = color(x, y, true);
 }
 void frameRowRgb565(const FrameRef &, int y, int w, int, int, uint16_t, uint16_t *row) {
+  clock_us += row_us;
   for (int x = 0; x < w; ++x) row[x] = color(x, y, false);
 }
 }  // namespace arclet::engine
@@ -156,6 +158,14 @@ int main() {
   ++changes[0]; ++changes[8]; ++changes[16];
   present(3);
   present(0);
+  // Even a static screen leaves a fifth of the core to the network task.
+  slept_ms = 0;
+  present(0);
+  assert(slept_ms == 0);  // the mock clock stood still
+  row_us = 100;           // 24 ms per frame
+  present(0);
+  assert(slept_ms == 6);
+  row_us = 0;
   for (int op = 0x2a; op <= 0x2c; ++op) {
     ++changes[H - 1];
     panel.fail = op;

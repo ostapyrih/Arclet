@@ -31,7 +31,8 @@ inline const char *selectInstall(Type type, const std::string &path, Destination
   }
   return out->mounted() ? nullptr : "storage unavailable";
 }
-inline std::string capacity(hal::Fs &fs, uint32_t bytes, uint32_t reserve = 8192) {
+constexpr uint32_t kWriteReserve = 8192;
+inline std::string capacity(hal::Fs &fs, uint32_t bytes, uint32_t reserve = kWriteReserve) {
   const auto usage = fs.usage();
   if (!usage.total || usage.used > usage.total) return "capacity unknown";
   uint64_t free = usage.total - usage.used, need = uint64_t(bytes) + reserve;

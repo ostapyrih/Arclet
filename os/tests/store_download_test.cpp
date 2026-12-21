@@ -10,15 +10,16 @@ namespace fs = std::filesystem;
 static fs::path fixtures;
 static uint32_t gets = 0, catalogRequests = 0;
 static std::string configuredCatalog;
+static bool dependencyScenario=false;
 static bool checkPriority=false, checkAuto=false, interrupted=false;
 enum class Reply { Good, Truncated, Excess, Corrupted, Untrusted, BadResource, RenameError, CardRemoved, BadIndex, WrongVersion };
 static Reply reply;
 constexpr const char *kPath = "/games/big.arc";
-constexpr uint32_t kPayload = 128u * 1024 * 1024 + 1;
+constexpr uint32_t kPayload = TEST_PACKAGE_BYTES;
 
 class Disk final : public hal::Fs {
  public:
-  bool online = true;
+  bool online = true, writable = true;
   uint64_t free = 2ull*kPayload + 8192;
   fs::path root;
   fs::path file(const char *p) { return root / (p + 1); }
@@ -29,14 +30,16 @@ class Disk final : public hal::Fs {
   bool writeAtomic(const char *, const void *, size_t) override { return false; }
   FILE *openStage(const char *p) override {
     assert(online);
+    if (!writable) return nullptr;
     if (reply == Reply::CardRemoved && root.filename() == "sd") { online = false; return nullptr; }
     return fopen(file(p).c_str(), "w+b");
   }
   FILE *openRead(const char *p) override { return online ? fopen(file(p).c_str(), "rb") : nullptr; }
   bool writeStreamAtomic(const char *, size_t, Source, void *) override { return false; }
   bool renameFile(const char *from, const char *to) override {
-    if (fs::file_size(file(from))==kPayload) assert(network::status().job_progress==99);
+    if (!dependencyScenario && fs::file_size(file(from))==kPayload) assert(network::status().job_progress==99);
     if (reply == Reply::RenameError) return false;
+    if (dependencyScenario) free -= fs::file_size(file(from));
     fs::rename(file(from), file(to));
     return true;
   }
@@ -89,6 +92,17 @@ bool timeValid() { return true; }
 void timeSync() {}
 int httpGet(const char *url, Sink sink, void *user, int32_t *, bool) {
   ++gets;
+  if (dependencyScenario) {
+    const char *name = strstr(url,"/games/renderer.arc") ? "renderer.arc" :
+                       strstr(url,"/games/game3d.arc") ? "game3d.arc" : nullptr;
+    assert(name);
+    std::ifstream in(fixtures / name, std::ios::binary);
+    uint8_t bytes[2048];
+    while (in.read((char*)bytes, sizeof bytes) || in.gcount())
+      if (!sink(user,bytes,size_t(in.gcount()))) return -6;
+    assert(in.eof());
+    return 200;
+  }
   assert(strstr(url, "/games/big-0.1.0.arc") != nullptr);
   const char *file = reply == Reply::BadResource ? "bad-resource.arc" : "publisher/games/big-0.1.0.arc";
   auto *f = fopen((fixtures / file).c_str(),"rb");
@@ -125,6 +139,8 @@ GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second) {
   std::string type = index ? (reply == Reply::WrongVersion ? "capped-v1-index" : "index") :
                      reply == Reply::Untrusted ? "bad-sig" :
                      reply == Reply::BadResource ? "bad-resource" : "detail";
+  if (dependencyScenario && !index)
+    type = strstr(first.url, "system.json") ? "dep-system" : "dep-game";
   auto a=fixture((type+".json").c_str());
   auto b=fixture((type+".json.sig").c_str());
   if (index && reply==Reply::BadIndex) b.back()^=1;
@@ -208,12 +224,12 @@ static void checkPlaceholder(Disk &volume) {
   assert(text=="old game");
 }
 int main(int argc, char **argv) {
-  assert(argc==2);
+  assert(argc==2 || argc==3);
 #if defined(__linux__)
   // Applies after exec: the signed package cannot fit in process memory.
   constexpr rlim_t cap=32u*1024*1024;
   rlimit budget{cap,cap};
-  assert(!setrlimit(RLIMIT_AS,&budget));
+  if (argc == 2) assert(!setrlimit(RLIMIT_AS,&budget)); // QEMU itself maps its host translation cache
 #endif
   fixtures=argv[1];
   internal.root=fixtures/"internal"; sd.root=fixtures/"sd";
@@ -257,11 +273,10 @@ int main(int argc, char **argv) {
   }
   for(const std::string kind : {"system","driver"}) {
     for(const std::string suffix : {"", "-over", "-variant-over"}) {
-      const bool good=suffix.empty();
       const std::string name=kind+suffix;
       store::Catalog c;
-      assert(store::parseSystem(read((name+".json").c_str()),sig(name),idx,c,1)==(good?Check::Ok:Check::BadCatalog));
-      if(good) assert(c.games[0].size==store::kSmallPackageMax);
+      assert(store::parseSystem(read((name+".json").c_str()),sig(name),idx,c,1)==Check::Ok);
+      assert(c.games[0].size==(suffix.empty() ? 15999999u : 16000000u));
     }
   }
   // Check storage values independently from the JSON cap, with a large
@@ -274,11 +289,11 @@ int main(int argc, char **argv) {
   assert(store::packageCapacity(maxFile,sd).empty());
   ++maxFile.size;
   assert(store::packageCapacity(maxFile,sd)=="package exceeds file offset range");
-  maxFile.size=store::kSmallPackageMax+1;
+  maxFile.size=16000000u;
   maxFile.system=true;
-  assert(store::packageCapacity(maxFile,sd)=="package size unsupported");
+  assert(store::packageCapacity(maxFile,sd).empty());
   maxFile.system=false; maxFile.driver=true;
-  assert(store::packageCapacity(maxFile,sd)=="package size unsupported");
+  assert(store::packageCapacity(maxFile,sd).empty());
   assert(network::storeUrl().find("/v1/index.json")!=std::string::npos);
   for (const char *oldUrl : {"https://fixture.invalid/v2/index.json", "https://fixture.invalid/catalog.json"}) {
     network::setStoreUrl(oldUrl);
@@ -305,7 +320,26 @@ int main(int argc, char **argv) {
   assert(!network::status().detail && !network::status().remote_detail);
   run(Dest::SD,Reply::WrongVersion,"not in the catalog",false);
   assert(catalogRequests==1);
-  run(Dest::Internal,Reply::Good,"requires SD",false); // even artificially large Flash cannot receive it
+  run(Dest::DeviceDefault,Reply::Good,nullptr,true);
+  assert(!internal.exists(kPath) && fs::file_size(sd.file(kPath))==kPayload);
+  assert(sd.remove(kPath));
+  printf("PASS fresh automatic SD install: %u bytes\n", kPayload);
+  sd.free=kPayload; internal.free=kPayload;
+  const std::string freshNoSpace="Need "+std::to_string(kPayload+8192)+" B; SD: "+
+      std::to_string(kPayload)+" B free; Flash: "+std::to_string(kPayload)+" B free";
+  run(Dest::DeviceDefault,Reply::Good,freshNoSpace.c_str(),false);
+  assert(!internal.exists(kPath) && !sd.exists(kPath));
+  internal.free=sd.free=2ull*kPayload+8192;
+  sd.online=false;
+  run(Dest::DeviceDefault,Reply::Good,nullptr,true);
+  assert(fs::file_size(internal.file(kPath))==kPayload && !sd.exists(kPath));
+  assert(internal.remove(kPath));
+  printf("PASS automatic Flash install without SD: %u bytes\n", kPayload);
+  sd.online=true; sd.writable=false;
+  run(Dest::DeviceDefault,Reply::Good,nullptr,true);
+  assert(fs::file_size(internal.file(kPath))==kPayload && !sd.exists(kPath));
+  assert(internal.remove(kPath)); sd.writable=true;
+  printf("PASS read-only SD falls back to Flash before download\n");
   sd.online=false;
   run(Dest::SD,Reply::Good,"SD unavailable",false);
   sd.online=true;
@@ -314,7 +348,12 @@ int main(int argc, char **argv) {
   sd.free=kPayload+8192; // exact reserve threshold
   placeholder(internal);
   assert(volumes::setGamePolicy(volumes::GamePolicy::SD));
-  run(Dest::DeviceDefault,Reply::Good,"requires SD",false);
+  internal.free=kPayload; sd.free=kPayload;
+  const std::string noSpace="Need "+std::to_string(kPayload+8192)+" B; SD: "+
+      std::to_string(kPayload)+" B free; Flash: "+std::to_string(kPayload)+" B free; update on Flash";
+  run(Dest::DeviceDefault,Reply::Good,noSpace.c_str(),false);
+  printf("PASS %s; existing Flash file unchanged\n", noSpace.c_str());
+  internal.free=2ull*kPayload+8192; sd.free=kPayload+8192;
   checkPlaceholder(internal);
   run(Dest::SD,Reply::Good,"installed on other storage",false);
   assert(internal.remove(kPath));
@@ -354,12 +393,26 @@ int main(int argc, char **argv) {
 
   assert(!internal.exists(kPath) && fs::file_size(sd.file(kPath))==kPayload);
 
+  dependencyScenario=true; reply=Reply::Good; gets=0;
+  internal.mkdir("/apps"); sd.mkdir("/apps");
+  sd.free=16000000+volumes::kWriteReserve; internal.free=65536+volumes::kWriteReserve;
+  network::doStore(0,0);
+  assert(network::status().catalog && network::status().catalog->find("renderer"));
+  network::storeInstall("game3d");
+  network::step();
+  if (network::status().job!=network::Job::Installed) fprintf(stderr, "3d: %s\n", network::status().job_error.c_str());
+  assert(network::status().job==network::Job::Installed && gets==2);
+  assert(fs::file_size(sd.file("/apps/renderer.arc"))==16000000);
+  assert(fs::file_size(internal.file("/games/game3d.arc"))==65536);
+  assert(!internal.exists("/apps/renderer.arc") && !sd.exists("/games/game3d.arc"));
+  puts("PASS signed required 3D driver (16000000 B) on SD; second capacity check places game on Flash");
+  dependencyScenario=false;
   // The actual file loader seeks over the large package and only allocates
   // executable text and mutable data. Read both edges of the file-backed assets.
   auto *file=sd.openRead(kPath);
   loader::Module m;
   assert(file && loader::loadNativeFile(file,kPayload,caps::console(),m)==loader::Error::None);
-  assert(m.info.segment.text_size==8 && m.info.flash.resource_size>127u*1024*1024);
+  assert(m.info.segment.text_size==8 && m.info.flash.resource_size>kPayload-4096);
   char bytes[8]{};
   const auto end=m.info.flash.resource_size;
   assert(loader::readResource(m,0,bytes,4)==4 && memcmp(bytes,"head",4)==0);
@@ -373,8 +426,8 @@ int main(int argc, char **argv) {
   std::ifstream proc("/proc/self/status");
   std::string line;
   while (std::getline(proc,line)) {
-    if (line.rfind("VmHWM:",0)==0) { printf("host installer/loader %s (32 MiB address-space cap)\n",line.c_str()); break; }
+    if (argc==2 && line.rfind("VmHWM:",0)==0) { printf("host installer/loader %s (32 MiB address-space cap)\n",line.c_str()); break; }
   }
 #endif
-  printf("PASS signed native Store: exact %u bytes, signed single v1, no downgrade, SD only, bounded assets, boundary/preflight/cleanup/upgrade\n",kPayload);
+  printf("PASS signed native Store: exact %u bytes, signed single v1, no downgrade, automatic SD/Flash, bounded assets, boundary/preflight/cleanup/upgrade\n",kPayload);
 }

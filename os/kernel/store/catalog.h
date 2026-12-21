@@ -12,9 +12,6 @@
 
 namespace arclet::store {
 
-// Exact signed package bytes, not installed-code RAM. System modules and
-// internal game downloads retain the prior under-16-MB Store envelope.
-constexpr uint32_t kSmallPackageMax = 15'999'999;
 // Not a Store policy limit: target FILE seek/stat and resource offsets
 // use signed 32-bit file positions. Reject an unaddressable .arc before I/O.
 constexpr uint32_t kMaxSeekablePackageBytes = INT32_MAX;

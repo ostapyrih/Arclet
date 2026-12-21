@@ -508,8 +508,8 @@ struct GameDownload {
   bool write_failed = false;
   const bool report_progress;
   int shown = 0;
-  GameDownload(hal::Fs &volume, uint32_t size, bool report)
-      : fs(volume), total(size), file(fs.openStage(kGameStage)), report_progress(report) {
+  GameDownload(hal::Fs &volume, FILE *stage, uint32_t size, bool report)
+      : fs(volume), total(size), file(stage), report_progress(report) {
     hash.init();
   }
   ~GameDownload() {
@@ -536,9 +536,9 @@ bool toGame(void *ctx, const uint8_t *d, size_t n) {
   }
   g->hash.update(d, n);
   g->got += uint32_t(n);
-  // For large packages reserve the final fifth for the second SD pass:
+  // Reserve the final fifth for the second pass:
   // verifying the package's own signature. Do not display 100% before publish.
-  const unsigned end = g->total > store::kSmallPackageMax ? 80 : 99;
+  constexpr unsigned end = 80;
   g->progress(int(uint64_t(g->got) * end / g->total));
   return true;
 }
@@ -559,10 +559,10 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
   const std::string path = (app ? "/apps/" : "/games/") + id + ".arc";
   hal::Fs *dst = nullptr;
   const auto preflight = [&]() -> std::string {
-    if (const auto why = volumes::selectInstall(app ? volumes::Apps : volumes::Games, path, destination, dst)) return why;
-    return store::packageCapacity(*e, *dst);
+    return store::selectPackage(*e, path, destination, dst);
   };
   if (const auto why = preflight(); !why.empty()) return why;
+  hal::Fs *existing = dst->exists(path.c_str()) ? dst : nullptr;
   // A 3D game brings the 3D driver (Store > Drivers) along, the first time.
   // The driver for this console's hardware, by the kernel's rule (driver_pick.h).
   if (!e->system && !e->driver && loader::lists(e->manifest, ARC_IF_R3D)) {
@@ -582,9 +582,17 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
   }
   // Driver installation may have consumed space or the card may have been removed.
   if (const auto why = preflight(); !why.empty()) return why;
+  if (existing && dst != existing) return "update storage unavailable";
+  FILE *stage = dst->openStage(kGameStage);
+  // A mounted card can still be write protected. The real stage open is the
+  // writability check; retry on Flash only before receiving any bytes.
+  if (!stage && !existing && destination == volumes::Destination::DeviceDefault && dst == &volumes::disk(true)) {
+    if (const auto why = store::selectPackage(*e, path, destination, dst, true); !why.empty()) return why;
+    stage = dst->openStage(kGameStage);
+  }
+  if (!stage) return "could not create the download file";
   auto &fs = *dst;
-  GameDownload g(fs, e->size, primary);
-  if (!g.file) return "could not create the download file";
+  GameDownload g(fs, stage, e->size, primary);
   hal::log("[store] downloading %s %s (%u B)\n", id.c_str(), e->version_text.c_str(), unsigned(e->size));
   const bool system_store = primary && netdiag::systemStore(id);
   const uint32_t download_began = system_store ? netdiag::start() : 0;
@@ -605,7 +613,7 @@ std::string installEntry(const std::string &id, bool primary, volumes::Destinati
     static_cast<GameDownload *>(ctx)->progress(80 + int(uint64_t(checked) * 19 / total));
   };
   const loader::Error le = loader::verifyInstall(g.file, g.got, caps::console(), info, loader::InstallSource::Normal,
-                                                 nullptr, g.total > store::kSmallPackageMax ? verified : nullptr, &g);
+                                                 nullptr, verified, &g);
   if (system_store) netdiag::end("system_store", "verify_end", verify_began, int(le));
   if (le != loader::Error::None) return loader::errorName(le);
   if (id != info.manifest.id) return "the module is another game";

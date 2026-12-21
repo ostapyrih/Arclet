@@ -118,7 +118,7 @@ bool entry(const json::Value &g, uint8_t arch, Entry &e, bool summary) {
   e.driver = g["kind"].asString() == "driver";
   const uint8_t expectedKind = e.system ? ARC_KIND_SYSTEM : e.driver ? ARC_KIND_DRIVER : ARC_KIND_GAME;
   ok &= e.manifest.kind == expectedKind;
-  const uint32_t max = expectedKind == ARC_KIND_GAME ? kMaxSeekablePackageBytes : kSmallPackageMax;
+  constexpr uint32_t max = kMaxSeekablePackageBytes;
   if (e.driver) {  // an unknown interface or hardware name: a driver for a newer OS, skipped
     const json::Value &d = g["driver"];
     for (const auto &p : kProvides)

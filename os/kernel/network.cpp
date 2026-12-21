@@ -868,6 +868,9 @@ void step() {
   }
   if (identityJob) {
     noteInstallBlock(InstallBlock::Identity);
+    // Right after joining there is no time yet, and without it no request is sent: wait
+    // instead of telling the player that the service is offline.
+    if (hal::net::state() == hal::net::State::Connected) waitForTime();
     auto result = runIdentity(idSlot, idRequest);
     Locked l;
     idRequest.wipe();

@@ -1,4 +1,5 @@
 // HAL buses on ESP-IDF: GPIO, ADC (oneshot), I2C (i2c_master), SPI panel link (esp_lcd panel IO).
+#include <freertos/FreeRTOS.h>
 #include <driver/gpio.h>
 #include <esp_attr.h>
 #include <driver/i2c_master.h>

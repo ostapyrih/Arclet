@@ -91,6 +91,12 @@ int main() {
     assert(broken.status == 0 && broken.failure == hal::net::kApiBadReply);
     answer = good;
   }
+  {  // a factory reset names the console, not a player
+    const auto good = answer;
+    answer = "{}";
+    assert(call(0, Op::Reset).status == 200 && sent["device"].asString() == device);
+    answer = good;
+  }
   identity::Request sync(Op::Sync);
   sync.games = "\"snake\":123";
   sync.titles.emplace_back("snake", "Змійка \"Класика\"\\1");

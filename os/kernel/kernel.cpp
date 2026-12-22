@@ -311,8 +311,28 @@ class FirmwareHost : public launcher::LauncherHost {
     library::scan();  // refresh save sizes for this player
   }
   std::string lastGame() override { return settings::get().last_game; }
+  // Every player of this console signs out of Arclet ID. Without a connection the
+  // server merges the old record by serial when the console is linked again.
+  void signOutConsole() {
+    bool linked = false;
+    for (int i = 0; i < Profiles::limit; ++i) linked |= playerLinked(i);
+    if (!linked || hal::net::state() != hal::net::State::Connected || !hal::net::timeValid()) return;
+    constexpr uint32_t kWaitMs = 15000;
+    const uint32_t started = hal::millis();
+    idAbandon();
+    bool sent = false;
+    identity::Reply reply;
+    while (hal::millis() - started < kWaitMs) {
+      if (!sent) sent = network::submitIdentity(0, identity::Request(identity::Op::Reset));
+      else if (network::takeIdentity(reply)) break;
+      hal::delayMs(50);
+    }
+    if (!reply.status) network::abandonIdentity();
+    hal::log("[id] factory reset: sign out %d\n", reply.status);
+  }
   void factoryReset() override {
     service().cancel();
+    signOutConsole();
     network::forget();  // leave the network now, not at the next restart
     saves::eraseAll();
     gamepad::forget();

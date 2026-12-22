@@ -225,7 +225,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.op >= Op::Me)
     field(body, "token", credential);
   body += "}";
-  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name", "award-art"};
+  constexpr const char *paths[] = {"register", "login", "recover", "start", "poll", "finish", "me", "logout", "sync?java=1", "pending", "accept", "reject", "package", "social", "links", "detach", "lobby", "console-name", "award-art", "reset"};
   std::string response;
   auto url = std::string(ARCLET_NETWORK_URL "/api/v1/id/") + paths[int(q.op)];
   // Do not claim tests at all without a pinned public key. Ordinary Java,

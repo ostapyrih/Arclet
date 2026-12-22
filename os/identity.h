@@ -11,7 +11,7 @@
 namespace arclet::identity {
 inline constexpr uint32_t kCloudChunkBytes = 4096;
 // Private to the launcher. Session and installation keys never cross this boundary.
-enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social, Links, Detach, Lobby, ConsoleName, AwardArt };
+enum class Op { Register, Login, Recover, Start, Poll, Finish, Me, Logout, Sync, Pending, Accept, Reject, Package, Social, Links, Detach, Lobby, ConsoleName, AwardArt, Reset };
 struct PlayReport {
   std::string game, scope, session;
   uint32_t version = 0;

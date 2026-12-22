@@ -53,7 +53,7 @@ IDs are never reused.
 | 3 | `gfx` | 2D drawing, images and surfaces, effects, tag and pick |
 | 4 | `text` | fonts, UTF-8 text, translated strings |
 | 5 | `input` | buttons, sticks, pointer, rumble |
-| 6 | `audio` | tones, the 4-channel mixer, music; 1.1: a PCM stream for the game's own mixer; 1.2: pan, stereo samples and a stereo stream |
+| 6 | `audio` | tones, the 4-channel mixer, music; 1.1: a PCM stream for the game's own mixer; 1.2: pan, the volume and pan of music, stereo samples and a stereo stream |
 | 7 | `saves` | named saves |
 | 8 | `memory` | the game's heap |
 | 9 | `resources` | the package's resource block |

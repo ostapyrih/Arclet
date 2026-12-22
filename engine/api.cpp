@@ -248,6 +248,7 @@ uint32_t aStreamSpace() { CriticalGameCall guard; return mixer::streamSpace(); }
 void aStreamClose() { CriticalGameCall guard; mixer::streamClose(); }
 #ifdef ARC_AUDIO_STEREO  // audio 1.2
 void aSndPan(uint32_t ch, int32_t pan) { CriticalGameCall guard; mixer::pan(ch, pan); }
+void aMusicMix(uint32_t volume, int32_t pan) { CriticalGameCall guard; mixer::musicMix(volume, pan); }
 int32_t aStreamOpenStereo(int16_t *buffer, uint32_t frames, uint32_t rate) {
   CriticalGameCall guard;
   if (!P.caps || P.caps()->audio < 4) return -1;
@@ -522,6 +523,7 @@ constexpr ArcAudioApi makeAudio() {
 #ifdef ARC_AUDIO_STEREO
   auto t = table<ArcAudioApi>(ARC_IF_AUDIO, 2);
   t.pan = aSndPan;
+  t.music_mix = aMusicMix;
   t.stream_open_stereo = aStreamOpenStereo;
 #else
   auto t = table<ArcAudioApi>(ARC_IF_AUDIO, 1);

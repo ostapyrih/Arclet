@@ -22,7 +22,13 @@ struct Channel {
 };
 
 Channel g_ch[ARC_SND_CHANNELS];
-struct Side { int16_t left = 100, right = 100; } g_pan[ARC_SND_CHANNELS];  // percent
+struct Side { int16_t left = 100, right = 100; } g_pan[ARC_SND_CHANNELS], g_music_pan;  // percent
+uint8_t g_music_volume = 15;
+
+Side sideOf(int32_t pan) {
+  pan = pan < -100 ? -100 : pan > 100 ? 100 : pan;
+  return {int16_t(pan > 0 ? 100 - pan : 100), int16_t(pan < 0 ? 100 + pan : 100)};
+}
 struct Frame { int32_t left, right; };
 
 bool stereo(const ArcSample &s) {
@@ -130,6 +136,8 @@ void reset() {
   Lock l(g_lock);
   for (auto &c : g_ch) c = Channel{};
   for (auto &p : g_pan) p = Side{};
+  g_music_pan = Side{};
+  g_music_volume = 15;
   g_song = nullptr;
   g_stream = Stream{};
   g_paused = false;
@@ -212,11 +220,13 @@ void render(int16_t *out, int n, int channels) {
         }
       }
       if (!sides) other = v;
+      const int32_t volume = c.from_music ? c.volume * g_music_volume / 15 : c.volume;
       if (channels == 2) {
-        left += v * c.volume * g_pan[ch].left / 100;  // max 127*15 per channel
-        right += other * c.volume * g_pan[ch].right / 100;
+        const Side &side = c.from_music ? g_music_pan : g_pan[ch];
+        left += v * volume * side.left / 100;  // max 127*15 per channel
+        right += other * volume * side.right / 100;
       } else {
-        left += (sides ? (v + other) / 2 : v) * c.volume;
+        left += (sides ? (v + other) / 2 : v) * volume;
       }
     }
     const Frame own = g_stream.ring ? streamFrame() : Frame{0, 0};
@@ -266,9 +276,14 @@ void stop(uint32_t ch) {
 
 void pan(uint32_t ch, int32_t pan) {
   if (ch >= ARC_SND_CHANNELS) return;
-  pan = pan < -100 ? -100 : pan > 100 ? 100 : pan;
   Lock l(g_lock);
-  g_pan[ch] = Side{int16_t(pan > 0 ? 100 - pan : 100), int16_t(pan < 0 ? 100 + pan : 100)};
+  g_pan[ch] = sideOf(pan);
+}
+
+void musicMix(uint32_t volume, int32_t pan) {
+  Lock l(g_lock);
+  g_music_volume = uint8_t(volume > 15 ? 15 : volume);
+  g_music_pan = sideOf(pan);
 }
 
 void musicPlay(const ArcSong *song) {

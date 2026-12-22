@@ -27,8 +27,9 @@ Voice channel0();
 void note(uint32_t ch, uint32_t wave, uint32_t hz, uint32_t volume, uint32_t ms);
 void sample(uint32_t ch, const ArcSample *s, uint32_t volume);
 void stop(uint32_t ch);
-void pan(uint32_t ch, int32_t pan);  // -100 left .. 100 right; the channel keeps it
+void pan(uint32_t ch, int32_t pan);  // -100 left .. 100 right, for what the game plays there
 void musicPlay(const ArcSong *song);
+void musicMix(uint32_t volume, int32_t pan);  // 0..15 and -100..100, for all of the music
 void musicStop();
 bool musicPlaying();
 // ArduboyTones-style sequence on channel 0 ({hz, ms} pairs, 0x8000 end, 0x8001 repeat)

@@ -99,6 +99,20 @@ int main() {
   int top = 0;
   for (int16_t v : out) top = v > top ? v : top;
   assert(top == full);  // one speaker plays it as loud as ever
+  // Music has a volume and a pan of its own; the pan of a channel does not touch it.
+  static const uint8_t cells[] = {69, 0xF0};
+  static const ArcSong song = {1, 1, 1000, 1, 0, cells, nullptr};
+  mixer::reset();
+  mixer::pan(0, 100);
+  mixer::musicPlay(&song);
+  mixer::control(1);
+  mixer::musicMix(15, 0);
+  mixer::render(two, 128, 2);
+  assert(loudest(0) == full && loudest(1) == full);
+  mixer::musicMix(5, -100);
+  mixer::render(two, 128, 2);
+  assert(loudest(0) == full / 3 && loudest(1) == 0);
+  mixer::reset();
 #ifdef ARC_AUDIO_STEREO
   static const int8_t sides[] = {100, -50, 100, -50};
   static const ArcSample wide = {sides, 2, 22050, 1, 2};

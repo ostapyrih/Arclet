@@ -1,8 +1,13 @@
-# ArduBreakout SDK example
+# ArduBreakout
 
-This example builds the [original sketch](upstream/ArduBreakout.ino)
-from the vendored Arduboy2 library. Run `./arclet build games/ardubreakout`
-from the Arclet root.
+This is the source used to publish ArduBreakout in Arclet Store. The
+[upstream Arduboy2 sketch](https://github.com/MLXXXp/Arduboy2/tree/master/examples/ArduBreakout)
+is distributed under the [GNU LGPL 2.1 or later](COPYING.LESSER). Copyright
+and modification notices are in [`ArduBreakout.ino`](ArduBreakout.ino).
+[`cover.svg`](cover.svg) is the Store artwork.
 
-The [Arclet Store edition](https://github.com/ostapyrih/Arclet-Store/tree/main/games/ardubreakout)
-keeps its own source, metadata and cover together. Make Store changes there.
+To build locally, run `arclet build games/ardubreakout` from the Arclet root with Arclet-CLI installed.
+
+## Arclet port changes
+
+For 0.1.2, the title, pause and high-score loops honour the Arclet system exit request. It supports Mono and Color. The original source notices and LGPL terms in COPYING.LESSER still apply.

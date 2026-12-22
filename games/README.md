@@ -8,7 +8,7 @@ are in [Arclet-SDK](https://github.com/ostapyrih/Arclet-SDK/tree/main/sdk/exampl
 
 | Game | Type | Licence |
 | --- | --- | --- |
-| `ardubreakout` | Arduboy, unchanged upstream sketch in `games/ardubreakout/upstream/` | LGPL-2.1 |
+| `ardubreakout` | Arduboy2 example sketch, changed only to honour HOME | LGPL-2.1 |
 | `arduventure` | Arduboy port, Store-only (not in firmware) | MIT code, assets reserved (`LICENSE`) |
 | `microcity` | Arduboy port of James Howard's MicroCity, Store-only | GPL-3.0 (`LICENSE`) |
 | `tinydungeon` | Arduboy port of Lorandil's TinyDungeon, Store-only | MIT (`LICENSE`) |

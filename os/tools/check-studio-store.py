@@ -160,10 +160,10 @@ def check_uploads(console, out, revision, names):
     console.press("A", 3)  # the language of a new console
     for name, data in packages.items():
         console.send(f"T{len(data)}\n")
-        for offset in range(0, len(data), 512):
+        for offset in range(0, len(data), 256):
             console.wait(f"[studio] send {offset} ", timeout=20)
-            os.write(console.process.stdin.fileno(), data[offset:offset + 512])
-        if console.wait(f"[launcher] start {name}", "[studio] rejected", timeout=30).endswith("rejected"):
+            os.write(console.process.stdin.fileno(), data[offset:offset + 256])
+        if console.wait(f"[launcher] start {name}", "[studio] rejected").endswith("rejected"):
             time.sleep(1)
             raise RuntimeError(f"{name} was rejected")
         play(console, out, name)

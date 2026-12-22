@@ -203,6 +203,7 @@ inline int fetch(std::string &url, Sink sink,void *ctx,const Budget &budget,bool
     if (esp_crt_bundle_attach(&cfg)!=ESP_OK || mbedtls_ssl_setup(&ssl,&cfg)!=0 ||
         mbedtls_ssl_set_hostname(&ssl,host.c_str())!=0) return -1;
     mbedtls_ssl_set_bio(&ssl,&socket.net,mbedtls_net_send,mbedtls_net_recv,nullptr);
+    hal::Handshake quick;
     for (;;) {
       if (int err=budget.stop()) return err;
       int n=mbedtls_ssl_handshake(&ssl);

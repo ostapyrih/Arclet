@@ -443,7 +443,11 @@ namespace {
 esp_err_t openRequest(const char *service, esp_http_client_handle_t c, int length) {
   const uint32_t began = netdiag::start();
   netdiag::event(service, "open_start", 0);
-  const esp_err_t result = esp_http_client_open(c, length);
+  esp_err_t result;
+  {
+    hal::Handshake quick;
+    result = esp_http_client_open(c, length);
+  }
   netdiag::end(service, "open_end", began, result);
 #if defined(ARCLET_STUDIO_S3)
   if (result != ESP_OK) {

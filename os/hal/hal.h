@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <atomic>
 
 namespace arclet::hal {
 
@@ -72,6 +73,15 @@ constexpr int kPrioGame = 3, kPrioDisplay = 5, kPrioAudio = 7;
 // Equals, for single-core builds: a launcher that redraws without a pause must not stop the
 // network, nor a TLS handshake or a signature the menu. With two cores they do not meet.
 constexpr int kPrioLauncher = 2, kPrioNetwork = kPrioLauncher;
+// A TLS handshake is seconds of arithmetic on the display's core, and servers give up on slow
+// ones (Cloudflare after 15 s). While one runs, a colour display draws fewer frames.
+inline std::atomic<int> handshakes{0};
+struct Handshake {
+  Handshake() { ++handshakes; }
+  ~Handshake() { --handshakes; }
+  Handshake(const Handshake &) = delete;
+  Handshake &operator=(const Handshake &) = delete;
+};
 struct Task;
 using TaskFn = void (*)(void *);
 Task *taskSpawn(const char *name, TaskFn fn, void *arg, uint32_t stack_bytes, int prio, int core);

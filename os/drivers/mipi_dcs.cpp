@@ -23,9 +23,10 @@ uint32_t finishBand(uint16_t *p, int n) {
 }
 
 // After a frame that took `busy_us` of processor time and `idle_us` of waiting for the
-// panel: how long to sleep so that the tasks below this one get a fifth of the core.
+// panel: how long to sleep so that the tasks below this one get a fifth of the core,
+// or most of it during a TLS handshake.
 uint32_t restMs(uint32_t busy_us, uint32_t idle_us) {
-  const uint32_t share = busy_us / 4;
+  const uint32_t share = hal::handshakes ? busy_us * 4 : busy_us / 4;
   return share > idle_us ? (share - idle_us + 999) / 1000 : 0;
 }
 }  // namespace

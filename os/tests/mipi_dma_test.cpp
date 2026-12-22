@@ -182,6 +182,15 @@ int main() {
   row_us = 100;           // 24 ms per frame
   present(0);
   assert(slept_ms == 6);
+  {  // and most of it to a TLS handshake, which servers do not wait for
+    hal::Handshake running;
+    slept_ms = 0;
+    present(0);
+    assert(slept_ms == 96);
+  }
+  slept_ms = 0;
+  present(0);
+  assert(slept_ms == 6);
   row_us = 0;
   for (int op = 0x2a; op <= 0x2c; ++op) {
     ++changes[H - 1];

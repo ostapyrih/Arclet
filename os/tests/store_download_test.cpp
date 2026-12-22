@@ -155,7 +155,7 @@ uint32_t hardware() { return 0; }
 loader::Console console() {
   loader::Console c;
   c.arch=uint8_t(hal::arch()); c.os=loader::systemVersion();
-  c.interface=+[](uint16_t) { return uint16_t(ARC_VERSION(1,0)); };
+  c.interface=+[](uint16_t id) { return uint16_t(ARC_VERSION(1,id==ARC_IF_AUDIO||id==ARC_IF_ONLINE)); };
   c.panel=ARC_PANEL_MONO; c.width=128; c.height=64; c.formats=0xff; c.buttons=0xffff; c.hardware=0xffffffff;
   return c;
 }

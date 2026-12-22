@@ -81,9 +81,9 @@ jobs:
           from arclet_compat import inspect, text
           artifact = Path("canary/multiplayer-canary.arc")
           metadata = inspect(artifact, signed=True)
-          assert text(metadata["sdk"]) == "0.2.0"
-          assert text(metadata["os_floor"]) == "0.2.0"
-          assert metadata["wasm"]
+          assert text(metadata["sdk"]) == "0.2.6"
+          assert text(metadata["os_floor"]) == "0.2.22"
+          assert metadata["server"]
           Path("canary/compatibility.json").write_text(json.dumps(metadata, indent=2) + "\n")
           PYTHON
           (cd canary && sha256sum *.arc compatibility.json > SHA256SUMS)

@@ -159,7 +159,7 @@ Error checkSystem(const uint8_t *block, size_t size, uint32_t &permissions) {  /
 }
 }  // namespace loader
 namespace caps {
-static uint16_t anyInterface(uint16_t id) { return (id >= 1 && id <= 16) || id == 64 ? ARC_VERSION(1, 0) : 0; }
+static uint16_t anyInterface(uint16_t id) { return (id >= 1 && id <= 16) || id == 64 ? ARC_VERSION(1, id == ARC_IF_AUDIO || id == ARC_IF_ONLINE) : 0; }
 loader::Console console() {
   loader::Console c;
   c.arch = uint8_t(hal::arch());

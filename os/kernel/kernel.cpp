@@ -1089,8 +1089,13 @@ bool probeLoader() {
 // #<url> = the store catalog (# alone = default), ? = check for a system update,
 // ! = install it, $<id> = install a game from the store.
 void devCommand(int c) {
-  if (!devmode::on()) return;  // the player may have just turned it off
   if (!hal::consoleEnabled()) return;
+  if (!devmode::on()) {  // the player may have just turned it off
+#ifdef ARCLET_DEVMODE_SWITCH
+    if (strchr("UDLRABq", c)) input::consoleKey(c);  // the buttons of a virtual console
+#endif
+    return;
+  }
   if (c == 'q') g_launch = kStudioHome;  // unwind nested launcher menus
 #if ARCLET_DEV_MODE && defined(ARCLET_STUDIO_QEMU)
   // Opt-in synthetic radio pressure for the runtime acceptance test only.

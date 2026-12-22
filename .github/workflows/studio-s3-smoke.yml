@@ -46,6 +46,16 @@ jobs:
           path: .pio/studio-build/studio-breadboard-mono/firmware.factory.bin
           if-no-files-found: error
           retention-days: 7
+      - name: Build the console with switchable developer mode
+        if: github.event_name == 'workflow_dispatch'
+        run: pio run -c os/port/esp32/emulator.ini -e studio-devmode
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: studio-devmode-factory-candidate
+          path: .pio/studio-build/studio-devmode/firmware.factory.bin
+          if-no-files-found: error
+          retention-days: 7
       - name: Install runtime libraries for Espressif QEMU
         run: |
           sudo apt-get update -qq

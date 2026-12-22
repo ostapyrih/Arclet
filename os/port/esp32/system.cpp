@@ -67,12 +67,13 @@ static void consoleRefuse() {
   console_on = false;
 }
 
-void consoleBoot([[maybe_unused]] bool allowed) {
+void consoleBoot(bool allowed) {
 #ifdef ARCLET_STUDIO_QEMU
   // Studio owns this virtual UART. Boot directly in developer mode rather
   // than buffering host key presses during the S3's PSRAM initialisation.
   console_on = uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
-  if (console_on) consoleReady();
+  if (console_on && !allowed) log("[dev] off\n");
+  else if (console_on) consoleReady();
 #else
 #ifdef ARCLET_CONSOLE_USB_JTAG
   usb_serial_jtag_driver_config_t config = {1024, 4096};

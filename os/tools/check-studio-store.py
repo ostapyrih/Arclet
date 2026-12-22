@@ -141,7 +141,7 @@ def check(console, out, names):
         if console.wait(f"[store] installed {name} ", "[store] install failed", timeout=240).endswith("failed"):
             time.sleep(1)
             raise RuntimeError(f"{name} was not installed")
-        time.sleep(3)
+        time.sleep(8)  # the notice follows a refresh of the page
         console.press("A", 8)  # "is installed"
         console.press("B", 3)
     console.shot(out, "installed")

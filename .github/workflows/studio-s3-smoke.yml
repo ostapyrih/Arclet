@@ -96,7 +96,7 @@ jobs:
         include:
           - {console: kodeck, image: s3}
           - {console: mono, image: s3}
-          - {console: esp32, image: esp32}
+          - {console: esp32, image: esp32, ntp: blocked}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -111,10 +111,16 @@ jobs:
           curl -fsSL --retry 2 -o "$RUNNER_TEMP/native-qemu.tar.xz" 'https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz'
           echo 'fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  '"$RUNNER_TEMP/native-qemu.tar.xz" | sha256sum --check
           tar -xf "$RUNNER_TEMP/native-qemu.tar.xz" -C "$RUNNER_TEMP/native-qemu"
+      - name: Block network time, as some schools and hotels do
+        if: matrix.ntp == 'blocked'
+        run: sudo iptables -I OUTPUT -p udp --dport 123 -j DROP
       - name: Install and start every game of the catalog
         run: |
           QEMU=$(find "$RUNNER_TEMP/native-qemu" -type f -name qemu-system-xtensa -print -quit)
           /usr/bin/python3 os/tools/check-studio-store.py --qemu "$QEMU" --factory image/firmware.factory.bin --console ${{ matrix.console }} --out result
+      - name: The time came from Arclet Network
+        if: matrix.ntp == 'blocked'
+        run: grep -rh "time from Arclet Network" result
       - uses: actions/upload-artifact@v4
         if: always()
         with:

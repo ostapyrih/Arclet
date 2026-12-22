@@ -12,6 +12,7 @@
   "author": "James Howard",
   "license": "GPL-3.0",
   "genre": "simulation",
+  "icon": "icon.png",
   "source_url": "https://github.com/ostapyrih/Arclet/tree/main/games/microcity",
   "description": {
     "en": "Build a tiny city: lay roads and power lines, zone neighborhoods, and manage the budget. An unofficial Arclet port of James Howard's Arduboy city simulator.",

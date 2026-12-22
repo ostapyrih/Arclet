@@ -9,6 +9,7 @@
   "author": "TEAM a.r.g.",
   "license": "MIT code; assets (c) TEAM a.r.g.",
   "genre": "rpg",
+  "icon": "icon.png",
   "source_url": "https://github.com/Team-ARG-Museum/ID-46-Arduventure/tree/master/ARDU_AB",
   "description": {
     "en": "Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.",

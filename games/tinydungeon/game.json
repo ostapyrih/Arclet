@@ -12,6 +12,7 @@
  "author": "Sven B (Lorandil)",
  "license": "MIT",
  "genre": "rpg",
+ "icon": "icon.png",
  "source_url": "https://github.com/ostapyrih/Arclet/tree/main/games/tinydungeon",
  "description": {
   "en": "A first-person dungeon crawler: explore 16x16 mazes, fight monsters, open chests and find the Fountain of Life. Arclet port of Lorandil's TinyDungeon.",

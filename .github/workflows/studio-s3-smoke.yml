@@ -95,8 +95,8 @@ jobs:
       matrix:
         include:
           - {console: kodeck, image: s3}
-          - {console: mono, image: s3}
-          - {console: esp32, image: esp32, ntp: blocked}
+          - {console: mono, image: s3, ntp: blocked}
+          - {console: esp32, image: esp32}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

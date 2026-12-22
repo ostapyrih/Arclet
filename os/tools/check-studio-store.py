@@ -204,8 +204,6 @@ def main():
             console.shot(args.out, "failure")
             raise SystemExit(f"{args.console}: {error}\n" + console.log[-6000:].decode("utf-8", "replace"))
         finally:
-            (args.out / "console.log").write_bytes(console.log)
-        finally:
             console.process.kill()
             console.process.wait()
             (args.out / "console.log").write_bytes(console.log)

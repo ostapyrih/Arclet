@@ -25,7 +25,6 @@
 #include "hal/hal.h"
 #ifdef ARCLET_STUDIO_S3
 #include <algorithm>
-#include <atomic>
 
 #include "port/esp32/studio_peripherals.h"
 #endif
@@ -233,14 +232,27 @@ static inline uint32_t *dataAlias(const void *iram) { return reinterpret_cast<ui
 // a real Mono leaves in the launcher with Wi-Fi and Arclet Network connected: 66-68 KB of DRAM,
 // 55 KB in one block (PLAN.md, Phase 5). There code has its own RAM, so here it is given back.
 constexpr uint32_t kMonoHidden = 270600 - 67000, kMonoFragments = 12000;
-static std::atomic<uint32_t> g_code_bytes{0};
+struct CodeBlock { void *at; uint32_t bytes; };
+static CodeBlock g_code[4];  // the heap cannot tell the size of a block in executable RAM
+static uint32_t codeBytes() {
+  uint32_t n = 0;
+  for (const CodeBlock &c : g_code) n += c.bytes;
+  return n;
+}
+static void noteCode(void *from, void *to, uint32_t bytes) {
+  for (CodeBlock &c : g_code)
+    if (c.at == from) {
+      c = {to, bytes};
+      return;
+    }
+}
 static bool smallMemory() { return studio::profile() == studio::Profile::Mono; }
 #endif
 
 void *allocExec(size_t bytes) {
   void *p = heap_caps_malloc((bytes + 3) & ~size_t(3), MALLOC_CAP_EXEC | MALLOC_CAP_32BIT);
 #ifdef ARCLET_STUDIO_S3
-  if (p) g_code_bytes += heap_caps_get_allocated_size(p);
+  if (p) noteCode(nullptr, p, bytes);
 #endif
   return p;
 }
@@ -259,7 +271,7 @@ uint32_t readExecWord(const void *at) { return *dataAlias(at); }
 
 void freeExec(void *p) {
 #ifdef ARCLET_STUDIO_S3
-  if (p) g_code_bytes -= heap_caps_get_allocated_size(p);
+  if (p) noteCode(p, nullptr, 0);
 #endif
   heap_caps_free(p);
 }
@@ -302,7 +314,7 @@ MemInfo memInfo() {
           uint32_t(heap_caps_get_total_size(MALLOC_CAP_SPIRAM))};
 #ifdef ARCLET_STUDIO_S3
   if (smallMemory()) {
-    const uint32_t free = m.data_free + g_code_bytes;
+    const uint32_t free = m.data_free + codeBytes();
     m.data_free = free > kMonoHidden ? free - kMonoHidden : 0;
     m.data_largest = std::min(m.data_largest, m.data_free > kMonoFragments ? m.data_free - kMonoFragments : 0);
     m.psram_free = m.psram_total = 0;

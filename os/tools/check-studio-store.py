@@ -60,10 +60,15 @@ class Console:
                         "-drive", f"file={work}/efuse.bin,if=none,format=raw,id=efuse",
                         "-global", "driver=nvram.esp32s3.efuse,property=drive,value=efuse",
                         "-device", f"loader,addr=0x20030000,data=0x{config:x},data-len=4"]
-        self.work, self.log, self.seen, self.began = work, bytearray(), 0, time.monotonic()
-        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.work, self.command = work, command
+        self.log, self.seen, self.began = bytearray(), 0, time.monotonic()
+        self.start()
+
+    def start(self):
+        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT)
-        threading.Thread(target=self.read, daemon=True).start()
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
 
     def read(self):
         while chunk := os.read(self.process.stdout.fileno(), 8192):

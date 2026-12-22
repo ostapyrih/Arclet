@@ -84,6 +84,8 @@ When a checklist item is done, mark it there with what was verified, where and o
   Arclet). It is not part of the public SDK. The kernel performs system operations; an app
   only shows screens, asks the kernel and shows the result. Each app has permissions and a
   minimum OS in its signed manifest.
+- **Studio is usable by agents (PLAN 11.2.2).** Core has a built-in MCP server over the same
+  methods as the Desktop. A Studio feature is done only when its MCP tools are.
 - **`arc::ui` is not `arc::game_ui`.** `arc::ui` draws the system screens; one copy lives
   in the firmware and apps call it through `ArcSystemApi::ui` (`os/system/ui_api.h`).
   Games use `arc::game_ui` from the SDK.

@@ -1,0 +1,12 @@
+{
+  "en": {
+    "TITLE": "TWO DOORS",
+    "PLAY": "PLAY",
+    "COINS": "COINS {}"
+  },
+  "uk": {
+    "TITLE": "ДВОЄ ДВЕРЕЙ",
+    "PLAY": "ГРАТИ",
+    "COINS": "МОНЕТИ {}"
+  }
+}

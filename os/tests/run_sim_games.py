@@ -16,6 +16,9 @@ for gdir in dirs:
     gid = os.path.basename(gdir)
     if not os.path.isfile(os.path.join(gdir, "game.json")):
         continue
+    if os.path.isfile(os.path.join(gdir, "studio.json")):
+        # A game with scenes: its own SDK writes the entry point, and Studio builds and plays it.
+        continue
     if gdir == os.path.join(ROOT, "apps", "j2me"):
         # Requires a selected MIDlet. `arclet test` runs Rock Rain and RMS via run_j2me.py.
         continue

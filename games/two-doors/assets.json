@@ -1,0 +1,58 @@
+[
+  {
+    "type": "sprite",
+    "name": "hero",
+    "file": "assets/hero.png",
+    "bpp": 4,
+    "frame": [
+      10,
+      12
+    ]
+  },
+  {
+    "type": "sprite",
+    "name": "tiles",
+    "file": "assets/tiles.png",
+    "bpp": 4,
+    "frame": [
+      8,
+      8
+    ]
+  },
+  {
+    "type": "sprite",
+    "name": "coin",
+    "file": "assets/coin.png",
+    "bpp": 4,
+    "frame": [
+      8,
+      8
+    ]
+  },
+  {
+    "type": "sprite",
+    "name": "door",
+    "file": "assets/door.png",
+    "bpp": 4
+  },
+  {
+    "type": "sample",
+    "name": "jump",
+    "file": "assets/jump.wav"
+  },
+  {
+    "type": "sample",
+    "name": "coin_sound",
+    "file": "assets/coin.wav"
+  },
+  {
+    "type": "song",
+    "name": "theme",
+    "file": "assets/theme.song"
+  },
+  {
+    "type": "strings",
+    "name": "words",
+    "file": "assets/strings.json"
+  }
+]

@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "start": "menu",
+  "assets": {
+    "hero_art": "hero",
+    "tiles_art": "tiles",
+    "coin_art": "coin",
+    "door_art": "door",
+    "hop": "jump",
+    "coin_ring": "coin_sound",
+    "tune": "theme",
+    "words_text": "words"
+  },
+  "runtime": {
+    "scripts": {
+      "scripts/player.cpp": {
+        "type": "Player",
+        "fields": {
+          "speed": "int",
+          "jump": "int",
+          "jump_sound": "sound"
+        }
+      },
+      "scripts/coin.cpp": {
+        "type": "Coin",
+        "fields": {
+          "worth": "int"
+        }
+      }
+    }
+  }
+}

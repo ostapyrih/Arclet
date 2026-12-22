@@ -1,0 +1,35 @@
+{
+  "id": "two-doors",
+  "name": {
+    "en": "Two Doors",
+    "uk": "Двоє дверей"
+  },
+  "type": "native",
+  "sdk": "0.2.4",
+  "version": "0.1.0",
+  "display": [
+    "color",
+    "mono"
+  ],
+  "requires": {
+    "buttons": [
+      "dpad",
+      "a"
+    ]
+  },
+  "author": "Arclet",
+  "license": "MIT",
+  "genre": "platformer",
+  "icon": "icon.png",
+  "cover": "cover.png",
+  "screenshots": [
+    "screens/menu.png",
+    "screens/level1.png",
+    "screens/level2.png"
+  ],
+  "source_url": "https://github.com/ostapyrih/Arclet/tree/main/games/two-doors",
+  "description": {
+    "en": "A tiny platformer made in Arclet Studio: two levels, coins and a door at the end of each. Jump over the gaps and collect every coin. Its source is open: see how a game with scenes is put together.",
+    "uk": "Маленький платформер, зроблений в Arclet Studio: два рівні, монети й двері в кінці кожного. Стрибай через провалля і збери всі монети. Код відкритий: подивись, як влаштована гра зі сценами."
+  }
+}

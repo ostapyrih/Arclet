@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "id": "menu",
+  "name": "Menu",
+  "objects": [
+    {
+      "id": "screen",
+      "name": "Screen",
+      "components": [
+        {
+          "id": "screen_screen",
+          "type": "Screen",
+          "anchor": "center"
+        },
+        {
+          "id": "screen_sound",
+          "type": "Sound",
+          "event": "start",
+          "asset": "tune"
+        }
+      ]
+    },
+    {
+      "id": "title",
+      "name": "Title",
+      "components": [
+        {
+          "id": "title_position2d",
+          "type": "Position2D",
+          "x": 0,
+          "y": -22
+        },
+        {
+          "id": "title_text",
+          "type": "Text",
+          "text": "TITLE",
+          "strings": "words_text",
+          "color": 7,
+          "align": "center",
+          "object": null
+        }
+      ],
+      "parent": "screen"
+    },
+    {
+      "id": "picture",
+      "name": "Picture",
+      "components": [
+        {
+          "id": "picture_position2d",
+          "type": "Position2D",
+          "x": -5,
+          "y": -10
+        },
+        {
+          "id": "picture_animation",
+          "type": "Animation",
+          "clips": [
+            {
+              "name": "run",
+              "asset": "hero_art",
+              "frames": [
+                1,
+                2
+              ],
+              "ms": 140,
+              "loop": true,
+              "when": null,
+              "next": null,
+              "sound": null
+            }
+          ]
+        }
+      ],
+      "parent": "screen"
+    },
+    {
+      "id": "play",
+      "name": "Play",
+      "components": [
+        {
+          "id": "play_position2d",
+          "type": "Position2D",
+          "x": -30,
+          "y": 8
+        },
+        {
+          "id": "play_box",
+          "type": "Box",
+          "width": 60,
+          "height": 13,
+          "solid": false
+        },
+        {
+          "id": "play_text",
+          "type": "Text",
+          "text": "PLAY",
+          "strings": "words_text",
+          "color": 7,
+          "align": "center",
+          "object": null
+        },
+        {
+          "id": "play_button",
+          "type": "Button",
+          "target": "level1",
+          "first": true
+        },
+        {
+          "id": "play_sound",
+          "type": "Sound",
+          "event": "press",
+          "asset": "hop"
+        }
+      ],
+      "parent": "screen"
+    }
+  ]
+}

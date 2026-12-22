@@ -40,6 +40,9 @@ std::vector<Seen> scan();
 
 // System clock set by SNTP.
 void timeSync();
+// The same from the Date header of our own server over HTTPS, for networks that let no SNTP
+// through. Network task only; waits up to 8 s. A clock that is already set stays as it is.
+bool timeFromServer(const char *url);
 bool timeValid();
 int64_t unixTime();
 int64_t unixTimeMillis();  // UTC milliseconds since 1970, or 0 before sync

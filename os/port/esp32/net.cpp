@@ -21,6 +21,7 @@
 #endif
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -30,6 +31,7 @@
 #include <new>
 
 #include "hal/hal.h"
+#include "hal/http_date.h"
 #include "hal/net.h"
 #include "port/esp32/api_client.h"
 
@@ -710,6 +712,26 @@ static int post(const char *url, const std::string &body, std::string *response,
     if (answered || (opened && !reused) || attempt || nowMs() - started > kAgainMs ||
         state() != State::Connected) return status;
   }
+}
+
+// The certificate names the server, so its clock can be believed; SNTP has no such check.
+// Certificate dates are not checked (CONFIG_MBEDTLS_HAVE_TIME_DATE), so no time is needed first.
+bool timeFromServer(const char *url) {
+  int64_t now = 0;
+  bool reused = false, answered = false;
+  auto c = api::begin(url, HTTP_METHOD_GET, 8000, reused, nullptr);
+  if (!c) return false;
+  api::watchHeaders([](void *ctx, const char *name, const char *value) {
+    if (!strcasecmp(name, "Date")) *static_cast<int64_t *>(ctx) = httpDate(value);
+  }, &now);
+  if (api::open(c, 0, reused)) answered = readHeaders("time", c) >= 0;
+  api::done(c, answered, answered);
+  if (!answered || now <= kMinValidUnixTime) return false;
+  if (!timeValid()) {
+    const timeval tv{time_t(now), 0};
+    settimeofday(&tv, nullptr);
+  }
+  return true;
 }
 
 int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit) {

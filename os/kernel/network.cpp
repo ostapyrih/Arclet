@@ -187,6 +187,14 @@ bool toBuffer(void *ctx, const uint8_t *d, size_t n) {
   return true;
 }
 
+// Two requests to SNTP, then our server is asked as well: some networks block SNTP.
+uint8_t g_time_asks = 0;
+void askTime() {
+  hal::net::timeSync();
+  if (g_time_asks < 2) ++g_time_asks;
+  else if (hal::net::timeFromServer(ARCLET_NETWORK_URL "/healthz")) hal::log("[net] time from Arclet Network\n");
+}
+
 bool waitForTime() {
   const uint32_t t0 = hal::millis();
   const bool had = hal::net::timeValid();
@@ -201,8 +209,8 @@ bool waitForTime() {
     }
     hal::delayMs(100);
     if (hal::millis() - t0 > next_ask) {
-      hal::net::timeSync();
-      next_ask += 5000;
+      askTime();
+      next_ask = hal::millis() - t0 + 5000;
     }
   }
   if (!had && hal::net::timeValid()) hal::log("[net] network time after %u ms\n", unsigned(hal::millis() - t0));
@@ -988,9 +996,9 @@ void step() {
     }
     const bool time_valid = hal::net::timeValid();
     if (!g_time_requested || (!time_valid && now - g_time_requested_at >= 5000)) {
-      hal::net::timeSync();
+      askTime();
       g_time_requested = true;
-      g_time_requested_at = now;
+      g_time_requested_at = hal::millis();
     }
     if (time_valid && g_initial_sync == InitialSync::Catalog) {
       netdiag::end("time", "sntp_ready", g_time_requested_at);

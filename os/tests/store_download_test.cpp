@@ -90,6 +90,7 @@ namespace net {
 State state() { return State::Connected; }
 bool timeValid() { return true; }
 void timeSync() {}
+bool timeFromServer(const char *) { return false; }
 int httpGet(const char *url, Sink sink, void *user, int32_t *, bool) {
   ++gets;
   if (dependencyScenario) {

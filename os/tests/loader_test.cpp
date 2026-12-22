@@ -30,7 +30,7 @@ MemInfo memInfo() { return testMemory; }
 
 // The console the packages are admitted against: this chip, this OS, every interface
 // at 1.0, a mono 128x64 panel with all buttons.
-static uint16_t allInterfaces(uint16_t id) { return (id >= 1 && id <= 16) || id == 64 ? ARC_VERSION(1, id == ARC_IF_AUDIO || id == ARC_IF_ONLINE) : 0; }
+static uint16_t allInterfaces(uint16_t id) { return (id >= 1 && id <= 16) || id == 64 ? ARC_VERSION(1, id == ARC_IF_AUDIO ? 2 : id == ARC_IF_ONLINE) : 0; }
 static arclet::loader::Console console() {
   arclet::loader::Console c;
   c.arch = uint8_t(arclet::hal::arch());

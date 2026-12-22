@@ -43,12 +43,24 @@ static int serialRead(uint8_t *data, size_t len, TickType_t timeout) {
 #endif
 }
 
+// ESP-IDF's own messages take the way of ours: written past the driver they
+// broke lines in two, and Studio refused the upload of a game.
+static int systemLog(const char *fmt, va_list args) {
+  logV(fmt, args);
+  return 0;
+}
+
+static void consoleReady() {
+  esp_log_set_vprintf(systemLog);
+  log("[dev] ready\n");
+}
+
 void consoleBoot() {
 #ifdef ARCLET_STUDIO_QEMU
   // Studio owns this virtual UART. Boot directly in developer mode rather
   // than buffering host key presses during the S3's PSRAM initialisation.
   console_on = uart_driver_install(UART_NUM_0, 512, 0, 0, nullptr, 0) == ESP_OK;
-  if (console_on) log("[dev] ready\n");
+  if (console_on) consoleReady();
 #else
 #ifdef ARCLET_CONSOLE_USB_JTAG
   usb_serial_jtag_driver_config_t config = {1024, 4096};
@@ -93,7 +105,7 @@ void consoleBoot() {
         uart_set_rx_full_threshold(UART_NUM_0, 32);
       }
 #endif
-      if (console_on) log("[dev] ready\n");
+      if (console_on) consoleReady();
       break;
     }
   }
@@ -117,6 +129,7 @@ void logV(const char *fmt, va_list args) {
   const int n = vsnprintf(buf, sizeof buf, fmt, args);
   if (n <= 0) return;
   const size_t len = size_t(n) < sizeof buf ? size_t(n) : sizeof buf - 1;
+  if (len < size_t(n)) buf[len - 1] = '\n';
 #ifdef ARCLET_CONSOLE_USB_JTAG
   usb_serial_jtag_write_bytes(buf, len, pdMS_TO_TICKS(20));
 #else

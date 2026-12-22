@@ -1462,6 +1462,8 @@ bool startDatabase(const cloud_database::Scope &scope) {
   return true;
 }
 
+cloud_database::Stage cloudStage(uint32_t bytes) { return openCloudStage(bytes); }
+
 int32_t verifyStudioDatabase() {
   // Wi-Fi may still be joining after the serial reset. The network task owns
   // all TLS and credentials. Only the launcher waits for the lease.

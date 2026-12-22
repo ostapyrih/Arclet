@@ -12,6 +12,7 @@
 #include "kernel/network.h"
 #include "kernel/settings.h"
 #include "kernel/store/catalog.h"
+#include "kernel/studio_link.h"
 
 #ifndef ARCLET_DEV_MODE
 #define ARCLET_DEV_MODE 0  // release: https only
@@ -86,6 +87,7 @@ void eraseContent(const char *id) {
 }
 
 int status() {
+  if (studio_link::active()) return ARC_NET_ONLINE;  // Studio answers in the place of the network
   if (!g_net) return ARC_NET_DENIED;
   switch (network::status().wifi) {
     case network::Wifi::Connected: return ARC_NET_ONLINE;

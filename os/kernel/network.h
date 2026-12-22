@@ -68,6 +68,7 @@ void resume();        // back in the launcher
 // Only the kernel may create a launch scope; games see bounded dispatcher ops.
 bool startDatabase(const cloud_database::Scope &scope);
 int32_t verifyStudioDatabase();
+cloud_database::Stage cloudStage(uint32_t bytes);  // a file for a body too large for RAM
 void stopDatabase();
 bool databaseAvailable(bool files = false);
 int32_t databaseCall(int32_t operation, uint32_t arg, ArcLocal *message);

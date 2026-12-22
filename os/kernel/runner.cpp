@@ -22,6 +22,7 @@
 #include "kernel/online.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
+#include "kernel/studio_link.h"
 #include "kernel/sysapp.h"
 #include "system/system_app.h"
 #include "launcher/launcher.h"
@@ -180,8 +181,65 @@ void cancelRuntimeAdmission() {
   runtimeCandidate.finish();
   runtimeConnecting=false;
 }
+// The same calls answered by Studio over USB (kernel/studio_link.h).
+int localSession(int op, ArcLocal &msg) {
+  constexpr size_t kExtra = 65;  // a queue ticket or an instance key
+  if (op == ARC_OP_SESSION_BEGIN) {
+    ArcSessionRequest r{};
+    memcpy(&r, msg.data, sizeof r);
+    if (pendingSession || !arcSessionActionKnown(r.action) || r.limit > 128) return -1;
+    const size_t size = sizeof r + (r.action == ARC_GAME_RPC ? r.limit : r.action >= ARC_QUEUE_JOIN ? kExtra : 0);
+    if (!studio_link::request(msg.data, size)) return -1;
+    pendingSession = r.action;
+    return 0;
+  }
+  if (!pendingSession) return -1;
+  if (runtimeConnecting) {
+    ArcLocal packet{};
+    const uint32_t now = hal::millis();
+    runtimeCandidate.poll(ARC_OP_MATCH_POLL, packet, now);
+    if (packet.state == ARC_LOCAL_PLAYING) {
+      studio_link::entered(runtimeAdmission.id);  // Studio moves the player only after this
+      match.take(runtimeCandidate);
+      runtimeConnecting = false;
+      pendingSession = 0;
+      memcpy(msg.data, &runtimeAdmission, sizeof runtimeAdmission);
+      return 200;
+    }
+    if (packet.state != ARC_LOCAL_LOST && now - runtimeStart < 3500) return 0;
+    cancelRuntimeAdmission();
+    pendingSession = 0;
+    return -1;
+  }
+  studio_link::Reply reply;
+  if (!studio_link::answer(reply)) return 0;
+  const auto action = pendingSession;
+  pendingSession = 0;
+  if (reply.status != 200) return reply.status ? reply.status : -1;
+  if (action >= ARC_INSTANCE_PREPARE) {
+    ArcInstanceResult r{};
+    memcpy(&r, &reply.result, sizeof r);
+    if (!r.id) return -1;
+    if (action != ARC_INSTANCE_PREPARE && !match.hasAdmission(reply.ticket)) {
+      runtimeStart = hal::millis();
+      if (!runtimeCandidate.open(nullptr, reply.ticket, runtimeStart, 0, &studio_link::kWire)) return -1;
+      runtimeConnecting = true;
+      runtimeAdmission = r;
+      pendingSession = action;
+      return 0;
+    }
+    memcpy(msg.data, &r, sizeof r);
+    return 200;
+  }
+  if (reply.ticket[0] && !match.open(nullptr, reply.ticket, hal::millis(), 0, &studio_link::kWire)) return -1;
+  if (action == ARC_SESSION_LEAVE || action == ARC_ROOM_LEAVE) match.finish();
+  memcpy(msg.data, &reply.result, sizeof reply.result);
+  return 200;
+}
+
 int sessionControl(int op, ArcLocal &msg) {
   if (!manifest || localActive) return -1;
+  if (studio_link::active()) return loader::lists(*manifest, ARC_IF_ONLINE) ? localSession(op, msg) : -1;
   if (op == ARC_OP_SESSION_BEGIN) {
     ArcSessionRequest r{};
     memcpy(&r,msg.data,sizeof r);
@@ -357,6 +415,8 @@ int sessionControl(int op, ArcLocal &msg) {
 }
 
 int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
+  if (op >= ARC_OP_DATABASE_BEGIN && op <= ARC_OP_FILES_CANCEL && studio_link::active())
+    return studio_link::databaseCall(op, arg, *info);
   if (op >= ARC_OP_DATABASE_BEGIN && op <= ARC_OP_FILES_CANCEL)
     return network::databaseCall(op,arg,info);
   if (op == ARC_OP_SESSION_BEGIN || op == ARC_OP_SESSION_RESULT) return sessionControl(op,*info);
@@ -655,7 +715,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
                                 uint32_t(memory.internal.limit + memory.external.limit)};
   });
   while (task) {
-    const bool ended = hal::semTake(watch.ended, 20);
+    const bool ended = hal::semTake(watch.ended, studio_link::active() ? 5 : 20);
     if (observedEntry || ctx.entered.load(std::memory_order_acquire)) {
       if (!observedEntry) playtime::tick(ctx.entry_ms,false);
       observedEntry = true;
@@ -668,10 +728,15 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
     diagnostics::pollProfile();
     for (int c; (c = hal::consoleCommand()) >= 0;) {
+      if (c == 'W') {
+        studio_link::receive();
+        continue;
+      }
       if (diagnostics::command(c)) continue;
       if (c == 'q') input::requestHome();
       input::consoleKey(c);
     }
+    studio_link::pump();
     if (!leaving && engine::exitRequested()) {
       leaving = true;
       network::revokeGameServices();
@@ -701,6 +766,10 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   network::revokeGameServices();
   if(pendingScoped){pendingScoped=false;pendingSession=0;}
   if(scopedCode[0]) {match.finish();scopedCode[0]=0;}
+  if (studio_link::active()) {
+    match.finish();
+    pendingSession = 0;
+  }
   if (pendingSession) {
     identity::Reply unused;
     while (!network::takeIdentity(unused)) hal::delayMs(5);

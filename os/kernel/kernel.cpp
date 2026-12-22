@@ -37,6 +37,7 @@
 #include "kernel/update/boot.h"
 #include "kernel/update/manifest.h"
 #include "kernel/runner.h"
+#include "kernel/studio_link.h"
 #include "kernel/playtime.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
@@ -65,6 +66,7 @@ std::array<uint8_t,32> g_usbGameKey{};
 bool g_usbGameHasKey = false;
 std::string g_studioDigest;
 bool g_studioFiles = false;
+bool g_studioLocal = false;  // Studio answers the services of the game that starts next
 
 const char *kButtonNames[16] = {"UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y",
                                 "L1", "R1", "L2", "R2", "START", "SELECT", "L3", "R3"};
@@ -1009,7 +1011,7 @@ bool startStudioGame(const std::string &id) {
 }
 
 // One acknowledged UART chunk at a time fits the console RX buffer on every board.
-bool receiveStudioGame(bool development = false, bool files = false, bool install = false) {
+bool receiveStudioGame(bool development = false, bool files = false, bool install = false, bool local = false) {
   if (!hal::consoleEnabled() || g_usbGame) return false;
   std::string header = consoleLine();
   std::string digest;
@@ -1094,6 +1096,7 @@ bool receiveStudioGame(bool development = false, bool files = false, bool instal
       g_usbGameHasKey = hasKey;
       g_studioDigest = std::move(digest);
       g_studioFiles = files;
+      g_studioLocal = local;
       diagnostics::command('P');
       g_studio_launch = true;
       g_launch = id;
@@ -1187,6 +1190,14 @@ void devCommand(int c) {
   if (c == 'I') startStudioGame(consoleLine());
   if (c == 'V' || c == 'Z') {
     if (!receiveStudioGame(true, c == 'Z')) hal::log("[studio] rejected: Dev upload\n");
+    return;
+  }
+  if (c == 'W') {  // late for a game that has ended
+    studio_link::receive();
+    return;
+  }
+  if (c == 'K') {  // T with the services of Studio (kernel/studio_link.h)
+    if (!receiveStudioGame(false, false, false, true)) hal::log("[studio] upload failed\n");
     return;
   }
   if ((c == 'T' || c == 'N') && !receiveStudioGame(false, false, c == 'N')) hal::log("[studio] upload failed\n");
@@ -1350,6 +1361,7 @@ int launch(const std::string &id) {
   studioDigest.swap(g_studioDigest);
   const bool studioFiles = g_studioFiles;
   g_studioFiles = false;
+  const bool local = std::exchange(g_studioLocal, false) && g_usbGame;
   auto usbGame = std::move(g_usbGame);
   const auto usbKey = g_usbGameKey;
   const bool usbHasKey = g_usbGameHasKey;
@@ -1424,7 +1436,7 @@ int launch(const std::string &id) {
   // A system app (the Store) keeps the radio and asks nothing: it uses the store's own calls.
   const bool app = g->manifest.kind == ARC_KIND_SYSTEM;
   const bool multiplayer = loader::lists(g->manifest, ARC_IF_ONLINE);
-  const bool needsDatabaseRadio = !app && g_host.idLinked() &&
+  const bool needsDatabaseRadio = !app && (local || g_host.idLinked()) &&
       (g->manifest.permissions & (ARC_PERMIT_CLOUD_DATABASE | ARC_PERMIT_CLOUD_FILES));
   bool online_game = app || multiplayer || needsDatabaseRadio;
   if (!app && online::wantsNet(g->manifest)) {
@@ -1452,9 +1464,9 @@ int launch(const std::string &id) {
         usbLaunch ? loader::InstallSource::LocalUsbGame :
         g->developer ? loader::InstallSource::Developer : loader::InstallSource::Normal,
         usbLaunch && usbHasKey ? usbKey.data() : nullptr);
-    if (err == loader::Error::None && needsDatabaseRadio)
+    if (err == loader::Error::None && needsDatabaseRadio && !local)
       cloudInstalledScope(databaseScope,m,file.get(),size,developer);
-    if (err == loader::Error::None && multiplayer && g_host.idLinked())
+    if (err == loader::Error::None && multiplayer && !local && g_host.idLinked())
       loader::rememberInstalledGameServices(file.get(),size,m,
           developer,
           databaseScope.active() ? databaseScope.digest : nullptr);
@@ -1573,8 +1585,17 @@ int launch(const std::string &id) {
     hal::log("[studio] verified%s %s %lu %s %d\n", studioFiles ? "-files" : "", id.c_str(), (unsigned long)databaseScope.version,
              actual, databaseScope.slot);
   } else if (databaseScope.active()) network::startDatabase(databaseScope);
-  bindServices(m,settings::get().players.active);
+  if (local) {
+    cloud_database::Scope scope;
+    memcpy(scope.game, m.info.manifest.id, sizeof scope.game);
+    scope.version = m.info.manifest.game_version;
+    scope.slot = settings::get().players.active;
+    scope.allowDatabase = (m.info.manifest.permissions & ARC_PERMIT_CLOUD_DATABASE) != 0;
+    scope.allowFiles = (m.info.manifest.permissions & ARC_PERMIT_CLOUD_FILES) != 0;
+    if (!studio_link::begin(scope, network::cloudStage)) hal::log("[studio] no memory for Local services\n");
+  } else bindServices(m,settings::get().players.active);
   const int code = runner::run(m, runner::kNativeGameStackBytes, -1, &launch, background);
+  studio_link::end();
   network::stopDatabase();
   network::stopGameServices();
   if (!app && !developer) playtime::finish();
@@ -1700,7 +1721,7 @@ void setup() {
              unsigned(hal::memInfo().psram_total));
 #endif
     hal::log("[dev] database-v1\n[dev] files-v1\n");
-    hal::log("[dev] install-v1\n");
+    hal::log("[dev] install-v1\n[dev] local-v1\n");
 #ifdef ARCLET_STUDIO_QEMU
     hal::log("[dev] players-v1\n");
 #endif

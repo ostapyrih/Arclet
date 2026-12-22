@@ -19,6 +19,11 @@
 #include "engine/service_ops.h"
 #endif
 namespace arclet {
+// A way for the datagrams other than a socket of this console. `receive` gives only those of one seat.
+struct MatchWire {
+  bool (*send)(const uint8_t *data, int size);
+  int (*receive)(const uint8_t *id, uint8_t *data, int size);  // negative: none
+};
 // UDP wire v1. A key is used for one match seat only. Opposite directions
 // have distinct type bytes. Neither the account session nor the key is sent.
 class Match {
@@ -26,6 +31,7 @@ class Match {
   StudioLink link;
 #endif
   int fd = -1;
+  const MatchWire *wire = nullptr;
   uint8_t key[32]{}, id[8]{};
   uint32_t tx = 0, rx = 0, last = 0, ping = 0;
   uint8_t slot = 0, players = 0;
@@ -50,6 +56,7 @@ class Match {
     b[12] = kind;
     if (size) memcpy(b+15, data, size);
     tag(b, 15+size, b+15+size);
+    if (wire) return wire->send(b, 31+size);
 #ifdef ARCLET_SIM_MATCH
     return link.transmit(fd,b,31+size)==31+size;
 #else
@@ -57,7 +64,7 @@ class Match {
 #endif
   }
  public:
-  bool active() const { return fd >= 0; }
+  bool active() const { return fd >= 0 || wire; }
   bool hasAdmission(const char *ticket) const {
     if (!active() || lost || !ticket || strlen(ticket)!=64) return false;
     const char *hex="0123456789abcdef";
@@ -72,7 +79,7 @@ class Match {
     *this=std::move(candidate);
     candidate=Match{};
   }
-  bool open(const char *host, const char *ticket, uint32_t now, uint16_t port=8788) {
+  bool open(const char *host, const char *ticket, uint32_t now, uint16_t port=8788, const MatchWire *over=nullptr) {
     if (!ticket || strlen(ticket) != 64) return false;
     uint8_t admission[32];
     for (int i=0;i<32;++i) {
@@ -87,6 +94,12 @@ class Match {
     uint8_t hash[64];
     h.init(); h.update(key,32); h.final(hash);
     memcpy(id,hash,8);
+    if (over) {
+      wire = over;
+      last = ping = now;
+      emit(1);
+      return true;
+    }
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
@@ -103,7 +116,7 @@ class Match {
   void finish() {
     if (active()) {
       if (!lost) emit(3);
-      close(fd);
+      if (!wire) close(fd);
     }
     *this = Match{};
   }
@@ -118,7 +131,7 @@ class Match {
 #ifdef ARCLET_SIM_MATCH
       int n=link.receive(fd,b,sizeof b);
 #else
-      int n=recv(fd,b,sizeof b,MSG_DONTWAIT);
+      int n=wire ? wire->receive(id,b,sizeof b) : int(recv(fd,b,sizeof b,MSG_DONTWAIT));
 #endif
       if (n<0) break;
       if (n<31 || n>261 || memcmp(id,b,8) || b[12]<129 || b[12]>131) continue;

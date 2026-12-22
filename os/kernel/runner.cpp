@@ -130,7 +130,6 @@ void pPresentFrame(const engine::FrameRef &f) {
   CriticalGameCall guard;
   if (board().display) board().display->presentFrame(f);
 }
-#ifndef ARCLET_STUDIO_QEMU
 Match match;
 local::Session session;
 const ArcManifest *manifest = nullptr;
@@ -172,17 +171,13 @@ uint8_t pendingSession = 0;
 bool pendingScoped=false;
 char scopedCode[13]{};
 
-#ifndef ARCLET_STUDIO_QEMU
 Match runtimeCandidate;
-#endif
 bool runtimeConnecting=false;
 uint32_t runtimeStart=0;
 ArcInstanceResult runtimeAdmission{};
 
 void cancelRuntimeAdmission() {
-#ifndef ARCLET_STUDIO_QEMU
   runtimeCandidate.finish();
-#endif
   runtimeConnecting=false;
 }
 int sessionControl(int op, ArcLocal &msg) {
@@ -243,7 +238,6 @@ int sessionControl(int op, ArcLocal &msg) {
     return 0;
   }
   if (!pendingSession) return -1;
-#ifndef ARCLET_STUDIO_QEMU
   if (runtimeConnecting) {
     ArcLocal response{};
     const uint32_t now=hal::millis();
@@ -267,7 +261,6 @@ int sessionControl(int op, ArcLocal &msg) {
     }
     return 0;
   }
-#endif
   identity::Reply reply;
   uint16_t port=8788;
   if(pendingScoped) {
@@ -288,7 +281,6 @@ int sessionControl(int op, ArcLocal &msg) {
       memcpy(msg.data,&r,sizeof r);
       return 200;
     }
-#ifndef ARCLET_STUDIO_QEMU
     if (reply.code.size()!=12) return -1;
     snprintf(r.code,sizeof r.code,"%s",reply.code.c_str());
     const std::string url=ARCLET_NETWORK_URL;
@@ -308,9 +300,6 @@ int sessionControl(int op, ArcLocal &msg) {
     runtimeAdmission=r;
     pendingSession=action;
     return 0;
-#else
-    return -1;
-#endif
   }
   if (action>=ARC_QUEUE_JOIN) {
     ArcQueueResult q{};
@@ -394,7 +383,6 @@ int32_t pLocal(int32_t op, uint32_t arg, ArcLocal *info) {
   }
   return session.step(op, arg, *info, hal::millis());
 }
-#endif
 
 int pLanguage() { return settings::get().language; }
 int pBattery() { return hal::batteryPercent(); }
@@ -403,19 +391,13 @@ const ArcCaps *pCaps() { return &caps::current(); }
 }  // namespace
 
 bool connectMatch(const char *ticket, const std::string &host) {
-#ifndef ARCLET_STUDIO_QEMU
   if (!host.empty()) return match.open(host.c_str(), ticket, hal::millis());
   std::string url = ARCLET_NETWORK_URL;
   return match.open(url.substr(8, url.find_first_of(":/", 8) - 8).c_str(), ticket, hal::millis());
-#else
-  return false;
-#endif
 }
 void closeMatch() {
-#ifndef ARCLET_STUDIO_QEMU
   cancelRuntimeAdmission();
   match.finish();
-#endif
 }
 
 void bindEngine() {
@@ -456,9 +438,7 @@ void bindEngine() {
   p.content_load = gameCall<online::contentLoad>;
   p.content_size = gameCall<online::contentSize>;
   p.content_erase = gameCall<online::contentErase>;
-#ifndef ARCLET_STUDIO_QEMU
   p.service = gameCall<pLocal>;
-#endif
   p.achievement = gameCall<saves::achievement>;
   p.system_app = gameCall<sysapp::api>;
   p.wait_frame = [] {
@@ -644,10 +624,8 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   input::clearHome();
   const std::string library_id = m.developer ? devmode::libraryId(m.name) : m.name;
   saves::open(library_id.c_str(), m.privateTest || m.transientSaves);
-#ifndef ARCLET_STUDIO_QEMU
   if(m.privateTest) { closeMatch(); scopedCode[0]=0; }
   manifest = m.info.manifest.kind == ARC_KIND_SYSTEM ? nullptr : &m.info.manifest;
-#endif
   online::beginGame(m.info.manifest);
   hal::crashSet(library_id.c_str());
   // Next to a busy game on its own core, this task still gets its turn.
@@ -684,9 +662,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
       playtime::tick(hal::millis(),g_playHeld.load(std::memory_order_relaxed));
     }
     if (ended) break;
-#ifndef ARCLET_STUDIO_QEMU
     switchRadio();
-#endif
     if (background && !engine::exitRequested() && !input::homeRequested()) background();
 
     // Dev aid on the serial console: q = HOME, U D L R A B = press that button for 150 ms.
@@ -698,9 +674,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
     }
     if (!leaving && engine::exitRequested()) {
       leaving = true;
-#ifndef ARCLET_STUDIO_QEMU
       network::revokeGameServices();
-#endif
     }
   }
   diagnostics::watchGame(nullptr);
@@ -716,7 +690,6 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   const uint32_t stack_free = task ? hal::taskStackFree(task) : 0;
   if (task) hal::taskDelete(task);  // the game is suspended and can no longer submit a frame
   game_module = nullptr;
-#ifndef ARCLET_STUDIO_QEMU
   radio.store(Radio::Idle);
   leaveLocal();
   if (runtimeConnecting) {
@@ -734,7 +707,6 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
     pendingSession=0;
   }
   manifest = nullptr;
-#endif
   online::endGame();
   engine::endGame();  // stops sound (sequences may point into the game) and frees the canvas
   if (game_memory.active()) {

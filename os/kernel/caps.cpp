@@ -31,12 +31,10 @@ uint16_t offered(uint16_t id) {
 #else
       return ARC_VERSION(1, 0);
 #endif
-#ifndef ARCLET_STUDIO_QEMU
     case ARC_IF_LOCAL:
       return ARC_VERSION(1, 0);
     case ARC_IF_ONLINE:
       return ARC_VERSION(1, 1);  // the server module is not in the package
-#endif
     case ARC_IF_R3D:
       return color() ? ARC_VERSION(1, 0) : 0;
     case ARC_IF_SYSTEM:
@@ -61,9 +59,7 @@ const ArcCaps &current() {
   c.audio = d.audio.kind == hal::AudioKind::NONE ? 0 : d.audio.kind == hal::AudioKind::PIEZO ? 1 : 4;
   c.hardware = hardware();
   if (network::serviceAvailable()) c.services |= ARC_SERVICE_ARCLET_NETWORK;
-#ifndef ARCLET_STUDIO_QEMU
   c.services |= ARC_SERVICE_CLOUD_DATABASE | ARC_SERVICE_CLOUD_FILES;
-#endif
   const hal::MemInfo m = hal::memInfo();
   c.ram_free = m.data_largest;
   c.psram_free = m.psram_free;
@@ -79,9 +75,7 @@ uint32_t hardware() {
   if (hal::memInfo().psram_free) h |= ARC_HW_PSRAM;
   if (hal::fsCard().mounted()) h |= ARC_HW_SD;
   if (gamepad::axes()) h |= ARC_HW_GAMEPAD;
-#ifndef ARCLET_STUDIO_QEMU
   h |= ARC_HW_WIFI;
-#endif
   return h;
 }
 

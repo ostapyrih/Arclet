@@ -16,6 +16,8 @@
 #ifdef ARCLET_STUDIO_QEMU
 #include <esp_eth.h>
 #include <esp_eth_mac_openeth.h>
+#include <lwip/sockets.h>
+#include <unistd.h>
 #endif
 #include <stdio.h>
 #include <string.h>
@@ -272,7 +274,61 @@ void stop() {
 }
 #endif
 
-#ifndef ARCLET_STUDIO_QEMU
+#ifdef ARCLET_STUDIO_QEMU
+// A virtual console has no radio. Studio carries its ESP-NOW packets between the running
+// consoles over UDP: a packet sent to the host reaches every other console that said hello.
+namespace {
+constexpr uint16_t kAirPort = 47147;  // arclet_studio/air.py
+constexpr uint32_t kHelloMs = 1000;
+int air = -1;
+uint32_t helloAt = 0;
+
+bool toAir(const void *p, int n) {
+  esp_netif_ip_info_t addr{};
+  if (air < 0 || state() != State::Connected || esp_netif_get_ip_info(g_netif, &addr) != ESP_OK) return false;
+  sockaddr_in host{};
+  host.sin_family = AF_INET;
+  host.sin_port = htons(kAirPort);
+  host.sin_addr.s_addr = addr.gw.addr;
+  return sendto(air, p, n, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&host), sizeof host) == n;
+}
+}  // namespace
+
+bool localBegin() {
+  connect(kStudioNetwork, "");
+  if (g_failed) return false;
+  air = socket(AF_INET, SOCK_DGRAM, 0);
+  helloAt = 0;
+  if (air >= 0) return true;
+  stop();
+  return false;
+}
+
+void localEnd() {
+  if (air >= 0) close(air);
+  air = -1;
+  stop();
+}
+
+// Like the radio, it does not say whether anybody heard the packet.
+bool localSend(const void *p, int n) {
+  if (n < 20 || n > 250) return false;
+  toAir(p, n);
+  return true;
+}
+
+int localReceive(void *p, int capacity) {
+  const uint32_t now = hal::millis() | 1;
+  const uint8_t hello = 0;
+  if ((!helloAt || now - helloAt >= kHelloMs) && toAir(&hello, 1)) helloAt = now;
+  if (air < 0) return 0;
+  uint8_t data[250];
+  const int n = recv(air, data, sizeof data, MSG_DONTWAIT);
+  if (n < 20 || n > capacity) return 0;
+  memcpy(p, data, n);
+  return n;
+}
+#else
 namespace {
 struct Datagram { uint8_t size, data[250]; };
 struct Inbox { Datagram entries[8]; unsigned head = 0, count = 0; };

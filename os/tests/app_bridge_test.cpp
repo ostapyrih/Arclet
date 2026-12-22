@@ -155,7 +155,7 @@ void together(AppBridge &bridge, Host &host, uint32_t permissions, App app) {
 struct FullHost : Host {
   std::vector<launcher::GameEntry> library;
   Profiles players;
-  uint32_t linked_slots = 0, online = 1;
+  std::atomic<uint32_t> linked_slots{0}, online{1};  // the kernel's thread reads them at any time
   int busy = 0, submits = 0;
   bool takes = true;
   std::string password;

@@ -22,7 +22,7 @@ inline std::string pathOf(const std::string &package) { return std::string(kDir)
 // Firmware for work on the OS itself and Studio's virtual consoles are always in the mode.
 // ARCLET_DEVMODE_SWITCH is a virtual console that starts without it, for the acceptance test.
 constexpr bool kAlways =
-#if !defined(ARCLET_DEVMODE_SWITCH) && (defined(ARCLET_DEV_MODE) && ARCLET_DEV_MODE) || defined(ARCLET_STUDIO_QEMU))
+#if !defined(ARCLET_DEVMODE_SWITCH) && ((defined(ARCLET_DEV_MODE) && ARCLET_DEV_MODE) || defined(ARCLET_STUDIO_QEMU))
     true;
 #else
     false;

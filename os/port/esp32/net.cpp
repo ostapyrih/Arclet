@@ -541,8 +541,16 @@ esp_http_client_handle_t begin(const char *url, esp_http_client_method_t method,
 // Opens the request; a new connection says how long it took (resumed ones are quick).
 bool open(esp_http_client_handle_t c, size_t length, bool reused) {
   const uint32_t started = nowMs();
-  const bool ok = openRequest("api", c, int(length)) == ESP_OK;
-  if (!reused) hal::log("[net] Arclet Network %s in %u ms\n", ok ? "connected" : "not reached", unsigned(nowMs() - started));
+  const esp_err_t opened = openRequest("api", c, int(length));
+  const bool ok = opened == ESP_OK;
+  if (!ok) {
+    int mbed = 0;
+    const esp_err_t tls = esp_http_client_get_and_clear_last_tls_error(c, &mbed, nullptr);
+    apiFailure = mbed ? -(0x10000 + abs(mbed)) : tls != ESP_OK ? -tls : -opened;
+  }
+  if (!reused)
+    hal::log("[net] Arclet Network %s in %u ms, code %x\n", ok ? "connected" : "not reached",
+             unsigned(nowMs() - started), ok ? 0u : unsigned(-apiFailure));
   return ok;
 }
 
@@ -577,16 +585,29 @@ void apiRelease() {
 
 static int post(const char *url, const std::string &body, std::string *response, Receive receive, void *ctx,
                 size_t responseLimit = 0) {
+  // A new connection also has to reach the server and finish a TLS handshake. On a weak
+  // signal that takes far longer than a request on an open one.
+  const int kConnectMs = receive ? 20000 : 12000;
+  constexpr int kReplyMs = 6000;
+  constexpr uint32_t kAgainMs = 8000;  // the player waits: no second try after a long one
+  const uint32_t started = nowMs();
   for (int attempt = 0;; ++attempt) {
     bool reused = false;
-    auto c = api::begin(url, HTTP_METHOD_POST, receive ? 20000 : 6000, reused, "application/json");
-    if (!c) return 0;
+    auto c = api::begin(url, HTTP_METHOD_POST, kConnectMs, reused, "application/json");
+    if (!c) {
+      apiFailure = kApiNoMemory;
+      return 0;
+    }
+    if (reused && !receive) esp_http_client_set_timeout_ms(c, kReplyMs);
     int status = 0;
     bool answered = false;
-    if (api::open(c, body.size(), reused) &&
-        esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
+    apiFailure = kApiNone;
+    const bool opened = api::open(c, body.size(), reused);
+    if (opened) apiFailure = kApiNoReply;
+    if (opened && esp_http_client_write(c, body.data(), body.size()) == int(body.size()) &&
         readHeaders("api", c) >= 0) {
       answered = true;
+      apiFailure = kApiBadReply;  // counts only while there is no status
       status = esp_http_client_get_status_code(c);
       const uint32_t body_started = netdiag::start();
       netdiag::event("api", "body_start", 0);
@@ -620,9 +641,10 @@ static int post(const char *url, const std::string &body, std::string *response,
       netdiag::end("api", "body_end", body_started, status);
     }
     api::done(c, answered && status == 200 && !receive, answered);
-    // Only a connection kept from before can fail without the server having seen the
-    // request (it closed the socket while idle): then once more, on a fresh one.
-    if (answered || !reused || attempt) return status;
+    // The server has not seen the request if the connection did not open, or if it closed a
+    // connection kept from before while that was idle: then once more, on a fresh one.
+    if (answered || (opened && !reused) || attempt || nowMs() - started > kAgainMs ||
+        state() != State::Connected) return status;
   }
 }
 

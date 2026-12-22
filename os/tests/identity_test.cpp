@@ -36,7 +36,8 @@ void setStr(const char *k, const char *v) { nvs[k] = v; }
 }
 namespace net {
 State state() { return connected ? State::Connected : State::Off; }
-bool timeValid() { return true; }
+static bool clockSet = true;
+bool timeValid() { return clockSet; }
 int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit) {
   assert(std::string(url).find("https://") == 0);
   endpoint = url;
@@ -79,6 +80,17 @@ int main() {
   answer = "{\"nick\":\"Player2\",\"token\":\"" + b + "\"}";
   assert(!call(1, Op::Finish).owner && nvs.at("aid_token2") == b);
   assert(sent["device"].asString() == device && sent["slot"].asNumber() == 1);
+  {  // no answer is not an HTTP status, and the screens can say why
+    hal::net::clockSet = false;
+    const auto early = call(0, Op::Me);
+    assert(early.status == 0 && early.failure == hal::net::kApiNoTime);
+    hal::net::clockSet = true;
+    const auto good = answer;
+    answer = "<html>";
+    const auto broken = call(0, Op::Me);
+    assert(broken.status == 0 && broken.failure == hal::net::kApiBadReply);
+    answer = good;
+  }
   identity::Request sync(Op::Sync);
   sync.games = "\"snake\":123";
   sync.titles.emplace_back("snake", "Змійка \"Класика\"\\1");

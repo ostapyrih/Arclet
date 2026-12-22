@@ -66,6 +66,10 @@ GetPairStatus httpGetPair(const GetRequest &first, const GetRequest &second);
 // new connection skip the key exchange and the certificate chain, and its connection stays
 // open while requests follow each other. Only the network task calls these.
 int postJson(const char *url, const std::string &body, std::string &response, size_t responseLimit = 0);
+// Why Arclet Network gave no HTTP status. Negative; also -(0x80xx) = an ESP-TLS error and
+// -(0x10000 + code) = an mbedTLS one. The system screens show it (os/system/ask.cpp).
+enum ApiFailure { kApiNone = 0, kApiNoTime = -1, kApiNoDevice = -2, kApiNoMemory = -3, kApiNoReply = -4, kApiBadReply = -5 };
+inline int apiFailure = kApiNone;  // of the last post
 // Only the unauthenticated readiness probe and automatic update manifests are preemptible.
 constexpr int kYieldToForeground = -100;
 int backgroundGet(const char *url, Sink sink, void *ctx, bool (*preempt)(), bool follow);

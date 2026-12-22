@@ -1,5 +1,7 @@
 #include "system/ask.h"
 
+#include <stdio.h>
+
 namespace arc::ui {
 namespace {
 
@@ -14,6 +16,26 @@ bool settled(ArcIdAnswer &answer) {
     if (closing()) return false;
     working(kTitle, tr("Connecting...", "Зачекай..."), -1);
   }
+}
+
+// The reason goes on the screen, so that a photo of it is enough to find the cause.
+const char *offline(int status) {
+  static char line[64];
+  const char *what = "HTTP";
+  unsigned code = unsigned(status), hex = 0;
+  if (status < 0) {
+    code = 0;
+    const unsigned why = unsigned(-status);
+    if (why > 0x10000) what = "TLS", hex = why - 0x10000;
+    else if (why == 0x8001) what = "DNS";
+    else if (why == 0x8004 || why == 0x8006 || why == 0x8009) what = "timeout", hex = why;
+    else if (why >= 0x100) what = "net", hex = why;
+    else what = why == 1 ? "time" : why == 2 ? "NVS" : why == 3 ? "RAM" : why == 4 ? "no reply" : "bad reply";
+  }
+  const int n = snprintf(line, sizeof line, "%s\n%s", tr("Service offline", "Немає зв'язку"), what);
+  if (hex) snprintf(line + n, sizeof line - n, " %x", hex);
+  else if (code) snprintf(line + n, sizeof line - n, " %u", code);
+  return line;
 }
 
 const char *reason(uint32_t op, const ArcIdAnswer &a) {
@@ -31,7 +53,7 @@ const char *reason(uint32_t op, const ArcIdAnswer &a) {
     case 429: return tr("Try in one minute", "Спробуй за хвилину");
     case 507: return tr("Session write failed", "Помилка запису");
   }
-  return tr("Service offline", "Немає зв'язку");
+  return offline(a.status);
 }
 
 }  // namespace

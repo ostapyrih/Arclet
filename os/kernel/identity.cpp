@@ -115,10 +115,16 @@ std::string factoryMAC() {
 identity::Reply runIdentity(int slot, const identity::Request &q) {
   using identity::Op;
   identity::Reply out;
-  if (slot < 0 || slot >= Profiles::limit || hal::net::state() != hal::net::State::Connected ||
-      !hal::net::timeValid()) return out;
+  if (slot < 0 || slot >= Profiles::limit || hal::net::state() != hal::net::State::Connected) return out;
+  if (!hal::net::timeValid()) {
+    out.failure = hal::net::kApiNoTime;
+    return out;
+  }
   const auto device = installation();
-  if (device.size() != 64) return out;
+  if (device.size() != 64) {
+    out.failure = hal::net::kApiNoDevice;
+    return out;
+  }
   const auto key = Profiles::key("aid_token", slot);
   const auto clock = Profiles::key("aid_clock", slot);
   const auto credential = q.op >= Op::Me ? hal::kv::getStr(key.c_str(), "") : std::string{};
@@ -253,6 +259,7 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   const uint64_t requestedUs = pullsTests ? hal::micros64() : 0;
 #endif
   out.status = hal::net::postJson(url.c_str(), body, response, replyLimit);
+  if (!out.status) out.failure = hal::net::apiFailure;
   if (out.status == 401 && (q.op == Op::Me || q.op == Op::Logout || q.op == Op::Sync) &&
       credential == hal::kv::getStr(key.c_str(), "")) {
     hal::kv::setStr(clock.c_str(), "");
@@ -262,7 +269,11 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
      (out.status==401 || (out.status==200 && q.op==Op::Logout))) syncOwner.forget();
   if (out.status != 200) return out;
   json::Value result;
-  if (!json::parse(response, result)) return {};
+  if (!json::parse(response, result)) {
+    out.status = 0;
+    out.failure = hal::net::kApiBadReply;
+    return out;
+  }
   if ((q.op == Op::Sync && q.action == "home") ||
       (q.op == Op::Social && (q.action == "play" || q.action == "status"))) {
     const auto scope = result["playScope"].asString();

@@ -234,7 +234,7 @@ typedef struct ArcIdAnswer {
   uint8_t state;   /* ARC_ID_IDLE ... */
   uint8_t linked;  /* the active player is signed in */
   uint8_t owner, waiting;
-  int32_t status;  /* like HTTP; 0 = no connection */
+  int32_t status;  /* like HTTP; 0 = no Wi-Fi; negative = no answer, why: ApiFailure in hal/net.h */
   uint32_t items, unread;
   uint64_t next;   /* cursor of the next page, 0 = none */
   const char *nick, *code, *recovery, *requester, *operation, *game;

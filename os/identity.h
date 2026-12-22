@@ -72,7 +72,8 @@ struct Reply {
   int unread = 0;
   uint64_t job = 0;
   std::string game, operation, requester, value;
-  int status = 0;
+  int status = 0;   // HTTP; 0 = no answer
+  int failure = 0;  // then why: ApiFailure in hal/net.h
   bool owner = false;
   std::string nick, recovery, code, ticket, matchHost;
   std::string playScope, playAck;

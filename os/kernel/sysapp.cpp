@@ -345,7 +345,7 @@ void idAnswer(ArcIdAnswer *out) {
   out->nick = out->code = out->recovery = out->requester = out->operation = out->game = "";
   if (!g_answer) return;
   const auto &r = g_answer->reply;
-  *out = ArcIdAnswer{g_answer->state, g_answer->linked, r.owner, r.job != 0, r.status, uint32_t(r.items.size()),
+  *out = ArcIdAnswer{g_answer->state, g_answer->linked, r.owner, r.job != 0, r.status ? r.status : r.failure, uint32_t(r.items.size()),
                      uint32_t(std::max(r.unread, 0)), r.next, r.nick.c_str(), r.code.c_str(), r.recovery.c_str(),
                      r.requester.c_str(), r.operation.c_str(), r.game.c_str()};
 }

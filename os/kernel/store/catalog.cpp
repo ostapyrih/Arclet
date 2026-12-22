@@ -40,7 +40,11 @@ const Name kArchs[] = {{"esp32", 1u << ARC_ARCH_XTENSA_ESP32}, {"esp32s3", 1u <<
                        {"riscv32", 1u << ARC_ARCH_RISCV32}};
 const Name kHardware[] = {{"color-display", ARC_HW_COLOR_DISPLAY}, {"mono-display", ARC_HW_MONO_DISPLAY},
                           {"psram", ARC_HW_PSRAM}, {"sd", ARC_HW_SD}, {"speaker", ARC_HW_SPEAKER},
-                          {"piezo", ARC_HW_PIEZO}, {"wifi", ARC_HW_WIFI}, {"gamepad", ARC_HW_GAMEPAD}};
+                          {"piezo", ARC_HW_PIEZO}, {"wifi", ARC_HW_WIFI}, {"gamepad", ARC_HW_GAMEPAD},
+#ifdef ARC_HW_STEREO
+                          {"stereo", ARC_HW_STEREO},
+#endif
+};
 const Name kProvides[] = {{"render3d", ARC_DRIVER_RENDER3D}};
 
 // A list of names -> bits. An unknown name makes the entry unusable (ok = false):

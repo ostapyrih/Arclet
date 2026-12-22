@@ -22,6 +22,17 @@ struct Channel {
 };
 
 Channel g_ch[ARC_SND_CHANNELS];
+struct Side { int16_t left = 100, right = 100; } g_pan[ARC_SND_CHANNELS];  // percent
+struct Frame { int32_t left, right; };
+
+bool stereo(const ArcSample &s) {
+#ifdef ARC_AUDIO_STEREO  // the pinned SDK has audio 1.2
+  return s.channels == 2;
+#else
+  (void)s;
+  return false;
+#endif
+}
 uint16_t g_lfsr = 0xACE1;
 uint8_t g_master = 15;
 uint32_t g_now = 0;
@@ -32,6 +43,7 @@ bool g_paused = false;
 
 struct Stream {
   int16_t *ring = nullptr;  // the game's memory: null = closed
+  uint32_t channels = 1;
   uint32_t frames = 0, head = 0, used = 0;
   uint32_t step = 0, frac = 0;  // 16.16 source samples per output sample
 } g_stream;
@@ -67,12 +79,15 @@ bool seqStep(Channel &c) {  // next pair of a tone sequence; false at the end
   return true;
 }
 
-int32_t streamSample() {
+Frame streamFrame() {
   Stream &s = g_stream;
-  if (!s.used) return 0;
-  const int32_t a = s.ring[s.head];
-  const int32_t b = s.used > 1 ? s.ring[(s.head + 1) % s.frames] : a;
-  const int32_t v = a + int32_t(int64_t(b - a) * s.frac >> 16);
+  if (!s.used) return {0, 0};
+  const int16_t *a = s.ring + s.head * s.channels;
+  const int16_t *b = s.used > 1 ? s.ring + (s.head + 1) % s.frames * s.channels : a;
+  auto between = [&](uint32_t i) { return a[i] + int32_t(int64_t(b[i] - a[i]) * s.frac >> 16); };
+  Frame v;
+  v.left = between(0);
+  v.right = s.channels == 2 ? between(1) : v.left;
   s.frac += s.step;
   uint32_t passed = s.frac >> 16;
   s.frac &= 0xFFFF;
@@ -114,6 +129,7 @@ void musicRow() {
 void reset() {
   Lock l(g_lock);
   for (auto &c : g_ch) c = Channel{};
+  for (auto &p : g_pan) p = Side{};
   g_song = nullptr;
   g_stream = Stream{};
   g_paused = false;
@@ -150,17 +166,19 @@ void control(uint32_t now_ms) {
   }
 }
 
-void render(int16_t *out, int n) {
+void render(int16_t *out, int n, int channels) {
   Lock l(g_lock);
   if (g_paused) {
-    for (int i = 0; i < n; i++) out[i] = 0;
+    for (int i = 0; i < n * channels; i++) out[i] = 0;
     return;
   }
   for (int i = 0; i < n; i++) {
-    int32_t acc = 0;
-    for (auto &c : g_ch) {
+    int32_t left = 0, right = 0;  // one speaker uses only left
+    for (int ch = 0; ch < ARC_SND_CHANNELS; ch++) {
+      Channel &c = g_ch[ch];
       if (!c.on || !c.volume || (c.hz == 0 && c.wave <= ARC_WAVE_TRIANGLE)) continue;  // rests are silent
-      int32_t v = 0;  // -128..127
+      int32_t v = 0, other = 0;  // -128..127; the right side when it differs
+      bool sides = false;
       switch (c.wave) {
         case ARC_WAVE_SQUARE: v = (c.phase & 0x80000000u) ? 100 : -100; c.phase += c.step; break;
         case ARC_WAVE_TRIANGLE: {
@@ -182,16 +200,36 @@ void render(int16_t *out, int n) {
           if (idx >= c.smp->length) {
             if (c.smp->loop) { c.pos = 0; idx = 0; } else { c.on = false; break; }
           }
-          v = c.smp->pcm[idx];
+          if (stereo(*c.smp)) {
+            v = c.smp->pcm[idx * 2];
+            other = c.smp->pcm[idx * 2 + 1];
+            sides = true;
+          } else {
+            v = c.smp->pcm[idx];
+          }
           c.pos += c.pos_step;
           break;
         }
       }
-      acc += v * c.volume;  // max 127*15 per channel
+      if (!sides) other = v;
+      if (channels == 2) {
+        left += v * c.volume * g_pan[ch].left / 100;  // max 127*15 per channel
+        right += other * c.volume * g_pan[ch].right / 100;
+      } else {
+        left += (sides ? (v + other) / 2 : v) * c.volume;
+      }
     }
-    acc = acc * g_master / 15 * 4;  // 4 channels at full volume ~ 30k
-    if (g_stream.ring) acc += streamSample() * g_master / 15;
-    out[i] = int16_t(acc > 32767 ? 32767 : acc < -32768 ? -32768 : acc);
+    const Frame own = g_stream.ring ? streamFrame() : Frame{0, 0};
+    auto put = [&](int32_t acc, int32_t stream) {
+      acc = acc * g_master / 15 * 4 + stream * g_master / 15;  // 4 channels at full volume ~ 30k
+      *out++ = int16_t(acc > 32767 ? 32767 : acc < -32768 ? -32768 : acc);
+    };
+    if (channels == 2) {
+      put(left, own.left);
+      put(right, own.right);
+    } else {
+      put(left, (own.left + own.right) / 2);
+    }
   }
 }
 
@@ -226,6 +264,13 @@ void stop(uint32_t ch) {
   g_ch[ch].seq = nullptr;
 }
 
+void pan(uint32_t ch, int32_t pan) {
+  if (ch >= ARC_SND_CHANNELS) return;
+  pan = pan < -100 ? -100 : pan > 100 ? 100 : pan;
+  Lock l(g_lock);
+  g_pan[ch] = Side{int16_t(pan > 0 ? 100 - pan : 100), int16_t(pan < 0 ? 100 + pan : 100)};
+}
+
 void musicPlay(const ArcSong *song) {
   Lock l(g_lock);
   g_song = song;
@@ -251,10 +296,10 @@ void sequence(const uint16_t *seq) {
 
 bool channelBusy(uint32_t ch) { return ch < ARC_SND_CHANNELS && (g_ch[ch].on || g_ch[ch].seq); }
 
-int32_t streamOpen(int16_t *buffer, uint32_t frames, uint32_t rate) {
+int32_t streamOpen(int16_t *buffer, uint32_t frames, uint32_t rate, uint32_t channels) {
   if (!buffer || frames < 2 || frames > (1u << 24) || rate < 4000 || rate > 48000) return -1;
   Lock l(g_lock);
-  g_stream = Stream{buffer, frames, 0, 0, uint32_t((uint64_t(rate) << 16) / kRate), 0};
+  g_stream = Stream{buffer, channels, frames, 0, 0, uint32_t((uint64_t(rate) << 16) / kRate), 0};
   return 0;
 }
 
@@ -266,7 +311,7 @@ uint32_t streamWrite(const int16_t *pcm, uint32_t frames) {
   if (frames > room) frames = room;
   uint32_t at = (s.head + s.used) % s.frames;
   for (uint32_t i = 0; i < frames; i++) {
-    s.ring[at] = pcm[i];
+    for (uint32_t side = 0; side < s.channels; side++) s.ring[at * s.channels + side] = *pcm++;
     if (++at == s.frames) at = 0;
   }
   s.used += frames;

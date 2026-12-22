@@ -26,7 +26,9 @@ uint16_t offered(uint16_t id) {
     case ARC_IF_DATABASE: case ARC_IF_FILES: case ARC_IF_ACHIEVEMENTS:
       return ARC_VERSION(1, 0);
     case ARC_IF_AUDIO:
-#ifdef ARC_AUDIO_STREAM
+#ifdef ARC_AUDIO_STEREO
+      return ARC_VERSION(1, 2);  // pan, stereo
+#elif defined(ARC_AUDIO_STREAM)
       return ARC_VERSION(1, 1);  // stream_*
 #else
       return ARC_VERSION(1, 0);
@@ -72,6 +74,9 @@ uint32_t hardware() {
   h |= color() ? ARC_HW_COLOR_DISPLAY : ARC_HW_MONO_DISPLAY;
   if (d.audio.kind == hal::AudioKind::PIEZO) h |= ARC_HW_PIEZO;
   else if (d.audio.kind != hal::AudioKind::NONE) h |= ARC_HW_SPEAKER;
+#ifdef ARC_HW_STEREO
+  if (d.audio.stereo) h |= ARC_HW_STEREO;
+#endif
   if (hal::memInfo().psram_free) h |= ARC_HW_PSRAM;
   if (hal::fsCard().mounted()) h |= ARC_HW_SD;
   if (gamepad::axes()) h |= ARC_HW_GAMEPAD;

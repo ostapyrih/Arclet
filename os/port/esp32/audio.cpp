@@ -40,7 +40,6 @@ dac_continuous_handle_t g_dac = nullptr;
 const char *g_name = "none";
 
 #ifdef ARCLET_STUDIO_AUDIO
-bool g_studioAudio = false;
 bool beginStudioAudio() {
   static_assert(mixer::kRate == 22050);  // Matches the SDL receiver.
   return uart_set_baudrate(UART_NUM_1, 921600) == ESP_OK &&
@@ -85,68 +84,79 @@ void onControl(void *) {
   }
 }
 
-// PCM outputs: render and block on the DMA queue (that is the pacing).
-void pcmTask(void *) {
-  constexpr int kN = 256;
-  static int16_t pcm[kN];
-  static int16_t stereo[kN * 2];
-  static uint8_t dac8[kN];
-#ifdef ARCLET_STUDIO_AUDIO
-  TickType_t next = xTaskGetTickCount();
-  unsigned remainder = 0;
-  int tail = 0;
-#endif
-  for (;;) {
-    mixer::render(pcm, kN);
-    size_t written = 0;
-#ifdef ARCLET_STUDIO_AUDIO
-    if (g_studioAudio) {
-      // Each byte costs the host time, so a long silence is not sent. Its beginning is:
-      // the player on the host collects 60 ms before it starts, and a short beep needs that.
-      constexpr int kTail = 8;
-      bool silent = true;
-      for (int i = 0; i < kN && silent; i++) silent = !pcm[i];
-      if (!silent) tail = kTail;
-      if (tail) {
-        uart_write_bytes(UART_NUM_1, pcm, sizeof pcm);
-        --tail;
-      }
-      remainder += kN * configTICK_RATE_HZ;
-      const TickType_t period = remainder / mixer::kRate;
-      remainder %= mixer::kRate;
-      if (!xTaskDelayUntil(&next, period)) {
-        // A slow host is late. Catching up would leave this core to nobody else, and the
-        // system would never start: lose the time and let the others run.
-        vTaskDelay(period);
-        next = xTaskGetTickCount();
-      }
-      continue;
-    }
-#endif
-#ifdef ARCLET_STUDIO_QEMU
-    // Consume PCM at the normal rate without an emulated I2S amplifier.
-    hal::delayMs(kN * 1000 / mixer::kRate);
-#endif
-    if (g_i2s) {
-      for (int i = 0; i < kN; i++) stereo[2 * i] = stereo[2 * i + 1] = pcm[i];
-      i2s_channel_write(g_i2s, stereo, sizeof stereo, &written, portMAX_DELAY);
-    }
+// Where the mixed sound goes. The mixer knows nothing about hardware: it is asked for as
+// many channels as the output has. write() returns when it can take more, which is the
+// pacing. A new sound chip is another Output.
+struct Output {
+  const char *name;
+  uint8_t channels;
+  void (*write)(int16_t *pcm, int frames);  // may change the buffer, which holds two channels
+};
+const Output *g_output = nullptr;
+constexpr int kFrames = 256;
+
+// I2S always carries two slots. An amplifier may play only one of them, so one channel goes to both.
+void i2sMono(int16_t *pcm, int frames) {
+  for (int i = frames; i--;) pcm[2 * i] = pcm[2 * i + 1] = pcm[i];
+  size_t written = 0;
+  i2s_channel_write(g_i2s, pcm, frames * 4, &written, portMAX_DELAY);
+}
+void i2sStereo(int16_t *pcm, int frames) {
+  size_t written = 0;
+  i2s_channel_write(g_i2s, pcm, frames * 4, &written, portMAX_DELAY);
+}
+constexpr Output kI2sMono = {"I2S", 1, i2sMono}, kI2sStereo = {"I2S stereo", 2, i2sStereo};
+
 #if SOC_DAC_SUPPORTED
-    else if (g_dac) {
-      for (int i = 0; i < kN; i++) dac8[i] = uint8_t((pcm[i] >> 8) + 128);
-      dac_continuous_write(g_dac, dac8, sizeof dac8, &written, -1);
-    }
+void dacWrite(int16_t *pcm, int frames) {
+  auto *out = reinterpret_cast<uint8_t *>(pcm);
+  for (int i = 0; i < frames; i++) out[i] = uint8_t((pcm[i] >> 8) + 128);
+  size_t written = 0;
+  dac_continuous_write(g_dac, out, frames, &written, -1);
+}
+constexpr Output kDac = {"DAC", 1, dacWrite};
 #endif
-    (void)dac8;
+
+#ifdef ARCLET_STUDIO_QEMU
+// Consume PCM at the normal rate without an emulated I2S amplifier.
+void silentWrite(int16_t *, int frames) { hal::delayMs(frames * 1000 / mixer::kRate); }
+constexpr Output kSilent = {"Studio mixer (silent)", 1, silentWrite};
+#endif
+
+#ifdef ARCLET_STUDIO_AUDIO
+void studioWrite(int16_t *pcm, int frames) {
+  static TickType_t next = xTaskGetTickCount();
+  static unsigned remainder = 0;
+  static int tail = 0;
+  // Each byte costs the host time, so a long silence is not sent. Its beginning is:
+  // the player on the host collects 60 ms before it starts, and a short beep needs that.
+  constexpr int kTail = 8;
+  bool silent = true;
+  for (int i = 0; i < frames && silent; i++) silent = !pcm[i];
+  if (!silent) tail = kTail;
+  if (tail) {
+    uart_write_bytes(UART_NUM_1, pcm, frames * sizeof *pcm);
+    --tail;
+  }
+  remainder += frames * configTICK_RATE_HZ;
+  const TickType_t period = remainder / mixer::kRate;
+  remainder %= mixer::kRate;
+  if (!xTaskDelayUntil(&next, period)) {
+    // A slow host is late. Catching up would leave this core to nobody else, and the
+    // system would never start: lose the time and let the others run.
+    vTaskDelay(period);
+    next = xTaskGetTickCount();
   }
 }
-
-bool dacOn() {
-#if SOC_DAC_SUPPORTED
-  return g_dac != nullptr;
-#else
-  return false;
+constexpr Output kStudio = {"Studio mixer (PCM)", 1, studioWrite};
 #endif
+
+void pcmTask(void *) {
+  static int16_t pcm[kFrames * 2];
+  for (;;) {
+    mixer::render(pcm, kFrames, g_output->channels);
+    g_output->write(pcm, kFrames);
+  }
 }
 
 bool beginI2s(const AudioOutput &o) {
@@ -200,22 +210,25 @@ bool audioBegin(const AudioOutput &o) {
       ok = o.pin >= 0 && piezoBegin(o.pin);
       if (ok) { piezoTone(0); g_pin = o.pin; g_name = "piezo"; }
       break;
-    case AudioKind::DAC_INTERNAL: ok = beginDac(o); if (ok) g_name = "DAC"; break;
+    case AudioKind::DAC_INTERNAL:
+      ok = beginDac(o);
+#if SOC_DAC_SUPPORTED
+      if (ok) g_output = &kDac;
+#endif
+      break;
     case AudioKind::I2S:
 #ifdef ARCLET_STUDIO_QEMU
-      g_name = "Studio mixer (silent)";
+      g_output = &kSilent;
 #ifdef ARCLET_STUDIO_AUDIO
-      if (studio::peripheralConfig() & studio::kAudio) {
-        g_studioAudio = beginStudioAudio();
-        if (g_studioAudio) g_name = "Studio mixer (PCM)";
-      }
+      if ((studio::peripheralConfig() & studio::kAudio) && beginStudioAudio()) g_output = &kStudio;
 #endif
 #else
       ok = beginI2s(o);
-      if (ok) g_name = "I2S";
+      if (ok) g_output = o.stereo ? &kI2sStereo : &kI2sMono;
 #endif
       break;
   }
+  if (g_output) g_name = g_output->name;
   g_kind = ok ? o.kind : AudioKind::NONE;
   if (!ok) hal::log("[audio] output failed to start, sound is off\n");
 
@@ -225,7 +238,7 @@ bool audioBegin(const AudioOutput &o) {
   esp_timer_create(&args, &g_timer);
   esp_timer_start_periodic(g_timer, 1000);
   // Spec 2.6: on core 0 sound comes first.
-  if (g_kind == AudioKind::I2S || dacOn()) xTaskCreatePinnedToCore(pcmTask, "audio", 3072, nullptr, 7, nullptr, 0);
+  if (g_output) xTaskCreatePinnedToCore(pcmTask, "audio", 3072, nullptr, 7, nullptr, 0);
   hal::log("[audio] output: %s\n", g_name);
   return ok;
 }

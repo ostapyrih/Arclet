@@ -155,7 +155,7 @@ void advance(uint64_t us) {  // headless: move virtual time, run the 1 kHz sound
       const size_t n = size_t(due - g_audio_done);
       const size_t at = g_audio.size();
       g_audio.resize(at + n);
-      engine::mixer::render(g_audio.data() + at, int(n));
+      engine::mixer::render(g_audio.data() + at, int(n), 1);
       g_audio_done = due;
     }
   }
@@ -504,7 +504,7 @@ void finish(int code) {
 SDL_Window *g_win;
 SDL_Renderer *g_ren;
 SDL_Texture *g_tex;
-void audioCb(void *, Uint8 *stream, int len) { engine::mixer::render(reinterpret_cast<int16_t *>(stream), len / 2); }
+void audioCb(void *, Uint8 *stream, int len) { engine::mixer::render(reinterpret_cast<int16_t *>(stream), len / 2, 1); }
 void sdlBegin() {
   SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
   g_win = SDL_CreateWindow("Arclet simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, g_w * O.scale,

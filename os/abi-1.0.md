@@ -53,7 +53,7 @@ IDs are never reused.
 | 3 | `gfx` | 2D drawing, images and surfaces, effects, tag and pick |
 | 4 | `text` | fonts, UTF-8 text, translated strings |
 | 5 | `input` | buttons, sticks, pointer, rumble |
-| 6 | `audio` | tones, the 4-channel mixer, music; 1.1: a PCM stream for the game's own mixer |
+| 6 | `audio` | tones, the 4-channel mixer, music; 1.1: a PCM stream for the game's own mixer; 1.2: pan, stereo samples and a stereo stream |
 | 7 | `saves` | named saves |
 | 8 | `memory` | the game's heap |
 | 9 | `resources` | the package's resource block |
@@ -110,6 +110,7 @@ game has a fallback. A newer SDK with the same calls gives the same floor.
 | --- | --- |
 | every interface at 1.0 | 0.2.0 |
 | `audio` 1.1: the PCM stream | 0.2.22 |
+| `audio` 1.2: stereo | 0.2.25 |
 | `online` 1.1: the server module is no longer in the package | 0.2.22 |
 
 When a later OS adds a minor, it gets a row here and in the SDK's table

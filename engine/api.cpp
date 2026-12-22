@@ -246,6 +246,14 @@ int32_t aStreamOpen(int16_t *buffer, uint32_t frames, uint32_t rate) {
 uint32_t aStreamWrite(const int16_t *pcm, uint32_t frames) { CriticalGameCall guard; return mixer::streamWrite(pcm, frames); }
 uint32_t aStreamSpace() { CriticalGameCall guard; return mixer::streamSpace(); }
 void aStreamClose() { CriticalGameCall guard; mixer::streamClose(); }
+#ifdef ARC_AUDIO_STEREO  // audio 1.2
+void aSndPan(uint32_t ch, int32_t pan) { CriticalGameCall guard; mixer::pan(ch, pan); }
+int32_t aStreamOpenStereo(int16_t *buffer, uint32_t frames, uint32_t rate) {
+  CriticalGameCall guard;
+  if (!P.caps || P.caps()->audio < 4) return -1;
+  return mixer::streamOpen(buffer, frames, rate, 2);
+}
+#endif
 #endif
 const ArcCaps *aCaps() {
   static ArcCaps c;
@@ -511,7 +519,13 @@ constexpr ArcInputApi makeInput() {
 }
 constexpr ArcAudioApi makeAudio() {
 #ifdef ARC_AUDIO_STREAM
+#ifdef ARC_AUDIO_STEREO
+  auto t = table<ArcAudioApi>(ARC_IF_AUDIO, 2);
+  t.pan = aSndPan;
+  t.stream_open_stereo = aStreamOpenStereo;
+#else
   auto t = table<ArcAudioApi>(ARC_IF_AUDIO, 1);
+#endif
   t.stream_open = aStreamOpen;
   t.stream_write = aStreamWrite;
   t.stream_space = aStreamSpace;

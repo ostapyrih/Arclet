@@ -19,7 +19,8 @@ IFACE = {"core": 1, "display": 2, "gfx": 3, "text": 4, "input": 5, "audio": 6, "
          "r3d": 16}
 BUTTON = dict(zip(("up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "start", "select",
                    "l3", "r3"), range(16)))
-HW = {"color-display": 0, "mono-display": 1, "psram": 2, "sd": 3, "speaker": 4, "piezo": 5, "wifi": 6, "gamepad": 7}
+HW = {"color-display": 0, "mono-display": 1, "psram": 2, "sd": 3, "speaker": 4, "piezo": 5, "wifi": 6, "gamepad": 7,
+      "stereo": 8}
 
 
 def version(text):

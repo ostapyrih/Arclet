@@ -23,6 +23,12 @@
 #endif
 
 #include "hal/hal.h"
+#ifdef ARCLET_STUDIO_S3
+#include <algorithm>
+#include <atomic>
+
+#include "port/esp32/studio_peripherals.h"
+#endif
 
 namespace arclet::hal {
 
@@ -222,7 +228,22 @@ static inline uint32_t *dataAlias(const void *iram) {
 static inline uint32_t *dataAlias(const void *iram) { return reinterpret_cast<uint32_t *>(const_cast<void *>(iram)); }
 #endif
 
-void *allocExec(size_t bytes) { return heap_caps_malloc((bytes + 3) & ~size_t(3), MALLOC_CAP_EXEC | MALLOC_CAP_32BIT); }
+#ifdef ARCLET_STUDIO_S3
+// The virtual Mono runs on an S3 with PSRAM; a real one is an ESP32 without it. Games get what
+// a real Mono leaves in the launcher with Wi-Fi and Arclet Network connected: 66-68 KB of DRAM,
+// 55 KB in one block (PLAN.md, Phase 5). There code has its own RAM, so here it is given back.
+constexpr uint32_t kMonoHidden = 270600 - 67000, kMonoFragments = 12000;
+static std::atomic<uint32_t> g_code_bytes{0};
+static bool smallMemory() { return studio::profile() == studio::Profile::Mono; }
+#endif
+
+void *allocExec(size_t bytes) {
+  void *p = heap_caps_malloc((bytes + 3) & ~size_t(3), MALLOC_CAP_EXEC | MALLOC_CAP_32BIT);
+#ifdef ARCLET_STUDIO_S3
+  if (p) g_code_bytes += heap_caps_get_allocated_size(p);
+#endif
+  return p;
+}
 
 void writeExec(void *dst, const void *src, size_t bytes) {
   uint32_t *d = dataAlias(dst);
@@ -236,10 +257,30 @@ void writeExec(void *dst, const void *src, size_t bytes) {
 
 uint32_t readExecWord(const void *at) { return *dataAlias(at); }
 
-void freeExec(void *p) { heap_caps_free(p); }
-void *allocData(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL); }
-void *allocExternal(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM); }
-uint32_t largestExternal() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM); }
+void freeExec(void *p) {
+#ifdef ARCLET_STUDIO_S3
+  if (p) g_code_bytes -= heap_caps_get_allocated_size(p);
+#endif
+  heap_caps_free(p);
+}
+void *allocData(size_t bytes) {
+#ifdef ARCLET_STUDIO_S3
+  if (smallMemory() && bytes > memInfo().data_largest) return nullptr;
+#endif
+  return heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+}
+void *allocExternal(size_t bytes) {
+#ifdef ARCLET_STUDIO_S3
+  if (smallMemory()) return nullptr;
+#endif
+  return heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+}
+uint32_t largestExternal() {
+#ifdef ARCLET_STUDIO_S3
+  if (smallMemory()) return 0;
+#endif
+  return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+}
 void *allocDma(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_DMA); }
 void freeMem(void *p) { heap_caps_free(p); }
 
@@ -255,10 +296,19 @@ void runtimeMemory(const char *stage) {
 }
 #endif
 MemInfo memInfo() {
-  return {uint32_t(heap_caps_get_free_size(MALLOC_CAP_EXEC)), uint32_t(heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
+  MemInfo m{uint32_t(heap_caps_get_free_size(MALLOC_CAP_EXEC)), uint32_t(heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
           uint32_t(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)),
           uint32_t(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
           uint32_t(heap_caps_get_total_size(MALLOC_CAP_SPIRAM))};
+#ifdef ARCLET_STUDIO_S3
+  if (smallMemory()) {
+    const uint32_t free = m.data_free + g_code_bytes;
+    m.data_free = free > kMonoHidden ? free - kMonoHidden : 0;
+    m.data_largest = std::min(m.data_largest, m.data_free > kMonoFragments ? m.data_free - kMonoFragments : 0);
+    m.psram_free = m.psram_total = 0;
+  }
+#endif
+  return m;
 }
 
 // ---- tasks

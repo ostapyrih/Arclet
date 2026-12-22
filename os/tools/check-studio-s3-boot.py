@@ -84,7 +84,7 @@ def check(qemu, factory, timeout, profile):
                     if any(b"[studio] ready " in line for line in data.splitlines()) and any(
                             line.startswith(b"[caps] ") and expected in line
                             for line in data.splitlines()) and re.search(
-                            rb"\[studio\] memory: flash=16777216 psram=[1-9][0-9]+", data):
+                            rb"\[studio\] memory: flash=16777216 psram=" + (b"0\\b" if args.profile == "mono" else b"[1-9]"), data):
                         time.sleep(2)
                         open_and_leave()
                         print(f"Verified {profile}: {expected.decode()}, app opened and left twice.")

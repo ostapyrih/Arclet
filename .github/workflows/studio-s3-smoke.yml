@@ -36,6 +36,12 @@ jobs:
           path: .pio/studio-build/studio-s3/firmware.factory.bin
           if-no-files-found: error
           retention-days: 7
+      # Names for the addresses of a crash.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-s3-symbols
+          path: .pio/studio-build/studio-s3/*.elf
+          retention-days: 7
       - name: Build the ESP32 image for the Store check
         if: github.event_name == 'workflow_dispatch'
         run: pio run -c os/port/esp32/emulator.ini -e studio-breadboard-mono

@@ -151,8 +151,6 @@ ARC_MAGIC, ARC_FORMAT, ARC_CERT_MAGIC = 0x304C4341, 1, 0x43435241
 def report_memory(segs, flash, stream, ram_min, ram_wanted, canvas):
     print("Static module allocations (per target, before allocator overhead):")
     for arch, name, text, data, bss, _, _ in segs:
-        if arch == 128:
-            continue  # the server does not run on the console
         writable, resources, prefix = struct.unpack_from("<III", data, 4) if flash else (0, 0, 0)
         ram_data = len(data) - prefix + bss + 4  # loader's allocation includes a four-byte tail
         label = "RAM fallback" if flash and not stream else "RAM load"
@@ -181,7 +179,6 @@ def main():
     ap.add_argument("name")
     ap.add_argument("--elf", action="append", required=True, metavar="ARCH=ELF",
                     help=f"code for one architecture ({', '.join(ARCHES)}); repeat for each")
-    ap.add_argument("--server", help="WASM server module")
     ap.add_argument("--flash", action="store_true", help="native ELF uses the flash/resource layout")
     ap.add_argument("--stream-resources", action="store_true", help="use RAM code and file reads")
     ap.add_argument("--meta", help="game.json")
@@ -198,14 +195,7 @@ def main():
             die(f"--elf {spec!r}: expected ARCH=path with ARCH one of {', '.join(ARCHES)}")
         segs.append((ARCHES[arch], arch) + pack_segment(path))
 
-    if args.server:
-        wasm = open(args.server, "rb").read()
-        if not wasm.startswith(b"\0asm\1\0\0\0") or len(wasm) > 65536:
-            die("expected a WASM v1 module up to 64 KiB")
-        segs.append((128, "wasm", wasm, b"", 0, 0, []))
     manifest, policy, memory = manifest_with_policy(args.name, args.meta, args.ram)
-    if policy and bool(policy & 4) != bool(args.server):
-        die("session policy does not match server segment")
     hsize = struct.calcsize(HEADER_FMT)
     seg_off = hsize + len(manifest)
     body_off = seg_off + len(segs) * struct.calcsize(SEGMENT_FMT)
@@ -214,7 +204,7 @@ def main():
     for arch_id, _, text, data, bss, entry, relocs in segs:
         segment = struct.pack(SEGMENT_FMT, arch_id, major, minor, body_off + len(bodies),
                               len(text), len(data), bss, entry, len(relocs))
-        if args.flash and arch_id != 128:
+        if args.flash:
             if len(data) < 16:
                 die("missing native flash header")
             magic, writable, resources, ram = struct.unpack_from("<4sIII", data)

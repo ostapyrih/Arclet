@@ -31,5 +31,11 @@ bool musicPlaying();
 // ArduboyTones-style sequence on channel 0 ({hz, ms} pairs, 0x8000 end, 0x8001 repeat)
 void sequence(const uint16_t *seq);
 bool channelBusy(uint32_t ch);
+// The game's own mix: a ring in the game's memory, added to the channels. One stream;
+// mono, any rate from 4000 to 48000 Hz.
+int32_t streamOpen(int16_t *buffer, uint32_t frames, uint32_t rate);
+uint32_t streamWrite(const int16_t *pcm, uint32_t frames);  // never waits; samples taken
+uint32_t streamSpace();
+void streamClose();
 
 }  // namespace arclet::engine::mixer

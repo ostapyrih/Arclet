@@ -68,7 +68,7 @@ struct Fit {
   ArcSegment segment = {};  // the one for this chip (arch 0 = none)
   Misfit misfit = Misfit::None;
   uint32_t detail = 0;      // the interface id, or the missing ARC_HW_* bits
-  bool wasm = false;        // the package has a WASM server segment
+  bool server = false;      // Arclet Network runs a server module for its matches
 };
 
 // Does the manifest list this interface (required or optional)? What a module may call is
@@ -147,10 +147,6 @@ inline Fit fit(const Needs &n, const Console &c) {
   const ArcSegment *mine = nullptr;
   for (uint32_t i = 0; i < n.segment_count; ++i) {
     const ArcSegment &s = n.segments[i];
-    if (s.arch == ARC_ARCH_WASM) {
-      f.wasm = true;
-      continue;
-    }
     if (s.abi_major == c.abi_major) major = true;
     if (s.arch == c.arch) mine = &s;
   }
@@ -186,7 +182,9 @@ Fit fitPackage(const ArcHeader &h, size_t limit, const Console &c, Read read, Ar
     f.misfit = Misfit::Truncated;
     return f;
   }
-  return fit(Needs{&m, segments, h.segment_count}, c);
+  f = fit(Needs{&m, segments, h.segment_count}, c);
+  f.server = (h.flags & 0xFFFF0004u) == 0x53010004u;
+  return f;
 }
 
 }  // namespace arclet::loader

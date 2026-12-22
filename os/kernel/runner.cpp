@@ -227,7 +227,7 @@ int sessionControl(int op, ArcLocal &msg) {
     q.operation=r.mode==2?"wasm":r.mode==1?"relay":"";
     if (r.action>=ARC_ROOM_CURRENT) {
       q.operation.clear();
-      if (r.action==ARC_ROOM_TICKET) q.operation=(game_module && game_module->info.fit.wasm)?"wasm":"relay";
+      if (r.action==ARC_ROOM_TICKET) q.operation=(game_module && game_module->info.fit.server)?"wasm":"relay";
     } else if (r.action==ARC_GAME_RPC) {
       q.operation.clear();
       q.sessionLimit=1;

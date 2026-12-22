@@ -237,6 +237,16 @@ void aSndStop(uint32_t ch) { CriticalGameCall guard; mixer::stop(ch); }
 void aMusicPlay(const ArcSong *s) { CriticalGameCall guard; mixer::musicPlay(s); }
 void aMusicStop() { CriticalGameCall guard; mixer::musicStop(); }
 int aMusicPlaying() { CriticalGameCall guard; return mixer::musicPlaying() ? 1 : 0; }
+#ifdef ARC_AUDIO_STREAM  // the pinned SDK has audio 1.1
+int32_t aStreamOpen(int16_t *buffer, uint32_t frames, uint32_t rate) {
+  CriticalGameCall guard;
+  if (!P.caps || P.caps()->audio < 4) return -1;  // a piezo has no PCM
+  return mixer::streamOpen(buffer, frames, rate);
+}
+uint32_t aStreamWrite(const int16_t *pcm, uint32_t frames) { CriticalGameCall guard; return mixer::streamWrite(pcm, frames); }
+uint32_t aStreamSpace() { CriticalGameCall guard; return mixer::streamSpace(); }
+void aStreamClose() { CriticalGameCall guard; mixer::streamClose(); }
+#endif
 const ArcCaps *aCaps() {
   static ArcCaps c;
   c = P.caps ? *P.caps() : ArcCaps{};
@@ -406,13 +416,13 @@ int32_t namedSave(Args... args) {
   return call ? call(args...) : ARC_SAVE_EIO;
 }
 
-// ---- the interface tables, version 1.0. Named initialization: a slot can only be
+// ---- the interface tables, version 1.0 unless said otherwise. Named initialization: a slot can only be
 // filled under its own name. A new minor appends slots and raises the version.
 template <class T>
-constexpr T table(uint16_t id) {
+constexpr T table(uint16_t id, uint32_t minor = 0) {
   T t{};
   t.hdr.id = id;
-  t.hdr.version = ARC_VERSION(1, 0);
+  t.hdr.version = ARC_VERSION(1, minor);
   t.hdr.size = sizeof(T);
   return t;
 }
@@ -500,7 +510,15 @@ constexpr ArcInputApi makeInput() {
   return t;
 }
 constexpr ArcAudioApi makeAudio() {
+#ifdef ARC_AUDIO_STREAM
+  auto t = table<ArcAudioApi>(ARC_IF_AUDIO, 1);
+  t.stream_open = aStreamOpen;
+  t.stream_write = aStreamWrite;
+  t.stream_space = aStreamSpace;
+  t.stream_close = aStreamClose;
+#else
   auto t = table<ArcAudioApi>(ARC_IF_AUDIO);
+#endif
   t.tone = aTone;
   t.tone_sequence = aToneSeq;
   t.tone_stop = aToneStop;
@@ -562,7 +580,7 @@ constexpr ArcLocalApi makeLocal() {
   return t;
 }
 constexpr ArcOnlineApi makeOnline() {
-  auto t = table<ArcOnlineApi>(ARC_IF_ONLINE);
+  auto t = table<ArcOnlineApi>(ARC_IF_ONLINE, 1);
   t.begin = onlineBegin;
   t.result = onlineResult;
   t.match_poll = matchPoll;

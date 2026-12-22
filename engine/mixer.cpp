@@ -29,6 +29,12 @@ uint32_t g_now = 0;
 const ArcSong *g_song = nullptr;
 uint32_t g_row = 0, g_next_row_ms = 0;
 bool g_paused = false;
+
+struct Stream {
+  int16_t *ring = nullptr;  // the game's memory: null = closed
+  uint32_t frames = 0, head = 0, used = 0;
+  uint32_t step = 0, frac = 0;  // 16.16 source samples per output sample
+} g_stream;
 uint32_t g_paused_at = 0;
 
 // The control timer can preempt the PCM task on the same core. A waiting
@@ -59,6 +65,21 @@ bool seqStep(Channel &c) {  // next pair of a tone sequence; false at the end
   c.on = true;  // a rest (hz 0) still counts as playing
   c.timed = ms != 0;
   return true;
+}
+
+int32_t streamSample() {
+  Stream &s = g_stream;
+  if (!s.used) return 0;
+  const int32_t a = s.ring[s.head];
+  const int32_t b = s.used > 1 ? s.ring[(s.head + 1) % s.frames] : a;
+  const int32_t v = a + int32_t(int64_t(b - a) * s.frac >> 16);
+  s.frac += s.step;
+  uint32_t passed = s.frac >> 16;
+  s.frac &= 0xFFFF;
+  if (passed > s.used) passed = s.used;
+  s.head = (s.head + passed) % s.frames;
+  s.used -= passed;
+  return v;
 }
 
 uint32_t midiHz(uint8_t note) { return uint32_t(440.0 * pow(2.0, (note - 69) / 12.0) + 0.5); }
@@ -94,6 +115,7 @@ void reset() {
   Lock l(g_lock);
   for (auto &c : g_ch) c = Channel{};
   g_song = nullptr;
+  g_stream = Stream{};
   g_paused = false;
 }
 
@@ -168,6 +190,7 @@ void render(int16_t *out, int n) {
       acc += v * c.volume;  // max 127*15 per channel
     }
     acc = acc * g_master / 15 * 4;  // 4 channels at full volume ~ 30k
+    if (g_stream.ring) acc += streamSample() * g_master / 15;
     out[i] = int16_t(acc > 32767 ? 32767 : acc < -32768 ? -32768 : acc);
   }
 }
@@ -227,5 +250,37 @@ void sequence(const uint16_t *seq) {
 }
 
 bool channelBusy(uint32_t ch) { return ch < ARC_SND_CHANNELS && (g_ch[ch].on || g_ch[ch].seq); }
+
+int32_t streamOpen(int16_t *buffer, uint32_t frames, uint32_t rate) {
+  if (!buffer || frames < 2 || frames > (1u << 24) || rate < 4000 || rate > 48000) return -1;
+  Lock l(g_lock);
+  g_stream = Stream{buffer, frames, 0, 0, uint32_t((uint64_t(rate) << 16) / kRate), 0};
+  return 0;
+}
+
+uint32_t streamWrite(const int16_t *pcm, uint32_t frames) {
+  Lock l(g_lock);
+  Stream &s = g_stream;
+  if (!s.ring || !pcm) return 0;
+  const uint32_t room = s.frames - s.used;
+  if (frames > room) frames = room;
+  uint32_t at = (s.head + s.used) % s.frames;
+  for (uint32_t i = 0; i < frames; i++) {
+    s.ring[at] = pcm[i];
+    if (++at == s.frames) at = 0;
+  }
+  s.used += frames;
+  return frames;
+}
+
+uint32_t streamSpace() {
+  Lock l(g_lock);
+  return g_stream.ring ? g_stream.frames - g_stream.used : 0;
+}
+
+void streamClose() {
+  Lock l(g_lock);
+  g_stream = Stream{};
+}
 
 }  // namespace arclet::engine::mixer

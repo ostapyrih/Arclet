@@ -536,7 +536,7 @@ Error loadTest(FILE *file, const TestGrant &grant, Module &m, const Console &con
   if (!grant.valid(nowUs, utc)) return Error::TestExpired;
   if (!file || fseek(file,0,SEEK_END)) return Error::BadSignature;
   long size=ftell(file);
-  if (size<=0 || size>2097152 || fseek(file,0,SEEK_SET)) return Error::Truncated;
+  if (size<=0 || fseek(file,0,SEEK_SET)) return Error::Truncated;
   Sha512 hash;
   hash.init();
   uint8_t bytes[512], digest[64];

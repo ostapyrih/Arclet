@@ -274,15 +274,6 @@ def main():
         pack += ["--flash"]
         if not meta.get("flash_xip", True):
             pack += ["--stream-resources"]
-    if meta.get("server"):
-        source = os.path.realpath(os.path.join(game_dir, meta["server"]))
-        if not source.startswith(os.path.realpath(game_dir) + os.sep + "server" + os.sep) or not source.endswith(".cpp"):
-            raise ValueError("server must be a C++ source inside the game server/ directory")
-        wasm = os.path.join(obj_dir, "server.wasm")
-        run(["clang++", "--target=wasm32", "-mbulk-memory", "-Oz", "-nostdlib", "-fno-exceptions", "-fno-rtti",
-             "-I" + os.path.join(ROOT, "build/toolchain/sdk/sdk/include"), "-Wl,--no-entry,--strip-all,--max-memory=262144",
-             *(["-Wl,--export=arc_world"] if "world" in meta or meta.get("sessions", {}).get("save") else []), source, "-o", wasm])
-        pack += ["--server", wasm]
     run(pack)
     if len(arches) > 1:  # the Store and the firmware take one target each
         for arch in arches:

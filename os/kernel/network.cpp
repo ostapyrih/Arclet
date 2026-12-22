@@ -1177,9 +1177,8 @@ void downloadPackage(const std::string &url, const std::string &body, identity::
       return true;
     };
     if (reply.operation=="test") {
-      if (size>2097152) return 422;
       auto &flash=hal::fsStorage();
-      if (flash.usedBytes()+size+8192>flash.totalBytes()) return 507;
+      if (uint64_t(flash.usedBytes())+size+8192>flash.totalBytes()) return 507;
       if (flash.writeStreamAtomic("/.test.arc", size, receive, &transfer)) return 200;
       return transfer.interrupted ? 0 : 507;
     }

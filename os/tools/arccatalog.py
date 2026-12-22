@@ -59,21 +59,17 @@ def arc_facts(path, stream):
         sys.exit(f"arccatalog: {path}: {e}")
     version = m["version"][0] << 16 | m["version"][1] << 8 | m["version"][2]
     archs, abis = [], set()
-    server = False
     for i in range(s_count):
         arch, major, minor = struct.unpack(SEGMENT_FMT, read_at(stream, s_off + i * seg_size, seg_size))[:3]
-        if arch == 128:
-            server = True
-            continue
         archs.append(ARCH_NAMES[arch])
         abis.add(f"{major}.{minor}")
     if len(abis) != 1:
         sys.exit(f"arccatalog: {path}: segments built for different ABIs")
-    extra = {}
+    extra, server = {}, bool(policy & 4)  # Arclet Network runs its server module
     if policy:
         capacity = policy >> 8 & 255
         if (policy & 0xffff00f0 != 0x53010000 or not 1 <= capacity <= 32 or
-                "online" not in m["interfaces"] or not policy & 6 or bool(policy & 4) != server or policy & 8 and not server):
+                "online" not in m["interfaces"] or not policy & 6 or policy & 8):
             sys.exit(f"invalid sessions header in {path}")
         extra["sessions"] = dict(max_players=capacity, player_create=bool(policy & 1),
                                  relay=bool(policy & 2), wasm=server)

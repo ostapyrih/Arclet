@@ -22,12 +22,20 @@ uint8_t axes() {
 uint16_t offered(uint16_t id) {
   switch (id) {
     case ARC_IF_CORE: case ARC_IF_DISPLAY: case ARC_IF_GFX: case ARC_IF_TEXT: case ARC_IF_INPUT:
-    case ARC_IF_AUDIO: case ARC_IF_SAVES: case ARC_IF_MEMORY: case ARC_IF_RESOURCES: case ARC_IF_NET:
+    case ARC_IF_SAVES: case ARC_IF_MEMORY: case ARC_IF_RESOURCES: case ARC_IF_NET:
     case ARC_IF_DATABASE: case ARC_IF_FILES: case ARC_IF_ACHIEVEMENTS:
       return ARC_VERSION(1, 0);
-#ifndef ARCLET_STUDIO_QEMU
-    case ARC_IF_LOCAL: case ARC_IF_ONLINE:
+    case ARC_IF_AUDIO:
+#ifdef ARC_AUDIO_STREAM
+      return ARC_VERSION(1, 1);  // stream_*
+#else
       return ARC_VERSION(1, 0);
+#endif
+#ifndef ARCLET_STUDIO_QEMU
+    case ARC_IF_LOCAL:
+      return ARC_VERSION(1, 0);
+    case ARC_IF_ONLINE:
+      return ARC_VERSION(1, 1);  // the server module is not in the package
 #endif
     case ARC_IF_R3D:
       return color() ? ARC_VERSION(1, 0) : 0;

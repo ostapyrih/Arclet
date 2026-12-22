@@ -36,6 +36,16 @@ jobs:
           path: .pio/studio-build/studio-s3/firmware.factory.bin
           if-no-files-found: error
           retention-days: 7
+      - name: Build the ESP32 image for the Store check
+        if: github.event_name == 'workflow_dispatch'
+        run: pio run -c os/port/esp32/emulator.ini -e studio-breadboard-mono
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: studio-esp32-factory-candidate
+          path: .pio/studio-build/studio-breadboard-mono/firmware.factory.bin
+          if-no-files-found: error
+          retention-days: 7
       - name: Install runtime libraries for Espressif QEMU
         run: |
           sudo apt-get update -qq
@@ -57,3 +67,41 @@ jobs:
             grep -o '0x4[0-9a-f]*:0x3[0-9a-f]*' "$profile.log" | cut -d: -f1 | xargs -r "$A2L" -pfiaC -e "$(find .pio/studio-build/studio-s3 -name '*.elf' -size +1M | head -1)" || true
           done
           exit "$status"
+
+  # By hand only: it depends on what the live catalog holds today.
+  store:
+    if: github.event_name == 'workflow_dispatch'
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {console: kodeck, image: s3}
+          - {console: mono, image: s3}
+          - {console: esp32, image: esp32}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-${{ matrix.image }}-factory-candidate
+          path: image
+      - name: Install Espressif QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-pil libsdl2-2.0-0 libglib2.0-0t64 libpixman-1-0 libfdt1 libslirp0 libgcrypt20 libusb-1.0-0
+          mkdir -p "$RUNNER_TEMP/native-qemu"
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/native-qemu.tar.xz" 'https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz'
+          echo 'fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  '"$RUNNER_TEMP/native-qemu.tar.xz" | sha256sum --check
+          tar -xf "$RUNNER_TEMP/native-qemu.tar.xz" -C "$RUNNER_TEMP/native-qemu"
+      - name: Install and start every game of the catalog
+        run: |
+          QEMU=$(find "$RUNNER_TEMP/native-qemu" -type f -name qemu-system-xtensa -print -quit)
+          /usr/bin/python3 os/tools/check-studio-store.py --qemu "$QEMU" --factory image/firmware.factory.bin --console ${{ matrix.console }} --out result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-${{ matrix.console }}
+          path: result
+          retention-days: 7

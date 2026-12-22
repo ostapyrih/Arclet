@@ -94,16 +94,23 @@ void pcmTask(void *) {
 #ifdef ARCLET_STUDIO_AUDIO
   TickType_t next = xTaskGetTickCount();
   unsigned remainder = 0;
+  int tail = 0;
 #endif
   for (;;) {
     mixer::render(pcm, kN);
     size_t written = 0;
 #ifdef ARCLET_STUDIO_AUDIO
     if (g_studioAudio) {
-      // Each byte costs the host time. Silence is not worth it.
+      // Each byte costs the host time, so a long silence is not sent. Its beginning is:
+      // the player on the host collects 60 ms before it starts, and a short beep needs that.
+      constexpr int kTail = 8;
       bool silent = true;
       for (int i = 0; i < kN && silent; i++) silent = !pcm[i];
-      if (!silent) uart_write_bytes(UART_NUM_1, pcm, sizeof pcm);
+      if (!silent) tail = kTail;
+      if (tail) {
+        uart_write_bytes(UART_NUM_1, pcm, sizeof pcm);
+        --tail;
+      }
       remainder += kN * configTICK_RATE_HZ;
       const TickType_t period = remainder / mixer::kRate;
       remainder %= mixer::kRate;

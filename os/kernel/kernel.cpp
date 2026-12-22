@@ -1667,6 +1667,7 @@ void loop() {
     g_usbGame.reset();
     g_studioDigest.clear();
     g_usbGameHasKey = false;
+    if (g_studio_launch) hal::log("[studio] exit 0\n");  // HOME came before the game started
     g_studio_launch = false;
     return;
   }

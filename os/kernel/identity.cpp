@@ -113,6 +113,10 @@ std::string factoryMAC() {
 #endif
 }  // namespace
 
+#ifdef ARCLET_STUDIO_QEMU
+std::string consoleKey() { return installation(); }
+#endif
+
 identity::Reply runIdentity(int slot, const identity::Request &q) {
   using identity::Op;
   identity::Reply out;

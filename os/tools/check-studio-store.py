@@ -123,6 +123,7 @@ def play(console, out, name):
 def check(console, out, names):
     console.wait("[studio] ready ")
     console.wait("[net] connected to")
+    console.wait("stage=sntp_ready", "[net] time from Arclet Network")
     time.sleep(3)
     console.press("A", 3)  # the language of a new console
     console.shot(out, "home")

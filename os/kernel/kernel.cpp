@@ -932,6 +932,65 @@ std::string consoleLine() {
   return s;
 }
 
+#ifdef ARCLET_STUDIO_QEMU
+// Studio's test players (PLAN 11.4.3), on virtual consoles only: Arclet Network gives the
+// developer a short session for Player 1 to 4, so nobody registers accounts to test a match.
+//   j?                      asks for the console's key and the profile a test player may take
+//   j<slot><token> <name>   signs the test player in there
+//   j-                      signs the test player out, back to the player's own profile
+void testPlayer(const std::string &line) {
+  constexpr const char *kSlot = "test_player";
+  const auto &players = settings::get().players;
+  const std::string saved = hal::kv::getStr(kSlot, "");
+  const int mine = saved.size() == 1 && saved[0] >= '0' && saved[0] < '0' + Profiles::limit ? saved[0] - '0' : -1;
+  if (line == "?") {
+    int slot = mine >= 0 ? mine : g_host.playerLinked(players.active) ? -1 : players.active;
+    for (int i = 0; slot < 0 && i < Profiles::limit; ++i)
+      if (!g_host.playerLinked(i)) slot = i;
+    if (slot < 0) hal::log("[studio] rejected: every player of this console has an Arclet ID\n");
+    else hal::log("[studio] player %d %s\n", slot, network::consoleKey().c_str());
+    return;
+  }
+  const auto sign = [](int slot, const std::string &token) {
+    network::revokeGameServices();
+    playtime::forget(slot);
+    hal::kv::setStr(Profiles::key("aid_clock", slot).c_str(), "");
+    hal::kv::setStr(Profiles::key("aid_token", slot).c_str(), token.c_str());
+  };
+  if (line == "-") {
+    if (mine >= 0) {
+      sign(mine, "");
+      hal::kv::setStr(kSlot, "");
+      for (int i = 0; i < Profiles::limit; ++i)
+        if (g_host.playerLinked(i)) {
+          g_host.selectPlayer(i);
+          break;
+        }
+    }
+    hal::log("[studio] player own\n");
+    return;
+  }
+  constexpr size_t kToken = 64;
+  const int slot = line.empty() ? -1 : line[0] - '0';
+  if (line.size() < kToken + 3 || line[kToken + 1] != ' ' || slot < 0 || slot >= Profiles::limit ||
+      line.size() > kToken + 2 + Profiles::nameLimit || (slot != mine && g_host.playerLinked(slot))) {
+    hal::log("[studio] rejected: test player\n");
+    return;
+  }
+  if (mine >= 0 && mine != slot) sign(mine, "");
+  sign(slot, line.substr(1, kToken));
+  hal::kv::setStr(kSlot, std::to_string(slot).c_str());
+  const std::string name = line.substr(kToken + 2);
+  if (g_host.saveName(slot, name)) {
+    auto &all = *g_host.profiles();
+    if (all.names[slot].empty()) ++all.count;
+    all.names[slot] = name;
+  }
+  g_host.selectPlayer(slot);
+  hal::log("[studio] player ready\n");
+}
+#endif
+
 bool startStudioGame(const std::string &id) {
   const auto *game = library::find(id.c_str());
   if (!game || game->incompatible || id == "j2me") {
@@ -1117,6 +1176,12 @@ void devCommand(int c) {
       }
     }
     hal::log("[probe] pressure ready\n");
+  }
+#endif
+#ifdef ARCLET_STUDIO_QEMU
+  if (c == 'j') {
+    testPlayer(consoleLine());
+    return;
   }
 #endif
   if (c == 'I') startStudioGame(consoleLine());
@@ -1636,6 +1701,9 @@ void setup() {
 #endif
     hal::log("[dev] database-v1\n[dev] files-v1\n");
     hal::log("[dev] install-v1\n");
+#ifdef ARCLET_STUDIO_QEMU
+    hal::log("[dev] players-v1\n");
+#endif
     hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
   }
 }

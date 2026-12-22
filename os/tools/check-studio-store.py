@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Install and start every game of the live catalog on an emulated console.
 
-Boots one Studio image with an empty flash, opens the Store from the launcher and installs
-the first page of the catalog with the buttons, as a player does. Needs open Internet access."""
+Boots one Studio image with an empty flash. On the S3 consoles it opens the Store from the
+launcher and installs the first page of the catalog with the buttons, as a player does; that
+needs open Internet access in QEMU. The emulated ESP32 has no network: there the published
+modules arrive over UART, and the console checks their signature before it installs them."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,13 +23,24 @@ CONSOLES = {"kodeck": ("esp32s3", 16 << 20, 0x41430000), "mono": ("esp32s3", 16 
             "esp32": ("esp32", 4 << 20, None)}
 
 
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=30) as reply:
+        return reply.read()
+
+
 def games():
-    """IDs in the order the Store lists them."""
-    def get(name):
-        with urllib.request.urlopen(CATALOG + name, timeout=30) as reply:
-            return json.load(reply)
-    revision = get("index.json")["revision"]
-    return [g["id"] for g in get(f"{revision}/pages/1.json")["games"]]
+    """The current revision and the IDs in the order the Store lists them."""
+    revision = json.loads(fetch(CATALOG + "index.json"))["revision"]
+    return revision, [g["id"] for g in json.loads(fetch(f"{CATALOG}{revision}/pages/1.json"))["games"]]
+
+
+def published(revision, name, target):
+    """The signed module the catalog offers a console of this target."""
+    entry = json.loads(fetch(f"{CATALOG}{revision}/games/{name}.json"))["game"]["targets"][target]
+    data = fetch(entry["url"])
+    if len(data) != entry["size"] or hashlib.sha512(data).hexdigest() != entry["sha512"]:
+        raise RuntimeError(f"{name}: the file does not match the catalog")
+    return data
 
 
 class Console:
@@ -46,7 +60,7 @@ class Console:
                         "-drive", f"file={work}/efuse.bin,if=none,format=raw,id=efuse",
                         "-global", "driver=nvram.esp32s3.efuse,property=drive,value=efuse",
                         "-device", f"loader,addr=0x20030000,data=0x{config:x},data-len=4"]
-        self.work, self.log, self.seen = work, bytearray(), 0
+        self.work, self.log, self.seen, self.began = work, bytearray(), 0, time.monotonic()
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT)
         threading.Thread(target=self.read, daemon=True).start()
@@ -63,6 +77,8 @@ class Console:
             if found:
                 at, mark = min(found)
                 self.seen = at + len(mark)
+                if "send" not in mark:
+                    print(f"{time.monotonic() - self.began:6.1f} s  {mark}", flush=True)
                 return mark
             if b"Guru Meditation" in self.log or b"assert failed" in self.log or self.process.poll() is not None:
                 raise RuntimeError("the console crashed")
@@ -89,14 +105,29 @@ class Console:
             print(f"no screenshot {name}: {error}")
 
 
+def play(console, out, name):
+    console.wait("loaded in")
+    time.sleep(6)
+    console.shot(out, f"{name}-game")
+    console.press("q")
+    console.wait("[loader] game exited with code")
+    console.wait("after unload")
+    time.sleep(2)
+
+
 def check(console, out, names):
     console.wait("[studio] ready ")
     console.wait("[net] connected to")
     time.sleep(3)
     console.press("A", 3)  # the language of a new console
     console.shot(out, "home")
-    console.press("RA")
-    console.wait("[launcher] start store", timeout=240)
+    console.press("RA", 3)
+    console.shot(out, "get-store")
+    console.press("A")  # "Install this app?"
+    console.wait("[store] installed store ", timeout=240)
+    time.sleep(3)
+    console.press("A")  # "is installed"
+    console.wait("[launcher] start store")
     console.wait("loaded in")
     time.sleep(25)
     console.shot(out, "store")
@@ -118,13 +149,24 @@ def check(console, out, names):
     for name in names:
         console.send(f"I{name}\n")
         console.wait(f"[launcher] start {name}")
-        console.wait("loaded in")
-        time.sleep(6)
-        console.shot(out, f"{name}-game")
-        console.press("q")
-        console.wait("[loader] game exited with code")
-        console.wait("after unload")
-        time.sleep(2)
+        play(console, out, name)
+    console.shot(out, "end")
+
+
+def check_uploads(console, out, revision, names):
+    packages = {name: published(revision, name, "esp32") for name in names}
+    console.wait("[studio] ready ")
+    time.sleep(3)
+    console.press("A", 3)  # the language of a new console
+    for name, data in packages.items():
+        console.send(f"T{len(data)}\n")
+        for offset in range(0, len(data), 512):
+            console.wait(f"[studio] send {offset} ", timeout=20)
+            os.write(console.process.stdin.fileno(), data[offset:offset + 512])
+        if console.wait(f"[launcher] start {name}", "[studio] rejected", timeout=30).endswith("rejected"):
+            time.sleep(1)
+            raise RuntimeError(f"{name} was rejected")
+        play(console, out, name)
     console.shot(out, "end")
 
 
@@ -137,10 +179,10 @@ def main():
     parser.add_argument("--offline", action="store_true", help="only boot, without a network")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    names = [] if args.offline else games()
+    revision, names = (None, []) if args.offline else games()
     print("catalog:", ", ".join(names))
     with tempfile.TemporaryDirectory(prefix="store-") as work:
-        console = Console(args.qemu, args.factory, args.console, Path(work), ",restrict=on" if args.offline else "")
+        console = Console(args.qemu, args.factory, args.console, Path(work), ",restrict=on" if args.offline or args.console == "esp32" else "")
         try:
             if args.offline:
                 console.wait("[studio] ready ")
@@ -148,6 +190,8 @@ def main():
                 console.press("A", 3)
                 console.press("R")
                 console.shot(args.out, "home")
+            elif args.console == "esp32":
+                check_uploads(console, args.out, revision, names)
             else:
                 check(console, args.out, names)
             print(f"Verified {args.console}: {len(names)} games installed and started.")

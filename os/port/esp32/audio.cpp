@@ -100,10 +100,19 @@ void pcmTask(void *) {
     size_t written = 0;
 #ifdef ARCLET_STUDIO_AUDIO
     if (g_studioAudio) {
-      uart_write_bytes(UART_NUM_1, pcm, sizeof pcm);
+      // Each byte costs the host time. Silence is not worth it.
+      bool silent = true;
+      for (int i = 0; i < kN && silent; i++) silent = !pcm[i];
+      if (!silent) uart_write_bytes(UART_NUM_1, pcm, sizeof pcm);
       remainder += kN * configTICK_RATE_HZ;
-      xTaskDelayUntil(&next, remainder / mixer::kRate);
+      const TickType_t period = remainder / mixer::kRate;
       remainder %= mixer::kRate;
+      if (!xTaskDelayUntil(&next, period)) {
+        // A slow host is late. Catching up would leave this core to nobody else, and the
+        // system would never start: lose the time and let the others run.
+        vTaskDelay(period);
+        next = xTaskGetTickCount();
+      }
       continue;
     }
 #endif

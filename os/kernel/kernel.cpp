@@ -1011,7 +1011,7 @@ bool startStudioGame(const std::string &id) {
 }
 
 // One acknowledged UART chunk at a time fits the console RX buffer on every board.
-bool receiveStudioGame(bool development = false, bool files = false, bool install = false, bool local = false) {
+bool receiveStudioGame(bool development = false, bool files = false, bool install = false, bool services = false) {
   if (!hal::consoleEnabled() || g_usbGame) return false;
   std::string header = consoleLine();
   std::string digest;
@@ -1096,7 +1096,7 @@ bool receiveStudioGame(bool development = false, bool files = false, bool instal
       g_usbGameHasKey = hasKey;
       g_studioDigest = std::move(digest);
       g_studioFiles = files;
-      g_studioLocal = local;
+      g_studioLocal = services;
       diagnostics::command('P');
       g_studio_launch = true;
       g_launch = id;

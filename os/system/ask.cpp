@@ -47,9 +47,10 @@ const char *reason(uint32_t op, const ArcIdAnswer &a) {
   if (op == ARC_ID_SOCIAL && (a.status == 401 || a.status == 409)) return tr("Action unavailable", "Дія недоступна");
   if (op == ARC_ID_LINKS && a.status == 401) return tr("Sign in to Arclet ID", "Увійди в Arclet ID");
   if (store && a.status == 401) return tr("Owner only", "Лише власник");
+  if (op == ARC_ID_REGISTER && a.status == 409) return tr("Nick taken", "Нік зайнято");
   switch (a.status) {
     case 401: return tr("Check login or code", "Перевір дані або код");
-    case 409: return tr("Nick or profile taken", "Нік чи профіль зайнято");
+    case 409: return tr("Player has another ID", "Гравець має інший ID");
     case 429: return tr("Try in one minute", "Спробуй за хвилину");
     case 507: return tr("Session write failed", "Помилка запису");
   }
@@ -65,6 +66,7 @@ bool ask(const ArcIdRequest &request, ArcIdAnswer &answer) {
   if (!asked) answer = {};
   if (closing()) return false;
   if (answer.status == 200) return true;
+  if (answer.status == 409 && *answer.code) return false;
   notice(kTitle, reason(request.op, answer));
   return false;
 }

@@ -91,6 +91,13 @@ int main() {
     assert(broken.status == 0 && broken.failure == hal::net::kApiBadReply);
     answer = good;
   }
+  {  // a refused sign-in says which player to use
+    const auto good = answer;
+    status = 409, answer = R"({"error":"conflict","code":"slot:2"})";
+    const auto refused = network::runIdentity(0, q);
+    assert(refused.status == 409 && refused.code == "slot:2" && nvs.at("aid_token") == a);
+    status = 200, answer = good;
+  }
   {  // a factory reset names the console, not a player
     const auto good = answer;
     answer = "{}";

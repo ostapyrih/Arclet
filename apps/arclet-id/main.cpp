@@ -26,6 +26,65 @@ bool ask(uint32_t op, ArcIdAnswer &answer) {
 
 void welcome(const ArcIdAnswer &a) { ui::notice(a.owner ? tr("Owner", "Власник") : kName, a.nick); }
 
+void nameTitle() {
+  ArcPlayers p;
+  api().players(&p);
+  snprintf(title, sizeof title, "ID: %s", p.names[p.active]);
+}
+
+// ---------------- each player of the console keeps one Arclet ID, also after signing out
+// Offers the player this account may use. True = that player is active now, ask again.
+bool anotherPlayer(const char *why) {
+  ArcPlayers p;
+  api().players(&p);
+  int to = -1;
+  if (!strncmp(why, "slot:", 5)) {
+    to = why[5] - '0';
+    if (to < 0 || to >= int(ARC_PLAYERS_MAX) || !*p.names[to]) {
+      ui::notice(title, tr("Another player\nhas this ID", "Цей ID має\nінший гравець"));
+      return false;
+    }
+  } else {
+    for (int i = 0; i < int(ARC_PLAYERS_MAX); i++)
+      if (i != p.active && !strcmp(p.names[i], nick)) to = i;
+  }
+  char text[96];
+  if (to >= 0) {
+    snprintf(text, sizeof text, "%s\n%s", tr("You play here as", "Ти тут гравець"), p.names[to]);
+    const char *buttons[] = {tr("Switch", "Перейти"), tr("Back", "Назад")};
+    if (ui::dialog(title, text, buttons, 2) != 0 || !api().player_select(uint32_t(to))) return false;
+  } else {
+    const bool full = p.count >= ARC_PLAYERS_MAX;
+    snprintf(text, sizeof text, "%s\n%s", p.names[p.active],
+             full ? tr("has another ID.\nNo free player.", "має інший ID.\nВільних нема.")
+                  : tr("has another ID.\nAdd a player?", "має інший ID.\nДодати гравця?"));
+    if (full) {
+      ui::notice(title, text);
+      return false;
+    }
+    const char *buttons[] = {tr("Add", "Додати"), tr("Back", "Назад")};
+    if (ui::dialog(title, text, buttons, 2) != 0) return false;
+    char name[ARC_PLAYER_NAME_MAX + 1];  // the sign-in gives it the whole nick
+    snprintf(name, sizeof name, "%.*s", int(sizeof name) - 1, nick);
+    if (!api().player_add(name)) {
+      ui::notice(title, tr("Add a player\nin Players", "Додай гравця\nв Гравцях"));
+      return false;
+    }
+  }
+  nameTitle();
+  return true;
+}
+
+bool enter(const ArcIdRequest &request, ArcIdAnswer &answer) {
+  while (!ui::ask(request, answer)) {
+    if (ui::closing() || answer.status != 409 || !*answer.code) return false;
+    char why[16];
+    snprintf(why, sizeof why, "%s", answer.code);
+    if (!anotherPlayer(why)) return false;
+  }
+  return true;
+}
+
 // Eight characters per line even on the 128x64 display.
 void showRecovery(const char *code) {
   if (strlen(code) != 32) return;
@@ -87,7 +146,9 @@ void browser() {
     if (!*answer.nick) ui::notice(kName, tr("Enter code on site", "Введи код на сайті"));
   } while (!*answer.nick);
   snprintf(nick, sizeof nick, "%s", answer.nick);
-  if (confirmNick() && ask(ARC_ID_BROWSER_FINISH, answer)) welcome(answer);
+  ArcIdRequest finish = {};
+  finish.op = ARC_ID_BROWSER_FINISH;
+  if (confirmNick() && enter(finish, answer)) welcome(answer);
 }
 
 // ---------------- with the on-screen keyboard
@@ -122,7 +183,7 @@ void form(uint32_t op) {
   ArcIdRequest r = {};
   r.op = op, r.nick = nick, r.password = in.password, r.email = in.email, r.recovery = in.recovery;
   ArcIdAnswer answer;
-  const bool ok = ui::ask(r, answer);
+  const bool ok = enter(r, answer);
   showRecovery(answer.recovery ? answer.recovery : "");
   if (ok) welcome(answer);
 }
@@ -186,11 +247,9 @@ bool signedIn() {
 
 void run() {
   while (!ui::closing()) {
-    ArcPlayers p;
     ArcIdAnswer now;
-    api().players(&p);
     api().id_answer(&now);
-    snprintf(title, sizeof title, "ID: %s", p.names[p.active]);
+    nameTitle();
     if (!(now.linked ? signedIn() : signIn())) return;
   }
 }

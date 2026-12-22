@@ -5,7 +5,7 @@
 namespace arc::ui {
 
 // Asks, shows "Connecting..." and waits. False: the answer was no and the player has been
-// told why, or HOME. The answer and its items stay readable until the next call.
+// told why, or HOME. Only a refused sign-in with a code (409) is left to the app. The answer and its items stay readable until the next call.
 bool ask(const ArcIdRequest &request, ArcIdAnswer &answer);
 
 // For apps that are nothing without an account: offers Arclet ID when the player is not

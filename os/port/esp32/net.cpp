@@ -641,6 +641,10 @@ static int post(const char *url, const std::string &body, std::string *response,
         int n = esp_http_client_read_response(c, response->data(), response->size());
         if (n <= 0 || !esp_http_client_is_complete_data_received(c)) status = 0;
         else response->resize(n);
+      } else if (status == 409 && response) {  // says what is in the way
+        response->resize(256);
+        const int n = esp_http_client_read_response(c, response->data(), response->size());
+        response->resize(n > 0 ? n : 0);
       }
       netdiag::end("api", "body_end", body_started, status);
     }

@@ -267,8 +267,9 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   }
   if(syncOwner.slot==slot && syncOwner.token==credential &&
      (out.status==401 || (out.status==200 && q.op==Op::Logout))) syncOwner.forget();
-  if (out.status != 200) return out;
   json::Value result;
+  if (out.status == 409 && json::parse(response, result)) out.code = result["code"].asString();
+  if (out.status != 200) return out;
   if (!json::parse(response, result)) {
     out.status = 0;
     out.failure = hal::net::kApiBadReply;

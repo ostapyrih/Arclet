@@ -142,6 +142,19 @@ for display in ("color", "mono"):
     s.press("DOWN A").snap().press("RIGHT A").wait(14).snap()
     check(f"{display}: the Store's requests, signing out", run(s, "owner", display, **signed)[0],
           ["store request 7 accepted", "signed out"])
+    # A player keeps the account after signing out: another account gets its own player, and
+    # the first one leads back to its player.
+    leave = lambda s: s.wait(12).press("UP UP A").wait(3).press("RIGHT A").wait(14)
+    for lang in ("en", "uk"):
+        s = leave(open_("arclet-id")).press("DOWN A").type("olha").type("password12").press("RIGHT A").wait(14).snap()
+        s = leave(s.press("A").wait(14).press("A")).snap()
+        s.press("A").type("andrii").type("password12").press("RIGHT A").wait(14).snap().press("A").wait(14).snap()
+        check(f"{display}: an account of another player ({lang})", run(s, "conflict", display, lang=lang, ARCLET_SIM_NETWORK="online", ARCLET_SIM_ID="andrii")[0],
+              ["signed out", "Arclet ID refused: account", "player 2 olha", "Arclet ID olha linked to player 2",
+               "signed out", "Arclet ID refused: slot:0", "player 1 Player 1", "Arclet ID andrii linked to player 1"])
+    s = leave(open_("arclet-id")).press("A").wait(12).press("A").wait(12).press("RIGHT A").wait(14).snap().press("A").wait(14).snap()
+    check(f"{display}: the browser finishes on a new player", run(s, "moved", display, **signed)[0],
+          ["signed out", "Arclet ID refused: account", "player 2 Studio", "Arclet ID Studio linked to player 2"])
     s = open_("arclet-id").wait(12).snap()
     run(s, "guest", display, ARCLET_SIM_NETWORK="guest", ARCLET_SIM_ID="Andrii")
 

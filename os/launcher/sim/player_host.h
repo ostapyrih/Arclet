@@ -31,6 +31,7 @@ struct PlayerHost : SimHost {
   // ARCLET_SIM_ID=nick: the first player is signed in from the start.
   struct Message { std::string from, to, text, game; };
   identity::Reply result;
+  std::string accounts[Profiles::limit];  // what the server remembers
   uint32_t asked = 0;
   std::vector<SocialItem> people;
   std::vector<Message> messages;
@@ -135,6 +136,16 @@ struct PlayerHost : SimHost {
     result.status = 200;
     result.owner = players.active == 0 && strcmp(mode, "guest");
     const auto sign = [&](const std::string &nick) {  // the profile takes the account's name
+      // Like the server: a player keeps the account after signing out.
+      for (int i = 0; i < Profiles::limit; ++i)
+        if (accounts[i] == nick && i != players.active) result.code = "slot:" + std::to_string(i);
+      if (result.code.empty() && !accounts[players.active].empty() && accounts[players.active] != nick) result.code = "account";
+      if (!result.code.empty()) {
+        result.status = 409, result.recovery.clear();
+        printf("[launcher] Arclet ID refused: %s\n", result.code.c_str());
+        return;
+      }
+      accounts[players.active] = nick;
       result.nick = nick;
       setNick(players.active, nick);
       if (saveName(players.active, nick)) players.names[players.active] = nick;
@@ -176,6 +187,7 @@ struct PlayerHost : SimHost {
         printf("[launcher] store request %d %s\n", int(q.job), q.op == Op::Accept ? "accepted" : "rejected");
         break;
       case Op::Logout:
+        accounts[players.active] = nickOf(players.active);
         setNick(players.active, "");
         printf("[launcher] signed out\n");
         break;

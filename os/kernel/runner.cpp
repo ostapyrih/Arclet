@@ -430,7 +430,7 @@ void bindEngine() {
   }
   p.millis = pMillis;
   p.micros = pMicros;
-  p.delay_ms = hal::delayMs;
+  p.delay_ms = diagnostics::gameDelay;
   p.random32 = hal::random32;
   p.log = pLog;
   p.buttons = pButtons;
@@ -666,6 +666,14 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
     ctx.error = LaunchStatus::TaskMemory;
   }
   // The watchdog ends the run. Everything else that goes on next to a module happens here.
+  static hal::Task *profiled;
+  profiled = task;
+  if (task) diagnostics::watchGame([] {
+    const auto memory = game_memory.stats();
+    return diagnostics::GameUse{hal::taskStackFree(profiled), uint32_t(memory.internal.used + memory.external.used),
+                                uint32_t(memory.internal.peak + memory.external.peak),
+                                uint32_t(memory.internal.limit + memory.external.limit)};
+  });
   while (task) {
     const bool ended = hal::semTake(watch.ended, 20);
     if (observedEntry || ctx.entered.load(std::memory_order_acquire)) {
@@ -693,6 +701,7 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
 #endif
     }
   }
+  diagnostics::watchGame(nullptr);
   if (task && watch.stopped) {
     const uint32_t pc = hal::taskPc(task), text = m.textAddress();
     if (pc >= text && pc < text + m.text_size)

@@ -95,7 +95,7 @@ bool taskCallOnGameCore(TaskFn fn, void *arg);
 int taskSelfPriority();
 void taskSetSelfPriority(int prio);
 uint32_t taskPc(Task *t);  // where a suspended task stopped (debugging); 0 if unknown
-uint32_t taskStackFree(Task *t);  // minimum unused stack in bytes, measured after stopping the task
+uint32_t taskStackFree(Task *t);  // minimum unused stack in bytes, at any time of its life
 
 struct Sem;
 Sem *semBinary(bool given);

@@ -1,3 +1,4 @@
+#include "kernel/devmode.h"
 #include "kernel/game_policy.h"
 #include "identity.h"
 #include "game_icon.h"
@@ -165,6 +166,8 @@ identity::Reply runIdentity(int slot, const identity::Request &q) {
   if (q.job) body += ",\"job\":" + std::to_string(q.job);
   if (q.op == Op::Sync) {
     if(sendPreference) encodeGamePreference(body,sentPreference);
+    // Development services answer only to a console that says this in its owner's session.
+    if (devmode::on()) body += ",\"devMode\":true";
     if (q.action == "home") {
       body += ",\"pull\":true";
       if (q.play) {

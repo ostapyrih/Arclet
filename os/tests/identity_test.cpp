@@ -24,6 +24,7 @@ static std::string endpoint;
 static int status = 200;
 static std::string answer;
 static bool connected = true;
+namespace arclet::devmode { static bool mode; bool on() { return mode; } }
 namespace arclet::hal {
 uint32_t random32() { return 123456; }
 uint64_t micros64() { return 1000001; }
@@ -270,7 +271,12 @@ int main() {
   const std::string explicitJava = R"(,"format":"j2p","runtime":"j2me")";
   using Dest = volumes::Destination;
   answer = importResponse(download.game, download.job, "import", "", true, R"(,"storage_target":"sd","package_bytes":8200)");
+  devmode::mode = true;
+  network::runIdentity(0, sync);
+  assert(sent["devMode"].b);
+  devmode::mode = false;
   auto placed=network::runIdentity(0,sync);
+  assert(!sent.fields.count("devMode"));
   assert(placed.destination==Dest::SD && placed.packageBytes==8200 && endpoint.find("placement=1")!=std::string::npos);
   for (const char *bad : {R"(,"storage_target":"sd")", R"(,"storage_target":null,"package_bytes":5)", R"(,"storage_target":"other","package_bytes":5)", R"(,"storage_target":"sd","package_bytes":1.5)", R"(,"storage_target":"sd","package_bytes":134217729)"}) {
     answer = importResponse(download.game, download.job, "import", "", true, bad);

@@ -186,7 +186,9 @@ bool systemTrusted(const Info &info) {
 
 template <class Read, class CheckSignature>
 static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, const Console &console,
-                         bool check_ram, Info &info, bool pinnedTest=false, bool localUsbGame=false, const uint8_t *localKey=nullptr) {
+                         bool check_ram, Info &info, bool pinnedTest=false, InstallSource source=InstallSource::Normal,
+                         const uint8_t *localKey=nullptr) {
+  const bool localUsbGame = source == InstallSource::LocalUsbGame, developer = source == InstallSource::Developer;
   info = Info{};
   ArcHeader h;
   if (size < sizeof(h) || !read(0, &h, sizeof(h))) return Error::Truncated;
@@ -223,16 +225,15 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
         if (!checkSignature(key->pub, signed_len, sig.sig)) return Error::BadSignature;
         info.signer = key->name;
       } else {
-        // Physical USB accepts a direct game signature for this launch only.
         // Never add the supplied key to rootKey() or accept its certificates.
-        if (!localUsbGame || !localKey || memcmp(localKey, &sig.key_id, sizeof sig.key_id))
-          return Error::UntrustedKey;
-        if (!checkSignature(localKey, signed_len, sig.sig)) return Error::BadSignature;
+        const bool known = localKey && !memcmp(localKey, &sig.key_id, sizeof sig.key_id);
+        if (!developer && !(localUsbGame && known)) return Error::UntrustedKey;
+        if (known && !checkSignature(localKey, signed_len, sig.sig)) return Error::BadSignature;
         info.signer = "dev";
       }
     }
   }
-  if (!pinnedTest && !info.signer && !ARCLET_DEV_MODE && !localUsbGame) return Error::Unsigned;
+  if (!pinnedTest && !info.signer && !ARCLET_DEV_MODE && !localUsbGame && !developer) return Error::Unsigned;
 
   // ---- manifest
   ArcManifest &m = info.manifest;
@@ -246,6 +247,7 @@ static Error verifyImage(Read read, CheckSignature checkSignature, size_t size, 
 
   if (m.kind > ARC_KIND_DRIVER) return Error::BadHeader;
   if (localUsbGame && m.kind != ARC_KIND_GAME) return Error::UntrustedKey;
+  if (developer && m.kind == ARC_KIND_SYSTEM) return Error::UntrustedKey;
   if (m.kind != ARC_KIND_GAME) {  // system apps and drivers carry permissions and a minimum OS
     uint8_t block[sizeof(ArcSystemManifest) + 64];  // a driver's block follows (driver_pick.h)
     const size_t extra = h.manifest_size - sizeof(ArcManifest);
@@ -316,7 +318,7 @@ Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info,
     hash.final(digest);
     return ed25519::verifyChallenge(pub, sig, digest);
   };
-  return verifyImage(read, signature, size, console, false, info, false, source == InstallSource::LocalUsbGame, localKey);
+  return verifyImage(read, signature, size, console, false, info, false, source, localKey);
 }
 
 template <class Read>
@@ -405,9 +407,9 @@ Error load(const uint8_t *image, size_t size, Module &m, const Console &console)
   }, m);
 }
 
-Error loadFile(FILE *file, size_t size, Module &m, const Console &console) {
+Error loadFile(FILE *file, size_t size, Module &m, const Console &console, InstallSource source) {
   m = Module{};
-  if (const Error e = verifyInstall(file, size, console, m.info); e != Error::None) return e;
+  if (const Error e = verifyInstall(file, size, console, m.info, source); e != Error::None) return e;
   return loadVerifiedFile(file, m);
 }
 

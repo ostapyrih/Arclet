@@ -8,6 +8,7 @@
 #include "hal/hal.h"
 #include "hal/storage.h"
 #include "kernel/caps.h"
+#include "kernel/devmode.h"
 #include "kernel/import_registry.h"
 #include "kernel/loader/loader.h"
 #include "kernel/saves.h"
@@ -129,7 +130,9 @@ void scan() {
     g_games.push_back(g);
   }
   for (bool card : {true, false}) {
-    for (const char *dir : {"/games", "/apps"}) {
+    for (const char *dir : {"/games", "/apps", devmode::kDir}) {
+      const bool developer = !strcmp(dir, devmode::kDir);
+      if (developer && (card || !devmode::on())) continue;
       auto &fs = volumes::disk(card);
       for (auto &e : fs.list(dir)) {
         if (e.name.size() < 5 || e.name.compare(e.name.size() - 4, 4, ".arc") != 0) continue;
@@ -142,8 +145,10 @@ void scan() {
             !loader::checkManifest(g.manifest) || !compatible(fs, g.path.c_str(), h, e.size)) continue;
         g.id = g.manifest.id;
         if (g.id + ".arc" != e.name || g.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
-            (g.manifest.kind != ARC_KIND_GAME) != (dir[1] == 'a') ||  // /apps: system apps and drivers
-            (dir[1] == 'a' && !systemFits(fs, g.path.c_str(), h, g))) continue;
+            (developer ? g.manifest.kind == ARC_KIND_SYSTEM
+                       : (g.manifest.kind != ARC_KIND_GAME) != (dir[1] == 'a')) ||  // /apps: system apps and drivers
+            (g.manifest.kind != ARC_KIND_GAME && !systemFits(fs, g.path.c_str(), h, g))) continue;
+        if (developer) g.developer = true, g.id = devmode::libraryId(g.id);
         g.size = e.size;
         // An installed copy replaces the built-in one with the same id, unless a system
         // update has brought a newer built-in version.
@@ -166,11 +171,15 @@ const std::vector<Game> &games() { return g_games; }
 
 const Game *driver(uint8_t provides, uint8_t version, uint32_t hardware) {
   // Installed drivers only: the scan kept those that fit the chip, the ABI and the OS.
-  const int i = loader::pickDriver(g_games.size(), provides, version, hardware, [](size_t i) {
-    const Game &g = g_games[i];
-    return g.manifest.kind == ARC_KIND_DRIVER && !g.path.empty() ? &g.driver : nullptr;
-  });
-  return i < 0 ? nullptr : &g_games[size_t(i)];
+  // The developer's own come first: they are here to be tried.
+  for (const bool developer : {true, false}) {
+    const int i = loader::pickDriver(g_games.size(), provides, version, hardware, [developer](size_t i) {
+      const Game &g = g_games[i];
+      return g.manifest.kind == ARC_KIND_DRIVER && !g.path.empty() && g.developer == developer ? &g.driver : nullptr;
+    });
+    if (i >= 0) return &g_games[size_t(i)];
+  }
+  return nullptr;
 }
 
 const Game *find(const char *id) {

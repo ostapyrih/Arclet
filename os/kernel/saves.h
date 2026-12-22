@@ -34,6 +34,7 @@ int32_t finishNamed(int commit);
 void list();
 std::string directory();
 bool available(const char *id);
+bool eraseStartingWith(const char *prefix);  // every player's saves of these library IDs
 void eraseAll();  // factory reset, including uninstalled games
 
 // Library: a game's save file (not while it runs).

@@ -12,7 +12,7 @@ namespace {
 constexpr uint32_t kMagic = 0xA7C1E7C3;
 struct Record {
   uint32_t magic;
-  char id[28];
+  char id[36];  // a library ID: dev.<package>
 };
 RTC_NOINIT_ATTR Record g_rec;
 char g_crashed[28];

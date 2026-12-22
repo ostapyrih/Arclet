@@ -98,6 +98,16 @@ for display in ("color", "mono"):
         s = go("about").press("A A").wait(30).snap().press("A B B")
         check(f"{display}: the name is the owner's ({name})", run(s, display, name, **account)[0], [])
 
+    # Developer mode: five presses on the version, a warning, then the menu that takes it all back.
+    s = go("about").press("A").wait(4).press("DOWN A A A").snap().press("A A").wait(6).snap().press("RIGHT A").wait(6).snap()
+    s.press("A DOWN").snap().press("A").wait(4).snap().press("B B B")
+    check(f"{display}: five presses turn developer mode on", run(s, display, "dev-on")[0], ["developer mode on"])
+    s = go("about").press("A").wait(4).press("DOWN A A A A A").wait(6).press("B A B B")
+    check(f"{display}: the warning can be refused", run(s, display, "dev-no")[0], [])
+    s = go("about").press("A").wait(4).press("DOWN DOWN A").wait(4).snap().press("A").wait(6).snap().press("RIGHT A").wait(6).snap()
+    s.press("A B B")
+    check(f"{display}: turning it off says what goes", run(s, display, "dev-off", ARCLET_SIM_DEV="1")[0], ["developer mode off"])
+
     s = go("reset").press("A").wait(6).snap().press("A").press("A").wait(6).press("RIGHT A")
     check(f"{display}: factory reset asks first, then leaves", run(s, display, "reset")[0], ["factory reset"])
 

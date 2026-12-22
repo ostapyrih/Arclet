@@ -50,6 +50,7 @@ struct Host : launcher::LauncherHost {
   const char *themeName(int) override { return ""; }
   std::string lastGame() override { return ""; }
   void factoryReset() override { note("reset"); }
+  bool setDeveloper(bool on) override { note(on ? "dev+" : "dev-"); return true; }
   void padPair() override { note("pair"); }
   void updateInstall() override { note("install"); }
   bool setDefaultCard(volumes::Type type, bool card) override { note("default" + std::to_string(type) + (card ? "+" : "-")); return card; }
@@ -381,11 +382,12 @@ int main() {
         while (bridge.name()->state == ARC_NAME_WAITING) nap();
         assert(bridge.name()->status == 200 && bridge.name()->owner && bridge.name()->name == (*name ? "New" : "Old"));
       }
+      assert(bridge.call(Op::DevMode, 0, true) && bridge.call(Op::DevMode, 0, false));
       assert(bridge.call(Op::FactoryReset));
       assert(bridge.post(Op::NameAsk));  // and the app ends before the answer
     });
     const std::vector<std::string> wanted = {"volume10", "move/a.sav", "delete/b.sav", "default1+", "default1-",
-                                             "pair", "install", "format", "reset", "abandon"};
+                                             "pair", "install", "format", "dev+", "dev-", "reset", "abandon"};
     assert(host.log == wanted);
   }
   {

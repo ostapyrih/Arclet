@@ -301,6 +301,15 @@ class SimHost : public LauncherHost {
   int themeCount() override { return 3; }
   const char *themeName(int i) override { return i == 0 ? "White on black" : i == 1 ? "Amber" : "Green phosphor"; }
   std::string lastGame() override { return last; }
+  // ARCLET_SIM_DEV=1: developer mode is on, with two games and a driver.
+  DevInfo dev = getenv("ARCLET_SIM_DEV") ? DevInfo{true, false, 2, 1, 98304} : DevInfo{};
+  bool developer() override { return dev.on; }
+  DevInfo devInfo() override { return dev; }
+  bool setDeveloper(bool on) override {
+    printf("[launcher] developer mode %s\n", on ? "on" : "off");
+    dev = {}, dev.on = on;
+    return true;
+  }
   void factoryReset() override {
     s = {{"lang", 0}, {"lang_set", 0}, {"volume", 7}, {"bright", 3}, {"theme", 0}};
     last.clear();

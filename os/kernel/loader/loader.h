@@ -86,8 +86,10 @@ struct GameServiceLaunch {
 // without loading anything.
 Error verify(const uint8_t *image, size_t size, const Console &console, Info &info);
 // Same package checks, using bounded reads. Runtime RAM is checked when launching.
-// LocalUsbGame is supplied only by the boot-scoped USB receiver/launcher.
-enum class InstallSource { Normal, LocalUsbGame };
+// LocalUsbGame is supplied only by the boot-scoped USB receiver/launcher. Developer is a
+// game or driver kept on the console in developer mode (devmode.h): any key, or none, will
+// do. Neither ever admits a system app.
+enum class InstallSource { Normal, LocalUsbGame, Developer };
 using InstallProgress = void (*)(void *ctx, size_t checked, size_t total);
 Error verifyInstall(FILE *file, size_t size, const Console &console, Info &info,
                     InstallSource source = InstallSource::Normal, const uint8_t *localKey = nullptr,
@@ -104,6 +106,7 @@ Error verifyDetached(const uint8_t *msg, size_t len, const uint8_t *sig, size_t 
 struct Module {
   bool privateTest = false;
   bool transientSaves = false;
+  bool developer = false;  // installed in developer mode: its own saves (devmode.h)
   uint64_t testDeadlineUs = 0;
   // Original authenticated Testers identity. Runtime/save identity is still
   // test_<hash> and all generic feature permissions remain zeroed.
@@ -134,7 +137,8 @@ bool rememberInstalledGameServices(FILE *file, size_t size, Module &module, bool
 
 // Verifies, copies and relocates a module image. On success the module is ready to call.
 Error load(const uint8_t *image, size_t size, Module &out, const Console &console);
-Error loadFile(FILE *file, size_t size, Module &out, const Console &console);
+Error loadFile(FILE *file, size_t size, Module &out, const Console &console,
+               InstallSource source = InstallSource::Normal);
 Error loadVerifiedFile(FILE *file, Module &out);
 // An online-only, one-run grant. The signed package identity is retained
 // inside the grant, not taken from the downloaded file or caller at load.

@@ -1,6 +1,7 @@
 #include "kernel/volumes.h"
 #include "kernel/saves.h"
 #include "kernel/settings.h"
+#include "kernel/devmode.h"
 
 #include <string.h>
 #include <algorithm>
@@ -193,8 +194,14 @@ int32_t finishLocked(bool commit) {
 
 std::string directory() { return Profiles::key("/saves", settings::get().players.active); }
 
+// Saves of a developer's game stay inside the console: turning developer mode off erases
+// them all, also while the card is out.
+static hal::Fs &volumeOf(const char *id, const std::string &path) {
+  return devmode::owns(id) ? hal::fsStorage() : volumes::target(volumes::Saves, path);
+}
+
 bool available(const char *id) {
-  return volumes::target(volumes::Saves, directory() + "/" + id + ".sav").mounted();
+  return volumeOf(id, directory() + "/" + id + ".sav").mounted();
 }
 
 bool begin() {
@@ -215,7 +222,7 @@ void open(const char *game_id, bool transient) {
   if (!g_transient) {
     g_path = directory() + "/" + game_id + ".sav";
     g_stage = g_path + ".tmp";
-    g_volume = &volumes::target(volumes::Saves, g_path);
+    g_volume = &volumeOf(game_id, g_path);
     g_volume->mkdir(directory().c_str());
     if (g_volume->exists(g_stage.c_str())) g_volume->remove(g_stage.c_str());
   }
@@ -345,6 +352,7 @@ bool storeAward(const Achievement &a) {
 int32_t achievement(const char *code, const char *title, uint32_t goal, uint32_t progress) {
   Lock l;
   Achievement a{g_id, code ? code : "", title ? title : "", goal, progress, true}, old;
+  if (devmode::owns(g_id.c_str())) return 0;  // never in the profile
   if (g_transient || !g_mounted || !a.valid()) return -1;
   if (readAward(awardPath(a), old)) {
     if (old.goal != goal) return -1;
@@ -419,9 +427,20 @@ void eraseAll() {
       eraseFiles(volumes::disk(card), Profiles::key("/saves", i));
 }
 
+bool eraseStartingWith(const char *prefix) {
+  auto &fs = hal::fsStorage();
+  bool ok = true;
+  for (int i = 0; i < Profiles::limit; ++i) {
+    const auto dir = Profiles::key("/saves", i);
+    for (const auto &e : fs.list(dir.c_str()))
+      if (!e.name.compare(0, strlen(prefix), prefix)) ok &= fs.remove((dir + "/" + e.name).c_str());
+  }
+  return ok;
+}
+
 bool eraseGame(const char *game_id) {
   const std::string p = directory() + "/" + game_id + ".sav";
-  auto &fs = volumes::target(volumes::Saves, p);
+  auto &fs = volumeOf(game_id, p);
   return !fs.exists(p.c_str()) || volumes::remove(&fs == &hal::fsCard(), p);
 }
 

@@ -55,7 +55,19 @@ static void consoleReady() {
   log("[dev] ready\n");
 }
 
-void consoleBoot() {
+// Studio and the CLI tell this apart from a board that does not answer.
+static void consoleRefuse() {
+  log("[dev] off: turn developer mode on in Settings > About\n");
+#ifdef ARCLET_CONSOLE_USB_JTAG
+  usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(200));
+#else
+  uart_wait_tx_done(UART_NUM_0, pdMS_TO_TICKS(200));
+  uart_driver_delete(UART_NUM_0);
+#endif
+  console_on = false;
+}
+
+void consoleBoot([[maybe_unused]] bool allowed) {
 #ifdef ARCLET_STUDIO_QEMU
   // Studio owns this virtual UART. Boot directly in developer mode rather
   // than buffering host key presses during the S3's PSRAM initialisation.
@@ -105,7 +117,8 @@ void consoleBoot() {
         uart_set_rx_full_threshold(UART_NUM_0, 32);
       }
 #endif
-      if (console_on) consoleReady();
+      if (console_on && allowed) consoleReady();
+      else if (console_on) consoleRefuse();
       break;
     }
   }

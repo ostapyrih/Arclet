@@ -108,7 +108,7 @@ void run() {
 extern "C" int game_main(const ArcSys *sys) {
   if (!arc::ui::begin(sys)) return -1;
   const ArcSystemApi &a = arc::ui::api();
-  if (a.hdr.size < offsetof(ArcSystemApi, factory_reset) + sizeof a.factory_reset) return -1;
+  if (a.hdr.size < offsetof(ArcSystemApi, dev_mode_set) + sizeof a.dev_mode_set) return -1;
   settings::run();
   return 0;
 }

@@ -26,6 +26,7 @@ struct Game {
   imported::Runtime runtime = imported::Runtime::Native;
   bool incompatible = false;  // installed for a different emulator image version
   bool importedGame() const { return runtime != imported::Runtime::Native; }
+  bool developer = false;     // put here in developer mode (devmode.h); id is dev.<package>
   loader::DriverFacts driver;  // a driver: what it provides and needs
 };
 

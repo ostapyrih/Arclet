@@ -39,6 +39,7 @@ uint32_t permissionFor(Op op) {
     case Op::DefaultCard:
     case Op::SetGamePolicy:
     case Op::CardFormat: return ARC_PERM_STORAGE;
+    case Op::DevMode:
     case Op::FactoryReset: return ARC_PERM_RESET;
     case Op::GamesLoad:
     case Op::GameDelete:
@@ -180,6 +181,7 @@ void AppBridge::service() {
     i.system = host_->info();
     i.name = host_->consoleName();
     i.can_format = host_->canFormatCard();
+    i.dev = host_->devInfo();
     for (auto type : {volumes::Games, volumes::Apps, volumes::Saves})
       if (host_->defaultCard(type)) i.on_card |= uint8_t(1u << type);
     return i;
@@ -261,6 +263,7 @@ int AppBridge::run(Request &r) {
     case Op::SetGamePolicy:
       return r.number <= ARC_GAME_STORAGE_ASK && host_->setGamesStoragePolicy(r.number);
     case Op::CardFormat: return host_->formatCard();
+    case Op::DevMode: return host_->setDeveloper(r.flag);
     case Op::FactoryReset: host_->factoryReset(); break;
     case Op::GamesLoad: loadGames(r.number); break;
     // Only games: an id of a system app is not in this list.

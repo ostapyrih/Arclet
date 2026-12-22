@@ -2,6 +2,7 @@
 #include "instance_wire.h"
 #include <atomic>
 #include "engine/match.h"
+#include "kernel/devmode.h"
 #include "kernel/arclet_network.h"
 #include "engine/local_session.h"
 #include "hal/net.h"
@@ -641,13 +642,14 @@ int run(const loader::Module &m, uint32_t stack_bytes, int no_task_memory, Launc
   g_playHeld.store(false,std::memory_order_relaxed);
   g_pad_in_game = false;
   input::clearHome();
-  saves::open(m.name, m.privateTest || m.transientSaves);
+  const std::string library_id = m.developer ? devmode::libraryId(m.name) : m.name;
+  saves::open(library_id.c_str(), m.privateTest || m.transientSaves);
 #ifndef ARCLET_STUDIO_QEMU
   if(m.privateTest) { closeMatch(); scopedCode[0]=0; }
   manifest = m.info.manifest.kind == ARC_KIND_SYSTEM ? nullptr : &m.info.manifest;
 #endif
   online::beginGame(m.info.manifest);
-  hal::crashSet(m.name);
+  hal::crashSet(library_id.c_str());
   // Next to a busy game on its own core, this task still gets its turn.
   const int old_prio = hal::taskSelfPriority();
   hal::taskSetSelfPriority(hal::kPrioGame);

@@ -98,6 +98,14 @@ struct PadInfo {
 // -1 before the clock is set.
 int localMinutes(int64_t unix_time, int language);
 
+// Developer mode (PLAN Phase 15), and what turning it off would erase.
+struct DevInfo {
+  bool on = false;
+  bool fixed = false;  // this firmware is always in the mode
+  int games = 0, drivers = 0;
+  uint64_t bytes = 0;  // packages and the active player's saves
+};
+
 class LauncherHost {
  public:
   virtual ~LauncherHost() = default;
@@ -146,6 +154,9 @@ class LauncherHost {
   virtual bool erasePlayer() { return false; }
   virtual std::vector<Achievement> achievements() { return {}; }
   virtual std::string lastGame() = 0;
+  virtual bool developer() { return false; }  // cheap: the status bar asks every frame
+  virtual DevInfo devInfo() { return {}; }
+  virtual bool setDeveloper(bool) { return false; }  // off erases the developer's games
   virtual void factoryReset() = 0;
 
   // Wi-Fi and system updates (spec 7.3, 8.1). Work happens in the background; the

@@ -1,6 +1,6 @@
 {
  "id": "settings", "type": "native", "kind": "system", "embedded": true, "name": {"en": "Settings", "uk": "Налаштування"},
- "version": "0.2.1", "min_system": "0.2.0",
+ "version": "0.2.2", "min_system": "0.2.23",
  "permissions": ["settings", "wifi", "gamepad", "update", "storage", "reset"],
  "author": "Arclet", "display": ["color", "mono"], "license": "GPL-3.0-or-later",
  "genre": "system", "description": {"en": "Settings of the console.", "uk": "Налаштування консолі."}

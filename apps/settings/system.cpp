@@ -107,14 +107,18 @@ void install() {
 }
 
 // ---------------- about: every line can be reached, so a 128x64 display scrolls through it
-enum { NAME, VERSION, BOARD, CHIP, FLASH, CARD, RAM, PSRAM, LICENSE, ABOUT_BACK };
+enum { NAME, VERSION, DEVELOPER, BOARD, CHIP, FLASH, CARD, RAM, PSRAM, LICENSE, ABOUT_BACK };
 ArcSystemInfo info;
+ArcDevMode dev;
+
+int presses;  // of A on the system version
 
 int aboutCount(void *) {
   api().system_info(&info);
+  api().dev_mode(&dev);
   rows.clear();
   for (int tag = NAME; tag <= ABOUT_BACK; tag++)
-    if ((tag != CARD || info.card_total) && (tag != PSRAM || info.psram_total)) rows.add(tag);
+    if ((tag != CARD || info.card_total) && (tag != DEVELOPER || dev.on) && (tag != PSRAM || info.psram_total)) rows.add(tag);
   return rows.count;
 }
 
@@ -122,7 +126,11 @@ void aboutRow(void *, int i, ui::Row &r) {
   r.value = r.text;
   switch (rows.at(i)) {
     case NAME: r.label = tr("Name", "Ім’я"), r.value = info.name; break;
-    case VERSION: r.label = tr("System", "Система"), r.value = info.version; break;
+    case VERSION:
+      r.label = tr("System", "Система"), r.value = info.version;
+      if (presses >= 2) snprintf(r.text, sizeof r.text, tr("%d more", "ще %d"), 5 - presses), r.value = r.text;
+      break;
+    case DEVELOPER: r.label = tr("Developer", "Для розробників"), r.value = ">"; break;
     case BOARD: r.label = tr("Board", "Плата"), r.value = info.board; break;
     case CHIP: r.label = tr("Chip", "Чип"), r.value = info.chip; break;
     case FLASH:
@@ -135,6 +143,51 @@ void aboutRow(void *, int i, ui::Row &r) {
     case PSRAM: r.label = tr("Free PSRAM", "Вільна PSRAM"), ui::sizeText(info.psram_free, r.text, sizeof r.text); break;
     case LICENSE: r.label = tr("Open source: GPL-3.0", "Вільне ПЗ: GPL-3.0"), r.value = nullptr; break;
     case ABOUT_BACK: r.label = kBackLabel(), r.value = nullptr; break;
+  }
+}
+
+// ---------------- developer mode: five presses on the system version, as on a phone
+const char *devTitle() { return tr("Developer", "Для розробників"); }
+
+void enableDeveloper() {
+  if (!ui::confirm(devTitle(), tr("Allow unchecked games over USB?",
+                                  "Дозволити неперевірені ігри через USB?"))) return;
+  if (!api().dev_mode_set(1)) return ui::notice(devTitle(), tr("It did not work", "Не вдалося"));
+  ui::notice(devTitle(), tr("Developer mode is on. Connect USB to Studio.", "Режим увімкнено. Підключай USB до Studio."));
+}
+
+enum { DEV_OFF, DEV_BACK };
+int devCount(void *) {
+  api().dev_mode(&dev);
+  rows.clear();
+  if (dev.on && !dev.fixed) rows.add(DEV_OFF);
+  rows.add(DEV_BACK);
+  return rows.count;
+}
+void devRow(void *, int i, ui::Row &r) {
+  r.label = rows.at(i) == DEV_OFF ? tr("Turn it off", "Вимкнути режим") : kBackLabel();
+}
+const char *devMessage(void *) {
+  char size[24];
+  ui::sizeText(dev.bytes, size, sizeof size);
+  snprintf(line, sizeof line, tr("Games: %u, drivers: %u\n%s with saves", "Ігор: %u, драйверів: %u\n%s зі збереженнями"),
+           unsigned(dev.games), unsigned(dev.drivers), size);
+  return line;
+}
+
+void developerScreen() {
+  int selected = 0;
+  for (;;) {
+    const int choice = ui::list({devTitle(), nullptr, devCount, devRow, nullptr, devMessage}, selected);
+    if (choice == ui::kBack || rows.at(choice) != DEV_OFF) return;
+    snprintf(line, sizeof line, tr("Erase games: %u, drivers: %u and their saves?", "Стерти ігор: %u, драйверів: %u та їхні збереження?"),
+             unsigned(dev.games), unsigned(dev.drivers));
+    if (!ui::confirm(devTitle(), line)) continue;
+    ui::working(devTitle(), tr("One moment...", "Зачекай..."), -1);
+    const bool ok = api().dev_mode_set(0);
+    ui::notice(devTitle(), ok ? tr("Developer mode is off.", "Режим вимкнено.")
+                              : tr("Not everything was erased.\nRestart to finish.", "Стерто не все.\nПерезапусти консоль."));
+    if (ok) return;
   }
 }
 
@@ -214,10 +267,15 @@ void updateScreen() {
 void aboutScreen() {
   api().storage_measure();
   int selected = 0;
+  presses = 0;
   for (;;) {
     const int choice = ui::list({tr("About", "Про систему"), nullptr, aboutCount, aboutRow}, selected);
     if (choice == ui::kBack || rows.at(choice) == ABOUT_BACK) return;
-    if (rows.at(choice) == NAME) rename();
+    const int tag = rows.at(choice);
+    presses = tag == VERSION && !dev.on ? presses + 1 : 0;
+    if (presses >= 5) presses = 0, enableDeveloper();
+    if (tag == NAME) rename();
+    if (tag == DEVELOPER) developerScreen();
   }
 }
 

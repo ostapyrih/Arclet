@@ -233,6 +233,15 @@ int storageDelete(uint32_t i) { return call(Op::FileDelete, i); }
 int storageDefault(uint32_t kind, int card) { return call(Op::DefaultCard, kind, card != 0); }
 int storageFormat() { return call(Op::CardFormat); }
 int factoryReset() { return call(Op::FactoryReset); }
+int devMode(ArcDevMode *out) {
+  engine::CriticalGameCall guard;
+  *out = ArcDevMode{};
+  if (!bridge().allowed(ARC_PERM_RESET)) return 0;
+  const auto &d = held(g_info, bridge().info())->dev;
+  *out = ArcDevMode{d.on, d.fixed, uint16_t(d.games), uint16_t(d.drivers), d.bytes};
+  return 1;
+}
+int devModeSet(int on) { return call(Op::DevMode, 0, on != 0); }
 
 void launchAfter(const char *id) {
   if (!bridge().allowed(ARC_PERM_LAUNCH)) return;
@@ -443,6 +452,8 @@ void open(uint32_t permissions) {
   g_api.game_storage_set_policy = setGamesStoragePolicy;
   g_api.store_game_targets = storeGameTargets;
   g_api.store_install_to = storeInstallTo;
+  g_api.dev_mode = devMode;
+  g_api.dev_mode_set = devModeSet;
   g_active = true;
 }
 

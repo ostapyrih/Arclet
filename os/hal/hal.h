@@ -20,7 +20,7 @@ void logV(const char *fmt, va_list args);
 int consoleRead();  // next byte from the console, -1 if none
 bool consoleReadExact(uint8_t *data, size_t len);  // binary upload; fails after 5s without data
 int consoleCommand();  // next command byte; arguments and binary transfers use consoleRead
-void consoleBoot();  // sample the one-boot developer flag before starting the kernel
+void consoleBoot(bool allowed);  // sample the one-boot developer flag before starting the kernel; not allowed: say why
 bool consoleEnabled();
 
 // ---- chip

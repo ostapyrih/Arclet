@@ -23,6 +23,7 @@
 #include "hal/storage.h"
 #include "kernel/background.h"
 #include "kernel/caps.h"
+#include "kernel/devmode.h"
 #include "kernel/gamepad.h"
 #include "kernel/input.h"
 #include "kernel/j2me.h"
@@ -115,7 +116,7 @@ class FirmwareHost : public launcher::LauncherHost {
   static launcher::GameEntry gameEntry(const library::Game &g) {
     launcher::GameEntry e;
     e.id = g.id;
-    e.title = titleOf(g.manifest);
+    e.title = titleOf(g.manifest) + (g.developer ? " DEV" : "");
     e.author = g.manifest.author;
     e.version = g.manifest.game_version;
     e.size = g.size;
@@ -330,10 +331,28 @@ class FirmwareHost : public launcher::LauncherHost {
     if (!reply.status) network::abandonIdentity();
     hal::log("[id] factory reset: sign out %d\n", reply.status);
   }
+  bool developer() override { return devmode::on(); }
+  launcher::DevInfo devInfo() override {
+    launcher::DevInfo d;
+    d.on = devmode::on();
+    d.fixed = devmode::kAlways;
+    for (const auto &g : library::games()) {
+      if (!g.developer) continue;
+      ++(g.manifest.kind == ARC_KIND_DRIVER ? d.drivers : d.games);
+      d.bytes += g.size + g.save_bytes;
+    }
+    return d;
+  }
+  bool setDeveloper(bool on) override {
+    const bool ok = on ? devmode::enable() : devmode::disable();
+    library::scan();
+    return ok;
+  }
   void factoryReset() override {
     service().cancel();
     signOutConsole();
     network::forget();  // leave the network now, not at the next restart
+    devmode::erase();
     saves::eraseAll();
     gamepad::forget();
     settings::factoryReset();
@@ -599,6 +618,7 @@ class FirmwareHost : public launcher::LauncherHost {
       for (auto &g : library::games()) {
         if (g.path.empty() || (g.manifest.kind != ARC_KIND_GAME) != (type == volumes::Apps)) continue;
         if (g.id == g_open_app) continue;  // an app is not moved or deleted under itself
+        if (g.developer) continue;  // Settings > Developer keeps them, always inside the console
         result.push_back({g.id, titleOf(g.manifest), g.path, g.size, g.card});
       }
     }
@@ -932,7 +952,7 @@ bool startStudioGame(const std::string &id) {
 }
 
 // One acknowledged UART chunk at a time fits the console RX buffer on every board.
-bool receiveStudioGame(bool development = false, bool files = false) {
+bool receiveStudioGame(bool development = false, bool files = false, bool install = false) {
   if (!hal::consoleEnabled() || g_usbGame) return false;
   std::string header = consoleLine();
   std::string digest;
@@ -984,8 +1004,11 @@ bool receiveStudioGame(bool development = false, bool files = false) {
   auto error = loader::Error::Truncated;
   if (received == size && fflush(file) == 0)
     error = loader::verifyInstall(file, size, caps::console(), info,
-        ARCLET_DEV_MODE && !development ? loader::InstallSource::Normal : loader::InstallSource::LocalUsbGame,
+        development ? loader::InstallSource::LocalUsbGame : loader::InstallSource::Developer,
         hasKey ? key.data() : nullptr);
+  // A system app is no developer's package: it needs the signature it always needs.
+  if (!development && error == loader::Error::UntrustedKey && info.manifest.kind == ARC_KIND_SYSTEM)
+    error = loader::verifyInstall(file, size, caps::console(), info);
   const bool closed = fclose(file) == 0;
   const std::string id = error == loader::Error::None ? info.manifest.id : "";
   bool ok = closed && error == loader::Error::None && !id.empty() &&
@@ -994,8 +1017,8 @@ bool receiveStudioGame(bool development = false, bool files = false) {
   if (development && ok)
     ok = info.manifest.kind == ARC_KIND_GAME && info.signer && !strcmp(info.signer, "dev") &&
          !info.cert_name[0] && (info.manifest.permissions & (files ? ARC_PERMIT_CLOUD_FILES : ARC_PERMIT_CLOUD_DATABASE));
-  if ((!ARCLET_DEV_MODE || development) && ok) {
-    // Official firmware runs this exact USB upload once; it is not an install.
+  install |= info.manifest.kind != ARC_KIND_GAME;
+  if (!install && ok) {  // this exact upload runs once and leaves nothing behind
     const bool card = volumes::prefersCard(volumes::Games);
     auto &local = volumes::disk(card);
     local.remove(kUsbGamePath);
@@ -1021,9 +1044,10 @@ bool receiveStudioGame(bool development = false, bool files = false) {
       return true;
     }
   } else if (ok) {
-    const bool app = info.manifest.kind != ARC_KIND_GAME;  // system apps and drivers
-    const auto path = (app ? "/apps/" : "/games/") + id + ".arc";
-    auto &dest = volumes::target(app ? volumes::Apps : volumes::Games, path);
+    const bool app = info.manifest.kind == ARC_KIND_SYSTEM;
+    const auto path = app ? "/apps/" + id + ".arc" : devmode::pathOf(id);
+    auto &dest = app ? volumes::target(volumes::Apps, path) : hal::fsStorage();
+    if (!app) dest.mkdir(devmode::kDir);
     if (&dest == &fs) ok = fs.renameFile(stage, path.c_str());
     else {
       constexpr auto incoming = "/.studio-copy.tmp";
@@ -1039,7 +1063,8 @@ bool receiveStudioGame(bool development = false, bool files = false) {
     return false;
   }
   library::scan();
-  return startStudioGame(id);
+  hal::log("[studio] installed %s%s\n", info.manifest.kind == ARC_KIND_SYSTEM ? "" : devmode::kPrefix, id.c_str());
+  return true;
 }
 
 // Loads and runs the embedded probe module (os/selftest) the way a game is loaded: signature,
@@ -1060,10 +1085,11 @@ bool probeLoader() {
 
 // Serial dev console in the launcher. U D L R A B = press for 150 ms; 0-9 start game n;
 // v = verify signatures and run the self-test module, l = list saves, m = memory, c = capabilities,
-// w = network status, @<url> = where to look for system updates (@ alone = default),
+// w = network status, y = developer games, X<id> = remove one, @<url> = where to look for system updates (@ alone = default),
 // #<url> = the store catalog (# alone = default), ? = check for a system update,
 // ! = install it, $<id> = install a game from the store.
 void devCommand(int c) {
+  if (!devmode::on()) return;  // the player may have just turned it off
   if (!hal::consoleEnabled()) return;
   if (c == 'q') g_launch = kStudioHome;  // unwind nested launcher menus
 #if ARCLET_DEV_MODE && defined(ARCLET_STUDIO_QEMU)
@@ -1095,7 +1121,22 @@ void devCommand(int c) {
     if (!receiveStudioGame(true, c == 'Z')) hal::log("[studio] rejected: Dev upload\n");
     return;
   }
-  if (c == 'T' && !receiveStudioGame()) hal::log("[studio] upload failed\n");
+  if ((c == 'T' || c == 'N') && !receiveStudioGame(false, false, c == 'N')) hal::log("[studio] upload failed\n");
+  if (c == 'y') {  // what developer mode keeps on this console
+    for (const auto &g : library::games())
+      if (g.developer)
+        hal::log("[studio] dev %s %u.%u.%u %u %u %s\n", g.id.c_str(), unsigned(g.manifest.game_version >> 16),
+                 unsigned(g.manifest.game_version >> 8 & 0xFF), unsigned(g.manifest.game_version & 0xFF),
+                 unsigned(g.size), unsigned(g.save_bytes), g.manifest.kind == ARC_KIND_DRIVER ? "driver" : "game");
+    hal::log("[studio] dev end\n");
+  }
+  if (c == 'X') {  // removes one of them, with its saves
+    const std::string id = consoleLine();
+    const bool ok = devmode::owns(id.c_str()) && g_host.deleteGame(id) &&
+                    saves::eraseStartingWith((id + ".").c_str());
+    hal::log("[studio] %s %s\n", ok ? "removed" : "rejected: no such developer game", id.c_str());
+    return;
+  }
   if (diagnostics::command(c)) return;
   input::consoleKey(c);
   if (c >= '0' && c <= '9' && size_t(c - '0') < library::games().size()) g_launch = library::games()[c - '0'].id;
@@ -1152,13 +1193,13 @@ void devCommand(int c) {
 
 #ifndef ARCLET_STUDIO_QEMU
 bool cloudInstalledScope(cloud_database::Scope &scope, const loader::Module &m, FILE *file, size_t size,
-                         bool usbLaunch) {
+                         bool developer) {
   const auto &a = m.info.manifest;
   if (!file || !size || a.kind != ARC_KIND_GAME || !(a.permissions & (ARC_PERMIT_CLOUD_DATABASE | ARC_PERMIT_CLOUD_FILES)) ||
       !g_host.idLinked()) return false;
   // Decided from verified loader state, not from game.json or an SDK flag.
   const auto realm = cloud_database::installedRealm(m.info.signer ? m.info.signer : "",
-      m.info.cert_name, hal::consoleEnabled() && (usbLaunch || ARCLET_DEV_MODE));
+      m.info.cert_name, developer);
   if (realm == cloud_database::InstalledRealm::None) return false;
   scope.allowDatabase = (a.permissions & ARC_PERMIT_CLOUD_DATABASE) != 0;
   scope.allowFiles = (a.permissions & ARC_PERMIT_CLOUD_FILES) != 0;
@@ -1261,6 +1302,8 @@ int launch(const std::string &id) {
   } cleanupUsb{usbGame.get()};
   const bool usbLaunch = hal::consoleEnabled() && usbGame && usbGame->id == id;
   const library::Game *g = usbLaunch ? usbGame.get() : library::find(id.c_str());
+  // Nothing of a developer's game reaches the player's profile, cloud saves or friends.
+  const bool developer = usbLaunch || (g && g->developer);
   if ((!studioDigest.empty() && !usbLaunch) || !g || g->incompatible) {
     g_message = (g ? titleOf(g->manifest) : id) + " " + launcher::uiText(settings::get().language, launcher::S_LOAD_FAILED);
     return -1;
@@ -1272,7 +1315,7 @@ int launch(const std::string &id) {
     g_message = lang == ARC_LANG_UK ? "Сховище збережень недоступне" : "Save storage unavailable";
     return -1;
   }
-  if (!usbLaunch && g->manifest.kind != ARC_KIND_SYSTEM) {
+  if (!developer && g->manifest.kind != ARC_KIND_SYSTEM) {
     const bool synced = cloud::before(id);
     if (g_host.launchCancelled) return -1;
     if (!synced) {
@@ -1282,7 +1325,7 @@ int launch(const std::string &id) {
   }
   // Offline games release the radio. Publish the game ID before that happens.
   auto announce = [&] {
-    if (usbLaunch || !network::serviceAvailable() || !g_host.idLinked()) return true;
+    if (developer || !network::serviceAvailable() || !g_host.idLinked()) return true;
     identity::Request q(identity::Op::Social);
     q.action = "play";
     q.version=g->manifest.game_version;
@@ -1348,14 +1391,15 @@ int launch(const std::string &id) {
   } else {
     file.reset(volumes::disk(g->card).openRead(g->path.c_str()));
     if (file) err = loader::loadNativeFile(file.get(), size, caps::console(), m,
-        usbLaunch ? loader::InstallSource::LocalUsbGame : loader::InstallSource::Normal,
+        usbLaunch ? loader::InstallSource::LocalUsbGame :
+        g->developer ? loader::InstallSource::Developer : loader::InstallSource::Normal,
         usbLaunch && usbHasKey ? usbKey.data() : nullptr);
 #ifndef ARCLET_STUDIO_QEMU
     if (err == loader::Error::None && needsDatabaseRadio)
-      cloudInstalledScope(databaseScope,m,file.get(),size,usbLaunch);
+      cloudInstalledScope(databaseScope,m,file.get(),size,developer);
     if (err == loader::Error::None && multiplayer && g_host.idLinked())
       loader::rememberInstalledGameServices(file.get(),size,m,
-          hal::consoleEnabled() && usbLaunch,
+          developer,
           databaseScope.active() ? databaseScope.digest : nullptr);
 #endif
     if (!m.resource_file) file.reset();
@@ -1398,9 +1442,10 @@ int launch(const std::string &id) {
     loader::Error derr = loader::Error::Truncated;
     if (d) {
       std::unique_ptr<FILE, decltype(&fclose)> df(volumes::disk(d->card).openRead(d->path.c_str()), fclose);
-      if (df) derr = loader::loadFile(df.get(), d->size, driver, caps::console());
+      if (df) derr = loader::loadFile(df.get(), d->size, driver, caps::console(),
+          d->developer ? loader::InstallSource::Developer : loader::InstallSource::Normal);
       if (derr == loader::Error::None &&
-          (driver.info.manifest.kind != ARC_KIND_DRIVER || !loader::systemTrusted(driver.info) ||
+          (driver.info.manifest.kind != ARC_KIND_DRIVER || (!d->developer && !loader::systemTrusted(driver.info)) ||
            !loader::driverFits(driver.info.driver, ARC_DRIVER_RENDER3D, ARC_R3D_VERSION, caps::hardware()))) {
         loader::unload(driver);
         derr = loader::Error::UntrustedKey;
@@ -1428,6 +1473,7 @@ int launch(const std::string &id) {
     }
   }
   m.transientSaves = usbLaunch;
+  m.developer = g->developer;
   if (!app && !usbLaunch) {  // Do not replace Continue for a one-shot USB run.
     settings::get().last_game = id;
     settings::save();
@@ -1438,7 +1484,7 @@ int launch(const std::string &id) {
     sysapp::open(m.info.permissions);
   }
   runner::LaunchStatus launch;
-  if (!app && !usbLaunch) playtime::begin(settings::get().players.active, id, m.info.manifest.game_version);
+  if (!app && !developer) playtime::begin(settings::get().players.active, id, m.info.manifest.game_version);
   // The radio stays on for an app, so background work goes on next to it.
   void (*background)() = nullptr;
   if (app) {
@@ -1479,7 +1525,7 @@ int launch(const std::string &id) {
 #ifndef ARCLET_STUDIO_QEMU
   network::stopGameServices();
 #endif
-  if (!app && !usbLaunch) playtime::finish();
+  if (!app && !developer) playtime::finish();
   if (launch.error == runner::LaunchStatus::TaskMemory)
     g_message = lang == ARC_LANG_UK ? "Недостатньо RAM для задачі або стека гри" : "Not enough RAM for the game task or stack";
   if (launch.error == runner::LaunchStatus::HeapBudget)
@@ -1543,6 +1589,7 @@ void setup() {
   saves::begin();
   hal::profileLoopHeap("saves");
   settings::load();
+  devmode::begin();
   hal::profileLoopHeap("settings_load");
   imported::adoptLegacy();
   hal::profileLoopHeap("import_legacy");
@@ -1601,6 +1648,7 @@ void setup() {
              unsigned(hal::memInfo().psram_total));
 #endif
     if (!strcmp(ARCLET_BOARD_ID, "breadboard-mono")) hal::log("[dev] database-v1\n[dev] files-v1\n");
+    hal::log("[dev] install-v1\n");
     hal::log("[studio] ready %s\n", ARCLET_BOARD_ID);
   }
 }
@@ -1642,7 +1690,7 @@ void loop() {
   const int code = launch(id);
   const auto *app = library::find(id.c_str());
   if (code < 0 && app && app->manifest.kind == ARC_KIND_SYSTEM) g_failed_app = id;
-  if (code>=0 && !usbLaunch && g_host.idLinked() && id!=":test") {
+  if (code>=0 && !usbLaunch && !devmode::owns(id.c_str()) && g_host.idLinked() && id!=":test") {
     cloud::player=settings::get().players.active;
     cloud::pending.push_back(id);
   }

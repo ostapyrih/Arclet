@@ -224,17 +224,18 @@ struct StatusBarState {
   bool blink;
   int clock;  // minutes since midnight, -1 = unknown
   uint8_t power = ARC_POWER_NONE_OR_UNKNOWN;
+  bool dev = false;
 
   bool operator==(const StatusBarState &other) const {
     return battery == other.battery && wifi == other.wifi && blink == other.blink &&
-           clock == other.clock && power == other.power;
+           clock == other.clock && power == other.power && dev == other.dev;
   }
 };
 
 StatusBarState statusBarState(uint32_t now) {
   const auto wifi = H->netState();
   return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0, H->clock(),
-          H->powerStatus()};
+          H->powerStatus(), H->developer()};
 }
 
 // A 3x5 lightning bolt left of `right`, for USB power. Returns its left edge.
@@ -299,7 +300,11 @@ void statusBar(const std::string &title, const StatusBarState &state) {
   if (!L.mono) S->gfx->fill_rect(0, 0, L.w, L.bar_h, 0);
   S->text->use(S->text->font(L.small));
   const int y = L.compact ? 1 : 3;
-  const int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery, state.power) - 4, y, state.wifi, state.blink);
+  int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery, state.power) - 4, y, state.wifi, state.blink);
+  if (state.dev) {  // developer mode is never on unnoticed
+    S->text->draw("DEV", indicators - 3, y, L.mono ? 7 : 8, ARC_ALIGN_RIGHT);
+    indicators -= 3 + S->text->width("DEV");
+  }
   char clock[6] = "--:--";
   if (state.clock >= 0) snprintf(clock, sizeof clock, "%02d:%02d", state.clock / 60 % 24, state.clock % 60);
   const uint32_t ink = L.mono ? 7 : 6;

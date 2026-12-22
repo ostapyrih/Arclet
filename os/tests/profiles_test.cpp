@@ -14,8 +14,14 @@
 #include "kernel/saves.h"
 #include "kernel/settings.h"
 #include "kernel/caps.h"
+#include "kernel/devmode.h"
+#include "kernel/library.h"
 
 namespace arclet {
+namespace online {
+std::vector<std::string> erased;
+void eraseContent(const char *id) { erased.push_back(id); }
+}
 Board &board() { static Board b; return b; }
 namespace engine::mixer { void setVolume(uint8_t) {} }
 namespace hal {
@@ -338,6 +344,97 @@ static void testInstalledAbi() {
   hal::storage.remove(path);
 }
 
+// Developer mode: its games stand next to the Store's with their own saves, are seen only while
+// it is on, and turning it off takes exactly them away, also after a power cut.
+static void testDeveloperMode() {
+  auto &fs = hal::storage;
+  const auto files = fs.files;
+  const auto values = hal::kv::values;
+  ArcHeader header{};
+  header.magic = ARC_MAGIC;
+  header.format_version = ARC_FORMAT_VERSION;
+  header.manifest_offset = sizeof header;
+  header.manifest_size = sizeof(ArcManifest);
+  header.segment_offset = header.manifest_offset + header.manifest_size;
+  header.segment_count = 1;
+  ArcManifest manifest{};
+  manifest.magic = ARC_MANIFEST_MAGIC;
+  manifest.version = ARC_FORMAT_VERSION;
+  manifest.size = sizeof manifest;
+  manifest.panels = 0xFF;
+  manifest.canvas_formats = 0xFF;
+  manifest.kind = ARC_KIND_GAME;
+  strcpy(manifest.id, "demo");
+  ArcSegment segment{};
+  segment.arch = ARC_ARCH_XTENSA_ESP32;
+  segment.abi_major = ARC_ABI_MAJOR, segment.abi_minor = ARC_ABI_MINOR;
+  std::vector<uint8_t> file(header.segment_offset + sizeof segment);
+  memcpy(file.data(), &header, sizeof header);
+  memcpy(file.data() + header.manifest_offset, &manifest, sizeof manifest);
+  memcpy(file.data() + header.segment_offset, &segment, sizeof segment);
+  fs.files["/games/demo.arc"] = file;
+  fs.files["/saves/demo.sav"] = {1};
+  assert(!devmode::on());
+  assert(devmode::enable() && devmode::on());
+  const auto develop = [&] {
+    fs.files[devmode::pathOf("demo")] = file;
+    manifest.kind = ARC_KIND_SYSTEM;  // never as a developer's package
+    auto app = file;
+    memcpy(app.data() + header.manifest_offset, &manifest, sizeof manifest);
+    manifest.kind = ARC_KIND_GAME;
+    fs.files[devmode::pathOf("app")] = app;
+    fs.files["/saves/dev.demo.sav"] = {1, 2};
+    fs.files["/saves2/dev.demo.sav.bak"] = {1};
+    auto &v = settings::get();
+    v.net_allowed = ",demo,dev.demo,snake,";
+    v.last_game = "dev.demo";
+    settings::save();
+    library::scan();
+  };
+  develop();
+  const auto *g = library::find("dev.demo");
+  assert(g && g->developer && g->save_bytes == 2 && !library::find("dev.app"));
+  assert(library::find("demo") && !library::find("demo")->developer);
+  hal::kv::setInt("dev_mode", 0);  // off: not even listed
+  library::scan();
+  assert(!library::find("dev.demo") && library::find("demo"));
+  hal::kv::setInt("dev_mode", 1);
+
+  const auto clean = [&] {
+    library::scan();
+    for (const auto &[path, data] : fs.files) assert(path.find("/dev/") && path.find("dev.") == std::string::npos);
+    assert(library::find("demo") && fs.exists("/games/demo.arc") && fs.exists("/saves/demo.sav"));
+    assert(settings::get().net_allowed == ",demo,snake," && settings::get().last_game.empty());
+    assert(!devmode::on() && hal::kv::getInt("dev_mode", -1) == 0);
+  };
+  assert(devmode::disable());
+  clean();
+  assert(online::erased.size() == 2);
+
+  assert(devmode::enable());
+  develop();
+  fs.ready = false;  // the clean-up cannot finish: neither on nor forgotten
+  assert(!devmode::disable() && !devmode::on());
+  fs.ready = true;
+  devmode::begin();  // the next start
+  clean();
+
+  // Saves of a developer's game never go to the card, which may be out when the mode ends.
+  hal::card.ready = true;
+  assert(volumes::setDefault(volumes::Saves, true));
+  saves::open("dev.demo");
+  writeSave("level", "7", 1);
+  assert(saves::achievement("win", "Winner", 1, 1) == 0);
+  saves::close();
+  for (const auto &[path, data] : hal::card.files) assert(path.find("dev.") == std::string::npos);
+  assert(saves::awards().empty());
+  fs.files = files;
+  hal::kv::values = values;
+  settings::load();
+  library::scan();
+  puts("ok   developer mode: separate games and saves, clean-up after a power cut");
+}
+
 // A system app built into the firmware: a newer copy from the catalog replaces it, an older
 // one or one this OS cannot run does not, and nothing removes the built-in one.
 static void testBuiltinApp() {
@@ -401,6 +498,7 @@ int main() {
   kernel::testCloud();
   testNamedSaves();
   testInstalledAbi();
+  testDeveloperMode();
   testBuiltinApp();
   saves::open("private", true);
   assert(saves::beginNamed("test", 2) == ARC_SAVE_EIO);

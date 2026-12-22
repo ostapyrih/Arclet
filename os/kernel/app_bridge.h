@@ -29,7 +29,7 @@ enum class Op : uint8_t {
   PadPair, PadCancel, PadForget,
   UpdateCheck, UpdateInstall,
   StorageMeasure, FileList, FileMove, FileDelete, DefaultCard, CardFormat, SetGamePolicy,
-  FactoryReset,
+  DevMode, FactoryReset,
   GamesLoad, GameDelete, GameErase,
   PlayerSelect, PlayerAdd, PlayerRename, PlayerCanErase, PlayerErase, AwardsLoad,
   IdAsk,  // its permission depends on the question
@@ -65,6 +65,7 @@ class AppBridge {
     std::string name;
     bool can_format = false;
     uint8_t on_card = 0;  // bit volumes::Type
+    launcher::DevInfo dev;
   };
   struct Name {
     uint8_t state = ARC_NAME_IDLE;

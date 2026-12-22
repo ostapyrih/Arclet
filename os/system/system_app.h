@@ -250,6 +250,13 @@ typedef struct ArcIdItem {
 #ifndef ARC_BTN_CORE
 #define ARC_BTN_CORE (ARC_BTN_DPAD | ARC_BTN_A | ARC_BTN_B) /* the six buttons every board has */
 #endif
+typedef struct ArcDevMode {
+  uint8_t on;
+  uint8_t fixed;            /* this firmware is always in the mode */
+  uint16_t games, drivers;  /* what the mode brought to this console */
+  uint64_t bytes;           /* and how much it takes, with saves */
+} ArcDevMode;
+
 typedef struct ArcSystemApi {
   ArcInterface hdr; /* ARC_IF_SYSTEM, ARC_SYSTEM_VERSION, sizeof(ArcSystemApi) */
 
@@ -343,6 +350,11 @@ typedef struct ArcSystemApi {
      install may queue one physical target; this never changes the default. */
   uint32_t (*store_game_targets)(const char *id);
   int (*store_install_to)(const char *id, uint32_t target);
+
+  /* ---- since 0.2.23, RESET: developer mode. Turning it off erases the developer's games,
+     drivers and their saves; 0 = failed. */
+  int (*dev_mode)(ArcDevMode *out);
+  int (*dev_mode_set)(int on);
 } ArcSystemApi;
 
 /* The system interface of a system app; NULL for a game or a host without it. */
@@ -354,6 +366,10 @@ static inline const ArcSystemApi *arc_system_api(const ArcSys *sys) {
 static inline uint32_t arc_game_runtime(const ArcSystemApi *api, uint32_t i) {
   return api && api->hdr.size >= offsetof(ArcSystemApi, game_runtime) + sizeof(api->game_runtime) && api->game_runtime
       ? api->game_runtime(i) : (uint32_t)ARC_GAME_RUNTIME_NATIVE;
+}
+
+static inline int arc_has_dev_mode(const ArcSystemApi *api) {
+  return api && api->hdr.size >= offsetof(ArcSystemApi, dev_mode_set) + sizeof(api->dev_mode_set);
 }
 
 static inline int arc_has_game_storage(const ArcSystemApi *api) {

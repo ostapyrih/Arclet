@@ -8,6 +8,7 @@
 #include <freertos/task.h>
 #include <nvs_flash.h>
 
+#include "kernel/devmode.h"
 #include "kernel/kernel.h"
 
 namespace {
@@ -57,7 +58,7 @@ extern "C" void app_main() {
     nvs_flash_erase();
     nvs_flash_init();
   }
-  arclet::hal::consoleBoot();
+  arclet::hal::consoleBoot(arclet::devmode::on());
 #if CONFIG_FREERTOS_UNICORE
   xTaskCreate(bootTask, "loop", kLoopStack, nullptr, arclet::hal::kPrioLauncher, nullptr);
 #else

@@ -71,6 +71,16 @@ int main(int argc, char **argv) {
     loader::Info staged;
     const auto staged_error = loader::verifyInstall(f, size_t(size), ARC_MODE_MONO, staged);
     const std::string fixture = argv[i];
+    // Developer mode: any key or none, but never a system app, and a known key must still match.
+    const std::pair<const char *, loader::Error> kept[] = {
+        {"/unsigned.arc", loader::Error::None}, {"/dev_key_in_release.arc", loader::Error::None},
+        {"/unsigned_system_usb.arc", loader::Error::UntrustedKey}, {"/local_signed_system_usb.arc", loader::Error::UntrustedKey},
+        {"/bit_flipped.arc", loader::Error::BadSignature}};
+    for (const auto &[name, wanted] : kept) {
+      if (fixture.find(name) == std::string::npos) continue;
+      loader::Info info;
+      assert(loader::verifyInstall(f, size_t(size), ARC_MODE_MONO, info, loader::InstallSource::Developer) == wanted);
+    }
     if (fixture.find("/dev_key_in_release.arc") != std::string::npos ||
         fixture.find("/local_signed_system_usb.arc") != std::string::npos ||
         fixture.find("/local_signed_tampered.arc") != std::string::npos) {

@@ -725,6 +725,10 @@ class FirmwareHost : public launcher::LauncherHost {
       input::update();
     }
     if ((navigation() & ARC_BTN_B) || input::homeRequested()) launchCancelled = true;
+    if (g_launch == kStudioHome) {  // HOME of Studio
+      g_launch.clear();
+      launchCancelled = true;
+    }
     return !launchCancelled;
   }
   void hideWait() {
@@ -1648,7 +1652,7 @@ void loop() {
 #ifdef ARCLET_STUDIO_QEMU
     hal::log("[probe] home_us=%u\n", unsigned(hal::micros() - runner::homeStart));
 #endif
-    hal::log("[studio] exit %d\n", code);
+    hal::log("[studio] exit %d\n", g_host.launchCancelled ? 0 : code);
   }
   hal::profileLoopHeap("return_to_launcher");
 }

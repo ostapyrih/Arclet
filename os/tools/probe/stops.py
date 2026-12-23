@@ -13,7 +13,7 @@ BIN = next((Path.home() / ".arclet/studio/tools").glob("**/bin/xtensa-esp32s3-el
 symbols = {}
 for row in subprocess.run([BIN / "xtensa-esp32s3-elf-nm", "-C", ELF], capture_output=True, text=True).stdout.splitlines():
     parts = row.split(" ", 2)
-    if len(parts) == 3:
+    if len(parts) == 3 and parts[0]:
         symbols[parts[2]] = int(parts[0], 16)
 
 

@@ -7,6 +7,7 @@ on:
       - ".github/workflows/studio-s3-smoke.yml"
       - "os/port/esp32/studio*"
       - "os/port/esp32/emulator.ini"
+      - "os/sdkconfig.studio*"
       - "os/tools/check-studio-s3-boot.py"
       - "os/kernel/netdiag.h"
       - "os/kernel/network.cpp"
@@ -83,6 +84,15 @@ jobs:
             grep -o '0x4[0-9a-f]*:0x3[0-9a-f]*' "$profile.log" | cut -d: -f1 | xargs -r "$A2L" -pfiaC -e "$(find .pio/studio-build/studio-s3 -name '*.elf' -size +1M | head -1)" || true
           done
           exit "$status"
+
+      - name: The menu answers while the console is on the network
+        run: |
+          git clone -q --depth 1 --branch main-dburuw https://github.com/ostapyrih/Arclet-Studio.git "$RUNNER_TEMP/studio"
+          python -m pip install -q "$RUNNER_TEMP/studio" git+https://github.com/ostapyrih/Arclet-SDK.git
+          export ARCLET_QEMU=$(find "$RUNNER_TEMP/native-qemu" -type f -name qemu-system-xtensa -print -quit)
+          export ARCLET_FACTORY="$PWD/.pio/studio-build/studio-s3/firmware.factory.bin"
+          cd "$RUNNER_TEMP/studio"
+          timeout -k 5 240 python -u tests/menu_smoke.py
 
   # By hand only: it depends on what the live catalog holds today.
   store:

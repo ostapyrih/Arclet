@@ -68,7 +68,8 @@ repositories under `ostapyrih`:
 
 The plan, the decisions and the checklist live in Arclet's
 [`PLAN.md`](https://github.com/ostapyrih/Arclet/blob/main/PLAN.md) (Ukrainian).
-When a checklist item is done, mark it there with what was verified, where and on which version.
+It holds open tasks and rules only: when an item is done, remove it, and say in the commit
+message what was verified, where and on which version. Keep a decision that stays in force.
 
 ## Decisions to keep
 

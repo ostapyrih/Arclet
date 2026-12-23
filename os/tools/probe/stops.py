@@ -24,7 +24,8 @@ def find(name):
 
 
 FRAMES, MERGED, PENDING = find("g_frames"), find("g_merged"), find("g_nav_pending")
-TCB, STACK = find("(anonymous namespace)::g_task"), None
+CURRENT, SUSPENDED = find("pxCurrentTCBs"), find("uxSchedulerSuspended")
+TICKS = find("xTickCount")
 
 
 def sample():
@@ -55,11 +56,17 @@ def sample():
             values = [(words(a, 1) or [0])[0] for a in (FRAMES, MERGED, PENDING)]
             still = still + 1 if values[0] == last else 0
             last = values[0]
-            stack = []
-            if still and still % 5 == 0 and values[0]:
-                top = (words(TCB, 1) or [0])[0]
-                stack = words(top, 160) if 0x3fc80000 <= top < 0x3fd00000 else []
-            rows.append((t, time.monotonic() - t, values, stack))
+            stack, extra = [], ""
+            if still >= 5 and still % 8 == 0 and values[0]:
+                tcb = words(CURRENT, 1)[0]
+                block = words(tcb, 24)
+                name = b"".join(w.to_bytes(4, "little") for w in block[13:17])
+                text = ask("human-monitor-command", **{"command-line": "info registers -a"}).get("return", "").split("CPU#")[1]
+                regs = {k: re.search(rf"\b{k}=([0-9a-f]+)", text)[1] for k in ("PC", "PS", "INTERRUPT", "INTENABLE", "A00", "A01", "WINDOWBASE", "CCOUNT", "CCOMPARE0")}
+                extra = f"cpu0 {name} prio {block[11:13]} suspended {words(SUSPENDED, 2)} ticks {words(TICKS, 1)} {regs}"
+                sp = int(regs["A01"], 16)
+                stack = [int(regs["PC"], 16)] + (words(sp - 16, 260) if 0x3fc80000 <= sp < 0x3fd00000 or 0x3c000000 <= sp < 0x3e000000 else [])
+            rows.append((t, time.monotonic() - t, values, stack, extra))
             time.sleep(.01)
     except (OSError, ValueError) as exc:
         print("sampler", repr(exc))
@@ -95,14 +102,16 @@ def names(addresses):
     return {a: f"{out[2 * i][:70]} {out[2 * i + 1].split('/')[-1]}" for i, a in enumerate(addresses)}
 
 
-for length, start in sorted(stops, reverse=True)[:3]:
+for length, start in sorted(stops, reverse=True)[:2]:
     print(f"== stop {length:.2f} from {start:.2f}")
     previous = None
-    for t, cost, values, stack in rows:
-        if began + start - .4 < t < began + start + length + .3 and (values != previous or stack):
+    for t, cost, values, stack, extra in rows:
+        if began + start - .4 < t < began + start + length + .3 and (values[0] != (previous or [None])[0] or stack):
             print(f"  {t - began:7.3f} cost {cost:.3f} frame {values[0]} held {values[1]:x} pending {values[2]:x}")
             previous = values
+            if extra:
+                print('     ', extra)
             code = [(w & 0x3fffffff) | 0x40000000 for w in stack if w >> 24 in (0x40, 0x42, 0x80, 0x82, 0xc0, 0xc2)]
             if code:
                 known = names(set(code))
-                print("      " + "\n      ".join(list(dict.fromkeys(known[c] for c in code if "??" not in known[c]))[:14]))
+                print("      " + "\n      ".join(list(dict.fromkeys(known[c] for c in code if "??" not in known[c]))[:24]))

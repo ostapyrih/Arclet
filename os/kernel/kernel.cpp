@@ -1652,6 +1652,12 @@ void setup() {
   input::begin();
   runner::bindEngine();
   if (board().display) launcher::showBoot(&engine::sys());
+  // Photo build: the logo stays until a button is pressed, then the boot goes on.
+  if (board().display) {
+    board().display->setBrightness(255);
+    hal::log("[photo] logo held, press any button to continue\n");
+    for (input::update(); !input::pressed(); input::update()) hal::delayMs(20);
+  }
   hal::profileLoopHeap("input");
   hal::fsBegin();
   for (bool sd : {false, true}) {

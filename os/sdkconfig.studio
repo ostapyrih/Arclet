@@ -1,6 +1,2 @@
 # Espressif QEMU emulates an OpenCores Ethernet adapter instead of an RF modem.
 CONFIG_ETH_USE_OPENETH=y
-# The emulator works out a hardware RSA multiplication while both processors wait: the
-# certificates of GitHub stopped the whole console for 2 to 4 seconds. In software only
-# the network task is busy.
-# CONFIG_MBEDTLS_HARDWARE_MPI is not set

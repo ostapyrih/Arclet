@@ -1349,7 +1349,10 @@ bool begin() {
   hal::fsStorage().remove("/.test.arc");
   for (bool sd : {false, true}) volumes::disk(sd).remove(kGameStage);  // reclaim an interrupted download after power loss
   g_lock = hal::mutexNew();
-  g_step_lock = hal::mutexNew();
+  // Not a mutex: it is held for a whole step, and FreeRTOS gives a task its own priority back
+  // only when the task holds no mutex at all. TCP/IP waiting a moment for another lock left
+  // the network at TCP/IP's priority to the end of a handshake: no display, no buttons.
+  g_step_lock = hal::semBinary(true);
   g_st.ssid = configuredNetwork();
   g_st.saved = !g_st.ssid.empty();
   const bool ready = g_lock && g_step_lock && hal::taskSpawn("network", task, nullptr, 12 * 1024, 1, hal::kCoreSystem);

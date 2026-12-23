@@ -26,6 +26,12 @@
         "fields": {
           "worth": "int"
         }
+      },
+      "scripts/door.cpp": {
+        "type": "Door",
+        "fields": {
+          "to": "spot"
+        }
       }
     }
   }

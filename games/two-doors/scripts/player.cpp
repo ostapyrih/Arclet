@@ -1,4 +1,4 @@
-// Runs and jumps, collects coins. The door is an Exit in the scene.
+// Runs and jumps, collects coins. See door.cpp for the way out.
 #include "scene_data.h"
 
 namespace {
@@ -9,6 +9,7 @@ int fall = 0;  // vertical speed, pixels per frame
 void create(World &w, Actor &a) {
   a.state = w.carry;  // coins from the previous level
   fall = 0;
+  w.arrive(a);
 }
 
 void update(World &w, Actor &a) {

@@ -14,9 +14,14 @@
         },
         {
           "id": "screen_sound",
-          "type": "Sound",
-          "event": "start",
-          "asset": "tune"
+          "type": "Event",
+          "when": "start",
+          "do": [
+            {
+              "do": "play",
+              "asset": "tune"
+            }
+          ]
         }
       ]
     },
@@ -108,9 +113,14 @@
         },
         {
           "id": "play_sound",
-          "type": "Sound",
-          "event": "press",
-          "asset": "hop"
+          "type": "Event",
+          "when": "press",
+          "do": [
+            {
+              "do": "play",
+              "asset": "hop"
+            }
+          ]
         }
       ],
       "parent": "screen"

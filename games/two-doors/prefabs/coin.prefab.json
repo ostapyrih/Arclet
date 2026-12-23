@@ -45,9 +45,14 @@
         },
         {
           "id": "coin_body_sound",
-          "type": "Sound",
-          "event": "remove",
-          "asset": "coin_ring"
+          "type": "Event",
+          "when": "remove",
+          "do": [
+            {
+              "do": "play",
+              "asset": "coin_ring"
+            }
+          ]
         }
       ]
     }

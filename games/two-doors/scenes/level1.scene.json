@@ -76,12 +76,12 @@
           "solid": false
         },
         {
-          "id": "l1_door_exit",
-          "type": "Exit",
-          "target": "level2",
-          "entry": "l2_entry",
-          "object": "l1_hero",
-          "button": "up"
+          "id": "l1_door_script",
+          "type": "Script",
+          "source": "scripts/door.cpp",
+          "values": {
+            "to": "l2_entry"
+          }
         }
       ]
     },
@@ -151,11 +151,6 @@
           "type": "Position2D",
           "x": 12,
           "y": 44
-        },
-        {
-          "id": "l1_entry_entry",
-          "type": "Entry",
-          "object": "l1_hero"
         }
       ]
     },

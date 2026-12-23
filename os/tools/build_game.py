@@ -34,7 +34,8 @@ ARCH_TOOLCHAINS = {
     "esp32": os.path.join(_PKGS, "toolchain-xtensa-esp-elf/bin/xtensa-esp32-elf-"),
     "esp32s3": os.path.join(_PKGS, "toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-"),
 }
-TOOLCHAIN = ARCH_TOOLCHAINS["esp32"] if os.path.exists(ARCH_TOOLCHAINS["esp32"] + "gcc") else None
+GCC = "gcc.exe" if os.name == "nt" else "gcc"
+TOOLCHAIN = ARCH_TOOLCHAINS["esp32"] if os.path.exists(ARCH_TOOLCHAINS["esp32"] + GCC) else None
 
 COMMON = [
     "-Os", "-g0", "-fno-common",
@@ -165,7 +166,7 @@ def jet_notice(obj_dir):
 
 def main():
     verify()
-    arches = {a: t for a, t in ARCH_TOOLCHAINS.items() if os.path.exists(t + "gcc")}
+    arches = {a: t for a, t in ARCH_TOOLCHAINS.items() if os.path.exists(t + GCC)}
     if not arches:  # checked here: the simulator imports this module without it
         sys.exit("build_game: Xtensa toolchain not found; run `pio run` once to install it")
     game_dir = os.path.abspath(sys.argv[1])

@@ -8,6 +8,7 @@ static uint64_t clockUs=1000000;
 static std::string wireBody, response="{}";
 static int wireStatus=200;
 static bool interruptWire=false;
+static uint64_t connectUs=0;
 namespace arclet::hal {
 struct Sem {};
 bool semTake(Sem *,uint32_t){return true;}
@@ -24,6 +25,7 @@ cloud_database::Response cloudDatabaseHttp(const cloud_database::Request &q,char
                                             bool (*active)(void *),void *ctx) {
   assert(q.method==cloud_database::Method::GameService && q.path=="/api/v1/id/game-services" && q.bearer.empty());
   assert(active(ctx));wireBody=q.body;
+  clockUs+=connectUs;if(!active(ctx))return {ARC_DATABASE_CANCELLED};
   if(interruptWire) { network::revokeGameServices();assert(!active(ctx));return {-1}; }
   assert(response.size()<=cap);memcpy(dst,response.data(),response.size());
   return {wireStatus,0,0,uint16_t(response.size())};
@@ -42,7 +44,11 @@ int main() {
   q.action=A::QueuePoll;assert(!submitGameService(1,q));
   q.action=A::QueueJoin;
   response="{\"queue\":{\"state\":\"waiting\",\"ticket\":\""+std::string(64,'c')+"\"}}";
-  assert(submitGameService(1,q));assert(!submitGameService(1,q));assert(stepGameService());
+  // The check for a new system gives way to a waiting game, and only while it waits. The
+  // first request also opens the connection, which takes seconds.
+  assert(!backgroundMustYield());
+  assert(submitGameService(1,q));assert(!submitGameService(1,q));assert(backgroundMustYield());
+  connectUs=13000000;assert(stepGameService());connectUs=0;assert(!backgroundMustYield());
   assert(takeGameService(got) && got.status==200 && !strcmp(got.state,"waiting"));
   q.action=A::QueuePoll;strcpy(q.code,got.queue);
   assert(submitGameService(1,q)&&stepGameService()&&takeGameService(got)&&got.status==200);

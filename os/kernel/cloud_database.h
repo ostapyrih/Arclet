@@ -104,6 +104,7 @@ class Queue {
   void start(const Scope &scope, OpenStage open = nullptr);
   void stop();
   int32_t call(int32_t operation, uint32_t arg, ArcLocal &msg, bool online);
+  bool waiting() const { return phase_ == Phase::Queued; }  // for the network task
   bool take(Work &work);
   bool preflight();
   bool tracing() const { return scope_.studio && scope_.developer && active(); }

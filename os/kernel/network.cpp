@@ -719,9 +719,13 @@ struct GameLane {
   bool valid(uint64_t now) const { return proof.slot>=0 && proof.game[0] && (!proof.deadlineUs || now<proof.deadlineUs); }
   void revoke() { ++epoch; proof={}; command={}; result={}; state=IdState::Idle; renewAt=seatUntil=0; }
 } lane;
+// How long a game's request may take. The first one also opens the connection: a TLS handshake
+// with Arclet Network takes about 4 s on an ESP32, and more on a weak signal.
+constexpr uint64_t kGameRequestUs = 20000000;
+// A game waiting for a match or its data goes before the check for a new system.
 bool backgroundMustYield() {
   Locked l;
-  return g_paused || storePendingLocked() || g_want_scan || g_want_join || g_want_forget ||
+  return g_paused || lane.state == IdState::Queued || database.waiting() || storePendingLocked() || g_want_scan || g_want_join || g_want_forget ||
          g_want_check || g_want_install || idState == IdState::Queued ||
          syncState == IdState::Queued || database.scopedOnly() || lane.privateOnly;
 }
@@ -737,7 +741,7 @@ bool stepGameService() {
       lane.renewAt=now+2000000;
     } else if(lane.state==IdState::Queued){w.command=lane.command;lane.state=IdState::Busy;}
     else return false;
-    w.scope=lane.proof;w.epoch=lane.epoch;w.seatGeneration=lane.seatGeneration;w.until=now+5000000;
+    w.scope=lane.proof;w.epoch=lane.epoch;w.seatGeneration=lane.seatGeneration;w.until=now+(w.command.action==gs::Action::Renew?5000000:kGameRequestUs);
   }
   noteInstallBlock(InstallBlock::GameService);
   auto current=+[](void *ctx) {
@@ -794,7 +798,7 @@ bool stepDatabase() {
   struct Context {
     const Work &work;
     uint64_t deadline;
-  } ctx{work, hal::micros64() + (work.files && work.request.reserved ? 180000000 : 7000000)};
+  } ctx{work, hal::micros64() + (work.files && work.request.reserved ? 180000000 : kGameRequestUs)};
   const auto current = +[](void *opaque) {
     const auto &q = *static_cast<Context *>(opaque);
     const auto now = hal::micros64();

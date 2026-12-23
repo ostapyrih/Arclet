@@ -22,6 +22,7 @@
 #include <driver/usb_serial_jtag.h>
 #endif
 
+#include "hal/console.h"
 #include "hal/hal.h"
 #ifdef ARCLET_STUDIO_S3
 #include <algorithm>
@@ -186,7 +187,11 @@ int consoleCommand() {
   }
   return -1;
 #else
-  return consoleRead();
+  if (!console_on) return -1;
+  return nextCommand([](bool wait) {
+    uint8_t c;
+    return serialRead(&c, 1, wait ? pdMS_TO_TICKS(20) : 0) == 1 ? int(c) : -1;
+  });
 #endif
 }
 

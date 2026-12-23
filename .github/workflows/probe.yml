@@ -27,4 +27,4 @@ jobs:
           printf '#!/bin/sh\nexec %s "$@" -qmp unix:/tmp/probe.sock,server=on,wait=off\n' "$Q" > /tmp/q; chmod +x /tmp/q
           export ARCLET_QEMU=/tmp/q ARCLET_FACTORY=$PWD/art/studio-s3-factory-candidate/firmware.factory.bin
           ELF=$(find $PWD/art -name '*.elf' -size +1M | head -1); P=$PWD/os/tools/probe/stops.py; cd studio
-          timeout 150 python -u $P kodeck-v05 "$ELF"
+          timeout 150 python -u $P kodeck-v05 "$ELF" && true

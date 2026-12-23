@@ -8,6 +8,25 @@ tools.environment()
 rows, end = [], threading.Event()
 
 
+ELF = sys.argv[2]
+BIN = next((Path.home() / ".arclet/studio/tools").glob("**/bin/xtensa-esp32s3-elf-nm")).parent
+symbols = {}
+for row in subprocess.run([BIN / "xtensa-esp32s3-elf-nm", "-C", ELF], capture_output=True, text=True).stdout.splitlines():
+    parts = row.split(" ", 2)
+    if len(parts) == 3:
+        symbols[parts[2]] = int(parts[0], 16)
+
+
+def find(name):
+    hits = [k for k in symbols if k.endswith("::" + name) or k == name]
+    print("symbol", name, [(k, hex(symbols[k])) for k in hits])
+    return symbols[hits[0]]
+
+
+FRAMES, MERGED, PENDING = find("g_frames"), find("g_merged"), find("g_nav_pending")
+TCB, STACK = find("(anonymous namespace)::g_task"), None
+
+
 def sample():
     path = "/tmp/probe.sock"
     while not end.is_set():
@@ -24,20 +43,26 @@ def sample():
             reply = json.loads(file.readline())
             if "return" in reply or "error" in reply:
                 return reply
+
+    def words(at, n):
+        text = ask("human-monitor-command", **{"command-line": f"x /{n}xw {at:#x}"}).get("return", "")
+        return [int(x, 16) for row in text.splitlines() for x in row.split(":", 1)[-1].split()]
     ask("qmp_capabilities")
     try:
+        still, last = 0, None
         while not end.is_set():
             t = time.monotonic()
-            text = ask("human-monitor-command", **{"command-line": "info registers -a"}).get("return", "")
-            cpus = []
-            for part in text.split("CPU#")[1:]:
-                pc = re.search(r"PC=([0-9a-f]+)", part); a0 = re.search(r"\bA00=([0-9a-f]+)", part)
-                ps = re.search(r"\bPS=([0-9a-f]+)", part)
-                cpus.append((pc and pc[1], a0 and a0[1], ps and ps[1]))
-            rows.append((t, time.monotonic() - t, cpus, text if len(rows) < 1 else ""))
-            time.sleep(.02)
+            values = [(words(a, 1) or [0])[0] for a in (FRAMES, MERGED, PENDING)]
+            still = still + 1 if values[0] == last else 0
+            last = values[0]
+            stack = []
+            if still and still % 5 == 0 and values[0]:
+                top = (words(TCB, 1) or [0])[0]
+                stack = words(top, 160) if 0x3fc80000 <= top < 0x3fd00000 else []
+            rows.append((t, time.monotonic() - t, values, stack))
+            time.sleep(.01)
     except (OSError, ValueError) as exc:
-        print("sampler", exc)
+        print("sampler", repr(exc))
 
 
 stops = []
@@ -58,32 +83,26 @@ class Clock:
     monotonic = staticmethod(time.monotonic); sleep = staticmethod(time.sleep)
 menu_smoke.measure(sys.argv[1])
 end.set(); thread.join()
-print(rows[0][3][:1500])
 print("samples", len(rows), "slowest answers", sorted((round(r[1], 2) for r in rows), reverse=True)[:12])
-# Times in `stops` count from the first picture loop: align by the end of the last stop.
 last = max(a + b for a, b in stops)
 began = rows[-1][0] - last
-elf = sys.argv[2]
-tool = next(Path.home().glob(".arclet/studio/tools/**/bin/xtensa-esp*-elf-addr2line"), None)
-print("addr2line", tool)
 
 
 def names(addresses):
     addresses = sorted(addresses)
-    out = subprocess.run([tool, "-fCe", elf, *["0x" + a for a in addresses]], capture_output=True, text=True).stdout.splitlines()
-    return {a: f"{out[2 * i]} {out[2 * i + 1].split('/')[-1]}" for i, a in enumerate(addresses)}
+    out = subprocess.run([BIN / "xtensa-esp32s3-elf-addr2line", "-fCe", ELF, *[hex(a) for a in addresses]],
+                         capture_output=True, text=True).stdout.splitlines()
+    return {a: f"{out[2 * i][:70]} {out[2 * i + 1].split('/')[-1]}" for i, a in enumerate(addresses)}
 
 
-def ret(a0):
-    return a0 and f"{(int(a0, 16) & 0x3fffffff) | 0x40000000:08x}"
-
-
-for length, start in sorted(stops, reverse=True)[:4]:
-    inside = [r for r in rows if began + start - .3 < r[0] < began + start + length + .3]
-    known = names({x for r in inside for c in r[2] for x in (c[0], ret(c[1])) if x})
-    print(f"== stop {length:.2f} from {start:.2f}, samples {len(inside)}")
-    for cpu in range(2):
-        seen = collections.Counter((known.get(r[2][cpu][0]), known.get(ret(r[2][cpu][1])), r[2][cpu][2]) for r in inside if len(r[2]) > cpu)
-        print(f" cpu {cpu}")
-        for (pc, back, ps), n in seen.most_common(12):
-            print(f"  {n:4} {pc} <- {back} ps={ps}")
+for length, start in sorted(stops, reverse=True)[:3]:
+    print(f"== stop {length:.2f} from {start:.2f}")
+    previous = None
+    for t, cost, values, stack in rows:
+        if began + start - .4 < t < began + start + length + .3 and (values != previous or stack):
+            print(f"  {t - began:7.3f} cost {cost:.3f} frame {values[0]} held {values[1]:x} pending {values[2]:x}")
+            previous = values
+            code = [(w & 0x3fffffff) | 0x40000000 for w in stack if w >> 24 in (0x40, 0x42, 0x80, 0x82, 0xc0, 0xc2)]
+            if code:
+                known = names(set(code))
+                print("      " + "\n      ".join(list(dict.fromkeys(known[c] for c in code if "??" not in known[c]))[:14]))

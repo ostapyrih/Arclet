@@ -1469,11 +1469,14 @@ std::string run(const ArcSys *sys, LauncherHost &host) {
 }
 
 void showBoot(const ArcSys *sys) {
-  if (engine::gfxBegin(128, 64, 4, 1) != 0) return;
-  sys->gfx->clear(0);
-  // Match the web mark's #bcfa75, quantized to RGB565, for this boot frame only.
   ArcDisplayInfo panel{};
   sys->display->info(&panel);
+  // The logo is 72x42 pixels: a larger panel gets a smaller canvas, shown in bigger pixels.
+  const int zoom = std::max(1, std::min(panel.w / 80, panel.h / 60));
+  const int w = panel.w / zoom, h = panel.h / zoom, top = (h - 42) / 2;
+  if (engine::gfxBegin(w, h, 4, zoom) != 0) return;
+  sys->gfx->clear(0);
+  // Match the web mark's #bcfa75, quantized to RGB565, for this boot frame only.
   constexpr uint32_t white = 7, brandIndex = 11;
   constexpr uint16_t brandGreen = 0xbfce;
   const uint32_t markInk = panel.panel == ARC_PANEL_MONO ? white : brandIndex;
@@ -1486,9 +1489,9 @@ void showBoot(const ArcSys *sys) {
   constexpr int scale = 3;
   for (int y = 0; y < 8; ++y)
     for (int x = 0; x < 10; ++x)
-      if (mark[y][x] == '#') sys->gfx->fill_rect(49 + x * scale, 11 + y * scale, scale, scale, markInk);
+      if (mark[y][x] == '#') sys->gfx->fill_rect(w / 2 - 15 + x * scale, top + y * scale, scale, scale, markInk);
   sys->text->use(ARC_FONT_LARGE);
-  sys->text->draw("Arclet", 64, 41, white, ARC_ALIGN_CENTER);
+  sys->text->draw("Arclet", w / 2, top + 30, white, ARC_ALIGN_CENTER);
   sys->gfx->end_frame();
   // The display reads the canvas in place after end_frame: free it only once that is done.
   engine::waitFrame();

@@ -25,7 +25,14 @@ def find(name):
 
 FRAMES, MERGED, PENDING = find("g_frames"), find("g_merged"), find("g_nav_pending")
 CURRENT, SUSPENDED = find("pxCurrentTCBs"), find("uxSchedulerSuspended")
-TICKS = find("xTickCount")
+TICKS, WAITER = find("xTickCount"), find("lwip_task$1")
+
+
+def names(addresses):
+    addresses = sorted(addresses)
+    out = subprocess.run([BIN / "xtensa-esp32s3-elf-addr2line", "-fCe", ELF, *[hex(a) for a in addresses]],
+                         capture_output=True, text=True).stdout.splitlines()
+    return {a: f"{out[2 * i][:70]} {out[2 * i + 1].split('/')[-1]}" for i, a in enumerate(addresses)}
 
 
 def sample():
@@ -65,6 +72,11 @@ def sample():
                 regs = {k: re.search(rf"\b{k}=([0-9a-f]+)", text)[1] for k in ("PC", "PS", "INTERRUPT", "INTENABLE", "A00", "A01", "WINDOWBASE", "CCOUNT", "CCOMPARE0")}
                 extra = f"cpu0 {name} prio {block[11:13]} suspended {words(SUSPENDED, 2)} ticks {words(TICKS, 1)} {regs}"
                 sp = int(regs["A01"], 16)
+                waiter = words(WAITER, 1)[0]
+                if waiter:
+                    top = words(waiter, 1)[0]
+                    extra += f"\n      waiter {b''.join(w.to_bytes(4, 'little') for w in words(waiter, 24)[13:17])}\n        "
+                    extra += "\n        ".join(list(dict.fromkeys(names({(w & 0x3fffffff) | 0x40000000}).popitem()[1] for w in words(top, 220) if w >> 24 in (0x40, 0x42, 0x80, 0x82, 0xc0, 0xc2)))[:26])
                 stack = [int(regs["PC"], 16)] + (words(sp - 16, 260) if 0x3fc80000 <= sp < 0x3fd00000 or 0x3c000000 <= sp < 0x3e000000 else [])
             rows.append((t, time.monotonic() - t, values, stack, extra))
             time.sleep(.01)
@@ -95,14 +107,7 @@ last = max(a + b for a, b in stops)
 began = rows[-1][0] - last
 
 
-def names(addresses):
-    addresses = sorted(addresses)
-    out = subprocess.run([BIN / "xtensa-esp32s3-elf-addr2line", "-fCe", ELF, *[hex(a) for a in addresses]],
-                         capture_output=True, text=True).stdout.splitlines()
-    return {a: f"{out[2 * i][:70]} {out[2 * i + 1].split('/')[-1]}" for i, a in enumerate(addresses)}
-
-
-for length, start in sorted(stops, reverse=True)[:2]:
+for length, start in sorted(stops, reverse=True)[:1]:
     print(f"== stop {length:.2f} from {start:.2f}")
     previous = None
     for t, cost, values, stack, extra in rows:
@@ -114,4 +119,4 @@ for length, start in sorted(stops, reverse=True)[:2]:
             code = [(w & 0x3fffffff) | 0x40000000 for w in stack if w >> 24 in (0x40, 0x42, 0x80, 0x82, 0xc0, 0xc2)]
             if code:
                 known = names(set(code))
-                print("      " + "\n      ".join(list(dict.fromkeys(known[c] for c in code if "??" not in known[c]))[:24]))
+                print("      " + "\n      ".join(list(dict.fromkeys(known[c] for c in code if "??" not in known[c]))[:3]))

@@ -140,6 +140,11 @@ Breadboard prototype: ESP32-WROOM DevKit, 6 buttons to GND (internal pull-ups).
 A new board is one file in [`os/boards/`](os/boards/): display, buttons and audio output. A new chip family is a port in [`os/port/`](os/port/); the kernel and launcher stay the same.
 Drivers and games never hard-code pins.
 
+## Support
+
+Arclet is free and has no ads. If you like it, you can support the work through
+[GitHub Sponsors](https://github.com/sponsors/ostapyrih).
+
 ## Licence
 
 Free and open source. The system (`os/`, `engine/`) is **GPL-3.0-or-later**;

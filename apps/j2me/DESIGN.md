@@ -103,7 +103,7 @@ names, and checks its image.
 
 ## Import through Arclet ID
 
-Select a linked console at https://arclet.ostapyrih.com/id/ and open Java ME import.
+Select a linked console at https://arcletos.com/id/ and open Java ME import.
 The browser prepares a JAR locally with automatic or custom screen dimensions.
 A prepared J2P keeps its original screen profile. Only the J2P goes to the server.
 Guest requests need the owner's approval. The console downloads an approved

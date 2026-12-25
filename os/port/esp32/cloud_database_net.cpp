@@ -14,7 +14,7 @@
 namespace arclet::hal::net {
 namespace {
 using namespace cloud_database;
-constexpr auto kOrigin = "https://arclet.ostapyrih.com";
+constexpr auto kOrigin = "https://arcletos.com";
 constexpr std::string_view kLaunch = "/api/v1/id/cloud-data-launch";
 constexpr std::string_view kData = "/api/v1/cloud-data/database/";
 constexpr std::string_view kFiles = "/api/v1/cloud-data/files/";

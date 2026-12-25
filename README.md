@@ -11,7 +11,7 @@ also runs on 128×64 mono screens; Arduboy games are recompiled from source thro
 a compatibility layer. The same game runs on every board build and in a desktop simulator.
 An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 
-[Українською](README.uk.md) · [Website](https://arclet.ostapyrih.com/) · [Developer documentation](https://ostapyrih.github.io/Arclet-Docs/)
+[Українською](README.uk.md) · [Website](https://arcletos.com/) · [Developer documentation](https://ostapyrih.github.io/Arclet-Docs/)
 
 > **Status:** early development. Working on the breadboard prototype: the game loader and Arduboy layer,
 > saves, the colour/mono engine and SDK, the simulator, signed A/B system updates over Wi-Fi, the Store,

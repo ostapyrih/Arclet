@@ -36,7 +36,7 @@ their own `--saves DIR`.
 
 Connect to Wi-Fi and choose Network. Register or sign in with the keyboard,
 or choose Use browser, scan the QR code, and enter the five-minute code at
-https://arcletos.com/id/. Press A to check, then confirm the nickname
+https://id.arcletos.com/. Press A to check, then confirm the nickname
 on the device.
 When registering directly, write down both halves of the recovery code in order.
 Recovery rotates the code and signs out other sessions. Email is optional.

@@ -1,13 +1,13 @@
-// https://arcletos.com/id/ as a QR code: version 2, error correction L, a bit per
+// https://id.arcletos.com/ as a QR code: version 2, error correction L, a bit per
 // module, the left one highest. os/tests/run_apps.py checks it against the generator.
 #pragma once
 #include <stdint.h>
-constexpr char kSignInUrl[] = "https://arcletos.com/id/";
+constexpr char kSignInUrl[] = "https://id.arcletos.com/";
 constexpr int kQrSize = 25;
 constexpr uint32_t kQr[kQrSize] = {
-    0x1fc467f, 0x1048241, 0x175225d, 0x174945d, 0x1749f5d, 0x1047741,
-    0x1fd557f, 0x0012c00, 0x1df18c4, 0x0c1b141, 0x1b57077, 0x091dde2,
-    0x1f76fcb, 0x03ae1c9, 0x1660967, 0x098ef52, 0x15e99f8, 0x001b11b,
-    0x1fd375b, 0x1059d1a, 0x17579f8, 0x174e83c, 0x1750311, 0x105db5a,
-    0x1fdbf63,
+    0x1fc4e7f, 0x105cf41, 0x175045d, 0x174975d, 0x175db5d, 0x1055741,
+    0x1fd557f, 0x0016600, 0x1a63976, 0x1e8b1c1, 0x0ac30d3, 0x19aff20,
+    0x14d6b4b, 0x05ba0ed, 0x10f2835, 0x0b16cd2, 0x1dc11fc, 0x001d719,
+    0x1fd3b5b, 0x104551e, 0x174ddfa, 0x175633c, 0x174c835, 0x105f908,
+    0x1fdffe3,
 };

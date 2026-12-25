@@ -8,7 +8,7 @@ Arclet — відкрита портативна ігрова консоль н�
 сумісності. Та сама гра працює на будь-якій збірці консолі й у симуляторі на комп'ютері.
 Експериментальне середовище Java ME запускає й частину старих телефонних ігор `.jar`.
 
-[English](README.md) · [Сайт](https://arcletos.com/) · [Документація для розробників](https://ostapyrih.github.io/Arclet-Docs/uk/)
+[English](README.md) · [Сайт](https://arcletos.com/) · [Документація для розробників](https://docs.arcletos.com/uk/)
 
 > **Стан:** рання розробка. На прототипі з макетною платою працюють: завантажувач ігор і шар Arduboy,
 > збереження, кольоровий і монохромний рушій та SDK, симулятор, підписані A/B оновлення системи через Wi-Fi,
@@ -30,7 +30,7 @@ Arclet — відкрита портативна ігрова консоль н�
 | **Java ME** | [`apps/j2me/`](apps/j2me/DESIGN.md) | експериментальне середовище для частини CLDC 1.1 / MIDP 2.0; системна апка з каталогу |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | каталог ігор: окремий репозиторій, що збирає, підписує і публікує ігри на GitHub Pages; консолі ставлять їх по Wi-Fi |
 | **Arclet Network** | [Arclet-Network](https://github.com/ostapyrih/Arclet-Network) | вебмагазин і кабінет розробника, Arclet ID та прив’язування консолей, онлайн-сервіси для ігор |
-| **Arclet Docs** | [Arclet-Docs](https://github.com/ostapyrih/Arclet-Docs) | [сайт документації](https://ostapyrih.github.io/Arclet-Docs/uk/): CLI, SDK, Studio Core і публікація |
+| **Arclet Docs** | [Arclet-Docs](https://github.com/ostapyrih/Arclet-Docs) | [сайт документації](https://docs.arcletos.com/uk/): CLI, SDK, Studio Core і публікація |
 
 ```
               Arclet-SDK: engine/include/arclet/system_api.h   (контракт)
@@ -47,7 +47,7 @@ Arclet — відкрита портативна ігрова консоль н�
 
 ## Розробка гри
 
-Див. [швидкий старт](https://ostapyrih.github.io/Arclet-Docs/uk/start/) або [встановлення](https://ostapyrih.github.io/Arclet-Docs/uk/cli-install/), зокрема офлайн. Після встановлення CLI, SDK і компілятора Xtensa можна
+Див. [швидкий старт](https://docs.arcletos.com/uk/start/) або [встановлення](https://docs.arcletos.com/uk/cli-install/), зокрема офлайн. Після встановлення CLI, SDK і компілятора Xtensa можна
 працювати в будь-якому редакторі (зокрема VS Code) без цього репозиторію та GUI:
 
 ```sh
@@ -95,7 +95,7 @@ python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env breadboard-mono --boot
 pio device monitor --rts 0 --dtr 0   # журнал; U D L R A B натискають кнопки
 ```
 
-Документація API та інструментів: [Українською](https://ostapyrih.github.io/Arclet-Docs/uk/) · [English](https://ostapyrih.github.io/Arclet-Docs/).
+Документація API та інструментів: [Українською](https://docs.arcletos.com/uk/) · [English](https://docs.arcletos.com/).
 
 ## Залізо
 

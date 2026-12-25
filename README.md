@@ -11,7 +11,7 @@ also runs on 128×64 mono screens; Arduboy games are recompiled from source thro
 a compatibility layer. The same game runs on every board build and in a desktop simulator.
 An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 
-[Українською](README.uk.md) · [Website](https://arcletos.com/) · [Developer documentation](https://ostapyrih.github.io/Arclet-Docs/)
+[Українською](README.uk.md) · [Website](https://arcletos.com/) · [Developer documentation](https://docs.arcletos.com/)
 
 > **Status:** early development. Working on the breadboard prototype: the game loader and Arduboy layer,
 > saves, the colour/mono engine and SDK, the simulator, signed A/B system updates over Wi-Fi, the Store,
@@ -33,7 +33,7 @@ An experimental Java ME runtime also runs a subset of old `.jar` phone games.
 | **Java ME** | [`apps/j2me/`](apps/j2me/DESIGN.md) | experimental runtime for a subset of CLDC 1.1 / MIDP 2.0; a system app installed from the catalog |
 | **Arclet Store** | [Arclet-Store](https://github.com/ostapyrih/Arclet-Store) | the game catalogue: a separate repository that builds, signs and publishes games to GitHub Pages; consoles install them over Wi-Fi |
 | **Arclet Network** | [Arclet-Network](https://github.com/ostapyrih/Arclet-Network) | the web Store and Developer Console, Arclet ID and console linking, and online services for games |
-| **Arclet Docs** | [Arclet-Docs](https://github.com/ostapyrih/Arclet-Docs) | the [developer documentation site](https://ostapyrih.github.io/Arclet-Docs/): CLI, SDK, Studio Core and publishing |
+| **Arclet Docs** | [Arclet-Docs](https://github.com/ostapyrih/Arclet-Docs) | the [developer documentation site](https://docs.arcletos.com/): CLI, SDK, Studio Core and publishing |
 
 ```
               Arclet-SDK: engine/include/arclet/system_api.h   (the contract)
@@ -54,7 +54,7 @@ Board design (schematics, PCB, case briefs) lives in its own repository,
 
 ## Developing a game
 
-Follow the [quickstart](https://ostapyrih.github.io/Arclet-Docs/start/) or the [installation guide](https://ostapyrih.github.io/Arclet-Docs/cli-install/),
+Follow the [quickstart](https://docs.arcletos.com/start/) or the [installation guide](https://docs.arcletos.com/cli-install/),
 which also covers offline setup. With the CLI, SDK and Xtensa toolchain set up,
 use any editor (including VS Code), without this repository or a GUI:
 
@@ -102,7 +102,7 @@ python3 os/tools/devconsole.py --port /dev/ttyUSB0 --env breadboard-mono --boot
 pio device monitor --rts 0 --dtr 0   # the log; U D L R A B press buttons
 ```
 
-Game API and tool documentation: [English](https://ostapyrih.github.io/Arclet-Docs/) · [Українською](https://ostapyrih.github.io/Arclet-Docs/uk/).
+Game API and tool documentation: [English](https://docs.arcletos.com/) · [Українською](https://docs.arcletos.com/uk/).
 
 ## Hardware
 

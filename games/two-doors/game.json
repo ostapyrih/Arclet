@@ -5,7 +5,7 @@
     "uk": "Двоє дверей"
   },
   "type": "native",
-  "sdk": "0.2.10",
+  "sdk": "0.2.11",
   "version": "0.1.0",
   "display": [
     "color",

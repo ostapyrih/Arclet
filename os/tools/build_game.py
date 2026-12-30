@@ -93,7 +93,7 @@ def ino_to_cpp(ino_files, out_dir):
 
 def load_meta(game_dir):
     path = os.path.join(game_dir, "game.json")
-    return json.load(open(path)) if os.path.exists(path) else {}
+    return json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
 
 
 def resource_path(game_dir, meta):
@@ -171,7 +171,7 @@ def main():
         sys.exit("build_game: Xtensa toolchain not found; run `pio run` once to install it")
     game_dir = os.path.abspath(sys.argv[1])
     meta_path = os.path.join(game_dir, "game.json")
-    meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+    meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else {}
     game_id = meta.get("id", os.path.basename(game_dir.rstrip("/")))
     kind = meta.get("type", "native")
     src_dir = os.path.join(ROOT, meta["source"]["vendored"]) if "source" in meta else game_dir

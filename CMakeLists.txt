@@ -7,7 +7,8 @@ set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.arclet;${CMAKE_CU
 if(DEFINED ENV{ARCLET_PIOENV} AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.$ENV{ARCLET_PIOENV}")
   list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.$ENV{ARCLET_PIOENV}")
 endif()
-if(NOT "$ENV{ARCLET_RELEASE}" STREQUAL "1")
+# A virtual console always tells Studio what each task takes.
+if(NOT "$ENV{ARCLET_RELEASE}" STREQUAL "1" OR "$ENV{ARCLET_PIOENV}" MATCHES "^studio-")
   list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/os/sdkconfig.profiler")
 endif()
 if("$ENV{ARCLET_PIOENV}" MATCHES "^studio-")

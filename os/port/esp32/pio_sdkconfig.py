@@ -13,7 +13,7 @@ if os.path.exists(cfg):
     sources = glob.glob(os.path.join(root, "os", "sdkconfig.*")) + [os.path.join(root, "CMakeLists.txt")]
     stale = any(os.path.getmtime(s) > os.path.getmtime(cfg) for s in sources)
     config = open(cfg, encoding="utf-8", errors="replace").read()
-    profile_expected = os.environ.get("ARCLET_RELEASE") != "1"
+    profile_expected = os.environ.get("ARCLET_RELEASE") != "1" or env["PIOENV"].startswith("studio-")  # noqa: F821
     stale = stale or "CONFIG_ARDUINO" in config or ("CONFIG_HEAP_TASK_TRACKING=y" in config) != profile_expected
     if stale:
         print("sdkconfig: os/sdkconfig.* changed, making %s again" % os.path.basename(cfg))

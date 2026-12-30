@@ -5,7 +5,7 @@
 #include "hal/net.h"
 
 #ifndef ARCLET_NETWORK_URL
-#define ARCLET_NETWORK_URL "https://arclet.ostapyrih.com"
+#define ARCLET_NETWORK_URL "https://arcletos.com"
 #endif
 namespace arclet::network {
 static_assert(std::string_view(ARCLET_NETWORK_URL).substr(0,8) == "https://");

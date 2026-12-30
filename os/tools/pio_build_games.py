@@ -78,7 +78,7 @@ for gdir in [os.path.join(top, name) for top in (games_dir, apps_dir) for name i
     if not os.path.isdir(gdir):
         continue
     meta_path = os.path.join(gdir, "game.json")
-    meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+    meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else {}
     if meta.get("embedded") is not True:
         continue
     subprocess.run([sys.executable, os.path.join(root, "os", "tools", "build_game.py"), gdir], check=True)

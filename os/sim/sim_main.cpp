@@ -706,7 +706,7 @@ int main(int argc, char **argv) {
     p.service=simSession;
   } else if (const char *ticket = getenv("ARCLET_MATCH_TICKET")) {
     const char *host = getenv("ARCLET_MATCH_HOST");
-    if (!onlineMatch.open(host ? host : "arclet.ostapyrih.com", ticket, pMillis())) return 1;
+    if (!onlineMatch.open(host ? host : "arcletos.com", ticket, pMillis())) return 1;
     unsetenv("ARCLET_MATCH_TICKET");
     p.service = [](int32_t op, uint32_t, ArcLocal *info) -> int32_t {
       return op == ARC_OP_MATCH_POLL || op == ARC_OP_MATCH_SEND ? onlineMatch.poll(op,*info,pMillis()) : -1;

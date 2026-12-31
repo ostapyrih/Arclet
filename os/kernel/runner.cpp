@@ -479,6 +479,9 @@ void bindEngine() {
   p.buttons = pButtons;
   p.input_info = pInputInfo;
   p.stick = pStick;
+#if ARCLET_TOUCH
+  if (board().touch) p.pointer = [](int16_t *x, int16_t *y) { return board().touch->read(x, y); };
+#endif
   p.present_mono = pPresentMono;
   p.present_frame = pPresentFrame;
   p.named_save_read = gameCall<saves::readNamed>;

@@ -96,6 +96,7 @@ loader::Console console() {
   c.formats = 1u << ARC_CANVAS_INDEX4 | 1u << ARC_CANVAS_INDEX8;
   c.buttons = uint16_t(input::available() & BTN_GAME_MASK);
   c.axes = axes();
+  c.pointer = board().touch != nullptr;
   c.hardware = hardware();
   return c;
 }

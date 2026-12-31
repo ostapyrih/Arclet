@@ -26,6 +26,17 @@ class Script:
             self.frame += 6
         return self
 
+    def tap(self, x, y):
+        """A finger on this pixel of the panel."""
+        self.lines += [f"{self.frame} @{x},{y}", f"{self.frame + 3} -"]
+        return self.wait(8)
+
+    def drag(self, x, y, to_x, to_y, steps=8):
+        for i in range(steps + 1):
+            self.lines.append(f"{self.frame + i} @{x + (to_x - x) * i // steps},{y + (to_y - y) * i // steps}")
+        self.lines.append(f"{self.frame + steps + 1} -")
+        return self.wait(steps + 6)
+
     def type(self, text):
         """Types on the system's keyboard, which has just opened, and confirms."""
         x, y = 0, 1
@@ -44,12 +55,14 @@ class Script:
         self.wait(2).snaps.append(self.frame)
         return self.wait(2)
 
-    def run(self, display, lang="en", frames=None, expect=0, saves=None, **env):
+    def run(self, display, lang="en", frames=None, expect=0, saves=None, touch=False, **env):
         """What it printed, and the pictures. saves: a directory to keep between runs."""
         (tmp / "in.txt").write_text("\n".join(self.lines) + "\n")
         out = tmp / f"out-{display}"
         cmd = [self.sim, "--display", display, "--lang", lang, "--frames", str(frames or self.frame + 30), "--input",
                tmp / "in.txt", "--saves", saves or tempfile.mkdtemp(dir=tmp), "--out", out]
+        if touch:
+            cmd.append("--touch")
         if self.snaps:
             cmd += ["--snap", ",".join(map(str, self.snaps))]
         r = subprocess.run(list(map(str, cmd)), capture_output=True, text=True, timeout=120,

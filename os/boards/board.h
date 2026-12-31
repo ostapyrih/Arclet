@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "hal/devices.h"
+#include "hal/features.h"
 #include "hal/hal.h"
 
 namespace arclet {
@@ -92,6 +93,15 @@ struct Sticks {
   bool invert_x = false;  // stick mounted turned: X grows to the left
 };
 
+// Capacitive touch panel on I2C (FT6336U). Its axes are turned into the display's: first
+// swapped, then inverted.
+struct TouchPanel {
+  int8_t sda, scl;
+  uint32_t hz;
+  uint8_t addr;  // 0 = no touch panel
+  bool swap_xy, invert_x, invert_y;
+};
+
 struct BoardDesc {
   const char *id;    // e.g. "breadboard-mono", "heltec-v3", "h1_s3_r1"
   const char *name;  // shown in About
@@ -108,6 +118,7 @@ struct BoardDesc {
   // ARC_HW_* soldered on beyond what the kernel finds by itself (display, PSRAM, SD,
   // audio, Wi-Fi, gamepads): accelerators and fixed add-on modules. Drivers are picked by it.
   uint32_t hardware = 0;
+  TouchPanel touch = {};  // optional; its driver is built where hal/features.h says so
 };
 
 // The board this firmware was built for (os/boards/<board>.cpp).
@@ -119,6 +130,7 @@ struct Board {
   static constexpr int kMaxInputs = 4;
   hal::InputDevice *inputs[kMaxInputs] = {};
   int input_count = 0;
+  hal::TouchDevice *touch = nullptr;
 };
 Board &boardInit();  // once, at boot
 Board &board();

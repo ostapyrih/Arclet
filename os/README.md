@@ -167,7 +167,9 @@ request already shows the result of that request.
 list, dialog, on-screen keyboard, progress, a game's tile and the Wi-Fi screen, on colour and
 mono displays, without a heap.
 `os/tests/ui-app` shows every screen; `python3 os/tests/run_system_ui.py` runs it in the
-simulator. Games have their own kit, `arc::game_ui`, in the SDK.
+simulator. On a console with a touch panel every screen also works by finger
+(`python3 os/tests/run_touch.py`; `--touch` in the simulator): `arc::ui` handles its own screens, and an
+app asks `ui::touch()` about what it draws itself. Games have their own kit, `arc::game_ui`, in the SDK.
 
 `"embedded": true` builds an app from `apps/` into the firmware image (this chip's code only).
 A newer compatible version from the catalog replaces the built-in one.

@@ -110,8 +110,9 @@ bool pairingScreen(const char *code) {
   while (!ui::closing()) {
     s.core->next_frame();
     const uint32_t nav = ui::navigation();
-    if (nav & ARC_BTN_B) return false;
-    if (nav & ARC_BTN_A) return true;
+    // By touch: the words next to the code.
+    if ((nav & ARC_BTN_B) || ui::touch().tapped(area, cy + 16, text_w, look.h)) return false;
+    if ((nav & ARC_BTN_A) || ui::touch().tapped(area, 0, text_w, cy + 16)) return true;
     s.gfx->clear(look.bg);
     s.gfx->fill_rect(x, y, size, size, 7);
     for (int row = 0; row < kQrSize; row++)

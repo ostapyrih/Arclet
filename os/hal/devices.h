@@ -37,4 +37,12 @@ class InputDevice {
   virtual int16_t axis(int i) { return 0; }
 };
 
+// A touch panel over the display.
+class TouchDevice {
+ public:
+  virtual ~TouchDevice() = default;
+  // True while touched, and once for a tap since the last call. In panel pixels.
+  virtual bool read(int16_t *x, int16_t *y) = 0;
+};
+
 }  // namespace arclet::hal

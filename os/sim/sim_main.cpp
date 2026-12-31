@@ -67,6 +67,7 @@ struct Options {
   int scale = 3;
   uint16_t fg = 0xFFFF, bg = 0x0000;
   bool full_buttons = true;  // --buttons core: only the six Arduboy buttons, like the smallest console
+  bool touch = false;        // --touch: the console has a touch panel; in a window, the mouse
   size_t heap_bytes = 160 * 1024;
   size_t psram_bytes = 0;
 } O;
@@ -81,8 +82,13 @@ std::atomic<uint64_t> g_last_frame_us{0};
 std::atomic<bool> g_watchdog_stopped{false};
 std::vector<int16_t> g_audio;
 uint64_t g_audio_done = 0;  // samples rendered (headless)
-std::map<int, uint16_t> g_script;  // frame -> held buttons from then on
-uint16_t g_live_buttons = 0, g_rec_last = 0xFFFF;
+struct Held {
+  uint16_t buttons = 0;
+  int x = -1, y = -1;  // the finger on the panel; -1 = none
+};
+std::map<int, Held> g_script;  // frame -> what is held from then on
+Held g_live;
+uint16_t g_rec_last = 0xFFFF;
 FILE *g_rec = nullptr;
 #ifdef ARCLET_SIM_RESOURCES
 FILE *g_resource = nullptr;
@@ -104,6 +110,7 @@ const struct { const char *name; uint16_t bit; } kButtons[] = {
     {"L1", ARC_BTN_L1}, {"R1", ARC_BTN_R1}, {"L2", ARC_BTN_L2}, {"R2", ARC_BTN_R2}, {"START", ARC_BTN_START},
     {"SELECT", ARC_BTN_SELECT}, {"L3", ARC_BTN_L3}, {"R3", ARC_BTN_R3}};
 
+// "A+RIGHT", or "@160,120": a finger at that pixel of the panel.
 uint16_t parseButtons(const std::string &s) {
   uint16_t b = 0;
   size_t i = 0;
@@ -183,6 +190,16 @@ void pLog(const char *m) { printf("[game] %s\n", m); fflush(stdout); }
 
 void advanceFrame();
 
+Held scripted() {
+  auto it = g_script.upper_bound(g_frame);
+  return it == g_script.begin() ? Held{} : std::prev(it)->second;
+}
+bool pPointer(int16_t *x, int16_t *y) {
+  const Held h = O.window ? g_live : scripted();
+  *x = int16_t(h.x), *y = int16_t(h.y);
+  return h.x >= 0;
+}
+
 uint16_t pButtons() {
 #ifdef ARCLET_SIM_LAUNCHER
   // Count the preceding UI tick even if HOME kept its previous picture.
@@ -192,14 +209,13 @@ uint16_t pButtons() {
 #endif
   if (O.window) {
     pumpWindow();
-    if (g_rec && g_live_buttons != g_rec_last) {
-      fprintf(g_rec, "%d %s\n", g_frame, buttonsText(g_live_buttons).c_str());
-      g_rec_last = g_live_buttons;
+    if (g_rec && g_live.buttons != g_rec_last) {
+      fprintf(g_rec, "%d %s\n", g_frame, buttonsText(g_live.buttons).c_str());
+      g_rec_last = g_live.buttons;
     }
-    return g_live_buttons;
+    return g_live.buttons;
   }
-  auto it = g_script.upper_bound(g_frame);
-  const uint16_t b = it == g_script.begin() ? 0 : std::prev(it)->second;
+  const uint16_t b = scripted().buttons;
   return O.full_buttons ? b : uint16_t(b & ARC_BTN_CORE);
 }
 void pInputInfo(ArcInputInfo *out) {
@@ -554,7 +570,11 @@ void pumpWindow() {
   if (k[SDL_SCANCODE_F]) b |= ARC_BTN_L3;
   if (k[SDL_SCANCODE_G]) b |= ARC_BTN_R3;
   if (!O.full_buttons) b &= ARC_BTN_CORE;
-  g_live_buttons = b;
+  g_live.buttons = b;
+  int mx, my;
+  const bool down = SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK;
+  g_live.x = down ? std::clamp(mx / O.scale, 0, g_w - 1) : -1;
+  g_live.y = down ? std::clamp(my / O.scale, 0, g_h - 1) : -1;
 }
 #else
 void pumpWindow() {}
@@ -563,8 +583,9 @@ void pumpWindow() {}
 void usage() {
   puts("usage: <game> [--display mono|color] [--window] [--realtime] [--frames N] [--snap 1,30,60] [--out DIR]\n"
        "              [--input FILE] [--record FILE] [--wav FILE] [--saves DIR] [--lang uk|en] [--scale N]\n"
-       "              [--buttons full|core] [--heap-kib N] [--psram-kib N] [--hang-timeout SECONDS]\n"
-       "input/record file: lines '<frame> <buttons>', e.g. '30 A+RIGHT', '45 -' (held from that frame on)");
+       "              [--buttons full|core] [--touch] [--heap-kib N] [--psram-kib N] [--hang-timeout SECONDS]\n"
+       "input/record file: lines '<frame> <buttons>', e.g. '30 A+RIGHT', '45 -' (held from that frame on);\n"
+       "with --touch also '60 @160,120', a finger on that pixel of the panel");
   exit(2);
 }
 
@@ -666,6 +687,7 @@ int main(int argc, char **argv) {
     else if (a == "--lang") O.lang = next() == "uk" ? ARC_LANG_UK : ARC_LANG_EN;
     else if (a == "--scale") O.scale = atoi(next().c_str());
     else if (a == "--buttons") O.full_buttons = next() != "core";
+    else if (a == "--touch") O.touch = true;
     else if (a == "--hang-timeout") O.hang_timeout_s = atoi(next().c_str());
     else usage();
   }
@@ -681,7 +703,11 @@ int main(int argc, char **argv) {
     char line[256];
     while (fgets(line, sizeof line, f)) {
       int fr; char btn[200];
-      if (line[0] != '#' && sscanf(line, "%d %199s", &fr, btn) == 2) g_script[fr] = parseButtons(btn);
+      if (line[0] != '#' && sscanf(line, "%d %199s", &fr, btn) == 2) {
+        Held &h = g_script[fr];
+        h.buttons = parseButtons(btn);
+        if (const char *finger = strchr(btn, '@')) sscanf(finger, "@%d,%d", &h.x, &h.y);
+      }
     }
     fclose(f);
   }
@@ -719,6 +745,7 @@ int main(int argc, char **argv) {
   p.panel_h = uint16_t(O.color ? g_h : 64);
   p.millis = pMillis; p.micros = pMicros; p.delay_ms = pDelay; p.random32 = pRandom; p.log = pLog;
   p.buttons = pButtons; p.input_info = pInputInfo; p.stick = pStick;
+  if (O.touch) p.pointer = pPointer;
   p.present_mono = pPresentMono; p.present_frame = pPresentFrame;
   p.named_save_read = pNamedRead; p.named_save_list = pNamedList; p.named_save_delete = pNamedDelete;
   p.named_save_begin = pNamedBegin; p.named_save_append = pNamedAppend; p.named_save_finish = pNamedFinish;

@@ -114,7 +114,7 @@ void awardDetails(uint32_t index, const ArcAward &a) {
   snprintf(progress, sizeof progress, "%u/%u", unsigned(a.progress), unsigned(a.goal));
   while (!ui::closing()) {
     sys.core->next_frame();
-    if (ui::closing() || (ui::navigation() & (ARC_BTN_A | ARC_BTN_B))) return;
+    if (ui::closing() || (ui::navigation() & (ARC_BTN_A | ARC_BTN_B)) || ui::touch().tap) return;
     if (pending) {
       ArcIdAnswer response{};
       api().id_answer(&response);

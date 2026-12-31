@@ -12,8 +12,10 @@
 #include "engine/gfx.h"
 #include "game_icon.h"
 #include "engine/api.h"
+#include "hal/features.h"
 #include "launcher/ui_text.h"
 #include "system/install_wait.h"
+#include "system/touch.h"
 
 namespace arclet::launcher {
 
@@ -30,6 +32,9 @@ struct Look {
 } L;
 
 int OX = 0, OY = 0;    // drawing offset: screens slide in
+
+arc::ui::Touch touch;
+constexpr bool kTouch = ARCLET_TOUCH;  // false: the compiler drops what depends on it
 
 int lang() { return H->setting("lang"); }
 const char *T(Str s) { return tr(lang(), s); }
@@ -55,7 +60,23 @@ void setupLook() {
     L.row_h = L.font->h + (L.compact ? 1 : 2);
     L.bg = 0, L.fg = 7, L.bar = 0, L.bar_fg = 6, L.sel_bg = 12, L.sel_fg = 7, L.dim = 5, L.warn = 8;
   }
+  if (kTouch) {
+    ArcInputInfo input{};
+    S->input->info(&input);
+    touch.present = input.pointer != 0;
+    if (touch.present) L.row_h += L.compact ? 2 : 4;  // room for a finger
+  }
   S->core->set_frame_rate(60);
+}
+
+// This frame's buttons. A tap on the title goes back.
+uint32_t navigation() {
+  uint32_t nav = H->navigation();
+  if (kTouch) {
+    touch.update(*S);
+    if (touch.tapped(0, 0, L.w / 2, L.bar_h + 2)) nav |= ARC_BTN_B;
+  }
+  return nav;
 }
 
 // Cuts text to fit max_w pixels, ending in "..".
@@ -91,7 +112,7 @@ int list(const std::function<std::string()> &title, const std::function<void(std
   const uint32_t opened = S->core->millis();
   std::vector<Item> items;
   uint32_t refreshed = 0;
-  int top = 0;
+  int top = 0, rows = 0, rows_y = 0;
   for (;;) {
     S->core->next_frame();
     const uint32_t now = S->core->millis();
@@ -112,7 +133,15 @@ int list(const std::function<std::string()> &title, const std::function<void(std
     }
 
     if (!H->launchRequest().empty()) return -1;  // unwinds every screen back to home()
-    const uint32_t nav = H->navigation();
+    uint32_t nav = navigation();
+    if (kTouch) {
+      touch.scroll(L.row_h, rows, n, top, sel);
+      const int i = touch.row(rows_y, L.row_h, rows, top, n);
+      if (selectable(i)) {
+        sel = i;
+        if (touch.tap) nav |= ARC_BTN_A;
+      }
+    }
     auto step = [&](int dir) {
       for (int k = 1; k <= n; k++) {
         const int i = ((sel + dir * k) % n + n) % n;
@@ -132,7 +161,7 @@ int list(const std::function<std::string()> &title, const std::function<void(std
       const std::string m = message();
       if (!m.empty()) y += S->text->box(m.c_str(), L.pad, y, L.w - 2 * L.pad, L.fg, ARC_ALIGN_LEFT) + 3;
     }
-    const int rows = (L.h - y) / L.row_h;
+    rows = (L.h - y) / L.row_h, rows_y = y;
     if (rows > 0) {
       if (sel < top) top = sel;
       if (sel >= top + rows) top = sel - rows + 1;
@@ -142,7 +171,7 @@ int list(const std::function<std::string()> &title, const std::function<void(std
     for (int r = 0; r < rows && top + r < n; r++) {
       const int i = top + r;
       const Item &it = items[i];
-      const int ry = y + r * L.row_h;
+      const int ry = y + r * L.row_h, ty = ry + (L.row_h - L.font->h - 2) / 2;
       const bool on = i == sel && selectable(i);
       uint32_t c = it.enabled ? L.fg : L.dim;
       if (on) {
@@ -155,9 +184,9 @@ int list(const std::function<std::string()> &title, const std::function<void(std
         // the value takes what the label leaves, but no less than half the row
         const int room = L.w - 2 * L.pad - 4 - S->text->width(it.label.c_str());
         const std::string v = fit(it.value, room > L.w / 2 ? room : L.w / 2);
-        vw = S->text->draw(v.c_str(), vx, ry, c, ARC_ALIGN_RIGHT);
+        vw = S->text->draw(v.c_str(), vx, ty, c, ARC_ALIGN_RIGHT);
       }
-      S->text->draw(fit(it.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0)).c_str(), L.pad, ry, c, ARC_ALIGN_LEFT);
+      S->text->draw(fit(it.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0)).c_str(), L.pad, ty, c, ARC_ALIGN_LEFT);
     }
     // scroll marks
     if (top > 0) S->gfx->fill_rect(L.w - 2, y, 2, 3, L.fg);
@@ -322,7 +351,9 @@ void statusBar(const std::string &title, const StatusBarState &state) {
   S->text->use(S->text->font(L.font));
 }
 
-void statusBar(const std::string &title) { statusBar(title, statusBarState(S->core->millis())); }
+void statusBar(const std::string &title) {
+  statusBar(kTouch && touch.present ? "< " + title : title, statusBarState(S->core->millis()));
+}
 
 // ---- icons, drawn with primitives so they scale to any screen
 
@@ -620,11 +651,16 @@ int dialog(const std::string &title, const std::string &message, const std::vect
            int sel, bool show_before_input = false) {
   Enter enter;
   const int n = int(buttons.size());
+  int buttons_y = L.h;
   for (bool shown = !show_before_input;; shown = true) {
     if (shown) {
       S->core->next_frame();
       if (!H->launchRequest().empty()) return -1;
-      const uint32_t nav = H->navigation();
+      uint32_t nav = navigation();
+      if (kTouch && touch.on(0, buttons_y, L.w, L.h)) {
+        sel = touch.x * n / L.w;
+        if (touch.tap) nav |= ARC_BTN_A;
+      }
       if (nav & (ARC_BTN_LEFT | ARC_BTN_UP)) sel = (sel + n - 1) % n;
       if (nav & (ARC_BTN_RIGHT | ARC_BTN_DOWN)) sel = (sel + 1) % n;
       if (nav & ARC_BTN_A) return sel;
@@ -641,6 +677,7 @@ int dialog(const std::string &title, const std::string &message, const std::vect
     S->text->use(S->text->font(L.font));
     S->text->box(message.c_str(), bx + 6 + OX, by + (L.compact ? 3 : 8) + OY, bw - 12, 7, ARC_ALIGN_CENTER);
     const int py = by + bh - L.font->h - (L.compact ? 5 : 9);
+    buttons_y = n > 1 ? py - 6 : L.bar_h + 2;  // a single button: anywhere
     for (int i = 0; i < n; i++) pill(buttons[i], bx + bw * (2 * i + 1) / (2 * n), py, i == sel);
     OY = 0;
     S->gfx->end_frame();
@@ -724,17 +761,24 @@ int carousel(const std::string &head, const std::function<std::vector<Card>()> &
     if (sel >= n) sel = n - 1;
     if (sel < 0) sel = 0;
     if (!download.active && !H->launchRequest().empty()) return -1;
-    const uint32_t input = H->navigation();
-    const uint32_t nav = download.active || was_downloading ? 0 : input;
+    const uint32_t input = navigation();
+    uint32_t nav = download.active || was_downloading ? 0 : input;
     was_downloading = download.active;
+    const int cw = L.compact ? 84 : 108, ch = L.compact ? 44 : 84, cy0 = L.compact ? 10 : 15;
+    const int step = cw + (L.compact ? 8 : 10), isz = L.compact ? kCompactIconSize : 38;
+    if (kTouch && !download.active) {
+      sel = std::clamp(sel + touch.columns(L.w / 4), 0, n - 1);
+      if (touch.tapped(0, L.bar_h + 2, L.w, L.h)) {  // the card opens, its neighbours come closer
+        const int left = (L.w - cw) / 2;
+        nav |= touch.x < left ? ARC_BTN_LEFT : touch.x >= left + cw ? ARC_BTN_RIGHT : ARC_BTN_A;
+      }
+    }
     if ((nav & ARC_BTN_LEFT) && sel > 0) sel--;
     if ((nav & ARC_BTN_RIGHT) && sel < n - 1) sel++;
     if (nav & ARC_BTN_A) return sel;
     if ((nav & ARC_BTN_B) && back_allowed) return -1;
     pos = approach(pos, float(sel), 0.18f);
 
-    const int cw = L.compact ? 84 : 108, ch = L.compact ? 44 : 84, cy0 = L.compact ? 10 : 15;
-    const int step = cw + (L.compact ? 8 : 10), isz = L.compact ? kCompactIconSize : 38;
     const auto status = statusBarState(now);
     const int bob = L.mono ? 0 : int(sinf(float(now % 1750) * (6.2831853f / 1750)) * 1.6f);
     const bool download_changed = download.active != last_download.active ||
@@ -900,10 +944,19 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     while (i && (uint8_t(text_[i]) & 0xc0)==0x80) --i;
     text_.resize(i);
   };
+  // the field and the keys
+  const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
+  const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kx = (L.w - kw * 10) / 2;
+  const int kh = kTouch && touch.present ? (L.h - ky) / 5 : L.compact ? 9 : 13;
   for (;;) {
     S->core->next_frame();
     if (!H->launchRequest().empty()) return false;
-    const uint32_t nav = H->navigation();
+    uint32_t nav = navigation();
+    if (kTouch && touch.on(kx, ky, kw * 10, kh * 5)) {
+      cy = (touch.y - ky) / kh;
+      cx = (touch.x - kx) / (cy == 4 ? kw * 2 : kw);
+      if (touch.tap) nav |= ARC_BTN_A;
+    }
     if (nav & ARC_BTN_LEFT) cx = cy == 4 ? (cx + 4) % 5 : (cx + 9) % 10;
     if (nav & ARC_BTN_RIGHT) cx = cy == 4 ? (cx + 1) % 5 : (cx + 1) % 10;
     if (nav & ARC_BTN_DOWN) {
@@ -939,7 +992,6 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     statusBar(title);
     const ArcFont *kf = L.font;  // the small font has no lowercase: passwords need it
     // the field: prompt, then the end of the text with a blinking cursor
-    const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
     if (!L.mono) rbox(2, fy, L.w - 4, fh, 4, 1);
     S->text->use(S->text->font(L.small));
     const int pw = S->text->width(prompt.c_str()) + 4;
@@ -958,8 +1010,6 @@ bool keyboard(const std::string &title, const std::string &prompt, std::string &
     if (L.mono) S->gfx->fill_rect(0, fy + fh, L.w, 1, 7);
     // the keys
     S->text->use(S->text->font(kf));
-    const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kh = L.compact ? 9 : 13;
-    const int kx = (L.w - kw * 10) / 2;
     for (int r = 0; r < 5; r++) {
       const int n = r == 4 ? 5 : 10;
       const int w = r == 4 ? kw * 2 : kw;
@@ -989,7 +1039,7 @@ void joinScreen(const std::string &ssid) {
   for (;;) {
     S->core->next_frame();
     if (!H->launchRequest().empty()) return;
-    if (H->navigation() & ARC_BTN_B) return;
+    if (navigation() & ARC_BTN_B) return;
     const NetInfo n = H->net();
     if (n.state == NetInfo::CONNECTED && n.ssid == ssid) return notice(T(S_WIFI), netLine(n));
     if (n.state == NetInfo::FAILED)
@@ -1069,7 +1119,7 @@ void wifiScreen() {
 void installScreen() {
   for (;;) {
     S->core->next_frame();
-    H->navigation();  // keeps the dev console alive; nothing to choose here
+    navigation();  // keeps the dev console alive; nothing to choose here
     const UpdateInfo u = H->update();
     if (u.state == UpdateInfo::FAILED) {
       notice(T(S_UPDATE_FAILED), u.error);
@@ -1166,7 +1216,7 @@ bool storeInstallScreen(const StoreGame &g) {
     S->core->delay_ms(1);
 #endif
     S->core->next_frame();
-    const uint32_t nav = H->navigation();
+    const uint32_t nav = navigation();
     const StoreInfo st = H->store();
     const Result result = wait.poll(S->core->millis(), st.job_id == g.id, st.job == StoreInfo::JOB_DONE,
                                     st.job == StoreInfo::JOB_FAILED, st.progress, (nav & ARC_BTN_B) != 0);
@@ -1264,7 +1314,7 @@ std::string openSystemApp(const char *id, const char *title) {
       return "";
     }
     S->core->next_frame();
-    if (!H->launchRequest().empty() || (H->navigation() & ARC_BTN_B)) return "";
+    if (!H->launchRequest().empty() || (navigation() & ARC_BTN_B)) return "";
     // Keep polling input at the UI frame rate, but leave the system core time
     // for networking instead of converting the same panel image every frame.
     const uint32_t now = S->core->millis();
@@ -1607,7 +1657,7 @@ bool prepareJavaRuntime(const ArcSys *sys, LauncherHost &host) {
     if (elapsed >= 10000) return true;
     S->core->next_frame();
     if (!H->launchRequest().empty()) return false;
-    if (H->navigation() & ARC_BTN_B) return true;
+    if (navigation() & ARC_BTN_B) return true;
     S->gfx->clear(L.bg);
     statusBar("Java ME");
     S->text->use(S->text->font(L.font));

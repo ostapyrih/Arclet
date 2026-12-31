@@ -31,6 +31,7 @@ bool closing() { return U->closing(); }
 const char *tr(const char *en, const char *uk) { return U->tr(en, uk); }
 const Look &look() { return U->look(); }
 uint32_t navigation() { return U->navigation(); }
+Touch &touch() { return U->touch(); }
 void frame(const char *title) { U->frame(title); }
 void box(int x, int y, int w, int h, int radius, uint32_t color) { U->box(x, y, w, h, radius, color); }
 void outline(int x, int y, int w, int h, int radius, uint32_t color, uint32_t inside) {

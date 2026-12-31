@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "hal/features.h"
+
 namespace arc::ui {
 
 namespace {
@@ -11,6 +13,8 @@ const ArcSystemApi *A;
 Look L;
 int OY = 0;  // a dialog slides in over its first frames
 uint8_t language = ARC_LANG_EN;
+Touch T;
+constexpr bool kTouch = ARCLET_TOUCH;  // false: the compiler drops what depends on it
 
 bool continuation(char c) { return (uint8_t(c) & 0xC0) == 0x80; }
 
@@ -90,7 +94,12 @@ void statusBar(const char *title) {
     room = left - L.pad - 2;
   }
   char name[96];
-  if (room >= S->text->width("..")) text(fit(title, room, name, sizeof name), L.pad, y, ink);
+  int tx = L.pad;
+  if (kTouch && T.present) {  // tap here to go back
+    text("<", tx, y, ink);
+    tx += S->text->width("< "), room -= tx - L.pad;
+  }
+  if (room >= S->text->width("..")) text(fit(title, room, name, sizeof name), tx, y, ink);
   if (L.mono) fill(0, L.bar_h - 2, L.w, 1, 7);
   S->text->use(S->text->font(L.font));
 }
@@ -125,6 +134,12 @@ bool begin(const ArcSys *sys) {
     L.bar_h = L.small->h + (L.compact ? 3 : 5), L.row_h = L.font->h + (L.compact ? 1 : 2);
     L.dim = 5, L.sel_bg = 12, L.sel_fg = 7, L.warn = 8, L.panel = 1, L.accent = 9;
   }
+  if (kTouch) {
+    ArcInputInfo input{};
+    S->input->info(&input);
+    T.present = input.pointer != 0;
+    if (T.present) L.row_h += L.compact ? 2 : 4;  // room for a finger
+  }
   S->core->set_frame_rate(60);
   language = state().language;
   return true;
@@ -144,10 +159,16 @@ void wipe(void *secret, size_t size) {
   for (volatile char *p = static_cast<char *>(secret); size--; ++p) *p = 0;
 }
 
+Touch &touch() {
+  if (kTouch) T.update(*S);
+  return T;
+}
+
 uint32_t navigation() {
   constexpr uint32_t kDirections = ARC_BTN_UP | ARC_BTN_DOWN | ARC_BTN_LEFT | ARC_BTN_RIGHT;
   const bool latched = A->hdr.size >= offsetof(ArcSystemApi, taps) + sizeof(A->taps);
-  return (latched ? A->taps() : S->input->pressed() & ARC_BTN_CORE) | (S->input->repeat() & kDirections);
+  const uint32_t back = kTouch && touch().tapped(0, 0, L.w / 2, L.bar_h + 2) ? ARC_BTN_B : 0;
+  return (latched ? A->taps() : S->input->pressed() & ARC_BTN_CORE) | (S->input->repeat() & kDirections) | back;
 }
 
 void frame(const char *title) {
@@ -216,7 +237,7 @@ void progress(int x, int y, int w, int percent) {
 // ---------------- whole screens
 
 int list(const List &v, int &sel) {
-  int top = 0;
+  int top = 0, rows = 0, rows_y = 0, value_w = 0;
   while (!closing()) {
     S->core->next_frame();
     if (closing()) break;
@@ -237,7 +258,22 @@ int list(const List &v, int &sel) {
     };
     settle();
 
-    const uint32_t nav = navigation();
+    uint32_t nav = navigation();
+    if (kTouch) {
+      if (T.scroll(L.row_h, rows, n, top, sel)) {
+        for (int k = 0; k < rows; k++) {  // the nearest row in sight that takes the cursor
+          const int low = sel - k, high = sel + k;
+          if (low >= top && selectable(low)) { sel = low; break; }
+          if (high < top + rows && selectable(high)) { sel = high; break; }
+        }
+      }
+      const int i = T.row(rows_y, L.row_h, rows, top, n);
+      if (selectable(i)) {
+        sel = i;
+        const int left = L.w - L.pad - value_w;  // "< value >"
+        if (T.tap) nav |= value_w && T.x >= left - 4 && T.x < left + value_w / 2 ? ARC_BTN_LEFT : ARC_BTN_A;
+      }
+    }
     const bool active = selectable(sel);
     const bool adjusts = active && v.adjust && get(sel).adjustable;
     // LEFT/RIGHT edit the value; a diagonal must not move to another row as well.
@@ -262,7 +298,7 @@ int list(const List &v, int &sel) {
     int y = L.bar_h + 2;
     const char *message = v.message ? v.message(v.ctx) : nullptr;
     if (message && *message) y += S->text->box(message, L.pad, y, L.w - 2 * L.pad, L.fg, ARC_ALIGN_LEFT) + 3;
-    const int rows = (L.h - y) / L.row_h;
+    rows = (L.h - y) / L.row_h, rows_y = y, value_w = 0;
     if (rows > 0) {
       if (sel < top) top = sel;
       if (sel >= top + rows) top = sel - rows + 1;
@@ -271,7 +307,7 @@ int list(const List &v, int &sel) {
     if (!n) text(v.empty, L.w / 2, y + 4, L.fg, ARC_ALIGN_CENTER);
     for (int k = 0; k < rows && top + k < n; k++) {
       get(top + k);
-      const int ry = y + k * L.row_h;
+      const int ry = y + k * L.row_h, ty = ry + (L.row_h - L.font->h - 2) / 2;
       const bool on = top + k == sel && !r.info;
       const uint32_t c = on ? L.sel_fg : r.enabled ? L.fg : L.dim;
       if (on) box(1, ry - 1, L.w - 2, L.row_h, L.mono ? 2 : 4, L.sel_bg);
@@ -282,10 +318,11 @@ int list(const List &v, int &sel) {
         snprintf(shown, sizeof shown, on && r.adjustable ? "< %s >" : "%s", r.value);
         // the value takes what the label leaves, but no less than half the row
         const int room = L.w - 2 * L.pad - 4 - S->text->width(r.label);
-        vw = S->text->draw(fit(shown, room > L.w / 2 ? room : L.w / 2, fitted, sizeof fitted), L.w - L.pad, ry, c,
+        vw = S->text->draw(fit(shown, room > L.w / 2 ? room : L.w / 2, fitted, sizeof fitted), L.w - L.pad, ty, c,
                           ARC_ALIGN_RIGHT);
+        if (on && r.adjustable) value_w = vw;
       }
-      text(fit(r.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0), fitted, sizeof fitted), L.pad, ry, c);
+      text(fit(r.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0), fitted, sizeof fitted), L.pad, ty, c);
     }
     if (top > 0) fill(L.w - 2, y, 2, 3, L.fg);
     if (top + rows < n) fill(L.w - 2, L.h - 5, 2, 3, L.fg);
@@ -296,10 +333,15 @@ int list(const List &v, int &sel) {
 
 int dialog(const char *title, const char *message, const char *const *buttons, int n, int sel) {
   Enter enter;
+  int buttons_y = L.h;
   while (!closing()) {
     S->core->next_frame();
     if (closing()) break;
-    const uint32_t nav = navigation();
+    uint32_t nav = navigation();
+    if (kTouch && T.on(0, buttons_y, L.w, L.h)) {
+      sel = T.x * n / L.w;
+      if (T.tap) nav |= ARC_BTN_A;
+    }
     if (nav & (ARC_BTN_LEFT | ARC_BTN_UP)) sel = (sel + n - 1) % n;
     if (nav & (ARC_BTN_RIGHT | ARC_BTN_DOWN)) sel = (sel + 1) % n;
     if (nav & ARC_BTN_A) return sel;
@@ -314,6 +356,7 @@ int dialog(const char *title, const char *message, const char *const *buttons, i
     else box(x, y, w, h, 6, L.panel);
     S->text->box(message, x + 6, y + (L.compact ? 3 : 8), w - 12, 7, ARC_ALIGN_CENTER);
     const int py = y + h - L.font->h - (L.compact ? 5 : 9);
+    buttons_y = n > 1 ? py - 6 : L.bar_h + 2;  // a single button: anywhere
     for (int i = 0; i < n; i++) pill(buttons[i], x + w * (2 * i + 1) / (2 * n), py, i == sel);
     S->gfx->end_frame();
   }
@@ -395,10 +438,20 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
     return accepted;
   };
 
+  // the field and the keys
+  const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
+  const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kx = (L.w - kw * 10) / 2;
+  const int kh = kTouch && T.present ? (L.h - ky) / 5 : L.compact ? 9 : 13;
+
   while (!closing()) {
     S->core->next_frame();
     if (closing()) break;
-    const uint32_t nav = navigation();
+    uint32_t nav = navigation();
+    if (kTouch && T.on(kx, ky, kw * 10, kh * 5)) {
+      cy = (T.y - ky) / kh;
+      cx = (T.x - kx) / (cy == 4 ? kw * 2 : kw);
+      if (T.tap) nav |= ARC_BTN_A;
+    }
     const int columns = cy == 4 ? 5 : 10;
     if (nav & ARC_BTN_LEFT) cx = (cx + columns - 1) % columns;
     if (nav & ARC_BTN_RIGHT) cx = (cx + 1) % columns;
@@ -431,7 +484,6 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
 
     frame(title);
     // the field: prompt, then the end of the text with a blinking cursor
-    const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
     if (!L.mono) box(2, fy, L.w - 4, fh, 4, 1);
     S->text->use(S->text->font(L.small));
     const int pw = S->text->width(prompt) + 4;
@@ -453,8 +505,6 @@ bool keyboard(const char *title, const char *prompt, char *out, size_t size, uin
     if ((S->core->millis() / 400) % 2) fill(5 + pw + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
     if (L.mono) fill(0, fy + fh, L.w, 1, 7);
     // the keys
-    const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kh = L.compact ? 9 : 13;
-    const int kx = (L.w - kw * 10) / 2;
     for (int r = 0; r < 5; r++) {
       const int w = r == 4 ? kw * 2 : kw;
       for (int i = 0; i < (r == 4 ? 5 : 10); i++) {

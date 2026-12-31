@@ -76,7 +76,7 @@ struct Host : launcher::sim::SimHost {
   }
 };
 
-void bind(uint32_t display) {
+void bind(uint32_t display, bool (*pointer)(int16_t *, int16_t *) = nullptr) {
   now = 0;
   caps.size = sizeof caps;
   engine::Platform platform{};
@@ -89,6 +89,7 @@ void bind(uint32_t display) {
   platform.delay_ms = [](uint32_t ms) { now += ms; };
   platform.random32 = [] { return 0u; };
   platform.buttons = [] { return uint16_t(0); };
+  platform.pointer = pointer;
   platform.log = [](const char *) {};
   platform.battery = [] { return 50; };
   platform.present_mono = [](const uint8_t *pixels) { capture(pixels, 1024); };
@@ -215,6 +216,33 @@ void checkHomeGlyphs() {
   puts("mono Home glyphs: complete outlines, distinct details, symmetric gear, separate Friends and Players");
 }
 
+// Home by finger, in panel pixels: a swipe to the Store, a tap on the card before it, a tap
+// on the card in the middle.
+struct FingerHost : Host {
+  std::string launchRequest() override { return now > 4000 ? "too late" : ""; }
+  bool canRun(const std::string &) override { return true; }
+  uint32_t navigation() override { return 0; }
+};
+bool finger(int16_t *x, int16_t *y) {
+  *y = 120;
+  if (now >= 1000 && now < 1200) *x = int16_t(260 - (now - 1000) / 2);
+  else if (now >= 2000 && now < 2050) *x = 10;
+  else if (now >= 3000 && now < 3050) *x = 160;
+  else return false;
+  return true;
+}
+
+void checkFinger() {
+  bind(ARC_PANEL_COLOR, finger);
+  resetCapture();
+  FingerHost host;
+  engine::beginGame();
+  assert(launcher::run(&engine::sys(), host) == "games");
+  engine::endGame();
+  assert(now >= 3050);
+  puts("home by finger: a swipe, a neighbour, a card");
+}
+
 void checkInstallWait() {
   using Result = InstallWait::Result;
   constexpr uint32_t idle = InstallWait::kIdleMs;
@@ -239,7 +267,7 @@ void checkInstallWait() {
 int main(int argc, char **argv) {
   checkInstallWait();
   const bool metricsOnly = argc > 1 && strcmp(argv[1], "--metrics-only") == 0;
-  if (!metricsOnly) checkHomeGlyphs();
+  if (!metricsOnly) checkFinger(), checkHomeGlyphs();
   for (uint32_t display : {ARC_PANEL_MONO, ARC_PANEL_COLOR}) {
     check(display, false, metricsOnly);
     check(display, true, metricsOnly);

@@ -173,7 +173,19 @@ void gameScreen(const char *id) {
     acts[n] = BACK, names[n++] = tr("Back", "Назад");
     if (sel >= n) sel = n - 1;
 
-    const uint32_t nav = ui::navigation();
+    const ui::Look &L = ui::look();
+    const int button = L.font->h + (L.compact ? 5 : 9), ay = L.h - button - 2;
+    // Room for the translated primary action ("Встановити").
+    const int primary = n == 1 ? L.w - 4 : (L.w - 4) / 2;
+    const int rest = n == 1 ? 0 : (L.w - 4 - primary) / (n - 1);
+
+    uint32_t nav = ui::navigation();
+    const ui::Touch &finger = ui::touch();
+    if (finger.on(0, ay - 4, L.w, L.h)) {
+      sel = finger.x < 2 + primary ? 0 : 1 + (finger.x - 2 - primary) / rest;
+      if (sel >= n) sel = n - 1;
+      if (finger.tap) nav |= ARC_BTN_A;
+    }
     if (nav & (ARC_BTN_UP | ARC_BTN_LEFT)) sel = (sel + n - 1) % n;
     if (nav & (ARC_BTN_DOWN | ARC_BTN_RIGHT)) sel = (sel + 1) % n;
     if (nav & ARC_BTN_B) return;
@@ -193,7 +205,6 @@ void gameScreen(const char *id) {
       continue;
     }
 
-    const ui::Look &L = ui::look();
     const ArcSys &s = sys();
     char buf[200], fitted[200];
     ui::frame(kStore());
@@ -215,7 +226,6 @@ void gameScreen(const char *id) {
       snprintf(buf, sizeof buf, "%s%s%s", g.genre, *g.genre && *g.license ? " / " : "", g.license);
       s.text->draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line + L.small->h + 2, L.dim, ARC_ALIGN_LEFT);
     }
-    const int button = L.font->h + (L.compact ? 5 : 9), ay = L.h - button - 2;
     s.text->use(s.text->font(L.font));
     if (!L.compact && *g.description) {
       const int y = ty + ts + 5;
@@ -225,9 +235,6 @@ void gameScreen(const char *id) {
       s.text->box(g.description, tx, y, L.w - 2 * tx, L.dim, ARC_ALIGN_LEFT);
       s.gfx->clip(0, 0, 0, 0);
     }
-    // Room for the translated primary action ("Встановити").
-    const int primary = n == 1 ? L.w - 4 : (L.w - 4) / 2;
-    const int rest = n == 1 ? 0 : (L.w - 4 - primary) / (n - 1);
     for (int i = 0; i < n; ++i) {
       const int x = i ? 2 + primary + (i - 1) * rest : 2;
       const int width = (i ? rest : primary) - 1;
@@ -268,6 +275,15 @@ void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
   s.text->use(s.text->font(L.font));
 }
 
+// A finger on a list of cards: drags it, moves the cursor there. A tap is the A button.
+uint32_t pointed(int start, int pitch, int visible, int count, int &top, int &sel) {
+  ui::Touch &finger = ui::touch();
+  finger.scroll(pitch, visible, count, top, sel);
+  const int row = finger.row(start, pitch, visible, top, count);
+  if (row >= 0) sel = row;
+  return row >= 0 && finger.tap ? ARC_BTN_A : 0;
+}
+
 // ---- Drivers: what lets this console run more (the 3D driver). A game that needs one
 // brings it along; here they are listed, updated and installed by hand.
 void driverScreen(const char *id) {
@@ -297,9 +313,13 @@ void drivers() {
     ArcStoreStatus st{};
     api().store_status(&st);
     const int count = int(st.drivers) + 1;  // the drivers, Back
-    const uint32_t nav = ui::navigation();
+    const int start = L.bar_h + 1 + L.small->h + 3;
+    const int rows = (L.h - start) / (L.compact ? 22 : 33);
+    const int visible = rows > 0 ? rows : 1, pitch = (L.h - start) / visible;
+    uint32_t nav = ui::navigation();
     if (nav & ARC_BTN_B) return;
     if (sel >= count) sel = 0;
+    nav |= pointed(start, pitch, visible, count, top, sel);
     if (nav & ARC_BTN_UP) sel = (sel + count - 1) % count;
     if (nav & ARC_BTN_DOWN) sel = (sel + 1) % count;
     if (nav & ARC_BTN_A) {
@@ -312,9 +332,6 @@ void drivers() {
       }
       continue;
     }
-    const int start = L.bar_h + 1 + L.small->h + 3;
-    const int rows = (L.h - start) / (L.compact ? 22 : 33);
-    const int visible = rows > 0 ? rows : 1, pitch = (L.h - start) / visible;
     if (sel < top) top = sel;
     if (sel >= top + visible) top = sel - visible + 1;
     char fit[160];
@@ -349,7 +366,7 @@ void catalog() {
   uint32_t page = 1, pages = 1, last = 0;
   while (!ui::closing()) {
     s.core->next_frame();
-    const uint32_t nav = ui::navigation();
+    uint32_t nav = ui::navigation();
     if (nav & ARC_BTN_B) return;
     if (refresh || st.state == ARC_STORE_LOADING || s.core->millis() - last >= 500) {
       api().store_status(&st);
@@ -381,6 +398,8 @@ void catalog() {
     const int visible = rows > 0 ? rows : 1;
     const int pitch = (L.h - start) / visible;
     if (sel >= count) sel = 0;
+    nav |= pointed(start, pitch, visible, count, top, sel);
+    if (const int turn = ui::touch().columns(L.w / 3)) nav |= turn > 0 ? ARC_BTN_RIGHT : ARC_BTN_LEFT;
     if (nav & ARC_BTN_UP) sel = (sel + count - 1) % count;
     if (nav & ARC_BTN_DOWN) sel = (sel + 1) % count;
     if (!loading && ((nav & ARC_BTN_LEFT && page > 1) || (nav & ARC_BTN_RIGHT && page < pages))) {

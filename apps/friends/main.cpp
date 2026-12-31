@@ -101,7 +101,7 @@ void portrait(const Person &p) {
   const int seed = strlen(p.avatar) == 1 ? p.avatar[0] - '0' : 0, scale = look.compact ? 3 : 7;
   while (!ui::closing()) {
     s.core->next_frame();
-    if (ui::navigation() & (ARC_BTN_A | ARC_BTN_B)) return;
+    if ((ui::navigation() & (ARC_BTN_A | ARC_BTN_B)) || ui::touch().tap) return;
     ui::frame(p.nick);
     for (int y = 0; y < 12; y++) {
       for (int x = 0; x < 12; x++) {

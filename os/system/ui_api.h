@@ -2,7 +2,7 @@
 // (ArcSystemApi::ui, since OS 0.1.47) instead of carrying their own copy.
 //
 // The table, Look, Row and List are an ABI between the firmware and installed apps: only
-// append to the table, and do not change the structs. An app built against a newer table
+// append to the table and to Touch, and do not change the other structs. An app built against a newer table
 // sets min_system to the OS that first has it.
 #pragma once
 #include "system/ask.h"
@@ -37,6 +37,7 @@ struct Api {
   void (*working)(const char *title, const char *message, int percent, const char *hint);
   bool (*ask)(const ArcIdRequest &request, ArcIdAnswer &answer);
   bool (*signedIn)(const char *title);
+  Touch &(*touch)();
 };
 
 // The firmware's table (os/system/ui_table.cpp).

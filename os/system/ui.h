@@ -12,6 +12,7 @@
 #include <arclet/system_api.h>
 
 #include "system/system_app.h"
+#include "system/touch.h"
 
 namespace arc::ui {
 
@@ -34,7 +35,9 @@ struct Look {
 const Look &look();
 
 // ---- one frame: frame(title) ... draw ... S.gfx_end_frame()
-uint32_t navigation();          // this frame's UP/DOWN/LEFT/RIGHT/A/B; directions repeat
+uint32_t navigation();          // this frame's UP/DOWN/LEFT/RIGHT/A/B; directions repeat.
+                                // A tap on the title is B.
+Touch &touch();                 // this frame's finger; the whole screens below handle theirs
 void frame(const char *title);  // clears the canvas and draws the status bar
 void box(int x, int y, int w, int h, int radius, uint32_t color);
 void outline(int x, int y, int w, int h, int radius, uint32_t color, uint32_t inside);

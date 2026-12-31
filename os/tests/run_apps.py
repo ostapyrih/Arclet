@@ -1,38 +1,19 @@
 #!/usr/bin/env python3
 """Games, Players, Arclet ID, Friends and Chat (apps/) in the simulator, by controller, on
 colour and mono displays, over a library and an Arclet Network made up for the test."""
-import json
 import os
 from pathlib import Path
 import re
-import struct
 import subprocess
-import sys
 import tempfile
 
 import sim_script
+from sim_library import library
 from sim_script import ROOT, Script, check, tmp
-
-sys.path.insert(0, str(ROOT / "os/tools"))
-import arcpack  # noqa: E402
 
 out = Path(os.environ["ARCLET_TEST_PICTURES"]) if "ARCLET_TEST_PICTURES" in os.environ else None
 for app in ("games", "players", "arclet-id", "friends", "chat"):
     sim_script.build(ROOT / "apps" / app)
-
-
-def library(*titles):
-    folder = Path(tempfile.mkdtemp(dir=tmp))
-    for number, (title, needs) in enumerate(titles):
-        meta = folder / "game.json"
-        meta.write_text(json.dumps({"id": f"game-{number}", "name": {"en": title, "uk": title}, "version": "1.2.3",
-                                    "author": "Somebody", "display": ["color", "mono"], "license": "MIT",
-                                    "requires": {"buttons": needs}}))
-        manifest = arcpack.pack_manifest(f"game-{number}", str(meta), 0)
-        size = struct.calcsize(arcpack.HEADER_FMT)
-        header = struct.pack(arcpack.HEADER_FMT, arcpack.ARC_MAGIC, arcpack.ARC_FORMAT, size, size, len(manifest), 0, 0, 0)
-        (folder / f"game-{number:02}.arc").write_bytes(header + manifest)
-    return str(folder)
 
 
 def run(script, name, display, **env):

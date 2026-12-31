@@ -2,6 +2,7 @@
 #include "boards/board.h"
 
 #include "drivers/analog_sticks.h"
+#include "drivers/ft6336.h"
 #include "drivers/gpio_buttons.h"
 #include "drivers/mipi_dcs.h"
 #include "drivers/oled_i2c.h"
@@ -125,6 +126,15 @@ Board &boardInit() {
     else hal::log("[input] I2C expander at 0x%02x not answering\n", e.addr);
   }
   if (d.sticks.count) g_board.inputs[g_board.input_count++] = new drivers::AnalogSticks(d.sticks);
+#if ARCLET_TOUCH
+  if (d.touch.addr && g_board.display) {
+    const TouchPanel &t = d.touch;
+    auto *touch = new drivers::Ft6336(hal::i2cOpen(0, t.sda, t.scl, t.hz), t, g_board.display->width(),
+                                      g_board.display->height());
+    if (touch->begin()) g_board.touch = touch;
+    else hal::log("[input] touch panel at 0x%02x not answering\n", t.addr);
+  }
+#endif
 #endif
   return g_board;
 }

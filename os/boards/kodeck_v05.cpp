@@ -32,6 +32,7 @@ static const BoardDesc kBoard = {
   .expander = {},
   .sticks = {.count = 1, .lx = 4, .ly = 5, .rx = -1, .ry = -1, .invert_y = false,  // turned on v0.5
              .left_as_dpad = true, .initial_span = 300, .invert_x = true},
+  .touch = {.sda = 3, .scl = 8, .hz = 100000, .addr = 0x38, .swap_xy = true, .invert_x = false, .invert_y = true},
 };
 
 #if defined(ARCLET_STUDIO_S3)

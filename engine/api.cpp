@@ -773,8 +773,16 @@ int beginUi(int w, int h) {
   const bool managed = managedCanvas();
   if (P.panel == ARC_PANEL_MONO)  // system screens on a mono panel: its 128x64, 16 levels
     return managed ? gfxBegin(128, 64, 4, 1, allocateFrame, P.memory_free) : gfxBegin(128, 64, 4, 1);
-  if (managed) return gfxBeginUi(w, h, allocateFrame, P.memory_free);
-  return gfxBeginUi(w, h);
+  const int r = managed ? gfxBeginUi(w, h, allocateFrame, P.memory_free) : gfxBeginUi(w, h);
+  g_mode = {};
+  if (r == 0) {  // where the pointer is on this canvas
+    g_mode.w = uint16_t(gfxWidth()), g_mode.h = uint16_t(gfxHeight());
+    g_mode.format = ARC_CANVAS_INDEX4;
+    g_mode.scale = uint8_t(fitScale(g_mode.w, g_mode.h, P.panel_w, P.panel_h));
+    g_mode.x = int16_t((P.panel_w - g_mode.w * g_mode.scale) / 2);
+    g_mode.y = int16_t((P.panel_h - g_mode.h * g_mode.scale) / 2);
+  }
+  return r;
 }
 void presentMono(const uint8_t *page) {
   if (P.present_mono) P.present_mono(page);

@@ -85,7 +85,20 @@ bool gamePage(int index) {
       if (a != SAVES || g.save_bytes) actions[n++] = a;
     if (sel >= n) sel = n - 1;
 
-    const uint32_t nav = ui::navigation();
+    const bool compact = look.compact;
+    const int ts = compact ? 30 : 52, tx = compact ? 2 : 8, ty = look.bar_h + (compact ? 1 : 6);
+    const int ay = compact ? ty + 11 : ty + ts + (*g.missing ? 16 : 8);
+    ui::Touch &finger = ui::touch();
+    int rh = look.font->h + (compact ? 1 : 3);
+    if (finger.present) rh = (look.h - ay) / n < rh + 4 ? (look.h - ay) / n : rh + 4;  // all of them, for a finger
+    const int rows = (look.h - ay) / rh, top = sel >= rows ? sel - rows + 1 : 0;
+
+    uint32_t nav = ui::navigation();
+    const int row = finger.row(ay, rh, rows, top, n);
+    if (row >= 0) {
+      sel = row;
+      if (finger.tap) nav |= ARC_BTN_A;
+    }
     if (nav & ARC_BTN_UP) sel = (sel + n - 1) % n;
     if (nav & ARC_BTN_DOWN) sel = (sel + 1) % n;
     if (nav & ARC_BTN_B) return false;
@@ -111,8 +124,6 @@ bool gamePage(int index) {
     }
 
     ui::frame(gamesTitle());
-    const bool compact = look.compact;
-    const int ts = compact ? 30 : 52, tx = compact ? 2 : 8, ty = look.bar_h + (compact ? 1 : 6);
     gameTile(uint32_t(index), g, tx, ty, ts, !look.mono);
     const int rx = tx + ts + (compact ? 5 : 8), rw = look.w - rx - 3;
     text(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, 7);
@@ -137,16 +148,15 @@ bool gamePage(int index) {
       text(ui::fit(line, look.w - mx - 3, fitted, sizeof fitted), mx, my, look.mono ? 7 : 8);
     }
     sys().text->use(sys().text->font(look.font));
-    const int ay = compact ? ty + 11 : ty + ts + (*g.missing ? 16 : 8);
-    const int ax = compact ? rx : tx, aw = compact ? rw : look.w - 2 * tx, rh = look.font->h + (compact ? 1 : 3);
-    const int rows = (look.h - ay) / rh, top = sel >= rows ? sel - rows + 1 : 0;
-    for (int i = top; i < n && i - top < rows; i++) {
+    const int ax = compact ? rx : tx, aw = compact ? rw : look.w - 2 * tx, inset = (rh - look.font->h - 1) / 2;
+    const int from = sel >= rows ? sel - rows + 1 : 0;
+    for (int i = from; i < n && i - from < rows; i++) {
       const char *const labels[] = {tr("Play", "Грати"), tr("Erase saves", "Стерти прогрес"),
                                     tr("Delete game", "Видалити гру"), tr("Back", "Назад")};
-      const int y = ay + (i - top) * rh;
+      const int y = ay + (i - from) * rh;
       const bool on = i == sel, enabled = actions[i] != PLAY || !*g.missing;
       if (on) ui::box(ax - 2, y - 1, aw + 2, rh, look.mono ? 2 : 4, look.sel_bg);
-      text(ui::fit(labels[actions[i]], aw - 4, fitted, sizeof fitted), ax + 2, y + (look.mono ? 0 : 1),
+      text(ui::fit(labels[actions[i]], aw - 4, fitted, sizeof fitted), ax + 2, y + inset,
            on && look.mono ? 0 : enabled ? 7 : 13);
     }
     sys().gfx->end_frame();
@@ -175,9 +185,22 @@ void grid() {
     const int n = library.count;
     if (sel >= n) sel = n - 1;
     if (sel < 0) sel = 0;
-    const uint32_t nav = ui::navigation();
+    uint32_t nav = ui::navigation();
     if (nav & ARC_BTN_B) return;
     if (n) {
+      ui::Touch &finger = ui::touch();
+      // The view follows the cursor's row, so a drag moves both.
+      int first = sel / cols >= visible ? sel / cols - visible + 1 : 0, row = sel / cols;
+      if (finger.scroll(pitch, visible, (n - 1) / cols + 1, first, row)) {
+        sel = (first + visible - 1) * cols + sel % cols;
+        if (sel >= n) sel = n - 1;
+      }
+      const int column = (finger.x - x0 + gap / 2) / pitch;
+      const int under = finger.row(y0, pitch, visible, int(scroll + 0.5f) / pitch, (n - 1) / cols + 1);
+      if (finger.tap && under >= 0 && finger.x >= x0 - gap / 2 && column < cols && under * cols + column < n) {
+        sel = under * cols + column;
+        nav |= ARC_BTN_A;
+      }
       if ((nav & ARC_BTN_RIGHT) && sel < n - 1) sel++;
       if ((nav & ARC_BTN_LEFT) && sel > 0) sel--;
       if ((nav & ARC_BTN_DOWN) && sel / cols < (n - 1) / cols) sel = sel + cols < n ? sel + cols : n - 1;

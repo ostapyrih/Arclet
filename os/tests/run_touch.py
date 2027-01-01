@@ -63,9 +63,9 @@ def cover(column, line):
     return 46 + column * COVER, 66 + line * COVER
 
 
-check("a game, Play", run(games().snap().tap(*cover(1, 0)).wait(6).snap().tap(80, 145), "game", ARCLET_SIM_GAMES=many)[0],
+check("a game, Play", run(games().snap().tap(*cover(1, 0)).wait(6).snap().tap(130, 184), "game", ARCLET_SIM_GAMES=many)[0],
       ["next: game-1"])
-s = games().drag(240, 180, 240, 180 - COVER - 8).wait(30).snap().tap(*cover(2, 1)).wait(6).tap(80, 145)
+s = games().drag(240, 180, 240, 180 - COVER - 8).wait(30).snap().tap(*cover(2, 1)).wait(6).tap(130, 184)
 check("the covers follow the finger", run(s, "games-drag", ARCLET_SIM_GAMES=many)[0], ["next: game-10"])
 
 check("no touch panel: a finger does nothing", run(ui().tap(*row(2)).tap(*BACK).press("B"), "none", touch=False)[0][2:],

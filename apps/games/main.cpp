@@ -40,8 +40,7 @@ struct Library {
   }
 } library;
 
-void gameTile(uint32_t index, const ArcGame &g, int x, int y, int size) {
-  ui::tile(g.id, g.title, g.icon, !*g.missing, x, y, size);
+void javaBadge(uint32_t index, int x, int y, int size) {
   if (arc_game_runtime(&api(), index) != ARC_GAME_RUNTIME_JAVA_ME) return;
   // A seven-pixel cup with steam and a saucer; contrast does not depend on the icon.
   constexpr uint8_t cup[] = {0b0001000, 0b0010000, 0b0001000, 0b0111110,
@@ -56,93 +55,99 @@ void gameTile(uint32_t index, const ArcGame &g, int x, int y, int size) {
         ui::box(bx + 1 + col * scale, by + 1 + row * scale, scale, scale, 0, 7);
 }
 
+void gameTile(uint32_t index, const ArcGame &g, int x, int y, int size) {
+  ui::tile(g.id, g.title, g.icon, !*g.missing, x, y, size);
+  javaBadge(index, x, y, size);
+}
+
 const char *gamesTitle() { return tr("Games", "Ігри"); }
 
-// ---------------- one game: what it is, then what to do with it
+// ---------------- one game: its cover, what there is to know, what to do with it
 struct Page {
   enum { PLAY, SAVES, DELETE };
-  int index;
-  char id[64], title[kTitle];
-  ArcGame game;
-  bool found;
-  int action(int row) const { return row && !game.save_bytes ? DELETE : row; }
-};
+  int index = 0;
+  ArcGame game{};
+  ui::Face face;
+  ui::GamePage view;
+  ui::Action actions[3];
+  int what[3], count = 0;
 
-// Something may have arrived or gone in the meantime: follow the game, not its place.
-int pageCount(void *p) {
-  Page &page = *static_cast<Page *>(p);
-  library.refresh();
-  page.found = api().game(uint32_t(page.index), &page.game) && !strcmp(page.game.id, page.id);
-  for (int i = library.first; !page.found && i < library.first + library.loaded; i++)
-    if (api().game(uint32_t(i), &page.game) && !strcmp(page.game.id, page.id)) page.index = i, page.found = true;
-  return page.found ? 2 + (page.game.save_bytes != 0) : 0;
-}
-
-void pageRow(void *p, int i, ui::Row &r) {
-  const Page &page = *static_cast<Page *>(p);
-  switch (page.action(i)) {
-    case Page::PLAY: r.label = tr("Play", "Грати"), r.more = true, r.enabled = !*page.game.missing; break;
-    case Page::SAVES:
-      r.label = tr("Erase saves", "Стерти прогрес");
-      r.value = ui::sizeText(page.game.save_bytes, r.text, sizeof r.text);
-      break;
-    case Page::DELETE: r.label = tr("Delete game", "Видалити гру"); break;
+  // Something may have arrived or gone in the meantime: follow the game, not its place.
+  bool find() {
+    library.refresh();
+    if (api().game(uint32_t(index), &game) && !strcmp(game.id, face.id)) return true;
+    for (int i = library.first; i < library.first + library.loaded; i++)
+      if (api().game(uint32_t(i), &game) && !strcmp(game.id, face.id)) return index = i, true;
+    return false;
   }
-}
 
-void pageCard(void *p, ui::Card &c) {
-  const Page &page = *static_cast<Page *>(p);
-  const ArcGame &g = page.game;
-  c.title = page.title, c.art = 32;
-  if (!page.found) return;
-  if (ui::look().compact && arc_game_runtime(&api(), uint32_t(page.index)) == ARC_GAME_RUNTIME_JAVA_ME) c.value = "Java";
-  if (*g.missing) {
-    snprintf(c.text[0], sizeof c.text[0], "%s: %s", tr("Needs", "Потрібно"), g.missing);
-    c.line1 = c.text[0], c.tone1 = ui::kWarn;
-  } else if (!ui::look().compact) {  // a small screen has room for the actions only
-    int used = snprintf(c.text[0], sizeof c.text[0], "%s", tr("Installed", "Встановлено"));
-    if (g.version)
-      snprintf(c.text[0] + used, sizeof c.text[0] - size_t(used), " %u.%u.%u", unsigned(g.version >> 16),
-               unsigned(g.version >> 8 & 0xFF), unsigned(g.version & 0xFF));
-    c.line1 = c.text[0], c.tone1 = ui::kGood;
-  }
-  char size[24];
-  snprintf(c.text[1], sizeof c.text[1], "%s%s%s", ui::sizeText(g.size, size, sizeof size), *g.author ? ", " : "", g.author);
-  c.line2 = c.text[1];
-}
-
-void pageArt(void *p, int i, int x, int y, int size) {
-  const Page &page = *static_cast<Page *>(p);
-  if (i < 0 && page.found) gameTile(uint32_t(page.index), page.game, x, y, size);
-}
-
-// True = start the game.
-bool gamePage(int index) {
-  static Page page;
-  library.load(index);
-  if (!api().game(uint32_t(index), &page.game)) return false;
-  page.index = index;
-  snprintf(page.id, sizeof page.id, "%s", page.game.id);
-  snprintf(page.title, sizeof page.title, "%s", page.game.title);
-  ui::List list{tr("Game", "Гра"), &page, pageCount, pageRow, nullptr, nullptr, tr("No longer here", "Гри вже немає")};
-  list.card = pageCard, list.art = pageArt, list.art_size = 0;
-  int selected = 0;
-  for (;;) {
-    const int i = ui::list(list, selected);
-    if (i == ui::kBack) return false;
-    switch (page.action(i)) {
-      case Page::PLAY: api().launch_after(page.id); return true;
-      case Page::SAVES:
-        if (ui::confirm(page.title, tr("Delete its saves?", "Стерти збереження?"))) api().game_erase_saves(page.id);
-        break;
-      case Page::DELETE:
-        if (!ui::confirm(page.title, tr("Delete this game?", "Видалити цю гру?"))) break;
-        if (!api().game_delete(page.id) && !ui::closing())
-          ui::notice(page.title, tr("Could not delete it.", "Не вдалося видалити."));
-        return false;
+  void describe() {
+    const ArcGame &g = game;
+    char size[24];
+    snprintf(face.title, sizeof face.title, "%s", g.title);
+    face.playable = !*g.missing;
+    const bool java = arc_game_runtime(&api(), uint32_t(index)) == ARC_GAME_RUNTIME_JAVA_ME;
+    if (*g.missing) {
+      snprintf(face.line[0], sizeof face.line[0], "%s: %s", tr("Needs", "Потрібно"), g.missing);
+      face.tone[0] = ui::kWarn;
+    } else {
+      int used = snprintf(face.line[0], sizeof face.line[0], "%s", g.save_bytes ? tr("Progress saved", "Є прогрес") : tr("Ready", "Готова"));
+      if (g.version)
+        snprintf(face.line[0] + used, sizeof face.line[0] - size_t(used), " / %u.%u.%u", unsigned(g.version >> 16),
+                 unsigned(g.version >> 8 & 0xFF), unsigned(g.version & 0xFF));
+      face.tone[0] = ui::kGood;
     }
+    snprintf(face.line[1], sizeof face.line[1], "%s%s", java ? "Java / " : "", ui::sizeText(g.size, size, sizeof size));
+    snprintf(face.line[2], sizeof face.line[2], "%s", g.author);
+
+    count = 0;
+    const auto add = [&](int id, const char *label, uint8_t icon, bool enabled = true) {
+      what[count] = id, actions[count++] = ui::Action{label, icon, enabled};
+    };
+    add(PLAY, tr("Play", "Грати"), ui::kPlay, !*g.missing);
+    if (g.save_bytes) add(SAVES, tr("Erase saves", "Стерти прогрес"), ui::kCard);
+    add(DELETE, tr("Delete game", "Видалити гру"), ui::kReset);
   }
-}
+
+  // True = start the game.
+  bool run(int at, const ui::Spot &from) {
+    library.load(at);
+    index = at;
+    if (!api().game(uint32_t(at), &game)) return false;
+    snprintf(face.id, sizeof face.id, "%s", game.id);
+    face.picture(game.icon);
+    view.begin(from);
+    int selected = 0;
+    while (!ui::closing()) {
+      sys().core->next_frame();
+      if (!find()) return false;
+      describe();
+      uint32_t nav = ui::navigation();
+      if (nav & ARC_BTN_B) return false;
+      view.move(nav, count, selected);
+      if ((nav & ARC_BTN_A) && actions[selected].enabled) {
+        switch (what[selected]) {
+          case PLAY:
+            api().launch_after(face.id);
+            ui::GamePage::leave(face);
+            return true;
+          case SAVES:
+            if (ui::confirm(face.title, tr("Delete its saves?", "Стерти збереження?"))) api().game_erase_saves(face.id);
+            break;
+          case DELETE:
+            if (!ui::confirm(face.title, tr("Delete this game?", "Видалити цю гру?"))) break;
+            if (!api().game_delete(face.id) && !ui::closing())
+              ui::notice(face.title, tr("Could not delete it.", "Не вдалося видалити."));
+            return false;
+        }
+        continue;
+      }
+      view.draw(tr("Game", "Гра"), face, actions, count, selected, ui::GamePage::kNothing, this,
+                [](void *p, const ui::Spot &at) { javaBadge(uint32_t(static_cast<Page *>(p)->index), at.x, at.y, at.size); });
+    }
+    return false;
+  }
+} page;
 
 // ---------------- the library: covers, the chosen one grows
 // Its name, and what there is to know about it.
@@ -201,7 +206,7 @@ void shelf() {
     else if (step) sel = step < 0 ? (sel ? 0 : n - 1) : (sel < n - 1 ? n - 1 : 0);
     library.need(sel > 4 ? sel - 4 : 0, sel + 5);
     if (nav & ARC_BTN_A) {
-      if (gamePage(sel)) return;
+      if (page.run(sel, {(look.w - ui::Shelf::big()) / 2, look.bar_h, ui::Shelf::big()})) return;
       continue;
     }
     heading(title, sizeof title, sel);
@@ -223,6 +228,7 @@ void grid() {
   int sel = 0, last = -1;
   float scroll = 0, grown = 0, shrunk = 0;  // in rows; 0..1 of the chosen cover and of the one before
   uint32_t still = 0;
+  ui::Spot chosen{look.w / 2, look.h / 2, 0};
   char title[48];
   while (!ui::closing()) {
     sys().core->next_frame();
@@ -254,7 +260,7 @@ void grid() {
     }
     if (nav & ARC_BTN_A) {
       library.need(sel, sel + 1);
-      if (gamePage(sel)) return;
+      if (page.run(sel, chosen)) return;
       continue;
     }
     if (sel != was) last = was, shrunk = grown, grown = 0, still = 0;
@@ -277,7 +283,7 @@ void grid() {
         if (float(i / kCols) >= scroll - 0.5f && y < look.bar_h + 3) y = look.bar_h + 3;
         if (i == sel && y + side > end - 2) y = end - 2 - side;
       }
-      if (i == sel) ui::coverRing(x, y, side);
+      if (i == sel) ui::coverRing(x, y, side), chosen = {x, y, side};
       cover(nullptr, i, x, y, side);
     };
     for (int i = from; i < from + kCols * (kRows + 1) && i < n; i++)

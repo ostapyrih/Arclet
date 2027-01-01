@@ -162,9 +162,8 @@ def check(console, out, names):
 def check_uploads(console, out, revision, names):
     packages = {name: published(revision, name, "esp32") for name in names}
     console.wait("[studio] ready ")
-    console.wait("[net] connected to")
     time.sleep(3)
-    console.press("AAADA", 3)  # a new console: language, Wi-Fi, time zone, no Arclet ID
+    console.press("ADAA", 3)  # a new console without a network: language, no Wi-Fi, time zone
     for name, data in packages.items():
         console.send(f"T{len(data)}\n")
         for offset in range(0, len(data), 256):

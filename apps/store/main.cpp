@@ -228,7 +228,7 @@ void productRow(const ArcStoreGame &g, ui::Row &r) {
   r.label = g.title;
   r.sub = ui::sizeText(g.size, r.text, sizeof r.text);
   r.badge = true;
-  if (*g.missing) r.value = tr("N/A", "Не для цієї"), r.badge = false, r.tone = ui::kWarn;
+  if (*g.missing) r.value = tr("N/A", "Не йде"), r.badge = false, r.tone = ui::kWarn;
   else if (g.state == ARC_GAME_INSTALLED) r.value = ui::look().compact ? tr("Owned", "Є") : tr("Installed", "Встановлено"), r.tone = ui::kGood;
   else r.value = g.state == ARC_GAME_UPDATE ? tr("Update", "Оновити") : tr("Get", "Взяти");
 }

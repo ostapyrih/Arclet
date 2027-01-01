@@ -53,7 +53,12 @@ void row(void *, int i, ui::Row &r) {
       break;
     case ZONE:
       r.label = tr("Time zone", "Часовий пояс"), r.icon = ui::kClock, r.more = true;
-      if (!ui::look().compact) r.value = ui::zoneName(m.now.zone);
+      if (!ui::look().compact) {  // its first city
+        snprintf(r.text, sizeof r.text, "%s", ui::zoneName(m.now.zone));
+        for (char *c = r.text; *c; c++)
+          if (*c == ',') c[0] = c[1] = 0;
+        r.value = r.text;
+      }
       break;
     case THEME:
       r.label = tr("Theme", "Тема"), r.icon = ui::kTheme, r.adjustable = true;

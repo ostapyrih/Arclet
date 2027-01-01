@@ -254,7 +254,7 @@ void button(const char *label, int x, int y, int w, bool on) {
   else if (L.mono) S->gfx->rect(x, y, w, h, L.fg);
   else box(x, y, w, h, 1, L.panel);
   char fitted[64];
-  const bool tight = S->text->width(label) > w - 4;
+  const bool tight = (L.compact && w < 48) || S->text->width(label) > w - 4;  // short ones in a row look alike
   if (tight) use(L.small);
   text(fit(label, w - 4, fitted, sizeof fitted), x + w / 2, y + (h - (tight ? L.small->h : L.font->h) + 1) / 2,
        on && L.mono ? 0 : L.fg, ARC_ALIGN_CENTER);
@@ -508,7 +508,7 @@ int list(const List &v, int &sel) {
     if (sel < top) top = sel;
     if (sel >= top + rows) top = sel - rows + 1;
     top = clamp(top, 0, n > rows ? n - rows : 0);
-    if (!n) text(v.empty, L.w / 2, y + 6, L.dim, ARC_ALIGN_CENTER);
+    if (!n) S->text->box(v.empty, L.pad, y + 6, L.w - 2 * L.pad, L.dim, ARC_ALIGN_CENTER);
     if (v.side && !L.compact) v.side(v.ctx, sel);
     value_x = L.w;
     adjusts = false;

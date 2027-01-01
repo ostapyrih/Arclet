@@ -24,7 +24,7 @@ int padCount(void *) {
 void actionRow(void *, int i, ui::Row &r) {
   r.more = true;
   switch (rows.at(i)) {
-    case PAIR: r.label = tr("Pair a gamepad", "Підключити геймпад"); break;
+    case PAIR: r.label = tr("Pair a gamepad", "Підключити"); break;
     case STOP: r.label = tr("Stop searching", "Зупинити пошук"); break;
     case FORGET: r.label = tr("Forget gamepad", "Забути геймпад"); break;
     case CHECK: r.label = tr("Check again", "Перевірити ще раз"); break;

@@ -55,6 +55,11 @@ void messageText(const ArcIdItem &m, char *out, size_t size) {
   snprintf(out, size, "%s %s%s%s", tr("Play together:", "Граймо разом:"), m.game, code ? "\n" : "", code ? m.text : "");
 }
 
+bool severalLines(const char *s) {
+  while (*s && *s != '\n') s++;
+  return *s;
+}
+
 // ---------------- what to send; false = nothing
 enum { WRITE, QUICK, REFRESH, BUTTONS };
 bool compose(int how, const char *with, char *text) {
@@ -89,7 +94,7 @@ struct Talk {
       const bool theirs = !strcmp(m.nick, with);
       messageText(m, text, sizeof text);
       int w = s.text->width(text);
-      if (w > widest || strchr(text, '\n')) w = widest;
+      if (w > widest || severalLines(text)) w = widest;
       const int text_h = s.text->box(text, 0, -4096, w + 1, L.fg, ARC_ALIGN_LEFT), h = text_h + edge;
       const int x = theirs ? L.pad : L.w - L.pad - w - 2 * edge;
       y -= h + 2;

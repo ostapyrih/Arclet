@@ -38,11 +38,18 @@ uint32_t toned(uint8_t tone, uint32_t plain) {
 // Left of `right`: each mark returns its own left edge.
 int batteryMark(int right, int y, const ArcSystemState &st) {
   const uint32_t ink = st.battery >= 0 && st.battery <= 15 ? L.warn : L.fg;
-  const int x = right - 13;
+  int x = right - 13;
   S->gfx->rect(x, y, 12, 6, ink);
   fill(x + 12, y + 2, 1, 2, ink);
   if (st.battery > 0) fill(x + 2, y + 2, 1 + 7 * st.battery / 100, 2, ink);
-  if (st.battery < 0) fill(x + 5, y + 2, 2, 2, L.dim);
+  if (st.battery < 0) {
+    fill(x + 5, y + 2, 2, 2, L.dim);
+  } else {
+    char percent[8];
+    snprintf(percent, sizeof percent, "%d%%", int(st.battery));
+    x -= 3;
+    x -= small(percent, x, y + !L.compact, ink, ARC_ALIGN_RIGHT);
+  }
   if (st.power == ARC_POWER_FULL) {  // a check mark
     for (int i = 0; i < 5; i++) fill(x - 7 + i, y + (i < 2 ? 2 + i : 4 - (i - 2)) , 1, 2, L.good);
     return x - 7;

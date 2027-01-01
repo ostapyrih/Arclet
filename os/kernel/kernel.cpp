@@ -176,6 +176,8 @@ class FirmwareHost : public launcher::LauncherHost {
     const settings::Values &v = settings::get();
     if (!strcmp(key, "lang")) return v.language;
     if (!strcmp(key, "lang_set")) return v.language_chosen;
+    if (!strcmp(key, "tz")) return v.zone;
+    if (!strcmp(key, "tz_set")) return v.zone_chosen;
     if (!strcmp(key, "volume")) return v.volume;
     if (!strcmp(key, "bright")) return v.brightness;
     if (!strcmp(key, "theme")) return v.theme;
@@ -187,6 +189,8 @@ class FirmwareHost : public launcher::LauncherHost {
     const bool volume = !strcmp(key, "volume");
     if (!strcmp(key, "lang")) v.language = value;
     else if (!strcmp(key, "lang_set")) v.language_chosen = value != 0;
+    else if (!strcmp(key, "tz")) v.zone = value;
+    else if (!strcmp(key, "tz_set")) v.zone_chosen = value != 0;
     else {
       if (volume) v.volume = value;
       else if (!strcmp(key, "bright")) v.brightness = value;

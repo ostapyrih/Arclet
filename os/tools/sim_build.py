@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from pinned_tools import STUDIO, released_module, verify
 import build_game as bg  # noqa: E402
@@ -47,7 +48,7 @@ def main():
     if bg.uses_3d(meta):  # the simulator links the software 3D driver in, as a board loads it
         sources += bg.driver_sources(incs)
     if game_id == "launcher":
-        sources += [os.path.join(src_dir, "sim", "sim_launcher.cpp")]
+        sources += [os.path.join(src_dir, "sim", "sim_launcher.cpp"), *sorted(glob.glob(os.path.join(ROOT, "os", "system", "*.cpp")))]
         incs.append("-I" + os.path.join(ROOT, "os"))
     if meta.get("kind") == "system":  # a system app: the launcher's widgets and the kernel's store calls
         launcher = os.path.join(ROOT, "os", "launcher")
@@ -102,13 +103,14 @@ def main():
     if sdl:
         flags += ["-DARCLET_SIM_SDL=1"] + subprocess.check_output([sdl, "--cflags"], text=True).split()
         libs += subprocess.check_output([sdl, "--libs"], text=True).split()
-    objs = []
-    for i, src in enumerate(sources):
-        obj = os.path.join(obj_dir, f"{i:02d}_{os.path.basename(src)}.o")
-        is_c = src.endswith(".c")
-        cmd = ["cc", "-std=gnu11"] if is_c else ["c++", "-std=gnu++17"]
+    objs = [os.path.join(obj_dir, f"{i:02d}_{os.path.basename(src)}.o") for i, src in enumerate(sources)]
+
+    def compile_one(src, obj):
+        cmd = ["cc", "-std=gnu11"] if src.endswith(".c") else ["c++", "-std=gnu++17"]
         bg.run(cmd + flags + incs + ["-c", src, "-o", obj])
-        objs.append(obj)
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        list(pool.map(compile_one, sources, objs))
     out = os.path.join(BUILD, "sim", game_id)
     bg.run(["c++", *objs, *libs, "-o", out])
     print(f"sim_build: {out}{' (window + headless)' if '-DARCLET_SIM_SDL=1' in flags else ' (headless only: SDL2 not found)'}")

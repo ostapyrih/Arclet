@@ -12,10 +12,10 @@ using ui::tr;
 const ArcSystemApi &api() { return ui::api(); }
 const char *title() { return tr("Players", "Гравці"); }
 
-enum { PLAYER = 0, ADD = ARC_PLAYERS_MAX, ACCOUNT, RENAME, AWARDS, ERASE, BACK };  // PLAYER + slot
+enum { PLAYER = 0, ADD = ARC_PLAYERS_MAX, AWARDS, ACCOUNT, RENAME, ERASE, TAGS };  // PLAYER + slot
 struct {
   ArcPlayers now;
-  uint8_t tags[ARC_PLAYERS_MAX + 6];
+  uint8_t tags[TAGS];
   int count;
 } menu;
 
@@ -27,27 +27,32 @@ int count(void *) {
   menu.count = 0;
   for (int i = 0; i < int(ARC_PLAYERS_MAX); i++)
     if (*menu.now.names[i]) menu.tags[menu.count++] = uint8_t(PLAYER + i);
-  for (int tag = ADD; tag <= BACK; tag++)
+  for (int tag = ADD; tag < TAGS; tag++)
     if (tag != ADD || menu.now.count < ARC_PLAYERS_MAX) menu.tags[menu.count++] = uint8_t(tag);
   return menu.count;
 }
 
 void row(void *, int i, ui::Row &r) {
   const int tag = menu.tags[i];
+  r.more = tag >= ADD;
   switch (tag) {
     case ADD: r.label = tr("Add player", "Додати гравця"); break;
-    case ACCOUNT: r.label = "Arclet ID", r.value = ">"; break;
-    case RENAME:
-      r.label = tr("Rename", "Змінити ім’я");
-      if (linked(menu.now.active)) r.value = "Arclet ID";
-      break;
-    case AWARDS: r.label = tr("Achievements", "Досягнення"), r.value = ">"; break;
-    case ERASE: r.label = tr("Delete profile", "Видалити профіль"), r.value = active(); break;
-    case BACK: r.label = tr("Back", "Назад"); break;
+    case ACCOUNT: r.label = "Arclet ID"; break;
+    case RENAME: r.label = tr("Rename", "Змінити ім’я"); break;
+    case AWARDS: r.label = tr("Achievements", "Досягнення"); break;
+    case ERASE: r.label = tr("Delete profile", "Видалити профіль"); break;
     default:
       r.label = menu.now.names[tag];
-      r.value = tag == menu.now.active ? (linked(tag) ? "ID *" : "*") : linked(tag) ? "ID" : "";
+      if (tag == menu.now.active) r.value = tr("Active", "Активний"), r.tone = ui::kGood;
+      else r.value = linked(tag) ? "ID" : tr("Local", "Локальний");
   }
+}
+
+void picture(void *, int i, int x, int y, int size) {
+  const int tag = menu.tags[i];
+  static const uint8_t icons[] = {ui::kPlayer, ui::kPlay, ui::kId, ui::kSettings, ui::kReset};
+  if (tag >= ADD) ui::icon(icons[tag - ADD], x, y + 1, 1, ui::look().dim);
+  else ui::avatar("", menu.now.names[tag], x, y, size);
 }
 
 // True = saved.
@@ -61,13 +66,11 @@ bool typeName(bool add) {
 
 // ---------------- achievements
 int awards;
-int awardCount(void *) { return awards + 1; }
+int awardCount(void *) { return awards; }
 void awardRow(void *, int i, ui::Row &r) {
   ArcAward a;
-  if (!api().award(uint32_t(i), &a)) {
-    r.label = tr("Back", "Назад");
-    return;
-  }
+  if (!api().award(uint32_t(i), &a)) return;
+  r.more = true;
   // An unearned local record does not carry its current Store visibility.
   // Show its title/progress only in details after the service says it is visible.
   if (a.progress < a.goal) {
@@ -76,7 +79,7 @@ void awardRow(void *, int i, ui::Row &r) {
   }
   r.label = a.title;
   snprintf(r.text, sizeof r.text, "%u/%u", unsigned(a.progress), unsigned(a.goal));
-  r.value = r.text;
+  r.value = r.text, r.tone = ui::kGood;
 }
 
 int hexNibble(char c) {
@@ -129,8 +132,9 @@ void awardDetails(uint32_t index, const ArcAward &a) {
       }
     }
     ui::frame(a.game);
-    const int x = look.pad + 1, y = look.bar_h + 5;
-    ui::outline(x - 1, y - 1, iconSize + 2, iconSize + 2, 2, look.dim, look.bg);
+    const int edge = look.compact ? 1 : 6, x = look.pad + edge, y = look.bar_h + 4 + edge;
+    if (!look.compact) ui::box(look.pad, look.bar_h + 4, look.w - 2 * look.pad, iconSize + 2 * edge, 1, look.panel);
+    ui::outline(x - 1, y - 1, iconSize + 2, iconSize + 2, 2, earned ? look.accent : look.dim, look.bg);
     if (drawn && !hidden) {
       // Locked non-secret Color badges use the same bitmap with a gray palette.
       static constexpr uint8_t gray[16] = {0,5,5,5,5,5,6,7,5,6,7,6,6,6,6,7};
@@ -149,10 +153,12 @@ void awardDetails(uint32_t index, const ArcAward &a) {
     char fitted[96];
     sys.text->use(sys.text->font(look.font));
     sys.text->draw(ui::fit(hidden ? tr("Locked achievement", "Нездобуте досягнення") : a.title,
-                          look.w - tx - look.pad, fitted, sizeof fitted), tx, y, look.fg, ARC_ALIGN_LEFT);
+                          look.w - tx - look.pad - edge, fitted, sizeof fitted), tx, y, look.fg, ARC_ALIGN_LEFT);
     sys.text->use(sys.text->font(look.small));
-    if (!hidden) sys.text->draw(progress, tx, y + look.font->h + 3, look.fg, ARC_ALIGN_LEFT);
+    if (!hidden) sys.text->draw(progress, tx, y + look.font->h + 3, earned ? look.good : look.dim, ARC_ALIGN_LEFT);
     else if (pending) sys.text->draw(tr("Loading…", "Зачекай…"), tx, y + look.font->h + 3, look.dim, ARC_ALIGN_LEFT);
+    sys.text->use(sys.text->font(look.font));
+    ui::footer(ui::hints(nullptr));
     sys.gfx->end_frame();
   }
 }
@@ -218,8 +224,10 @@ void run() {
   count(nullptr);
   int selected = 0;
   while (menu.tags[selected] != menu.now.active) ++selected;
+  ui::List list{title(), nullptr, count, row};
+  list.art = picture, list.art_size = 12;
   for (;;) {
-    const int i = ui::list({title(), nullptr, count, row}, selected);
+    const int i = ui::list(list, selected);
     if (i == ui::kBack) return;
     switch (const int tag = menu.tags[i]) {
       case ADD:
@@ -237,7 +245,6 @@ void run() {
       case ERASE:
         if (erase()) return;
         break;
-      case BACK: return;
       default:
         api().player_select(uint32_t(tag));
         return;  // to the home screen of this player

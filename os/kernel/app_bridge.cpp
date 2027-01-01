@@ -25,6 +25,7 @@ uint32_t permissionFor(Op op) {
     case Op::SetVolume:
     case Op::SetBrightness:
     case Op::SetTheme:
+    case Op::SetZone:
     case Op::NameAsk:
     case Op::NameChange: return ARC_PERM_SETTINGS;
     case Op::PadPair:
@@ -172,6 +173,7 @@ void AppBridge::service() {
     p.brightness = host_->setting("bright");
     p.theme = host_->setting("theme");
     p.themes = host_->themeCount();
+    p.zone = host_->setting("tz");
     p.theme_name = host_->themeName(p.theme);
     return p;
   });
@@ -242,6 +244,11 @@ int AppBridge::run(Request &r) {
     case Op::SetVolume: return set("volume", 0, 10);
     case Op::SetBrightness: return set("bright", 1, 4);
     case Op::SetTheme: return set("theme", 0, host_->themeCount() - 1);
+    case Op::SetZone:
+      if (!zones::valid(int(r.number))) return 0;
+      host_->setSetting("tz", int(r.number));
+      host_->setSetting("tz_set", 1);
+      break;
     case Op::NameAsk:
     case Op::NameChange: return askName(r);
     case Op::PadPair: host_->padPair(); break;
@@ -446,8 +453,9 @@ void AppBridge::publishState() {
   s.battery = int8_t(battery < 0 ? -1 : std::min(battery, 100));
   s.wifi = uint8_t(host_->netState());
   s.power = host_->powerStatus();
+  s.developer = host_->developer();
   s.language = uint8_t(host_->setting("lang"));
-  s.clock = int16_t(launcher::localMinutes(host_->unixTime(), s.language));
+  s.clock = int16_t(host_->clock());
   std::lock_guard<std::mutex> lock(mutex_);
   state_ = s;
   state_at_ = env_.millis();

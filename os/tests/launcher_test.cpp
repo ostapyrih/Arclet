@@ -116,8 +116,7 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
   if (metricsOnly) return;
   if (exercise) assert(host.rightSent && !host.inputAt);
   else {
-    assert(presentations >= 8 && presentations <= 30); // initial transition and real color bob
-    assert(identical == 0);
+    assert(presentations == 1);  // nothing moves on Home: it is drawn once
   }
   assert(!engine::gfxActive());
   host.permission = true;
@@ -132,12 +131,12 @@ void check(uint32_t display, bool exercise, bool metricsOnly) {
   }
 }
 
-// Inspect the ink on a focused Mono Home card, excluding the label and frame.
-constexpr int glyphW = 24, glyphH = 24;
+// Inspect the ink inside the frame of the chosen place's picture on Mono.
+constexpr int glyphW = 28, glyphH = 24;
 bool glyphInk(int x, int y) {
-  const int px = x + 64 - glyphW / 2, py = y + 26 - glyphH / 2;
+  const int px = x + 5, py = y + 15;
   assert(lastPixels.size() == 1024);
-  return !(lastPixels[px + 128 * (py / 8)] & (1u << (py % 8)));
+  return (lastPixels[px + 128 * (py / 8)] & (1u << (py % 8))) != 0;
 }
 
 int glyphComponents(bool ink, bool diagonal) {
@@ -173,25 +172,22 @@ struct GlyphHost : Host {
   bool idLinked() override { return true; }  // Include Friends and Chat in Home.
   std::string launchRequest() override { return ticks >= 210 ? "done" : ""; }
   uint32_t navigation() override {
-    if (++ticks % 30 != 0) return 0;  // sample each card after its slide settles
+    if (++ticks % 30 != 0) return 0;  // each place is chosen for half a second
     switch (ticks / 30) {
       case 1: // Games: solid outer shape, separate D-pad and two buttons.
       case 5: // Chat: solid bubble with three separate dots.
         assert(glyphComponents(true, true) == 1);
         assert(glyphComponents(false, false) == 4);  // background plus three holes
         break;
-      case 3: // Arclet ID: three continuous arcs and a dot, no clipped specks.
+      case 3: // Arclet ID: a card with a portrait and lines.
+        assert(glyphComponents(true, true) == 5);
+        assert(glyphComponents(false, false) == 2);
+        break;
+      case 4: // Friends: two people, each a head and shoulders.
         assert(glyphComponents(true, true) == 4);
         break;
-      case 4: // Friends: two separate heads, with empty space between them.
-        assert(glyphInk(glyphW / 2 - 4, glyphH / 2 - 4));
-        assert(glyphInk(glyphW / 2 + 4, glyphH / 2 - 4));
-        assert(!glyphInk(glyphW / 2, glyphH / 2 - 4));
-        break;
-      case 7: // Players keeps its single, centered head.
-        assert(!glyphInk(glyphW / 2 - 4, glyphH / 2 - 4));
-        assert(!glyphInk(glyphW / 2 + 4, glyphH / 2 - 4));
-        assert(glyphInk(glyphW / 2, glyphH / 2 - 4));
+      case 7: // Players: one of them.
+        assert(glyphComponents(true, true) == 2);
         break;
       case 6: // Settings: a hole and balanced teeth on both axes.
         assert(glyphComponents(false, false) == 2);
@@ -216,17 +212,17 @@ void checkHomeGlyphs() {
   puts("mono Home glyphs: complete outlines, distinct details, symmetric gear, separate Friends and Players");
 }
 
-// Home by finger, in panel pixels: a swipe to the Store, a tap on the card before it, a tap
-// on the card in the middle.
+// Home by finger, in panel pixels: a swipe over the card, a tap on the first place of the
+// dock, a tap on the card.
 struct FingerHost : Host {
   std::string launchRequest() override { return now > 4000 ? "too late" : ""; }
   bool canRun(const std::string &) override { return true; }
   uint32_t navigation() override { return 0; }
 };
 bool finger(int16_t *x, int16_t *y) {
-  *y = 120;
+  *y = now >= 2000 && now < 2050 ? 176 : 100;
   if (now >= 1000 && now < 1200) *x = int16_t(260 - (now - 1000) / 2);
-  else if (now >= 2000 && now < 2050) *x = 10;
+  else if (now >= 2000 && now < 2050) *x = 86;
   else if (now >= 3000 && now < 3050) *x = 160;
   else return false;
   return true;
@@ -240,7 +236,25 @@ void checkFinger() {
   assert(launcher::run(&engine::sys(), host) == "games");
   engine::endGame();
   assert(now >= 3050);
-  puts("home by finger: a swipe, a neighbour, a card");
+  puts("home by finger: a swipe, the dock, the card");
+}
+
+void checkZones() {
+  using namespace zones;
+  const auto at = [](int64_t t, int zone) { return minutes(t, zone); };
+  const int new_york = make(kAmerica, -300), sydney = make(kAustralia, 600), auckland = make(kNewZealand, 720);
+  assert(at(0, kKyiv) == -1);
+  assert(at(1767268800, kUtc) == 12 * 60 && at(1767268800, kKyiv) == 14 * 60);  // 2026-01-01 12:00 UTC
+  assert(at(1767268800, new_york) == 7 * 60 && at(1767268800, sydney) == 23 * 60 && at(1767268800, auckland) == 60);
+  assert(at(1782907200, kKyiv) == 15 * 60 && at(1782907200, new_york) == 8 * 60);  // 2026-07-01 12:00 UTC
+  assert(at(1782907200, sydney) == 22 * 60 && at(1782907200, auckland) == 0);
+  assert(at(1774745999, kKyiv) == 2 * 60 + 59 && at(1774746000, kKyiv) == 4 * 60);  // 2026-03-29 01:00 UTC
+  assert(at(1792889999, kKyiv) == 3 * 60 + 59 && at(1792890000, kKyiv) == 3 * 60);  // 2026-10-25 01:00 UTC
+  assert(at(1772953199, new_york) == 60 + 59 && at(1772953200, new_york) == 3 * 60);  // 2026-03-08 07:00 UTC
+  assert(at(1793512799, new_york) == 60 + 59 && at(1793512800, new_york) == 60);  // 2026-11-01 06:00 UTC
+  assert(at(1775318399, sydney) == 2 * 60 + 59 && at(1775318400, sydney) == 2 * 60);  // 2026-04-04 16:00 UTC
+  assert(at(1767268800, make(kNone, 345)) == 17 * 60 + 45 && valid(make(kNone, -210)) && !valid(0) && !valid(99999));
+  puts("time zones: both hemispheres, the hours the clocks change");
 }
 
 void checkInstallWait() {
@@ -266,6 +280,7 @@ void checkInstallWait() {
 
 int main(int argc, char **argv) {
   checkInstallWait();
+  checkZones();
   const bool metricsOnly = argc > 1 && strcmp(argv[1], "--metrics-only") == 0;
   if (!metricsOnly) checkFinger(), checkHomeGlyphs();
   for (uint32_t display : {ARC_PANEL_MONO, ARC_PANEL_COLOR}) {

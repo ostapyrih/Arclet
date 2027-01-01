@@ -4,6 +4,7 @@
 #include "boards/board.h"
 #include "engine/mixer.h"
 #include "hal/storage.h"
+#include "system/zones.h"
 
 namespace arclet::settings {
 
@@ -29,6 +30,8 @@ void load() {
   using namespace hal::kv;
   g_values.language = getInt("lang", 0);
   g_values.language_chosen = getInt("lang_set", 0) != 0;
+  g_values.zone = getInt("tz", g_values.language == ARC_LANG_UK ? zones::kKyiv : zones::kUtc);
+  g_values.zone_chosen = getInt("tz_set", 0) != 0;
   g_values.volume = getInt("volume", 7);
   g_values.brightness = getInt("bright", 3);
   g_values.theme = getInt("theme", 0);
@@ -42,6 +45,8 @@ void save() {
   using namespace hal::kv;
   setInt("lang", g_values.language);
   setInt("lang_set", g_values.language_chosen ? 1 : 0);
+  setInt("tz", g_values.zone);
+  setInt("tz_set", g_values.zone_chosen ? 1 : 0);
   setInt("volume", g_values.volume);
   setInt("bright", g_values.brightness);
   setInt("theme", g_values.theme);

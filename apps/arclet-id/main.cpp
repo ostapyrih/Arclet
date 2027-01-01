@@ -29,7 +29,7 @@ void welcome(const ArcIdAnswer &a) { ui::notice(a.owner ? tr("Owner", "Влас�
 void nameTitle() {
   ArcPlayers p;
   api().players(&p);
-  snprintf(title, sizeof title, "ID: %s", p.names[p.active]);
+  snprintf(title, sizeof title, "%s / %s", kName, p.names[p.active]);
 }
 
 // ---------------- each player of the console keeps one Arclet ID, also after signing out
@@ -103,29 +103,33 @@ void showRecovery(const char *code) {
 bool pairingScreen(const char *code) {
   const ArcSys &s = ui::system();
   const auto &look = ui::look();
-  // Four white modules on all sides, even on a 64-pixel-tall panel.
+  // Four white modules on all sides, even on a 64-pixel-tall panel: it has no room for the bars.
   constexpr int quiet = 4, cells = kQrSize + 2 * quiet, text_w = 60;
-  const int area = look.w - text_w, scale = (area < look.h ? area : look.h) / cells, size = cells * scale;
-  const int x = (area - size) / 2, y = (look.h - size) / 2, tx = area + text_w / 2, cy = look.h / 2;
+  const int top = look.compact ? 0 : look.bar_h, room = (look.compact ? look.h : ui::bottom()) - top;
+  const int area = look.w - text_w, scale = (area < room ? area : room) / cells, size = cells * scale;
+  const int x = (area - size) / 2, y = top + (room - size) / 2, tx = area + text_w / 2, cy = top + room / 2;
   while (!ui::closing()) {
     s.core->next_frame();
     const uint32_t nav = ui::navigation();
     // By touch: the words next to the code.
     if ((nav & ARC_BTN_B) || ui::touch().tapped(area, cy + 16, text_w, look.h)) return false;
     if ((nav & ARC_BTN_A) || ui::touch().tapped(area, 0, text_w, cy + 16)) return true;
-    s.gfx->clear(look.bg);
+    if (look.compact) s.gfx->clear(look.bg);
+    else ui::frame(kName);
     s.gfx->fill_rect(x, y, size, size, 7);
     for (int row = 0; row < kQrSize; row++)
       for (int col = 0; col < kQrSize; col++)
         if (kQr[row] >> (kQrSize - 1 - col) & 1)
           s.gfx->fill_rect(x + (quiet + col) * scale, y + (quiet + row) * scale, scale, scale, 0);
     s.text->use(s.text->font(look.font));
-    s.text->draw(kName, tx, cy - 18, look.fg, ARC_ALIGN_CENTER);
-    s.text->draw(code, tx, cy - 5, look.fg, ARC_ALIGN_CENTER);
-    s.text->use(s.text->font(look.small));
-    s.text->draw(tr("A: Check", "A: Перевір"), tx, cy + 8, look.fg, ARC_ALIGN_CENTER);
-    s.text->draw(tr("B: Back", "B: Назад"), tx, cy + 17, look.fg, ARC_ALIGN_CENTER);
-    s.text->use(s.text->font(look.font));
+    s.text->draw(tr("Code", "Код"), tx, cy - 18, look.fg, ARC_ALIGN_CENTER);
+    s.text->draw(code, tx, cy - 5, look.accent, ARC_ALIGN_CENTER);
+    if (look.compact) {
+      ui::small(tr("A: Check", "A: Перевір"), tx, cy + 8, look.fg, ARC_ALIGN_CENTER);
+      ui::small(tr("B: Back", "B: Назад"), tx, cy + 17, look.fg, ARC_ALIGN_CENTER);
+    } else {
+      ui::footer(ui::hints(tr("check", "перевірити")));
+    }
     s.gfx->end_frame();
   }
   return false;
@@ -211,25 +215,33 @@ void storeRequest() {
                      : !strcmp(a.operation, "remove") ? tr("Remove", "Видалити")
                      : !strcmp(a.operation, "update") ? tr("Update", "Оновити")
                                                       : tr("Install", "Встановити");
-  // What is asked for, then the answers: three buttons do not fit a dialog on 128 pixels.
-  const char *lines[] = {what, tr("Accept", "Схвалити"), tr("Reject", "Відхилити"), tr("Back", "Назад"), a.game};
-  int selected = 3;
-  const int i = ui::list({a.requester, lines, [](void *) { return 4; },
-                          [](void *p, int row, ui::Row &r) {
-                            const auto *all = static_cast<const char **>(p);
-                            r.label = all[row];
-                            if (!row) r.value = all[4], r.info = true;
-                          }}, selected) - 1;
+  const char *about[] = {a.game, what, a.requester};
+  const char *answers[] = {tr("Accept", "Схвалити"), tr("Reject", "Відхилити"), tr("Later", "Пізніше")};
+  struct Request { const char **about, **answers; } request{about, answers};
+  ui::List list{tr("Store request", "Запит Store"), &request, [](void *) { return 3; },
+                [](void *p, int row, ui::Row &r) { r.label = static_cast<Request *>(p)->answers[row]; }};
+  list.card = [](void *p, ui::Card &c) {
+    const char **about = static_cast<Request *>(p)->about;
+    c.title = about[0], c.icon = ui::kStore, c.tone1 = ui::kAccent;
+    c.line1 = ui::look().compact ? nullptr : about[1], c.line2 = about[2];
+    if (ui::look().compact) c.value = about[1];
+  };
+  int selected = 2;
+  const int i = ui::list(list, selected);
   if ((i == 0 || i == 1) && ask(i ? ARC_ID_REJECT : ARC_ID_ACCEPT, a)) ui::notice(title, tr("Done", "Готово"));
 }
 
 bool owner;
-int count(void *) { return owner ? 4 : 3; }
+int count(void *) { return 1 + owner; }
 void row(void *, int i, ui::Row &r) {
-  if (i == 0) r.label = nick, r.value = owner ? tr("Owner", "Власник") : "", r.info = true;
-  else if (owner && i == 1) r.label = tr("Store requests", "Запити Store"), r.value = ">";
-  else if (i == count(nullptr) - 2) r.label = tr("Sign out", "Вийти з ID");
-  else r.label = tr("Back", "Назад");
+  r.more = true;
+  if (owner && !i) r.label = tr("Store requests", "Запити Store");
+  else r.label = tr("Sign out", "Вийти з ID");
+}
+void card(void *, ui::Card &c) {
+  c.title = nick, c.art = 24;
+  c.value = owner ? tr("Owner", "Власник") : nullptr;
+  c.line1 = tr("Account linked", "Акаунт підключено"), c.tone1 = ui::kGood;
 }
 
 bool signedIn() {
@@ -237,11 +249,18 @@ bool signedIn() {
   if (!ask(ARC_ID_ME, answer)) return false;
   snprintf(nick, sizeof nick, "%s", answer.nick);
   owner = answer.owner;
-  int selected = 1;
+  int selected = 0;
+  ui::List list{kName, nullptr, count, row};
+  list.card = card;
+  list.art = [](void *, int i, int x, int y, int size) {
+    if (i < 0) ui::avatar("", nick, x, y, size);
+    else ui::icon(owner && !i ? ui::kStore : ui::kId, x, y + 1, 1, ui::look().dim);
+  };
+  list.art_size = 12;
   for (;;) {
-    const int i = ui::list({title, nullptr, count, row}, selected);
-    if (i == ui::kBack || i == count(nullptr) - 1) return false;
-    if (owner && i == 1) storeRequest();
+    const int i = ui::list(list, selected);
+    if (i == ui::kBack) return false;
+    if (owner && !i) storeRequest();
     else if (ui::confirm(title, tr("Sign out?", "Вийти з ID?"))) return ask(ARC_ID_LOGOUT, answer);
   }
 }

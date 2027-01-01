@@ -47,11 +47,15 @@ int threshold(const uint8_t *icon) {
   return low == high ? -1 : low + (high - low) / 4;
 }
 
+uint32_t hash(const char *text) {
+  uint32_t h = 2166136261u;
+  while (*text) h = (h ^ uint8_t(*text++)) * 16777619u;
+  return h;
+}
+
 uint32_t color(const char *id) {
   static const uint8_t colors[] = {12, 8, 3, 9, 14, 2, 4, 13, 11};
-  uint32_t h = 2166136261u;
-  while (*id) h = (h ^ uint8_t(*id++)) * 16777619u;
-  return colors[h % sizeof colors];
+  return colors[hash(id) % sizeof colors];
 }
 
 // The first letters of two words, or the first two letters.
@@ -79,53 +83,59 @@ void initials(const char *title, char out[9]) {
   out[n] = 0;
 }
 
-int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
-
 }  // namespace
 
-void tile(const char *id, const char *title, const uint8_t *icon, bool playable, int x, int y, int size, bool selected) {
+void tile(const char *id, const char *title, const uint8_t *icon, bool playable, int x, int y, int size) {
   const ArcSys &s = system();
   const Look &look = ui::look();
-  const int r = size / 6;
   const int level = icon && look.mono ? threshold(icon) : 0;
   if (icon && level >= 0) {
-    // The border clears the tile, so draw it first and keep the icon inside it.
-    const int border = look.mono && !selected ? 1 : 2;
-    box(x, y, size, size, r, look.mono ? 7 : color(id));
-    box(x + border, y + border, size - 2 * border, size - 2 * border, r - border, 0);
-    constexpr int inset = 2;
-    const int inner = size - 2 * inset, round = r > inset ? r - inset : 0;
-    for (int sy = 0; sy < inner; sy++) {
-      for (int sx = 0; sx < inner; sx++) {
-        const int dx = sx - clamp(sx, round, inner - 1 - round), dy = sy - clamp(sy, round, inner - 1 - round);
-        if (dx * dx + dy * dy > round * round) continue;
-        const uint8_t px = icon[sy * 16 / inner * 16 + sx * 16 / inner];
-        s.gfx->pixel(x + inset + sx, y + inset + sy, !look.mono ? palette(px) : brightness(px) > level ? 7 : 0);
+    for (int sy = 0; sy < size; sy++) {
+      for (int sx = 0; sx < size; sx++) {
+        if ((sx == 0 || sx == size - 1) && (sy == 0 || sy == size - 1)) continue;  // soft corners
+        const uint8_t px = icon[sy * 16 / size * 16 + sx * 16 / size];
+        s.gfx->pixel(x + sx, y + sy, !look.mono ? palette(px) : brightness(px) > level ? 7 : 0);
       }
     }
   } else {
     char letters[9];
     initials(title, letters);
-    const ArcFont *font = size >= 36 ? s.text->font_data(ARC_FONT_LARGE) : look.font;
+    const ArcFont *font = size >= 24 ? look.large : look.font;
+    if (look.mono) s.gfx->rect(x, y, size, size, 7);
+    else box(x, y, size, size, 1, playable ? color(id) : 5);
     s.text->use(s.text->font(font));
-    const int cx = x + size / 2, ty = y + (size - font->h) / 2 + 1;
-    if (look.mono) {
-      if (selected) box(x, y, size, size, r, 7);
-      else outline(x, y, size, size, r, 7, 0);
-      s.text->draw(letters, cx, ty, selected ? 0 : 7, ARC_ALIGN_CENTER);
-    } else {
-      box(x, y, size, size, r, playable ? color(id) : 5);
-      s.gfx->fill_rect(x + r, y + 1, size - 2 * r, 1, 7);  // a lighter band on top for some depth
-      s.text->draw(letters, cx + 1, ty + 1, 0, ARC_ALIGN_CENTER);
-      s.text->draw(letters, cx, ty, 7, ARC_ALIGN_CENTER);
-    }
+    s.text->draw(letters, x + size / 2, y + (size - font->h + 1) / 2, 7, ARC_ALIGN_CENTER);
     s.text->use(s.text->font(look.font));
   }
-  if (!playable) {
-    const int br = size >= 30 ? 4 : 3;
-    s.gfx->fill_circle(x + size - br, y + br, br, look.mono ? 0 : 8);
-    if (look.mono) s.gfx->circle(x + size - br, y + br, br, 7);
-    s.gfx->fill_rect(x + size - br, y + 2, 1, br - 1, 7);
+  if (!playable) s.gfx->fill_rect(x + size - 5, y + 1, 4, 4, look.mono ? 7 : 8);
+}
+
+void avatar(const char *art, const char *name, int x, int y, int size) {
+  // ground and ink
+  static const uint8_t pairs[][2] = {{2, 15}, {1, 12}, {3, 10}, {4, 9}, {5, 14}};
+  static const uint16_t face[12] = {
+      0b000000000000, 0b000011110000, 0b000111111000, 0b001111111100, 0b001101101100, 0b001111111100,
+      0b001111111100, 0b001111111100, 0b000111111000, 0b000000000000, 0b001110011100, 0b000000000000,
+  };
+  const ArcSys &s = system();
+  const bool mono = ui::look().mono;
+  const size_t length = art ? strlen(art) : 0;
+  const int scale = size / 12, seed = length == 1 ? art[0] - '0' : 0;
+  const uint8_t *pair = pairs[hash(name) % (sizeof pairs / sizeof *pairs)];
+  for (int row = 0; row < 12; row++) {
+    for (int col = 0; col < 12; col++) {
+      int c = pair[face[row] >> (11 - col) & 1];
+      if (length == 144) {
+        const char digit = art[row * 12 + col];
+        c = digit <= '9' ? digit - '0' : digit - 'a' + 10;
+      } else if (length) {  // the pattern the site draws for this number
+        const int half = (col < 6 ? col : 11 - col) + 1;
+        const bool inside = col && col < 11 && row && row < 11;
+        c = inside && (half * 13 + (row + 1) * 7 + seed * 3) % 11 < 6 ? 8 + seed : 1;
+      }
+      if (mono) c = c >= 6 ? 7 : 0;
+      s.gfx->fill_rect(x + col * scale, y + row * scale, scale, scale, uint32_t(c));
+    }
   }
 }
 

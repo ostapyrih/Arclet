@@ -42,48 +42,45 @@ many = library(*[(f"Game {chr(65 + i)} of many", []) for i in range(30)])
 few = library(("Short", []), ("A game with quite a long title", []), ("Tetris", ["start"]), ("Змійка", []))
 
 for display in ("color", "mono"):
-    columns = 3 if display == "color" else 4
     # ---------------- Games
     for lang in ("en", "uk"):
-        s = open_("games").snap().press("RIGHT").wait(20).snap().press("A").snap().press("B RIGHT A").snap().press("A").snap()
+        s = open_("games").snap().press("DOWN").snap().press("A").snap().press("B DOWN A").snap().press("A").snap()
         check(f"{display}: a game without its buttons does not start ({lang})",
               run(s, "games", display, lang=lang, ARCLET_SIM_GAMES=few)[0], [])
     check(f"{display}: Play starts the game",
-          run(open_("games").press("RIGHT A A"), "play", display, ARCLET_SIM_GAMES=few)[0], ["next: game-1"])
-    s = open_("games").press("A").snap().press("DOWN A").snap().press("RIGHT A").snap().press("DOWN A").snap().press("RIGHT A")
+          run(open_("games").press("DOWN A A"), "play", display, ARCLET_SIM_GAMES=few)[0], ["next: game-1"])
+    s = open_("games").press("A").snap().press("DOWN A").snap().press("RIGHT A").wait(10).snap().press("A").snap().press("RIGHT A")
     said, pictures = run(s.wait(5).snap().press("A A"), "erase", display, ARCLET_SIM_GAMES=few, ARCLET_SIM_SAVED="game-0")
     check(f"{display}: erase saves, delete, play the next one", said,
           ["delete saves of game-0", "delete game game-0", "next: game-1"])
-    s = open_("games").press("DOWN " * (29 // columns + 2)).wait(40).snap().press("A A")
-    check(f"{display}: the end of a long library", run(s, "many", display, ARCLET_SIM_GAMES=many)[0], [f"next: game-{29 // columns * columns}"])
-    s = open_("games").press("UP DOWN DOWN DOWN UP LEFT").wait(40).snap().press("A A")
-    check(f"{display}: and its middle", run(s, "middle", display, ARCLET_SIM_GAMES=many)[0], [f"next: game-{2 * columns - 1}"])
-    plain = run(open_("games").wait(20).snap(), "plain", display, ARCLET_SIM_GAMES=few)[1]
-    icons = run(open_("games").wait(20).snap().press("A").snap(), "icons", display, ARCLET_SIM_GAMES=few, ARCLET_SIM_ICONS="1")[1]
-    assert plain[0] != icons[0]
-    badged = run(open_("games").wait(20).snap().press("A").snap(), "java-badge", display,
-                 ARCLET_SIM_GAMES=few, ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="game-0")[1]
-    assert all(a != b for a, b in zip(badged, icons))
-    unknown = run(open_("games").wait(20).snap(), "no-java-badge", display,
-                  ARCLET_SIM_GAMES=few, ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="nonexistent")[1]
-    assert unknown[0] == icons[0]
+    s = open_("games").press("UP").wait(4).snap().press("A A")
+    check(f"{display}: the end of a long library", run(s, "many", display, ARCLET_SIM_GAMES=many)[0], ["next: game-29"])
+    s = open_("games").press("DOWN " * 17 + "UP UP").snap().press("A A")
+    check(f"{display}: and its middle", run(s, "middle", display, ARCLET_SIM_GAMES=many)[0], ["next: game-15"])
+    look = lambda name, **env: run(open_("games").snap().press("A").snap(), name, display, ARCLET_SIM_GAMES=few, **env)[1]
+    plain, icons = look("plain"), look("icons", ARCLET_SIM_ICONS="1")
+    badged = look("java-badge", ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="game-0")
+    assert badged[1] != icons[1]
+    if display == "color":  # a small screen has room for names only
+        assert plain[0] != icons[0] and plain[1] != icons[1] and badged[0] != icons[0]
+    assert look("no-java-badge", ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="nonexistent") == icons
     run(open_("games").snap().press("A B"), "none", display)
 
-    # ---------------- Players: rows are the profiles, Add, Arclet ID, Rename, Achievements, Delete, Back
+    # ---------------- Players: rows are the profiles, Add, Achievements, Arclet ID, Rename, Delete
     saves = tempfile.mkdtemp(dir=tmp)
     s = open_("players").snap().press("DOWN A").type("w")
     check(f"{display}: a new player", run(s, "players", display, saves=saves)[0], ["player 2 w"])
-    s = open_("players").press("DOWN " * 4 + "A").type("qq").wait(10).snap().press("UP UP UP A")
+    s = open_("players").press("DOWN " * 5 + "A").type("qq").wait(10).snap().press("UP UP UP UP A")
     check(f"{display}: rename, then choose the other", run(s, "rename", display, saves=saves)[0], ["player 2 w"])
-    s = open_("players").press("DOWN " * 4 + "A").type("w").wait(10).snap().press("A")
+    s = open_("players").press("DOWN " * 5 + "A").type("w").wait(10).snap().press("A")
     check(f"{display}: a name that is taken", run(s, "taken", display, saves=saves)[0], [])
-    s = open_("players").press("UP UP A").wait(5).snap().press("RIGHT A")
+    s = open_("players").press("UP A").wait(5).snap().press("RIGHT A")
     check(f"{display}: delete a profile", run(s, "delete", display, saves=saves)[0], ["player 1 erased"])
-    s = open_("players").press("DOWN DOWN A")
+    s = open_("players").press("DOWN DOWN DOWN A")
     check(f"{display}: on to Arclet ID", run(s, "account", display)[0], ["next: arclet-id"])
-    s = open_("players").press("UP UP UP A").wait(5).snap().press("A").snap().press("A B B")
+    s = open_("players").press("DOWN DOWN A").wait(5).snap().press("A").snap().press("A B B")
     run(s, "awards", display, ARCLET_SIM_AWARDS="1")
-    art = open_("players").press("UP UP UP A").wait(6).press("A").wait(10).snap()
+    art = open_("players").press("DOWN DOWN A").wait(6).press("A").wait(10).snap()
     art.press("B DOWN A").wait(10).snap().press("B B B")
     said, pics = run(art, "award-art", display, ARCLET_SIM_AWARDS="1", **signed)
     check(f"{display}: ask for at most one native icon per selected award", said,
@@ -92,12 +89,12 @@ for display in ("color", "mono"):
     assert pics[0] != pics[1]
 
     # A profile named by Arclet ID keeps that name until it signs out.
-    s = open_("players").snap().press("DOWN DOWN DOWN A").wait(5).snap().press("A B")
+    s = open_("players").snap().press("DOWN DOWN DOWN DOWN A").wait(5).snap().press("A B")
     check(f"{display}: no renaming with Arclet ID", run(s, "linked", display, **signed)[0], [])
-    s = open_("players").press("UP UP A").wait(30).snap().press("RIGHT A").wait(30)
+    s = open_("players").press("UP A").wait(30).snap().press("RIGHT A").wait(30)
     check(f"{display}: an account is detached first", run(s, "detach", display, **signed)[0],
           ["detach, new owner ''", "player 1 erased"])
-    s = open_("players").press("UP UP A").wait(30).snap().press("A B")
+    s = open_("players").press("UP A").wait(30).snap().press("A B")
     check(f"{display}: and nothing is erased when it cannot be",
           run(s, "detach-offline", display, ARCLET_SIM_ID="Andrii", ARCLET_SIM_WIFI="off")[0], [])
 
@@ -125,7 +122,7 @@ for display in ("color", "mono"):
           ["store request 7 accepted", "signed out"])
     # A player keeps the account after signing out: another account gets its own player, and
     # the first one leads back to its player.
-    leave = lambda s: s.wait(12).press("UP UP A").wait(3).press("RIGHT A").wait(14)
+    leave = lambda s: s.wait(12).press("UP A").wait(3).press("RIGHT A").wait(14)
     for lang in ("en", "uk"):
         s = leave(open_("arclet-id")).press("DOWN A").type("olha").type("password12").press("RIGHT A").wait(14).snap()
         s = leave(s.press("A").wait(14).press("A")).snap()
@@ -142,33 +139,36 @@ for display in ("color", "mono"):
     # ---------------- Friends
     check(f"{display}: Friends without an account lead to Arclet ID",
           run(open_("friends").snap().press("A"), "friends-out", display, **online)[0], ["next: arclet-id"])
-    s = open_("friends").wait(12).snap().press("DOWN DOWN A").wait(14).snap().press("A").snap().press("A")
+    # Rows are the people, More, Find by nick, My profile.
+    s = open_("friends").wait(12).snap().press("A").wait(14).snap().press("A")
     check(f"{display}: a friend, then Chat", run(s, "friends", display, **signed)[0],
           ["social contacts  ", "social profile Olena ", "next: chat"])
-    s = open_("friends").wait(12).press("DOWN " * 4 + "A").wait(14).snap().press("A A").wait(5).press("RIGHT A").wait(14).snap()
+    s = open_("friends").wait(12).press("DOWN DOWN A").wait(14).snap().press("A").wait(5).press("RIGHT A").wait(14).snap()
     check(f"{display}: accept a request", run(s.press("A").wait(14), "accept", display, **signed)[0],
           ["social contacts  ", "social profile Marko ", "social accept Marko ", "social contacts  "])
-    s = open_("friends").wait(12).press("A").wait(14).snap().press("A A").wait(5).snap().press("DOWN A").wait(14).press("A")
-    s.wait(14).press("A").wait(14).press("A DOWN DOWN A").wait(14).snap().press("UP UP A").wait(14).snap()
+    s = open_("friends").wait(12).press("UP A").wait(14).snap().press("A").wait(5).snap().press("DOWN A").wait(14).press("A")
+    s.wait(14).press("A").wait(14).press("DOWN DOWN A").wait(14).snap().press("UP A").wait(14).snap()
     check(f"{display}: my status and games", run(s, "me", display, lang="uk", **signed)[0],
           ["social contacts  ", "social profile  ", "social status Andrii away", "social contacts  ", "social profile  ",
            "social activity Andrii ", "social activity Andrii "])
-    s = open_("friends").wait(12).press("DOWN A").type("nobody").wait(14).snap().press("A").wait(14).press("DOWN " * 6 + "A").wait(14).snap()
+    s = open_("friends").wait(12).press("UP UP A").type("nobody").wait(14).snap().press("A").wait(14).press("UP A").wait(14).snap()
     check(f"{display}: an unknown nick, the second page", run(s, "find", display, **signed)[0],
           ["social contacts  ", "social profile nobody ", "social contacts  ", "social contacts  "])
 
-    # ---------------- Chat
-    s = open_("chat").wait(12).snap().press("A").wait(25).snap().press("DOWN A").snap().press("A").press("B " * 4)
-    said, _ = run(s, "chat", display, lang="uk", **signed)
+    # ---------------- Chat: the newest message over the buttons Write, Replies, Refresh
+    s = open_("chat").wait(12).snap().press("A").wait(25).snap().press("UP UP").snap().press("B " * 3)
+    said, pictures = run(s, "chat", display, lang="uk", **signed)
     check(f"{display}: a conversation is marked as read", said[:3],
           ["social contacts  ", "social history Olena ", "social read Olena "])
-    actions = "DOWN " * 5
-    s = open_("chat").wait(12).press("A").wait(25).press(actions + "DOWN A").snap().press("DOWN A").wait(40).snap()
-    s.press(actions + "A").type("yes").wait(40).snap()
+    assert pictures[1] != pictures[2]  # it scrolled
+    s = open_("chat").wait(12).press("A").wait(25).press("RIGHT A").snap().press("DOWN A").wait(40).snap()
+    s.press("LEFT A").type("yes").wait(40).snap()
     check(f"{display}: a quick reply and a typed message", [x for x in run(s, "send", display, **signed)[0] if "send" in x],
           ["social send Olena Play?", "social send Olena yes"])
-    s = open_("chat").wait(12).press("A").wait(25).press("UP UP A").wait(14).snap()
+    s = open_("chat").wait(12).press("A").wait(25).press("UP " * 16).wait(14).snap()
     check(f"{display}: older messages", run(s, "older", display, **signed)[0].count("social history Olena "), 2)
+    s = open_("chat").wait(12).press("A").wait(25).press("LEFT A").wait(25).snap()
+    check(f"{display}: refresh", run(s, "refresh", display, **signed)[0].count("social history Olena "), 2)
     s = open_("chat").wait(25).snap().press("B")
     check(f"{display}: opened by Friends, B leads back there",
           run(s, "from-friends", display, ARCLET_SIM_ARGUMENT="Olena", **signed)[0],

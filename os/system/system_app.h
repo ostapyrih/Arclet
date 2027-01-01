@@ -65,7 +65,8 @@ typedef struct ArcSystemState {
   uint8_t wifi;       /* ARC_WIFI_* */
   uint8_t language;   /* ARC_LANG_* */
   uint8_t power;      /* ARC_POWER_*; layout and nonzero external-power convention unchanged. */
-  uint8_t reserved[2];
+  uint8_t developer;  /* developer mode is on */
+  uint8_t reserved;
 } ArcSystemState;
 
 /* ---------------- the store (privileged) ---------------- */
@@ -103,13 +104,15 @@ enum { ARC_INSTALL_TARGET_UNKNOWN = 0, ARC_INSTALL_TARGET_READY = 1,
 /* ---------------- the console itself ----------------
    Strings in these structs stay valid until the next call of the same function. Without
    the permission a status is all zeros (its strings are "") and a request does nothing. */
-enum { ARC_SET_LANGUAGE = 0, ARC_SET_VOLUME = 1, ARC_SET_BRIGHTNESS = 2, ARC_SET_THEME = 3 };
+enum { ARC_SET_LANGUAGE = 0, ARC_SET_VOLUME = 1, ARC_SET_BRIGHTNESS = 2, ARC_SET_THEME = 3,
+       ARC_SET_ZONE = 4 };
 typedef struct ArcSettings {
   uint8_t language;     /* ARC_LANG_* */
   uint8_t volume;       /* 0..10 */
   uint8_t brightness;   /* 1..4 */
   uint8_t theme, theme_count;  /* colours of mono games on a colour display */
-  uint8_t reserved[3];
+  uint8_t reserved;
+  uint16_t zone;        /* the time zone: system/zones.h */
   const char *theme_name;
 } ArcSettings;
 

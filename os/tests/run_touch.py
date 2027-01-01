@@ -30,7 +30,7 @@ def ui():
 
 
 BACK = (20, 8)
-LIST, ROW = 26, 28  # the first row's top and the height of one
+LIST, ROW = 36, 34  # the first row's top and the height of one
 
 
 def row(i, x=80):
@@ -38,13 +38,13 @@ def row(i, x=80):
 
 
 # A tap chooses a row; a tap on the title goes back.
-said, _ = run(ui().snap().tap(*row(2)).wait(6).snap().tap(240, 200).tap(*BACK), "confirm")
+said, _ = run(ui().snap().tap(*row(2)).wait(6).snap().tap(240, 190).tap(*BACK), "confirm")
 check("a row, Yes, back", said[2:], ["chose 2", "confirm 1", "done, closing 0"])
-said, _ = run(ui().tap(*row(2)).wait(6).tap(80, 200).tap(*row(2)).wait(6).tap(80, 100).tap(*BACK).tap(*BACK), "confirm-no")
+said, _ = run(ui().tap(*row(2)).wait(6).tap(80, 190).tap(*row(2)).wait(6).tap(80, 100).tap(*BACK).tap(*BACK), "confirm-no")
 check("No, a tap beside the buttons, back", said[2:], ["chose 2", "confirm 0", "chose 2", "confirm 0", "done, closing 0"])
 
 # A drag scrolls and chooses nothing; the value is changed by its arrows.
-s = ui().drag(160, 200, 160, 200 - 3 * ROW).wait(4).snap().tap(*row(4)).snap().tap(250, row(4)[1]).tap(304, row(4)[1])
+s = ui().drag(160, 200, 160, 200 - 3 * ROW).wait(4).snap().tap(*row(4)).snap().tap(280, row(4)[1]).tap(310, row(4)[1])
 said, _ = run(s.drag(160, 60, 160, 60 + 4 * ROW).wait(4).tap(*row(2)).wait(6).tap(*BACK).tap(*BACK), "scroll")
 check("a drag, a value by its arrows, back up", said[2:],
       ["volume 4", "volume 3", "volume 4", "chose 2", "confirm 0", "done, closing 0"])
@@ -53,13 +53,13 @@ check("a drag, a value by its arrows, back up", said[2:],
 s = ui().tap(*row(4)).wait(6).snap().tap(20, 112).tap(50, 112).tap(230, 225).tap(290, 225)
 check("password by finger", run(s.tap(*BACK), "keyboard")[0][2:], ["chose 4", "password 1 'q'", "done, closing 0"])
 
-# Games: drag the grid by a row, open a tile, Play.
+# Games: open a row, Play; drag the list by three rows.
 many = library(*[(f"Game {chr(65 + i)} of many", []) for i in range(30)])
 games = lambda: Script("games", "[launcher] ")  # noqa: E731
-check("a tile, Play", run(games().snap().tap(160, 60).wait(6).snap().tap(80, 160), "game", ARCLET_SIM_GAMES=many)[0],
+check("a game, Play", run(games().snap().tap(*row(1, 240)).wait(6).snap().tap(80, 145), "game", ARCLET_SIM_GAMES=many)[0],
       ["next: game-1"])
-s = games().drag(160, 200, 160, 200 - 96).wait(60).snap().tap(60, 60).wait(6).tap(80, 160)
-check("the grid follows the finger", run(s, "grid", ARCLET_SIM_GAMES=many)[0], ["next: game-3"])
+s = games().drag(240, 180, 240, 180 - 3 * ROW).wait(20).snap().tap(*row(0, 240)).wait(6).tap(80, 145)
+check("the list follows the finger", run(s, "games-drag", ARCLET_SIM_GAMES=many)[0], ["next: game-3"])
 
 check("no touch panel: a finger does nothing", run(ui().tap(*row(2)).tap(*BACK).press("B"), "none", touch=False)[0][2:],
       ["done, closing 0"])

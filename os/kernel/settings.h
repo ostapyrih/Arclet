@@ -10,6 +10,8 @@ namespace arclet::settings {
 struct Values {
   int language = 0;       // ARC_LANG_*; English by default
   bool language_chosen = false;  // false until the first-run screen has been answered
+  int zone = 0;           // system/zones.h
+  bool zone_chosen = false;  // by the player; until then it follows the language
   int volume = 7;         // 0..10
   int brightness = 3;     // 1..4
   int theme = 0;          // Arduboy colours on colour displays (index into themes())

@@ -12,6 +12,7 @@
 #include "identity.h"
 #include "storage_types.h"
 #include "system/system_app.h"
+#include "system/zones.h"
 
 namespace arclet::launcher {
 
@@ -94,10 +95,6 @@ struct PadInfo {
   std::string name;     // the connected one
 };
 
-// Local minutes since midnight for the status bar (UTC, or Kyiv time for Ukrainian);
-// -1 before the clock is set.
-int localMinutes(int64_t unix_time, int language);
-
 // Developer mode (PLAN Phase 15), and what turning it off would erase.
 struct DevInfo {
   bool on = false;
@@ -133,7 +130,7 @@ class LauncherHost {
   virtual std::string launchRequest() { return ""; }
 
   // Settings (applied and stored by the host when changed).
-  virtual int setting(const char *key) = 0;  // lang, lang_set, volume, bright, theme
+  virtual int setting(const char *key) = 0;  // lang, lang_set, tz, tz_set, volume, bright, theme
   virtual void setSetting(const char *key, int value) = 0;
   virtual int themeCount() = 0;
   virtual const char *themeName(int i) = 0;
@@ -211,7 +208,7 @@ class LauncherHost {
   virtual bool externalPower() { return false; }  // USB power connected: draw the charging mark
   virtual uint8_t powerStatus() { return externalPower() ? ARC_POWER_CONNECTED : ARC_POWER_NONE_OR_UNKNOWN; }
   virtual int64_t unixTime() { return 0; }  // UTC seconds; 0 before clock sync
-  virtual int clock() { return localMinutes(unixTime(), setting("lang")); }
+  virtual int clock() { return zones::minutes(unixTime(), setting("tz")); }
 };
 
 // Shows the menu until the player picks a game; returns its id.

@@ -1,892 +1,344 @@
 #include "launcher/launcher.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 #include <algorithm>
-#include <functional>
 #include <vector>
 
-#include "engine/gfx.h"
-#include "game_icon.h"
 #include "engine/api.h"
+#include "engine/gfx.h"
 #include "hal/features.h"
 #include "launcher/ui_text.h"
 #include "system/install_wait.h"
-#include "system/touch.h"
+#include "system/ui_kernel.h"
+#include "system/zones.h"
 
 namespace arclet::launcher {
 
 namespace {
 
+namespace ui = arc::ui;
+
 const ArcSys *S = nullptr;
 LauncherHost *H = nullptr;
-
-struct Look {
-  int w, h, bar_h, row_h, pad;
-  bool mono, compact;
-  uint32_t bg, fg, bar, bar_fg, sel_bg, sel_fg, dim, warn;
-  const ArcFont *font, *small, *large;
-} L;
-
-int OX = 0, OY = 0;    // drawing offset: screens slide in
-
-arc::ui::Touch touch;
-constexpr bool kTouch = ARCLET_TOUCH;  // false: the compiler drops what depends on it
 
 int lang() { return H->setting("lang"); }
 const char *T(Str s) { return tr(lang(), s); }
 
-void setupLook() {
-  ArcDisplayInfo panel{};
-  S->display->info(&panel);
-  L.mono = panel.panel == ARC_PANEL_MONO;
-  engine::beginUi();
-  L.w = S->gfx->width();
-  L.h = S->gfx->height();
-  L.compact = L.w < 160 || L.h < 120;
-  L.font = S->text->font_data(ARC_FONT_MAIN);
-  L.small = S->text->font_data(ARC_FONT_SMALL);
-  L.large = S->text->font_data(ARC_FONT_LARGE);
-  L.pad = 3;
-  if (L.mono) {
-    L.bar_h = L.small->h + 3;
-    L.row_h = L.font->h + 1;
-    L.bg = 0, L.fg = 7, L.bar = 7, L.bar_fg = 0, L.sel_bg = 7, L.sel_fg = 0, L.dim = 7, L.warn = 7;
-  } else {
-    L.bar_h = L.small->h + (L.compact ? 3 : 5);
-    L.row_h = L.font->h + (L.compact ? 1 : 2);
-    L.bg = 0, L.fg = 7, L.bar = 0, L.bar_fg = 6, L.sel_bg = 12, L.sel_fg = 7, L.dim = 5, L.warn = 8;
-  }
-  if (kTouch) {
-    ArcInputInfo input{};
-    S->input->info(&input);
-    touch.present = input.pointer != 0;
-    if (touch.present) L.row_h += L.compact ? 2 : 4;  // room for a finger
-  }
-  S->core->set_frame_rate(60);
+// ---------------- arc::ui over the launcher's host: what its screens ask the System API for
+
+NetInfo g_net;  // the strings of the last net_status()
+
+void readState(ArcSystemState *out) {
+  *out = {};
+  out->clock = int16_t(H->clock());
+  out->battery = int8_t(std::clamp(H->battery(), -1, 100));
+  out->wifi = uint8_t(H->netState());
+  out->language = uint8_t(lang());
+  out->power = H->powerStatus();
+  out->developer = H->developer();
+}
+void readSettings(ArcSettings *out) {
+  *out = {};
+  out->language = uint8_t(lang());
+  out->zone = uint16_t(H->setting("tz"));
+  out->theme_name = "";
+}
+void writeSetting(uint32_t which, int value) {
+  if (which == ARC_SET_ZONE) H->setSetting("tz", value);
+}
+void readNet(ArcNetStatus *out) {
+  g_net = H->net();
+  *out = {uint8_t(g_net.state), g_net.saved, g_net.scanning, 0, uint32_t(g_net.networks.size()), g_net.ssid.c_str(), g_net.ip.c_str()};
+}
+int readNetwork(uint32_t i, ArcNetwork *out) {
+  if (i >= g_net.networks.size()) return 0;
+  const WifiNet &n = g_net.networks[i];
+  *out = {n.ssid.c_str(), int16_t(n.rssi), n.open, 0};
+  return 1;
 }
 
-// This frame's buttons. A tap on the title goes back.
-uint32_t navigation() {
-  uint32_t nav = H->navigation();
-  if (kTouch) {
-    touch.update(*S);
-    if (touch.tapped(0, 0, L.w / 2, L.bar_h + 2)) nav |= ARC_BTN_B;
-  }
-  return nav;
+const ArcSystemApi &hostApi() {
+  static const ArcSystemApi api = [] {
+    ArcSystemApi a{};
+    a.state = readState;
+    a.canvas = [] { engine::beginUi(); };
+    a.settings = readSettings, a.set_setting = writeSetting;
+    a.net_status = readNet, a.net_network = readNetwork;
+    a.net_scan = [] { H->netScan(); };
+    a.net_join = [](const char *ssid, const char *password) { H->netJoin(ssid, password); };
+    a.net_forget = [] { H->netForget(); };
+    return a;
+  }();
+  return api;
 }
 
-// Cuts text to fit max_w pixels, ending in "..".
-std::string fit(const std::string &s, int max_w) {
-  if (S->text->width(s.c_str()) <= max_w) return s;
-  std::string t = s;
-  while (!t.empty()) {
-    do t.pop_back();
-    while (!t.empty() && (uint8_t(t.back()) & 0xC0) == 0x80);  // whole UTF-8 characters
-    if (!t.empty() && (uint8_t(t.back()) & 0xC0) == 0xC0) t.pop_back();
-    if (S->text->width((t + "..").c_str()) <= max_w) return t + "..";
-  }
-  return "..";
-}
-
-void statusBar(const std::string &title);
-void rbox(int x, int y, int w, int h, int r, uint32_t c);
-
-struct Item {
-  std::string label, value;
-  bool enabled = true;
-  bool info = false;        // a read-only line: drawn, skipped by the cursor... unless all are info
+constexpr ui::Kernel kKernel = {
+    [] { return H->navigation(); },
+    [] { return !H->launchRequest().empty(); },  // unwinds every screen back to home()
 };
 
-struct ListResult {
-  int index;  // chosen item, or -1 = back
-};
-
-// A full-screen list. Rebuild live rows every frame unless they have a slower refresh interval.
-int list(const std::function<std::string()> &title, const std::function<void(std::vector<Item> &)> &build,
-         int &sel, const std::function<std::string()> &message = nullptr, bool back_allowed = true,
-         uint32_t refresh_ms = 0, uint32_t timeout_ms = 0) {
-  const uint32_t opened = S->core->millis();
-  std::vector<Item> items;
-  uint32_t refreshed = 0;
-  int top = 0, rows = 0, rows_y = 0;
-  for (;;) {
-    S->core->next_frame();
-    const uint32_t now = S->core->millis();
-    if (timeout_ms && now - opened >= timeout_ms) return -2;
-    if (items.empty() || now - refreshed >= refresh_ms) {
-      items.clear();
-      build(items);
-      refreshed = now;
-    }
-    const int n = int(items.size());
-    if (sel >= n) sel = n - 1;
-    if (sel < 0) sel = 0;
-    auto selectable = [&](int i) { return i >= 0 && i < n && !items[i].info; };
-    if (n && !selectable(sel)) {
-      int i = 0;
-      while (i < n && !selectable(i)) i++;
-      if (i < n) sel = i;
-    }
-
-    if (!H->launchRequest().empty()) return -1;  // unwinds every screen back to home()
-    uint32_t nav = navigation();
-    if (kTouch) {
-      touch.scroll(L.row_h, rows, n, top, sel);
-      const int i = touch.row(rows_y, L.row_h, rows, top, n);
-      if (selectable(i)) {
-        sel = i;
-        if (touch.tap) nav |= ARC_BTN_A;
-      }
-    }
-    auto step = [&](int dir) {
-      for (int k = 1; k <= n; k++) {
-        const int i = ((sel + dir * k) % n + n) % n;
-        if (selectable(i)) { sel = i; return; }
-      }
-    };
-    if (n && (nav & ARC_BTN_DOWN)) step(1);
-    if (n && (nav & ARC_BTN_UP)) step(-1);
-    if ((nav & ARC_BTN_A) && n && selectable(sel) && items[sel].enabled) return sel;
-    if ((nav & ARC_BTN_B) && back_allowed) return -1;
-
-    // ---- draw
-    S->gfx->clear(L.bg);
-    statusBar(title());
-    int y = L.bar_h + 2;
-    if (message) {
-      const std::string m = message();
-      if (!m.empty()) y += S->text->box(m.c_str(), L.pad, y, L.w - 2 * L.pad, L.fg, ARC_ALIGN_LEFT) + 3;
-    }
-    rows = (L.h - y) / L.row_h, rows_y = y;
-    if (rows > 0) {
-      if (sel < top) top = sel;
-      if (sel >= top + rows) top = sel - rows + 1;
-      if (top > n - rows) top = n - rows > 0 ? n - rows : 0;
-    }
-    if (!n) S->text->draw(T(S_NO_GAMES), L.w / 2, y + 4, L.fg, ARC_ALIGN_CENTER);
-    for (int r = 0; r < rows && top + r < n; r++) {
-      const int i = top + r;
-      const Item &it = items[i];
-      const int ry = y + r * L.row_h, ty = ry + (L.row_h - L.font->h - 2) / 2;
-      const bool on = i == sel && selectable(i);
-      uint32_t c = it.enabled ? L.fg : L.dim;
-      if (on) {
-        rbox(1, ry - 1, L.w - 2, L.row_h, L.mono ? 2 : 4, L.sel_bg);
-        c = L.sel_fg;
-      }
-      int vx = L.w - L.pad;
-      int vw = 0;
-      if (!it.value.empty()) {
-        // the value takes what the label leaves, but no less than half the row
-        const int room = L.w - 2 * L.pad - 4 - S->text->width(it.label.c_str());
-        const std::string v = fit(it.value, room > L.w / 2 ? room : L.w / 2);
-        vw = S->text->draw(v.c_str(), vx, ty, c, ARC_ALIGN_RIGHT);
-      }
-      S->text->draw(fit(it.label, L.w - 2 * L.pad - vw - (vw ? 4 : 0)).c_str(), L.pad, ty, c, ARC_ALIGN_LEFT);
-    }
-    // scroll marks
-    if (top > 0) S->gfx->fill_rect(L.w - 2, y, 2, 3, L.fg);
-    if (top + rows < n) S->gfx->fill_rect(L.w - 2, L.h - 5, 2, 3, L.fg);
-    S->gfx->end_frame();
-  }
+bool g_open = false;
+void open(const ArcSys *sys, LauncherHost &host) {
+  S = sys;
+  H = &host;
+  g_open = ui::begin(sys, &hostApi(), &kKernel);
 }
+
+int dialog(const std::string &title, const std::string &message, const std::vector<std::string> &buttons, int sel,
+           bool show_before_input = false) {
+  const char *labels[3];
+  const int n = int(std::min(buttons.size(), std::size_t(3)));
+  for (int i = 0; i < n; i++) labels[i] = buttons[size_t(i)].c_str();
+  return show_before_input ? ui::ask(title.c_str(), message.c_str(), labels, n)
+                           : ui::dialog(title.c_str(), message.c_str(), labels, n, sel);
+}
+void notice(const std::string &title, const std::string &text) { ui::notice(title.c_str(), text.c_str()); }
 
 std::string kb(uint32_t bytes) {
   char b[16];
-  if (bytes >= 1024 * 1024) snprintf(b, sizeof b, "%u.%u MB", unsigned(bytes >> 20), unsigned((bytes >> 20) ? (bytes % (1 << 20)) * 10 >> 20 : 0));
-  else snprintf(b, sizeof b, "%u KB", unsigned((bytes + 1023) / 1024));
+  return ui::sizeText(bytes, b, sizeof b);
+}
+
+std::string fmt(Str s, const std::string &arg) {
+  char b[160];
+  snprintf(b, sizeof b, T(s), arg.c_str());
   return b;
 }
 
-// ---------------- drawing helpers (all take OX/OY into account)
+// A list of a few fixed rows, under a card that says what they are about.
+struct Menu {
+  const char *title;
+  ui::Card about;
+  std::vector<std::pair<const char *, uint8_t>> rows;  // label, icon
+  const char *message = nullptr;
+  bool back = true;
 
-void fill(int x, int y, int w, int h, uint32_t c) {
-  if (w > 0 && h > 0) S->gfx->fill_rect(x + OX, y + OY, w, h, c);
-}
-
-// Filled rectangle with rounded corners of radius r.
-void rbox(int x, int y, int w, int h, int r, uint32_t c) {
-  if (r * 2 > h) r = h / 2;
-  if (r * 2 > w) r = w / 2;
-  if (r <= 0) return fill(x, y, w, h, c);
-  fill(x + r, y, w - 2 * r, h, c);
-  fill(x, y + r, w, h - 2 * r, c);
-  const int x0 = x + r + OX, x1 = x + w - 1 - r + OX, y0 = y + r + OY, y1 = y + h - 1 - r + OY;
-  S->gfx->fill_circle(x0, y0, r, c);
-  S->gfx->fill_circle(x1, y0, r, c);
-  S->gfx->fill_circle(x0, y1, r, c);
-  S->gfx->fill_circle(x1, y1, r, c);
-}
-
-// Rounded outline `t` pixels thick (drawn as two boxes: needs the inside colour).
-void rframe(int x, int y, int w, int h, int r, int t, uint32_t c, uint32_t inside) {
-  rbox(x, y, w, h, r, c);
-  rbox(x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 0, inside);
-}
-
-int text(const std::string &s, int x, int y, uint32_t c, uint32_t align = ARC_ALIGN_LEFT) {
-  return S->text->draw(s.c_str(), x + OX, y + OY, c, align);
-}
-
-float approach(float cur, float target, float k = 0.3f) {
-  const float d = target - cur;
-  return fabsf(d) < 0.02f ? target : cur + d * k;
-}
-
-// A screen slides up into place over its first frames.
-struct Enter {
-  float off;
-  Enter() : off(L.compact ? 10.0f : 18.0f) {}
-  void step() {
-    OY = int(off + 0.5f);
-    off = approach(off, 0, 0.26f);
+  int show(int selected = 0) const {
+    ui::List list{title, const_cast<Menu *>(this),
+                  [](void *p) { return int(static_cast<Menu *>(p)->rows.size()); },
+                  [](void *p, int i, ui::Row &r) {
+                    const auto &row = static_cast<Menu *>(p)->rows[size_t(i)];
+                    r.label = row.first, r.icon = row.second, r.more = true;
+                  }};
+    if (*about.title) list.card = [](void *p, ui::Card &c) { c = static_cast<Menu *>(p)->about; };
+    if (message) list.message = [](void *p) { return static_cast<Menu *>(p)->message; };
+    list.back = back;
+    return ui::list(list, selected);
   }
 };
 
-struct StatusBarState {
-  int battery;
-  NetInfo::State wifi;
-  bool blink;
-  int clock;  // minutes since midnight, -1 = unknown
-  uint8_t power = ARC_POWER_NONE_OR_UNKNOWN;
-  bool dev = false;
+// ---------------- a new console: language, Wi-Fi, time zone, Arclet ID. B returns a step.
 
-  bool operator==(const StatusBarState &other) const {
-    return battery == other.battery && wifi == other.wifi && blink == other.blink &&
-           clock == other.clock && power == other.power && dev == other.dev;
+// The app to open at once, or "".
+std::string welcome() {
+  enum { LANGUAGE, WIFI, ZONE, ACCOUNT, DONE };
+  int step = LANGUAGE;
+  const auto about = [](const char *title, const char *line, uint8_t icon) {
+    ui::Card c;
+    c.title = title, c.line1 = line, c.icon = icon;
+    return c;
+  };
+  while (step < DONE) {
+    if (step == LANGUAGE) {
+      const int pick = Menu{"Language / Мова", about("Arclet", "Hello! / Привіт!", ui::kLanguage),
+                            {{"English", 0}, {"Українська", 0}}, nullptr, false}.show(lang());
+      if (pick < 0) return "";  // something else opened first: asked again next time
+      if (pick != lang() || !H->setting("tz_set")) {
+        H->setSetting("lang", pick);
+        H->setSetting("tz", pick == ARC_LANG_UK ? zones::kKyiv : zones::kUtc);
+      }
+      step = WIFI;
+      continue;
+    }
+    int go = 1;
+    if (step == WIFI) {
+      // Follows the network: a console that knows one may be joining it right now.
+      static bool connected;
+      static std::string network;
+      ui::List list{T(S_WIFI), nullptr,
+                    [](void *) {
+                      const NetInfo net = H->net();
+                      connected = net.state == NetInfo::CONNECTED;
+                      network = connected ? net.ssid : T(S_WIFI);
+                      return 2;
+                    },
+                    [](void *, int i, ui::Row &r) {
+                      r.more = true;
+                      r.label = T(i ? (connected ? S_OTHER_NETWORK : S_NOT_NOW) : connected ? S_NEXT : S_CHOOSE_NETWORK);
+                    }};
+      list.card = [](void *, ui::Card &c) {
+        c.title = network.c_str(), c.icon = ui::kWifi;
+        c.line1 = T(connected ? S_CONNECTED : S_WELCOME_WIFI), c.tone1 = connected ? ui::kGood : ui::kPlain;
+      };
+      int sel = 0;
+      const int pick = ui::list(list, sel);
+      if (pick < 0) go = -1;
+      else if (pick == int(connected)) {
+        const bool had = connected;
+        ui::wifi();
+        go = !had && H->net().state == NetInfo::CONNECTED;
+      }
+    } else if (step == ZONE) {
+      go = ui::timeZone() ? 1 : -1;
+      if (go > 0) H->setSetting("tz_set", 1);
+    } else if (H->canRun("arclet-id") && !H->idLinked() && H->net().state == NetInfo::CONNECTED) {
+      const int pick = Menu{T(S_NETWORK), about(T(S_NETWORK), T(S_WELCOME_ID), ui::kId),
+                            {{T(S_SIGN_IN), 0}, {T(S_NOT_NOW), 0}}}.show();
+      if (pick == 0) {
+        H->setSetting("lang_set", 1);
+        return "arclet-id";
+      }
+      if (pick < 0) go = -1;
+    }
+    if (ui::closing()) return "";
+    step += go;
+  }
+  H->setSetting("lang_set", 1);
+  return "";
+}
+
+// ---------------- the home screen: a card about the chosen place, and the dock of all of them
+
+struct Place {
+  int tag = 0;
+  int icon = ui::kNoIcon;
+  std::string title, line, note;  // note: in the accent colour
+  bool mark = false;              // something waits there
+
+  bool operator==(const Place &o) const {
+    return tag == o.tag && title == o.title && line == o.line && note == o.note && mark == o.mark;
   }
 };
 
-StatusBarState statusBarState(uint32_t now) {
-  const auto wifi = H->netState();
-  return {std::clamp(H->battery(), -1, 100), wifi, wifi == NetInfo::CONNECTING && (now / 500) % 2 != 0, H->clock(),
-          H->powerStatus(), H->developer()};
-}
-
-// A 3x5 lightning bolt left of `right`, for USB power. Returns its left edge.
-int boltIcon(int right, int y, uint32_t c) {
-  const int x = right - 3;
-  S->gfx->fill_rect(x + 2, y, 1, 1, c);
-  S->gfx->fill_rect(x + 1, y + 1, 1, 1, c);
-  S->gfx->fill_rect(x, y + 2, 3, 1, c);
-  S->gfx->fill_rect(x + 1, y + 3, 1, 1, c);
-  S->gfx->fill_rect(x, y + 4, 1, 1, c);
-  return x;
-}
-
-// Returns the left edge of the battery indicator.
-int battery(int right, int y, int reading, uint8_t power) {
-  const bool unknown = reading < 0;
-  const int bat = std::clamp(reading, 0, 100);
-  const uint32_t c = L.mono ? 7 : (!unknown && bat <= 15 ? 8 : 6);
-  const int w = 11, h = 5, x = right - w - 1;
-  S->gfx->rect(x, y, w, h, c);
-  S->gfx->fill_rect(x + w, y + 1, 1, h - 2, c);
-  if (bat > 0) {
-    S->gfx->fill_rect(x + 2, y + 2, (w - 4) * bat / 100 + 1, h - 4, c);
-  }
-  char b[8];
-  if (unknown) snprintf(b, sizeof b, "--");
-  else snprintf(b, sizeof b, "%d%%", bat);
-  S->text->use(S->text->font(L.small));
-  S->text->draw(b, x - 3, y, L.mono ? 7 : 6, ARC_ALIGN_RIGHT);
-  const int left = x - 3 - S->text->width(b);
-  if (power == ARC_POWER_FULL) {
-    // A check mark means full on external power, not actively charging.
-    const int lx = left - 7;
-    const uint32_t ink = L.mono ? 7 : 6;
-    S->gfx->fill_rect(lx, y + 2, 1, 1, ink);
-    S->gfx->fill_rect(lx + 1, y + 3, 1, 1, ink);
-    S->gfx->fill_rect(lx + 2, y + 2, 1, 1, ink);
-    S->gfx->fill_rect(lx + 3, y + 1, 1, 1, ink);
-    S->gfx->fill_rect(lx + 4, y, 1, 1, ink);
-    return lx;
-  }
-  return power == ARC_POWER_CONNECTED ? boltIcon(left - 2, y, L.mono ? 7 : 6) : left;
-}
-
-// Wi-Fi: three rising bars while connected (one blinking while it connects), nothing when off.
-int wifiIcon(int right, int y, NetInfo::State state, bool blink) {
-  if (state != NetInfo::CONNECTED && state != NetInfo::CONNECTING) return right;
-  const uint32_t on = L.mono ? 7 : 6, off = L.mono ? 0 : 5;
-  const int x = right - 7;
-  for (int i = 0; i < 3; i++) {
-    const int h = 1 + i * 2;  // 1, 3, 5 px: as tall as the battery
-    bool lit = state == NetInfo::CONNECTED;
-    if (!lit && i == 0) lit = blink;
-    if (lit) S->gfx->fill_rect(x + i * 3, y + 5 - h, 2, h, on);
-    else if (!L.mono) S->gfx->fill_rect(x + i * 3, y + 5 - h, 2, h, off);
-  }
-  return x;
-}
-
-void statusBar(const std::string &title, const StatusBarState &state) {
-  // Not offset: the bar stays put while the screen below slides in.
-  if (!L.mono) S->gfx->fill_rect(0, 0, L.w, L.bar_h, 0);
-  S->text->use(S->text->font(L.small));
-  const int y = L.compact ? 1 : 3;
-  int indicators = wifiIcon(battery(L.w - L.pad, y, state.battery, state.power) - 4, y, state.wifi, state.blink);
-  if (state.dev) {  // developer mode is never on unnoticed
-    S->text->draw("DEV", indicators - 3, y, L.mono ? 7 : 8, ARC_ALIGN_RIGHT);
-    indicators -= 3 + S->text->width("DEV");
-  }
-  char clock[6] = "--:--";
-  if (state.clock >= 0) snprintf(clock, sizeof clock, "%02d:%02d", state.clock / 60 % 24, state.clock % 60);
-  const uint32_t ink = L.mono ? 7 : 6;
-  const int clockWidth = S->text->width(clock);
-  const int clockLeft = L.w / 2 - clockWidth / 2;
-  int titleWidth = std::min(L.w * 2 / 3, indicators - L.pad - 2);
-  if (clockLeft >= L.pad && clockLeft + clockWidth + 2 <= indicators) {
-    S->text->draw(clock, L.w / 2, y, ink, ARC_ALIGN_CENTER);
-    titleWidth = clockLeft - L.pad - 4;
-  }
-  if (titleWidth >= S->text->width("..")) {
-    S->text->draw(fit(title, titleWidth).c_str(), L.pad, y, ink, ARC_ALIGN_LEFT);
-  }
-  if (L.mono) S->gfx->fill_rect(0, L.bar_h - 2, L.w, 1, 7);
-  S->text->use(S->text->font(L.font));
-}
-
-void statusBar(const std::string &title) {
-  statusBar(kTouch && touch.present ? "< " + title : title, statusBarState(S->core->millis()));
-}
-
-// ---- icons, drawn with primitives so they scale to any screen
-
-enum Icon { I_NONE, I_PLAY, I_GAMES, I_STORE, I_NETWORK, I_SETTINGS, I_PLAYER, I_CHAT, I_FRIENDS };
-
-constexpr int kCompactIconSize = 20;
-
-// At 20px, rounding the scalable primitives can punch through an outline or
-// merge nearby details. Draw these Home glyphs directly on the Mono pixel grid.
-bool compactMonoHomeIcon(int kind, int cx, int cy, uint32_t c) {
-  constexpr int height = 16;
-  static constexpr uint32_t kGames[height] = {
-      0b00000000000000000000, 0b00000000000000000000, 0b00000000000000000000, 0b00000111111111100000,
-      0b00011111111111111000, 0b00111111111111111100, 0b00111001111111001100, 0b01111001111111001110,
-      0b01100000011111111110, 0b01111001111110011110, 0b01111111111110011110, 0b01111111100111111110,
-      0b00111111000011111100, 0b00011110000001111000, 0b00000000000000000000, 0b00000000000000000000,
-  };
-  static constexpr uint32_t kNetwork[height] = {
-      0b00000000000000000000, 0b00000001111110000000, 0b00001110000001110000, 0b00110000000000001100,
-      0b01000000000000000010, 0b00000001111110000000, 0b00000110000001100000, 0b00001000000000010000,
-      0b00000000111100000000, 0b00000011000011000000, 0b00000000000000000000, 0b00000000011000000000,
-      0b00000000111100000000, 0b00000000111100000000, 0b00000000011000000000, 0b00000000000000000000,
-  };
-  static constexpr uint32_t kChat[height] = {
-      0b00000000000000000000, 0b00000000000000000000, 0b00011111111111111000, 0b00111111111111111100,
-      0b01111111111111111110, 0b01111111111111111110, 0b01110011100111001110, 0b01110011100111001110,
-      0b01111111111111111110, 0b00111111111111111100, 0b00011111111111111000, 0b00001111000000000000,
-      0b00001110000000000000, 0b00001100000000000000, 0b00001000000000000000, 0b00000000000000000000,
-  };
-  static constexpr uint32_t kSettings[height] = {
-      0b00000000011000000000, 0b00000000011000000000, 0b00000110011001100000, 0b00001111111111110000,
-      0b00001111111111110000, 0b00000111100111100000, 0b00001111000011110000, 0b01111110000001111110,
-      0b01111110000001111110, 0b00001111000011110000, 0b00000111100111100000, 0b00001111111111110000,
-      0b00001111111111110000, 0b00000110011001100000, 0b00000000011000000000, 0b00000000011000000000,
-  };
-
-  const uint32_t *rows;
-  switch (kind) {
-    case I_GAMES: rows = kGames; break;
-    case I_NETWORK: rows = kNetwork; break;
-    case I_CHAT: rows = kChat; break;
-    case I_SETTINGS: rows = kSettings; break;
-    default: return false;
-  }
-  for (int y = 0; y < height; ++y) {
-    for (int x = 0; x < kCompactIconSize; ++x) {
-      if (rows[y] & (1u << (kCompactIconSize - 1 - x)))
-        S->gfx->pixel(cx - kCompactIconSize / 2 + x, cy - height / 2 + y, c);
-    }
-  }
-  return true;
-}
-
-void icon(int kind, int cx, int cy, int s, uint32_t c, uint32_t bg) {
-  cx += OX;
-  cy += OY;
-  if (L.mono && s == kCompactIconSize && compactMonoHomeIcon(kind, cx, cy, c)) {
-    OX = OY = 0;
-    return;
-  }
-  switch (kind) {
-    case I_PLAY: {  // a triangle pointing right
-      const int h = s * 7 / 10, w = s * 6 / 10, x0 = cx - w / 3;
-      for (int y = -h / 2; y <= h / 2; y++) {
-        const int len = w - w * abs(y) * 2 / (h ? h : 1);
-        if (len > 0) S->gfx->fill_rect(x0, cy + y, len, 1, c);
-      }
-      break;
-    }
-    case I_GAMES: {  // a gamepad
-      const int w = s, h = s * 11 / 20, r = h / 3;
-      OX = OY = 0;
-      rbox(cx - w / 2, cy - h / 2, w, h, r, c);
-      S->gfx->fill_circle(cx - w / 2 + r + 1, cy + h / 2 - r / 2, r + 1, c);
-      S->gfx->fill_circle(cx + w / 2 - r - 2, cy + h / 2 - r / 2, r + 1, c);
-      const int dx = cx - w / 4, a = s / 9 + 1, t = s / 14 + 1;
-      S->gfx->fill_rect(dx - a, cy - t / 2, 2 * a + 1, t, bg);
-      S->gfx->fill_rect(dx - t / 2, cy - a, t, 2 * a + 1, bg);
-      const int br = s / 16 + 1;
-      S->gfx->fill_circle(cx + w / 4 + br + 1, cy - br, br, bg);
-      S->gfx->fill_circle(cx + w / 4 - br, cy + br + 1, br, bg);
-      break;
-    }
-    case I_STORE: {  // a shopping bag
-      const int w = s * 7 / 10, h = s * 11 / 20, top = cy - h / 2 + s / 10;
-      const int hr = w / 4;
-      S->gfx->circle(cx, top, hr, c);
-      if (s >= 20) S->gfx->circle(cx, top, hr - 1, c);
-      S->gfx->fill_rect(cx - w / 2, top, w, h, c);
-      S->gfx->fill_rect(cx - w / 2 + 2, top + h / 3, w - 4, s >= 24 ? 2 : 1, bg);
-      break;
-    }
-    case I_NETWORK: {  // waves over a dot
-      const int base = cy + s / 4;
-      S->gfx->clip(cx - s / 2, cy - s / 2 - 2, s + 1, s * 3 / 4 - s / 8);
-      for (int k = 1; k <= 3; k++) {
-        const int r = s * k / 6 + 1;
-        for (int t = 0; t < (s >= 24 ? 3 : 2); t++) S->gfx->circle(cx, base, r - t, c);
-      }
-      S->gfx->clip(0, 0, 0, 0);
-      S->gfx->fill_circle(cx, base, s / 14 + 1, c);
-      break;
-    }
-    case I_PLAYER:
-      S->gfx->fill_circle(cx, cy - s / 5, s / 6, c);
-      for (int y = 0; y <= s / 4; ++y) {
-        const int half = s / 6 + y * 2 / 3;
-        S->gfx->fill_rect(cx - half, cy + s / 20 + y, half * 2 + 1, 1, c);
-      }
-      break;
-    case I_FRIENDS: {  // two people; Players keeps the single profile silhouette
-      const int offset = s / 5, head = s / 8;
-      for (int side : {-1, 1}) {
-        const int x = cx + side * offset;
-        S->gfx->fill_circle(x, cy - s / 5, head, c);
-        for (int y = 0; y <= s / 5; ++y) {
-          const int half = head + y / 2;
-          S->gfx->fill_rect(x - half, cy + s / 20 + y, half * 2 + 1, 1, c);
-        }
-      }
-      break;
-    }
-    case I_CHAT: {  // a speech bubble with three dots
-      const int w = s * 4 / 5, h = s / 2, top = cy - h * 3 / 5, dot = s / 16 + 1;
-      OX = OY = 0;
-      rbox(cx - w / 2, top, w, h, h / 3, c);
-      for (int k = 0; k < s / 5; k++) S->gfx->fill_rect(cx - w / 4, top + h + k, s / 5 - k, 1, c);
-      for (int k = -1; k <= 1; k++) S->gfx->fill_circle(cx + k * w / 4, top + h / 2, dot, bg);
-      break;
-    }
-    case I_SETTINGS: {  // a gear
-      const int ro = s * 2 / 5, tooth = s / 6 + 1;
-      for (int k = 0; k < 8; k++) {
-        const float a = k * 0.7853982f;
-        const int tx = cx + int(cosf(a) * ro), ty = cy + int(sinf(a) * ro);
-        S->gfx->fill_rect(tx - tooth / 2, ty - tooth / 2, tooth, tooth, c);
-      }
-      S->gfx->fill_circle(cx, cy, s * 3 / 10 + 1, c);
-      S->gfx->fill_circle(cx, cy, s / 8 + 1, bg);
-      break;
-    }
-  }
-  OX = OY = 0;
-}
-
-// ---- game tiles: a coloured square with the game's initials
-
-std::string initials(const std::string &title) {
-  auto cp = [&](size_t at) {  // one UTF-8 character starting at `at`
-    size_t n = 1;
-    const uint8_t b = uint8_t(title[at]);
-    if (b >= 0xF0) n = 4; else if (b >= 0xE0) n = 3; else if (b >= 0xC0) n = 2;
-    return title.substr(at, n);
-  };
-  std::vector<size_t> starts;
-  bool in_word = false;
-  for (size_t i = 0; i < title.size(); i++) {
-    const uint8_t b = uint8_t(title[i]);
-    if ((b & 0xC0) == 0x80) continue;
-    const bool sep = b == ' ' || b == ',' || b == '-' || b == ':' || b == '.';
-    if (!sep && !in_word) starts.push_back(i);
-    in_word = !sep;
-  }
-  if (starts.empty()) return "?";
-  if (starts.size() >= 2) return cp(starts[0]) + cp(starts[1]);
-  const std::string first = cp(starts[0]);
-  const size_t next = starts[0] + first.size();
-  return next < title.size() ? first + cp(next) : first;
-}
-
-uint32_t tileColor(const std::string &id) {
-  static const uint8_t kColors[] = {12, 8, 3, 9, 14, 2, 4, 13, 11};
-  uint32_t h = 2166136261u;
-  for (char ch : id) h = (h ^ uint8_t(ch)) * 16777619u;
-  return kColors[h % sizeof kColors];
-}
-
-// The system canvas is indexed (4 bpp), so gfx_pixel takes a palette index, not RGB.
-// Map each RGB332 icon colour to the nearest of the engine's 16 base colours once.
-uint8_t iconPalette(uint8_t rgb332) {
-  static uint8_t table[256];
-  static bool ready = false;
-  if (!ready) {
-    // Keep in sync with kBase16 in engine/gfx.cpp.
-    static const uint8_t base[16][3] = {
-        {0, 0, 0},         {29, 43, 83},     {126, 37, 83},    {0, 135, 81},
-        {171, 82, 54},     {95, 87, 79},     {194, 195, 199},  {255, 241, 232},
-        {255, 0, 77},      {255, 163, 0},    {255, 236, 39},   {0, 228, 54},
-        {41, 173, 255},    {131, 118, 156},  {255, 119, 168},  {255, 204, 170},
-    };
-    for (int i = 0; i < 256; i++) {
-      const int r = ((i >> 5) & 7) * 255 / 7;
-      const int g = ((i >> 2) & 7) * 255 / 7;
-      const int b = (i & 3) * 85;
-      int best = 0, best_d = 1 << 30;
-      for (int k = 0; k < 16; k++) {
-        const int dr = r - base[k][0], dg = g - base[k][1], db = b - base[k][2];
-        const int d = dr * dr + dg * dg + db * db;
-        if (d < best_d) best_d = d, best = k;
-      }
-      table[i] = uint8_t(best);
-    }
-    ready = true;
-  }
-  return table[rgb332];
-}
-
-// Stretch the icon's brightness into a clean 1-bit silhouette. Do this at
-// source resolution so scaling never introduces noise or repeats the conversion.
-bool monoIcon(std::vector<uint8_t> &icon) {
-  int low = 255, high = 0;
-  for (uint8_t &px : icon) {
-    const int r = ((px >> 5) & 7) * 255 / 7;
-    const int g = ((px >> 2) & 7) * 255 / 7;
-    const int b = (px & 3) * 85;
-    px = uint8_t((77 * r + 150 * g + 29 * b) >> 8);
-    low = std::min(low, int(px));
-    high = std::max(high, int(px));
-  }
-  if (low == high) return false;  // initials are more useful than a blank tile
-  const int level = low + (high - low) / 4;
-  for (uint8_t &px : icon) px = px > level ? 7 : 0;
-  return true;
-}
-
-void gameTile(const GameEntry &g, int x, int y, int size, bool selected, const std::vector<uint8_t> &icon) {
-  const int r = size / 6;
-  const std::string ini = initials(g.title);
-  const ArcFont *f = size >= 36 ? L.large : L.font;
-  S->text->use(S->text->font(f));
-  const int ty = y + (size - f->h) / 2 + 1;
-
-  const bool drawIcon = size > 4 && icon.size() == 256;
-
-  if (L.mono && !drawIcon) {
-    if (selected) {
-      rbox(x, y, size, size, r, 7);
-      text(ini, x + size / 2, ty, 0, ARC_ALIGN_CENTER);
-    } else {
-      rframe(x, y, size, size, r, 1, 7, 0);
-      text(ini, x + size / 2, ty, 7, ARC_ALIGN_CENTER);
-    }
-  } else if (drawIcon) {
-    // The border clears the tile, so draw it first and keep the icon inside it.
-    rframe(x, y, size, size, r, L.mono && !selected ? 1 : 2, L.mono ? 7 : tileColor(g.id), 0);
-    const uint8_t *src = icon.data();
-    const int inset = 2, inner = size - 2 * inset, ir = r > inset ? r - inset : 0;
-    for (int sy = 0; sy < inner; sy++) {
-      const int src_y = sy * 16 / inner;
-      for (int sx = 0; sx < inner; sx++) {
-        const int px = x + inset + sx, py = y + inset + sy;
-        // Keep the rounded corners of the frame instead of painting a square over them.
-        const int cx = std::clamp(px, x + inset + ir, x + size - 1 - inset - ir);
-        const int cy = std::clamp(py, y + inset + ir, y + size - 1 - inset - ir);
-        const int dx = px - cx, dy = py - cy;
-        if (dx * dx + dy * dy > ir * ir) continue;
-        const int src_x = sx * 16 / inner;
-        const uint8_t pixel = src[src_y * 16 + src_x];
-        S->gfx->pixel(px + OX, py + OY, L.mono ? pixel : iconPalette(pixel));
-      }
-    }
-  } else {
-    const uint32_t c = g.missing.empty() ? tileColor(g.id) : 5;
-    rbox(x, y, size, size, r, c);
-    // a lighter band on top for some depth
-    fill(x + r, y + 1, size - 2 * r, 1, 7);
-    text(ini, x + size / 2 + 1, ty + 1, 0, ARC_ALIGN_CENTER);  // shadow
-    text(ini, x + size / 2, ty, 7, ARC_ALIGN_CENTER);
-  }
-  if (!g.missing.empty()) {  // cannot be played here
-    const int br = size >= 30 ? 4 : 3;
-    S->gfx->fill_circle(x + size - br + OX, y + br + OY, br, L.mono ? 0 : 8);
-    if (L.mono) S->gfx->circle(x + size - br + OX, y + br + OY, br, 7);
-    fill(x + size - br, y + 2, 1, br - 1, 7);
-  }
-  S->text->use(S->text->font(L.font));
-}
-
-// ---- pills and dialogs
-
-void pill(const std::string &label, int cx, int y, bool on, bool enabled = true) {
-  const int w = S->text->width(label.c_str()) + 10, h = L.font->h + 3;
-  if (L.mono) {
-    if (on) rbox(cx - w / 2, y, w, h, 3, 7);
-    else rframe(cx - w / 2, y, w, h, 3, 1, 7, 0);
-    text(label, cx, y + 2, on ? 0 : 7, ARC_ALIGN_CENTER);
-  } else {
-    rbox(cx - w / 2, y, w, h, 4, on ? 12 : 5);
-    text(label, cx, y + 2, enabled ? 7 : 13, ARC_ALIGN_CENTER);
-  }
-}
-
-// A centred dialog with a message and 1-2 buttons. Returns the button index, -1 = back.
-int dialog(const std::string &title, const std::string &message, const std::vector<std::string> &buttons,
-           int sel, bool show_before_input = false) {
-  Enter enter;
-  const int n = int(buttons.size());
-  int buttons_y = L.h;
-  for (bool shown = !show_before_input;; shown = true) {
-    if (shown) {
-      S->core->next_frame();
-      if (!H->launchRequest().empty()) return -1;
-      uint32_t nav = navigation();
-      if (kTouch && touch.on(0, buttons_y, L.w, L.h)) {
-        sel = touch.x * n / L.w;
-        if (touch.tap) nav |= ARC_BTN_A;
-      }
-      if (nav & (ARC_BTN_LEFT | ARC_BTN_UP)) sel = (sel + n - 1) % n;
-      if (nav & (ARC_BTN_RIGHT | ARC_BTN_DOWN)) sel = (sel + 1) % n;
-      if (nav & ARC_BTN_A) return sel;
-      if (nav & ARC_BTN_B) return -1;
-    }
-
-    S->gfx->clear(L.bg);
-    statusBar(title);
-    if (!show_before_input) enter.step();
-    const int m = L.compact ? 4 : 10;
-    const int bx = m, by = L.bar_h + (L.compact ? 1 : 6), bw = L.w - 2 * m, bh = L.h - by - (L.compact ? 1 : 8);
-    if (L.mono) rframe(bx, by, bw, bh, 4, 1, 7, 0);
-    else rbox(bx, by, bw, bh, 6, 1);
-    S->text->use(S->text->font(L.font));
-    S->text->box(message.c_str(), bx + 6 + OX, by + (L.compact ? 3 : 8) + OY, bw - 12, 7, ARC_ALIGN_CENTER);
-    const int py = by + bh - L.font->h - (L.compact ? 5 : 9);
-    buttons_y = n > 1 ? py - 6 : L.bar_h + 2;  // a single button: anywhere
-    for (int i = 0; i < n; i++) pill(buttons[i], bx + bw * (2 * i + 1) / (2 * n), py, i == sel);
-    OY = 0;
-    S->gfx->end_frame();
-  }
-}
-
-bool confirm(const std::string &title, Str question) {
-  return dialog(title, T(question), {T(S_NO), T(S_YES)}, 0) == 1;
-}
-
-void notice(const std::string &title, const std::string &text_) { dialog(title, text_, {T(S_OK)}, 0); }
-
-// ---------------- carousel: full-screen cards, LEFT / RIGHT
-
-struct Card {
-  std::string title, sub, glyph;  // glyph: big text instead of an icon (language cards)
-  int icon = I_NONE;
-  uint32_t color = 12;
-
-  bool operator==(const Card &other) const {
-    return title == other.title && sub == other.sub && glyph == other.glyph &&
-           icon == other.icon && color == other.color;
-  }
-};
-
-void drawCompanionDownload(const CompanionDownload &download, uint32_t now) {
-  const int w = std::min(L.w - 12, 200);
-  const int barHeight = L.mono ? 7 : 10;
-  const int h = L.font->h + L.small->h + barHeight + 16;
-  const int x = (L.w - w) / 2, y = (L.h - h) / 2;
-  const int barX = x + 7, barY = y + h - barHeight - 6, barWidth = w - 14;
-  rframe(x, y, w, h, 5, 1, 7, L.mono ? 0 : 5);
-
-  S->text->use(S->text->font(L.font));
+void drawDownload(const CompanionDownload &download, uint32_t now) {
+  const ui::Look &L = ui::look();
+  const int w = std::min(L.w - 12, 200), h = L.compact ? 40 : 52, x = (L.w - w) / 2, y = (L.h - h) / 2;
+  const int bx = x + 7, by = y + h - (L.compact ? 20 : 26), bw = w - 14;
+  ui::outline(x, y, w, h, 1, L.accent, L.panel);
   std::string title = download.title;
   for (char &c : title)
     if (uint8_t(c) < 32 || c == 127) c = ' ';
-  if (!title.empty()) text(fit(title, w - 12), L.w / 2, y + 5, 7, ARC_ALIGN_CENTER);
-
-  S->text->use(S->text->font(L.small));
-  const int labelY = barY - L.small->h - 2;
-  text(T(S_DOWNLOADING), barX, labelY, 7);
-  rframe(barX, barY, barWidth, barHeight, 2, 1, 7, 0);
-  const int inner = barWidth - 4;
-  if (download.progress >= 0) {
-    const int percent = std::min(download.progress, 100);
-    text(std::to_string(percent) + "%", barX + barWidth, labelY, 7, ARC_ALIGN_RIGHT);
-    const int filled = inner * percent / 100;
-    if (filled) fill(barX + 2, barY + 2, filled, barHeight - 4, L.mono ? 7 : 9);
-  } else {
-    const int span = inner / 4, travel = inner - span;
-    const int tick = (now / 16) % (2 * travel);
-    fill(barX + 2 + std::min(tick, 2 * travel - tick), barY + 2, span, barHeight - 4, L.mono ? 7 : 9);
-  }
-  S->text->use(S->text->font(L.font));
+  if (title.empty()) title = T(S_DOWNLOADING);
+  char fitted[96];
+  S->text->draw(ui::fit(title.c_str(), w - 12, fitted, sizeof fitted), L.w / 2, y + 6, L.fg, ARC_ALIGN_CENTER);
+  if (download.progress >= 0) return ui::progress(bx, by, bw, download.progress);
+  const int bar = L.compact ? 7 : 9, inner = bw - 4, span = inner / 4, travel = inner - span;
+  const int tick = int(now / 16) % (2 * travel);
+  S->gfx->rect(bx, by, bw, bar, L.dim);
+  S->gfx->fill_rect(bx + 2 + std::min(tick, 2 * travel - tick), by + 2, span, bar - 4, L.accent);
+  ui::small(T(S_DOWNLOADING), L.w / 2, by + bar + 4, L.dim, ARC_ALIGN_CENTER);
 }
 
-int carousel(const std::string &head, const std::function<std::vector<Card>()> &build, int &sel,
-             bool back_allowed, bool check_companion = false) {
-  float pos = sel - 0.7f;  // cards glide in from the right
-  std::vector<Card> cards;
+struct Dock {
+  int x, y, tile_w, tile_h, pitch;
+  explicit Dock(int n) {
+    const ui::Look &L = ui::look();
+    tile_w = L.compact ? 16 : 17, tile_h = L.compact ? 12 : 21;
+    pitch = std::min((L.w - (L.compact ? 0 : 2 * L.pad) + pitchGap()) / n, tile_w + (L.compact ? 4 : 6));
+    x = (L.w - pitch * n + pitchGap()) / 2;
+    y = ui::bottom() - (L.compact ? 14 : 29);
+  }
+  static int pitchGap() { return ui::look().compact ? 0 : 2; }
+  int at(int px, int n) const { return std::clamp((px - x) / pitch, 0, n - 1); }
+};
+
+void drawHome(const std::string &head, const std::vector<Place> &places, int sel) {
+  const ui::Look &L = ui::look();
+  const int n = int(places.size());
+  const Dock dock(n);
+  const Place &p = places[size_t(sel)];
+  char fitted[96];
+  ui::frame(head.c_str(), true);
+  if (L.compact) {
+    S->gfx->rect(4, 13, 30, 27, L.fg);
+    ui::icon(p.icon, 7, 17, 2, L.accent);
+    S->text->draw(ui::fit(p.title.c_str(), L.w - 43, fitted, sizeof fitted), 41, 15, L.fg, ARC_ALIGN_LEFT);
+    S->text->use(S->text->font(L.small));
+    ui::fit((p.note.empty() || p.tag == 0 ? p.line : p.note).c_str(), L.w - 43, fitted, sizeof fitted);
+    ui::small(fitted, 41, 27, L.fg);
+  } else {
+    const int x = L.pad, y = L.bar_h + 4, h = dock.y - 6 - y, tx = x + 57, room = L.w - L.pad - 4 - tx;
+    ui::box(x, y, L.w - 2 * x, h, 1, L.panel);
+    S->gfx->fill_rect(x, y, 3, h, L.accent);
+    S->gfx->rect(x + 8, y + (h - 40) / 2, 40, 40, L.accent);
+    ui::icon(p.icon, x + 10, y + (h - 30) / 2, 3, L.accent);
+    const int ty = y + (h - 42) / 2;
+    S->text->use(S->text->font(L.large));
+    const bool wide = S->text->width(p.title.c_str()) > room;
+    if (wide) S->text->use(S->text->font(L.font));
+    S->text->draw(ui::fit(p.title.c_str(), room, fitted, sizeof fitted), tx, ty + 5 * wide, L.fg, ARC_ALIGN_LEFT);
+    S->text->use(S->text->font(L.small));
+    ui::small(ui::fit(p.line.c_str(), room, fitted, sizeof fitted), tx, ty + 24, L.dim);
+    S->text->use(S->text->font(L.small));
+    ui::small(ui::fit(p.note.c_str(), room, fitted, sizeof fitted), tx, ty + 34, L.accent);
+  }
+  for (int i = 0; i < n; i++) {
+    const int x = dock.x + i * dock.pitch;
+    const bool on = i == sel;
+    if (on || !L.mono) ui::box(x, dock.y, dock.tile_w, dock.tile_h, 1, on ? L.accent : L.panel);
+    ui::icon(places[size_t(i)].icon, x + (dock.tile_w - ui::kIconW + 1) / 2, dock.y + (dock.tile_h - ui::kIconH) / 2, 1,
+             on ? L.sel_fg : L.fg);
+    if (places[size_t(i)].mark) {
+      const uint32_t c = L.mono ? (on ? 0 : 7) : 8;
+      S->gfx->fill_rect(x + dock.tile_w - 4, dock.y + 1, 3, 3, c);
+    }
+    if (on && !L.compact) S->gfx->fill_rect(x + 3, dock.y + dock.tile_h + 2, dock.tile_w - 6, 2, L.accent);
+  }
+  ui::footer(T(S_HOME_HINTS));
+}
+
+// Returns the chosen place. The picture is drawn again only when something on it changed.
+template <typename Build>
+int dockScreen(const std::string &head, const Build &build, int &sel) {
+  std::vector<Place> places;
   uint32_t refreshed = 0;
-  bool was_downloading = false;
-  int last_sel = -1, last_bob = 0;
-  float last_pos = pos;
-  StatusBarState last_status{};
-  CompanionDownload last_download{};
+  bool was_downloading = false, drawn = false;
+  ArcSystemState last{};
   for (;;) {
     S->core->next_frame();
-    // Library and catalog metadata change independently of the animation.
     const uint32_t now = S->core->millis();
-    const auto download = check_companion ? H->companion() : CompanionDownload{};
-    bool cards_changed = false;
-    if (cards.empty() || (!download.active && (was_downloading || now - refreshed >= 500))) {
+    const CompanionDownload download = H->companion();
+    if (places.empty() || (!download.active && (was_downloading || now - refreshed >= 500))) {
       auto next = build();
-      cards_changed = cards != next;
-      if (cards_changed) cards = std::move(next);
+      if (!(next == places)) places = std::move(next), drawn = false;
       refreshed = now;
     }
-    const int n = int(cards.size());
-    if (sel >= n) sel = n - 1;
-    if (sel < 0) sel = 0;
-    if (!download.active && !H->launchRequest().empty()) return -1;
-    const uint32_t input = navigation();
+    const int n = int(places.size()), before = sel;
+    sel = std::clamp(sel, 0, n - 1);
+    if (!download.active && ui::closing()) return -1;
+    const uint32_t input = ui::navigation();
     uint32_t nav = download.active || was_downloading ? 0 : input;
+    if (download.active || was_downloading) drawn = false;
     was_downloading = download.active;
-    const int cw = L.compact ? 84 : 108, ch = L.compact ? 44 : 84, cy0 = L.compact ? 10 : 15;
-    const int step = cw + (L.compact ? 8 : 10), isz = L.compact ? kCompactIconSize : 38;
-    if (kTouch && !download.active) {
-      sel = std::clamp(sel + touch.columns(L.w / 4), 0, n - 1);
-      if (touch.tapped(0, L.bar_h + 2, L.w, L.h)) {  // the card opens, its neighbours come closer
-        const int left = (L.w - cw) / 2;
-        nav |= touch.x < left ? ARC_BTN_LEFT : touch.x >= left + cw ? ARC_BTN_RIGHT : ARC_BTN_A;
+    if (ARCLET_TOUCH && !download.active) {
+      ui::Touch &finger = ui::touch();
+      const Dock dock(n);
+      sel = std::clamp(sel + finger.columns(dock.pitch), 0, n - 1);
+      if (finger.tapped(0, dock.y - 3, ui::look().w, ui::look().h)) {  // a place; once more opens it
+        const int to = dock.at(finger.x, n);
+        if (to == sel) nav |= ARC_BTN_A;
+        sel = to;
+      } else if (finger.tapped(0, ui::look().bar_h + 2, ui::look().w, ui::look().h)) {
+        nav |= ARC_BTN_A;
       }
     }
-    if ((nav & ARC_BTN_LEFT) && sel > 0) sel--;
-    if ((nav & ARC_BTN_RIGHT) && sel < n - 1) sel++;
+    if (nav & ARC_BTN_LEFT) sel = (sel + n - 1) % n;
+    if (nav & ARC_BTN_RIGHT) sel = (sel + 1) % n;
     if (nav & ARC_BTN_A) return sel;
-    if ((nav & ARC_BTN_B) && back_allowed) return -1;
-    pos = approach(pos, float(sel), 0.18f);
 
-    const auto status = statusBarState(now);
-    const int bob = L.mono ? 0 : int(sinf(float(now % 1750) * (6.2831853f / 1750)) * 1.6f);
-    const bool download_changed = download.active != last_download.active ||
-        (download.active && (download.progress < 0 || download.progress != last_download.progress ||
-                             download.title != last_download.title));
-    // Always poll input and advance transitions at the normal cadence. Skip drawing
-    // when the pixel positions, status bar, bob and download overlay are unchanged.
-    if (!cards_changed && sel == last_sel && bob == last_bob &&
-        status == last_status && !download_changed) {
-      bool moved = false;
-      for (int i = 0; pos != last_pos && i < n; i++) {
-        const float before = i - last_pos, after = i - pos;
-        const int x = L.w / 2 - cw / 2 + int(before * step);
-        const int x2 = L.w / 2 - cw / 2 + int(after * step);
-        if ((x > L.w && x2 > L.w) || (x + cw < 0 && x2 + cw < 0)) continue;
-        if (x != x2 || (fabsf(before) < 0.5f) != (fabsf(after) < 0.5f)) {
-          moved = true;
-          break;
-        }
-      }
-      if (!moved) continue;
-    }
-
-    last_sel = sel;
-    last_pos = pos;
-    last_bob = bob;
-    last_status = status;
-    last_download = download;
-    S->gfx->clear(L.bg);
-    statusBar(head, status);
-    for (int i = 0; i < n; i++) {
-      const float d = i - pos;
-      const int x = L.w / 2 - cw / 2 + int(d * step);
-      if (x > L.w || x + cw < 0) continue;
-      const Card &c = cards[i];
-      const bool on = i == sel;
-      const bool focus = fabsf(d) < 0.5f;
-      uint32_t fg;
-      if (L.mono) {
-        if (focus) rbox(x, cy0, cw, ch, 5, 7);
-        else rframe(x, cy0, cw, ch, 5, 1, 7, 0);
-        fg = focus ? 0 : 7;
-      } else {
-        // the focused card is a little taller
-        const int grow = focus && !L.compact ? 3 : 0, radius = L.compact ? 5 : 8;
-        if (on) rbox(x - 2, cy0 - 2 - grow, cw + 4, ch + 4 + 2 * grow, radius + 1, 7);
-        rbox(x, cy0 - grow, cw, ch + 2 * grow, radius, focus ? c.color : 5);
-        fill(x + 8, cy0 - grow + 1, cw - 16, 1, 7);
-        fg = 7;
-      }
-      S->text->use(S->text->font(L.font));
-      const int label_w = cw - 8;
-      std::string first, last = c.title;
-      if (S->text->width(c.title.c_str()) > label_w) {
-        for (size_t space = c.title.rfind(' '); space != std::string::npos && space > 0;
-             space = c.title.rfind(' ', space - 1)) {
-          const std::string prefix = c.title.substr(0, space);
-          if (S->text->width(prefix.c_str()) <= label_w) {
-            first = prefix;
-            last = c.title.substr(space + 1);
-            break;
-          }
-        }
-      }
-      const int icy = cy0 + (L.compact ? 16 : 32) + (on ? bob : 0) - (first.empty() ? 0 : L.font->h / 2);
-      if (!c.glyph.empty()) {
-        S->text->use(S->text->font(L.large));
-        text(c.glyph, x + cw / 2, icy - L.large->h / 2, fg, ARC_ALIGN_CENTER);
-      } else {
-        icon(c.icon, x + cw / 2 + OX, icy, isz, fg, L.mono ? (focus ? 7 : 0) : (focus ? c.color : 5));
-      }
-      S->text->use(S->text->font(L.font));
-      const int ty = cy0 + ch - (L.compact ? 12 : (c.sub.empty() ? 20 : 25));
-      if (!first.empty()) text(first, x + cw / 2, ty - L.font->h - 1, fg, ARC_ALIGN_CENTER);
-      text(fit(last, label_w), x + cw / 2, ty, fg, ARC_ALIGN_CENTER);
-      if (!c.sub.empty() && !L.compact) {
-        S->text->use(S->text->font(L.small));
-        text(fit(c.sub, cw - 8), x + cw / 2, ty + L.font->h + 2, 6, ARC_ALIGN_CENTER);
-        S->text->use(S->text->font(L.font));
-      }
-    }
-    // page dots
-    const int dy = L.h - (L.compact ? 4 : 9), gap = L.compact ? 5 : 8;
-    for (int i = 0; i < n; i++) {
-      const int dx = L.w / 2 + (2 * i - (n - 1)) * gap / 2;
-      if (i == sel) S->gfx->fill_rect(dx - (L.mono ? 2 : 3), dy - 1, L.mono ? 4 : 6, 3, 7);
-      else S->gfx->pixel(dx, dy, L.mono ? 7 : 5), S->gfx->pixel(dx - 1, dy, L.mono ? 0 : 5);
-    }
-    if (download.active) drawCompanionDownload(download, now);
+    ArcSystemState state = ui::state();
+    state.reserved = state.wifi == ARC_WIFI_CONNECTING && (now / 500) % 2;  // the mark blinks
+    if (drawn && sel == before && !memcmp(&state, &last, sizeof state)) continue;
+    last = state, drawn = true;
+    drawHome(head, places, sel);
+    if (download.active) drawDownload(download, now);
     S->gfx->end_frame();
   }
 }
 
 // ---------------- screens
-
-void firstRun() {
-  int sel = 0;
-  const int r = carousel("Language / Мова",
-                         [] {
-                           Card en, uk;
-                           en.title = "English", en.glyph = "EN", en.color = 12;
-                           uk.title = "Українська", uk.glyph = "УК", uk.color = 9;
-                           return std::vector<Card>{en, uk};
-                         },
-                         sel, false);
-  H->setSetting("lang", r == 1 ? ARC_LANG_UK : ARC_LANG_EN);
-  H->setSetting("lang_set", 1);
-}
 
 std::string countText(int n) {
   Str s = S_GAME_MANY;
@@ -899,294 +351,56 @@ std::string countText(int n) {
   return std::to_string(n) + " " + T(s);
 }
 
-std::string fmt(Str s, const std::string &arg) {
-  char b[160];
-  snprintf(b, sizeof b, T(s), arg.c_str());
-  return b;
-}
-
-std::string netLine(const NetInfo &n) {
-  switch (n.state) {
-    case NetInfo::CONNECTED: return std::string(T(S_CONNECTED_TO)) + " " + n.ssid + "\n" + n.ip;
-    case NetInfo::CONNECTING: return std::string(T(S_CONNECTING)) + " " + n.ssid + "...";
-    case NetInfo::FAILED: return std::string(T(S_CONNECT_FAILED)) + " " + n.ssid;
-    default: return T(S_NOT_CONNECTED);
-  }
-}
-
-// On-screen keyboard (gamepad: d-pad moves, A types, B deletes; B on an empty
-// field cancels). Three pages: abc, ABC, symbols. Returns false if cancelled.
-bool keyboard(const std::string &title, const std::string &prompt, std::string &out,
-              size_t limit = 63, bool hidden = false, bool editName = false) {
-  static const char *const kPages[3][4] = {
-      {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-_."},
-      {"1234567890", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM-_."},
-      {"!@#$%^&*()", "-_+=[]{}\\|", ";:,.<>/?'\"", "~`        "},
-  };
-  enum { K_SHIFT, K_SYM, K_SPACE, K_DEL, K_OK };
-  static const char *const kActions[5] = {"aA", "#+=", "___", "<x", "OK"};
-  int page = 0, cx = 0, cy = 1;
-  // Chat and device names have Cyrillic pages; authentication uses ASCII.
-  const bool cyrillic = limit == 144 || editName;
-  static const char *const uk[2][4] = {
-    {"йцукенгшщз","фівапролдж","ячсмитьбює","хїґ"},
-    {"ЙЦУКЕНГШЩЗ","ФІВАПРОЛДЖ","ЯЧСМИТЬБЮЄ","ХЇҐ"}
-  };
-  auto key = [&](int row, int col) {
-    if (page < 3) return std::string(1,kPages[page][row][col]);
-    if (row==3 && col>=3) return std::string(1,".,!?'_-"[col-3]);
-    return std::string(uk[page-3][row]+2*col,2);
-  };
-  std::string text_ = editName ? out : std::string{};
-  auto erase = [&] {
-    if (text_.empty()) return;
-    size_t i=text_.size()-1;
-    while (i && (uint8_t(text_[i]) & 0xc0)==0x80) --i;
-    text_.resize(i);
-  };
-  // the field and the keys
-  const int fy = L.bar_h + (L.compact ? -1 : 3), fh = L.font->h + (L.compact ? 0 : 5);
-  const int ky = fy + fh + (L.compact ? 1 : 4), kw = (L.w - 4) / 10, kx = (L.w - kw * 10) / 2;
-  const int kh = kTouch && touch.present ? (L.h - ky) / 5 : L.compact ? 9 : 13;
-  for (;;) {
-    S->core->next_frame();
-    if (!H->launchRequest().empty()) return false;
-    uint32_t nav = navigation();
-    if (kTouch && touch.on(kx, ky, kw * 10, kh * 5)) {
-      cy = (touch.y - ky) / kh;
-      cx = (touch.x - kx) / (cy == 4 ? kw * 2 : kw);
-      if (touch.tap) nav |= ARC_BTN_A;
-    }
-    if (nav & ARC_BTN_LEFT) cx = cy == 4 ? (cx + 4) % 5 : (cx + 9) % 10;
-    if (nav & ARC_BTN_RIGHT) cx = cy == 4 ? (cx + 1) % 5 : (cx + 1) % 10;
-    if (nav & ARC_BTN_DOWN) {
-      if (cy == 3) cx /= 2;
-      if (cy == 4) cx *= 2;
-      cy = (cy + 1) % 5;
-    }
-    if (nav & ARC_BTN_UP) {
-      if (cy == 4) cx *= 2;
-      if (cy == 0) cx /= 2;
-      cy = (cy + 4) % 5;
-    }
-    if (nav & ARC_BTN_B) {
-      if (text_.empty()) return false;
-      erase();
-    }
-    if (nav & ARC_BTN_A) {
-      if (cy < 4) {
-        auto ch = key(cy,cx);
-        if (ch != " " && text_.size()+ch.size() <= limit) text_ += ch;
-      } else {
-        switch (cx) {
-          case K_SHIFT: page = page>=3 ? 7-page : (page == 0 ? 1 : 0); break;
-          case K_SYM: page = page>=3 ? 0 : page==2 ? (cyrillic ? 3 : 0) : 2; break;
-          case K_SPACE: if (text_.size() < limit) text_ += ' '; break;
-          case K_DEL: if (!text_.empty()) erase(); break;
-          case K_OK: out = text_; return true;
-        }
-      }
-    }
-
-    S->gfx->clear(L.bg);
-    statusBar(title);
-    const ArcFont *kf = L.font;  // the small font has no lowercase: passwords need it
-    // the field: prompt, then the end of the text with a blinking cursor
-    if (!L.mono) rbox(2, fy, L.w - 4, fh, 4, 1);
-    S->text->use(S->text->font(L.small));
-    const int pw = S->text->width(prompt.c_str()) + 4;
-    S->text->draw(prompt.c_str(), 5, fy + (fh - L.small->h) / 2 + 1, L.mono ? 7 : 6, ARC_ALIGN_LEFT);
-    S->text->use(S->text->font(L.font));
-    std::string shown = hidden ? std::string(text_.size(), '*') : text_;
-    const int room = L.w - 10 - pw - 6;
-    while (!shown.empty() && S->text->width(shown.c_str()) > room) {
-      size_t end = 1;
-      while (end < shown.size() && (uint8_t(shown[end]) & 0xc0) == 0x80) ++end;
-      shown.erase(0, end);
-    }
-    const int tx = 5 + pw;
-    const int tw = S->text->draw(shown.c_str(), tx, fy + (L.compact ? 0 : 3), 7, ARC_ALIGN_LEFT);
-    if ((S->core->millis() / 400) % 2) S->gfx->fill_rect(tx + tw + 1, fy + (L.compact ? 1 : 3), 1, L.font->h - 1, 7);
-    if (L.mono) S->gfx->fill_rect(0, fy + fh, L.w, 1, 7);
-    // the keys
-    S->text->use(S->text->font(kf));
-    for (int r = 0; r < 5; r++) {
-      const int n = r == 4 ? 5 : 10;
-      const int w = r == 4 ? kw * 2 : kw;
-      for (int i = 0; i < n; i++) {
-        const int x = kx + i * w, y = ky + r * kh;
-        const bool on = r == cy && i == cx;
-        char label[4] = {0};
-        const char *lab = label;
-        if (r < 4) key(r,i).copy(label,3);
-        else if (i==K_SYM && cyrillic && page>=2) lab=page==2?"УК":"abc";
-        else lab = kActions[i];
-        if (r < 4 && label[0] == ' ') continue;
-        if (on) rbox(x, y, w - 1, kh - 1, L.mono ? 1 : 3, L.mono ? 7 : 12);
-        else if (!L.mono) rbox(x, y, w - 1, kh - 1, 3, r == 4 ? 5 : 1);
-        S->text->draw(lab, x + (w - 1) / 2, y + (kh - 1 - kf->h) / 2 + 1, on && L.mono ? 0 : 7,
-                     ARC_ALIGN_CENTER);
-      }
-    }
-    S->text->use(S->text->font(L.font));
-    S->gfx->end_frame();
-  }
-}
-
-// After a network was chosen: wait for the result, then say how it went.
-void joinScreen(const std::string &ssid) {
-  Enter enter;
-  for (;;) {
-    S->core->next_frame();
-    if (!H->launchRequest().empty()) return;
-    if (navigation() & ARC_BTN_B) return;
-    const NetInfo n = H->net();
-    if (n.state == NetInfo::CONNECTED && n.ssid == ssid) return notice(T(S_WIFI), netLine(n));
-    if (n.state == NetInfo::FAILED)
-      return notice(T(S_WIFI), std::string(T(S_CONNECT_FAILED)) + " " + ssid + ".\n" + T(S_WRONG_PASSWORD));
-    S->gfx->clear(L.bg);
-    statusBar(T(S_WIFI));
-    enter.step();
-    const int cy = L.compact ? 26 : 46;
-    const int bob = L.mono ? 0 : int(sinf(float(S->core->millis() % 1400) * (6.2831853f / 1400)) * 2.0f);
-    if (!L.mono) S->gfx->fill_circle(L.w / 2 + OX, cy + OY + bob, L.compact ? 12 : 22, 3);
-    icon(I_NETWORK, L.w / 2, cy + bob, L.compact ? 18 : 28, 7, L.mono ? 0 : 3);
-    S->text->use(S->text->font(L.font));
-    S->text->box((std::string(T(S_CONNECTING)) + " " + ssid + "...").c_str(), 4 + OX, (L.compact ? 40 : 76) + OY, L.w - 8, 7,
-                ARC_ALIGN_CENTER);
-    OY = 0;
-    S->gfx->end_frame();
-  }
-}
-
-std::string bars(int rssi) {
-  const int n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
-  return std::string(size_t(n), '|') + std::string(size_t(4 - n), '.');
-}
-
-void wifiScreen() {
-  int sel = 0;
-  enum { SEARCH = 1000, FORGET, BACK };
-  std::vector<int> tags;
-  std::vector<WifiNet> nets;
-  H->netScan();
-  for (;;) {
-    const int r = list(
-        [] { return std::string(T(S_WIFI)); },
-        [&](std::vector<Item> &v) {
-          tags.clear();
-          const NetInfo n = H->net();
-          nets = n.networks;
-          if (!n.scanning)
-            for (size_t i = 0; i < nets.size() && i < 12; i++) {
-              const bool current = n.state == NetInfo::CONNECTED && nets[i].ssid == n.ssid;
-              v.push_back(Item{(current ? "> " : "") + nets[i].ssid, (nets[i].open ? "" : "* ") + bars(nets[i].rssi)});
-              tags.push_back(int(i));
-            }
-          auto add = [&](Str label, int tag) {
-            v.push_back(Item{T(label), ""});
-            tags.push_back(tag);
-          };
-          if (!n.scanning) add(S_SEARCH_AGAIN, SEARCH);
-          if (n.saved) add(S_FORGET, FORGET);
-          add(S_BACK, BACK);
-        },
-        sel,
-        [] {
-          const NetInfo n = H->net();
-          std::string m = netLine(n);
-          if (n.scanning) m += std::string("\n") + T(S_SEARCHING);
-          else if (n.networks.empty()) m += std::string("\n") + T(S_NO_NETWORKS);
-          return m;
-        });
-    if (r < 0 || tags[r] == BACK) return;
-    if (tags[r] == SEARCH) H->netScan();
-    if (tags[r] == FORGET && confirm(T(S_WIFI), S_CONFIRM_FORGET)) H->netForget();
-    if (tags[r] < SEARCH && size_t(tags[r]) < nets.size()) {
-      const WifiNet w = nets[size_t(tags[r])];
-      std::string pass;
-      if (!w.open && !keyboard(w.ssid, T(S_PASSWORD), pass)) continue;
-      H->netJoin(w.ssid, pass);
-      pass.assign(pass.size(), '\0');
-      joinScreen(w.ssid);
-      sel = 0;
-    }
-  }
-}
-
 // Downloading: a progress bar until the console restarts (or the download fails). Also
 // shown when Settings were left during the download.
 void installScreen() {
   for (;;) {
     S->core->next_frame();
-    navigation();  // keeps the dev console alive; nothing to choose here
+    ui::navigation();  // keeps the dev console alive; nothing to choose here
     const UpdateInfo u = H->update();
-    if (u.state == UpdateInfo::FAILED) {
-      notice(T(S_UPDATE_FAILED), u.error);
-      return;
-    }
-    S->gfx->clear(L.bg);
-    statusBar(T(S_SYSTEM_UPDATE));
-    S->text->use(S->text->font(L.font));
+    if (u.state == UpdateInfo::FAILED) return notice(T(S_UPDATE_FAILED), u.error);
     const bool restarting = u.state == UpdateInfo::RESTARTING;
-    const int cy = L.h / 2 - (L.mono ? 6 : 10);
-    S->text->draw(restarting ? T(S_RESTARTING) : (std::string(T(S_DOWNLOADING)) + " " + u.version).c_str(), L.w / 2,
-                 cy - L.font->h - 4, L.fg, ARC_ALIGN_CENTER);
-    const int bw = L.w - (L.mono ? 16 : 30), bx = (L.w - bw) / 2, bh = L.mono ? 7 : 10;
-    const int pct = restarting ? 100 : u.progress;
-    if (L.mono) rframe(bx, cy, bw, bh, 3, 1, 7, 0);
-    else rbox(bx, cy, bw, bh, 5, 5);
-    if (pct > 0) rbox(bx + 2, cy + 2, (bw - 4) * pct / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 11);
-    char b[8];
-    snprintf(b, sizeof b, "%d%%", pct);
-    S->text->use(S->text->font(L.small));
-    S->text->draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text->box(T(S_DONT_POWER_OFF), 4, cy + bh + 5 + L.small->h, L.w - 8, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    S->text->use(S->text->font(L.font));
-    S->gfx->end_frame();
+    ui::working(T(S_SYSTEM_UPDATE), restarting ? T(S_RESTARTING) : (std::string(T(S_DOWNLOADING)) + " " + u.version).c_str(),
+                restarting ? 100 : u.progress, T(S_DONT_POWER_OFF));
   }
 }
 
 void updateScreen() {
-  int sel = 0;
-  enum { CHECK, INSTALL, WIFI, BACK };
-  std::vector<int> tags;
   const UpdateInfo first = H->update();
-  if (first.state != UpdateInfo::AVAILABLE && first.state != UpdateInfo::CHECKING && H->net().state == NetInfo::CONNECTED)
-    H->updateCheck();
+  const auto online = [] { return H->net().state == NetInfo::CONNECTED; };
+  if (first.state != UpdateInfo::AVAILABLE && first.state != UpdateInfo::CHECKING && online()) H->updateCheck();
+  int sel = 0;
+  enum { CHECK, INSTALL, WIFI, WAIT };
+  static int action;
+  static std::string text;
   for (;;) {
-    const int r = list(
-        [] { return std::string(T(S_SYSTEM_UPDATE)); },
-        [&](std::vector<Item> &v) {
-          tags.clear();
-          auto add = [&](Str label, int tag) {
-            v.push_back(Item{T(label), ""});
-            tags.push_back(tag);
-          };
-          const UpdateInfo u = H->update();
-          if (H->net().state != NetInfo::CONNECTED) add(S_WIFI, WIFI);
-          else if (u.state == UpdateInfo::AVAILABLE) add(S_INSTALL, INSTALL);
-          else if (u.state != UpdateInfo::CHECKING) add(S_CHECK_AGAIN, CHECK);
-          add(S_BACK, BACK);
-        },
-        sel,
-        [] {
-          const UpdateInfo u = H->update();
-          std::string m = std::string(T(S_VERSION)) + " " + u.current + "\n";
-          if (H->net().state != NetInfo::CONNECTED && u.state != UpdateInfo::AVAILABLE) return m + T(S_NEED_WIFI);
-          switch (u.state) {
-            case UpdateInfo::CHECKING: return m + T(S_CHECKING);
-            case UpdateInfo::UP_TO_DATE: return m + T(S_UP_TO_DATE);
-            case UpdateInfo::AVAILABLE:  // the mono screen has no room for the changes and the buttons
-              return m + fmt(S_UPDATE_AVAILABLE, u.version) + (u.changes.empty() || L.compact ? "" : "\n" + u.changes);
-            case UpdateInfo::FAILED: return m + T(S_UPDATE_FAILED) + ": " + u.error;
-            default: return m;
-          }
-        });
-    if (r < 0 || tags[r] == BACK) return;
-    if (tags[r] == CHECK) H->updateCheck();
-    if (tags[r] == WIFI) wifiScreen();
-    if (tags[r] == INSTALL) {
+    const int r = ui::list({T(S_SYSTEM_UPDATE), nullptr,
+                            [](void *) {
+                              const UpdateInfo u = H->update();
+                              const bool found = u.state == UpdateInfo::AVAILABLE;
+                              action = H->net().state != NetInfo::CONNECTED ? WIFI : found ? INSTALL
+                                       : u.state == UpdateInfo::CHECKING ? WAIT : CHECK;
+                              return int(action != WAIT);
+                            },
+                            [](void *, int, ui::Row &row) {
+                              row.label = T(action == WIFI ? S_WIFI : action == INSTALL ? S_INSTALL : S_CHECK_AGAIN);
+                              row.more = true;
+                            },
+                            nullptr,
+                            [](void *) {
+                              const UpdateInfo u = H->update();
+                              text = std::string(T(S_VERSION)) + " " + u.current + "\n";
+                              if (action == WIFI && u.state != UpdateInfo::AVAILABLE) text += T(S_NEED_WIFI);
+                              else if (u.state == UpdateInfo::CHECKING) text += T(S_CHECKING);
+                              else if (u.state == UpdateInfo::UP_TO_DATE) text += T(S_UP_TO_DATE);
+                              else if (u.state == UpdateInfo::AVAILABLE) text += fmt(S_UPDATE_AVAILABLE, u.version);
+                              else if (u.state == UpdateInfo::FAILED) text += std::string(T(S_UPDATE_FAILED)) + ": " + u.error;
+                              return text.c_str();
+                            }}, sel);
+    if (r < 0) return;
+    if (action == CHECK) H->updateCheck();
+    if (action == WIFI) ui::wifi();
+    if (action == INSTALL) {
       H->updateInstall();
       installScreen();
     }
@@ -1208,7 +422,7 @@ bool storeInstallScreen(const StoreGame &g) {
   }
   InstallWait wait(S->core->millis());
   using Result = InstallWait::Result;
-  for (;;) {
+  while (!ui::closing()) {
 #if defined(ARCLET_STUDIO_S3)
     // An overdue frame makes next_frame return without blocking. The
     // system-core launcher outranks the network task, so grant the pending
@@ -1216,7 +430,7 @@ bool storeInstallScreen(const StoreGame &g) {
     S->core->delay_ms(1);
 #endif
     S->core->next_frame();
-    const uint32_t nav = navigation();
+    const uint32_t nav = ui::navigation();
     const StoreInfo st = H->store();
     const Result result = wait.poll(S->core->millis(), st.job_id == g.id, st.job == StoreInfo::JOB_DONE,
                                     st.job == StoreInfo::JOB_FAILED, st.progress, (nav & ARC_BTN_B) != 0);
@@ -1234,28 +448,11 @@ bool storeInstallScreen(const StoreGame &g) {
       notice(T(S_STORE), T(S_STORE_INSTALL_TIMEOUT));
       return false;
     }
-    S->gfx->clear(L.bg);
-    statusBar(T(S_STORE));
-    S->text->use(S->text->font(L.font));
-    const int cy = L.h / 2 - (L.mono ? 4 : 8);
-    S->text->draw(fit(std::string(T(S_INSTALLING)) + " " + g.title, L.w - 8).c_str(), L.w / 2, cy - L.font->h - 4,
-                 L.fg, ARC_ALIGN_CENTER);
-    const int bw = L.w - (L.mono ? 16 : 30), bx = (L.w - bw) / 2, bh = L.mono ? 7 : 10;
-    S->text->use(S->text->font(L.small));
-    if (result == Result::Progress) {
-      if (L.mono) rframe(bx, cy, bw, bh, 3, 1, 7, 0);
-      else rbox(bx, cy, bw, bh, 5, 5);
-      rbox(bx + 2, cy + 2, (bw - 4) * st.progress / 100, bh - 4, L.mono ? 1 : 3, L.mono ? 7 : 9);
-      char b[8];
-      snprintf(b, sizeof b, "%d%%", st.progress);
-      S->text->draw(b, L.w / 2, cy + bh + 3, L.mono ? 7 : 6, ARC_ALIGN_CENTER);
-    } else {
-      S->text->draw(fit(T(S_STORE_WAIT_DOWNLOAD), L.w - 8).c_str(), L.w / 2, cy + 2, L.dim, ARC_ALIGN_CENTER);
-    }
-    S->text->draw(T(S_STORE_INSTALL_BACK), L.w / 2, L.h - L.small->h - 3, L.dim, ARC_ALIGN_CENTER);
-    S->text->use(S->text->font(L.font));
-    S->gfx->end_frame();
+    const bool moving = result == Result::Progress;
+    ui::working(T(S_STORE), (std::string(T(S_INSTALLING)) + " " + g.title + (moving ? "" : std::string("\n") + T(S_STORE_WAIT_DOWNLOAD))).c_str(),
+                moving ? st.progress : -1, ui::hints(nullptr));
   }
+  return false;
 }
 
 // The Store is a system app (apps/store), installed from the catalog like a game and
@@ -1279,7 +476,7 @@ std::string openSystemApp(const char *id, const char *title) {
     }
     if (H->net().state != NetInfo::CONNECTED) {
       if (dialog(title, T(S_NEED_WIFI), {T(S_WIFI), T(S_BACK)}, 0) != 0) return "";
-      wifiScreen();
+      ui::wifi();
       if (H->net().state != NetInfo::CONNECTED) return "";
       waiting = false;
       continue;
@@ -1314,80 +511,55 @@ std::string openSystemApp(const char *id, const char *title) {
       return "";
     }
     S->core->next_frame();
-    if (!H->launchRequest().empty() || (navigation() & ARC_BTN_B)) return "";
+    if (ui::closing() || (ui::navigation() & ARC_BTN_B)) return "";
     // Keep polling input at the UI frame rate, but leave the system core time
     // for networking instead of converting the same panel image every frame.
     const uint32_t now = S->core->millis();
     if (frames && now - lastDrawAt < kLoadingRedrawMs) continue;
     lastDrawAt = now;
-    S->gfx->clear(L.bg);
-    statusBar(T(S_STORE));
-    S->text->use(S->text->font(L.font));
-    S->text->draw(T(S_LOADING_STORE), L.w / 2, L.h / 2 - L.font->h / 2, L.fg, ARC_ALIGN_CENTER);
-    S->gfx->end_frame();
+    ui::working(title, T(S_LOADING_STORE), -1, ui::hints(nullptr));
   }
 }
 
-// At boot, for a card without a readable file system.
-void formatCard() {
-  const bool ua = lang() == ARC_LANG_UK;
-  const std::string title = ua ? "Форматувати SD" : "Format SD";
-  const char *question = ua ? "FAT не читається.\nСтерти всі файли SD?" : "No readable FAT.\nErase all SD files?";
-  if (dialog(title, question, {T(S_NO), T(S_YES)}, 0) != 1) return;
-  showText(S, *H, title.c_str(), ua ? "Форматуємо..." : "Formatting...");
-  if (H->formatCard())
-    notice(title, ua ? "SD готова до роботи." : "SD card is ready.");
-  else
-    notice(title, ua ? "Перевір SD і повтори спробу." : "Check the SD card and try again.");
-}
-
-// At boot, when another firmware's data fills the internal storage: no saves until formatted.
-void formatStorage() {
-  const bool ua = lang() == ARC_LANG_UK;
-  const std::string title = ua ? "Внутрішня пам'ять" : "Internal storage";
-  const char *question = ua ? "Там дані іншої прошивки.\nСтерти їх для Arclet?"
-                            : "Another firmware's data.\nErase it for Arclet?";
-  if (dialog(title, question, {T(S_NO), T(S_YES)}, 0) != 1) return;
-  showText(S, *H, title.c_str(), ua ? "Форматуємо..." : "Formatting...");
-  notice(title, H->formatStorage() ? (ua ? "Пам'ять готова до роботи." : "The storage is ready.")
-                                   : (ua ? "Не вдалося відформатувати." : "Formatting failed."));
+// A question of the boot: erase this storage, or go on without it.
+void offerFormat(Str title, Str question, Str ready, Str failed, bool (LauncherHost::*format)()) {
+  if (!ui::confirm(T(title), T(question))) return;
+  ui::working(T(title), T(S_FORMATTING), -1);
+  notice(T(title), T((H->*format)() ? ready : failed));
 }
 
 // Settings are a system app (apps/settings) built into the firmware. When it cannot run,
 // these screens still connect the console and bring a working system (PLAN.md 6.5).
 // Returns the id to start ("settings": try once more) or "".
 std::string recovery() {
-  int sel = 0;
-  const bool ua = lang() == ARC_LANG_UK;
+  int r = 0;
   for (;;) {
-    const bool retry = H->hasApp("settings");
-    const int r = list([] { return std::string(T(S_SETTINGS)); },
-                       [&](std::vector<Item> &v) {
-                         v.push_back({T(S_WIFI), ""});
-                         v.push_back({T(S_SYSTEM_UPDATE), ""});
-                         if (retry) v.push_back({ua ? "Спробувати ще раз" : "Try again", ""});
-                         v.push_back({T(S_BACK), ""});
-                       },
-                       sel, [&] {
-                         return std::string(ua ? "Налаштування не запускаються.\nОнови систему."
-                                               : "Settings do not start.\nUpdate the system.");
-                       });
-    if (r == 0) wifiScreen();
+    Menu menu{T(S_SETTINGS), {}, {{T(S_WIFI), ui::kWifi}, {T(S_SYSTEM_UPDATE), ui::kUpdate}}, T(S_SETTINGS_BROKEN)};
+    if (H->hasApp("settings")) menu.rows.push_back({T(S_TRY_AGAIN), ui::kSettings});
+    r = menu.show(std::max(r, 0));
+    if (r == 0) ui::wifi();
     else if (r == 1) updateScreen();
-    else return r == 2 && retry ? "settings" : "";
+    else return r == 2 ? "settings" : "";
   }
 }
 
 // At boot, when the console has more than one player. Everything else about players is in
 // the Players app.
-void choosePlayer(const Profiles &players) {
+void choosePlayer(Profiles &players) {
   int sel = 0;
   while (sel < players.count && players.slotAt(sel) != players.active) ++sel;
-  const int r = list([] { return std::string(T(S_PLAYERS)); },
-                     [&](std::vector<Item> &items) {
-                       for (const auto &name : players.names)
-                         if (!name.empty()) items.push_back({name, ""});
-                     }, sel, nullptr, false);
+  ui::List list{T(S_PLAYERS), &players, [](void *p) { return int(static_cast<Profiles *>(p)->count); },
+                [](void *p, int i, ui::Row &r) {
+                  auto &all = *static_cast<Profiles *>(p);
+                  r.label = all.names[all.slotAt(i)].c_str();
+                }};
+  list.art = [](void *p, int i, int x, int y, int size) {
+    auto &all = *static_cast<Profiles *>(p);
+    ui::avatar("", all.names[all.slotAt(i)].c_str(), x, y, size);
+  };
+  list.art_size = 12;
+  list.back = false;
+  const int r = ui::list(list, sel);
   if (r >= 0) H->selectPlayer(players.slotAt(r));
 }
 
@@ -1405,71 +577,66 @@ std::string openCard(int tag) {
     if (H->canRun(app.id)) return app.id;
     if (tag == SETTINGS) return recovery();
     // Not started since it failed: the player may try again, or update the system in Settings.
-    if (H->hasApp(app.id) && confirm(T(app.title), S_APP_RETRY)) return app.id;
+    if (H->hasApp(app.id) && ui::confirm(T(app.title), T(S_APP_RETRY))) return app.id;
     if (!H->hasApp(app.id)) notice(T(app.title), T(S_APP_MISSING));
   }
   return "";
 }
 
 std::string home() {
-  int sel = 0, want = -1;  // want: keep the cursor on this card when the set changes
-  // One app may open another, and its card waits for the way back.
+  int sel = 0, want = -1;  // want: keep the cursor on this place when the set changes
+  // One app may open another, and its place in the dock waits for the way back.
   if (!H->launchRequest().empty() && H->hasApp(H->launchRequest())) return H->launchRequest();
   std::swap(want, g_opened);
   for (;;) {
     std::vector<int> tags;
     GameEntry last;
-    const int r = carousel(
-        H->profiles() ? H->profiles()->names[H->profiles()->active] : "Arclet",
+    const Profiles *players = H->profiles();
+    const int r = dockScreen(
+        players && players->count > 1 ? players->names[players->active] : "Arclet",
         [&] {
-          std::vector<Card> v;
+          std::vector<Place> v;
           tags.clear();
           const std::string id = H->lastGame();
           last = id.empty() ? GameEntry{} : H->gameById(id);
-          auto add = [&](int tag, Str title, int ic, uint32_t color, const std::string &sub) {
-            Card c;
-            c.title = T(title), c.icon = ic, c.color = color, c.sub = sub;
-            v.push_back(c);
+          const auto add = [&](int tag, Str title, int icon, const std::string &line, const std::string &note = "") {
+            v.push_back({tag, icon, T(title), line, note, false});
             tags.push_back(tag);
           };
-          if (!last.id.empty() && last.missing.empty()) {
-            add(CONTINUE, S_CONTINUE, I_PLAY, 8, last.title);
-            if (L.compact) v.back().title = last.title;  // no room for a second line
+          const bool again = !last.id.empty() && last.missing.empty();
+          if (again) add(CONTINUE, S_CONTINUE, ui::kPlay, last.title);
+          add(GAMES, S_GAMES, ui::kGames, countText(H->gameCount()), again ? std::string(T(S_LAST)) + " " + last.title : "");
+          int updates = 0, games = 0;
+          for (const auto &g : H->store().games) {
+            if (g.system) continue;
+            games++;
+            updates += g.state == StoreGame::UPDATE && g.missing.empty();
           }
-          add(GAMES, S_GAMES, I_GAMES, 12, countText(H->gameCount()));
-          {
-            const StoreInfo st = H->store();
-            int updates = 0;
-            int games = 0;
-            for (auto &g : st.games) {
-              if (g.system) continue;
-              games++;
-              updates += g.state == StoreGame::UPDATE && g.missing.empty();
-            }
-            add(STORE, S_STORE, I_STORE, 9,
-                updates ? std::to_string(updates) + " " + T(S_UPDATE_GAME) : countText(games));
-            if (!games) v.back().sub = T(S_STORE_TEXT);
-          }
+          add(STORE, S_STORE, ui::kStore, games ? countText(games) : std::string(T(S_STORE_TEXT)),
+              updates ? std::string(T(S_UPDATES)) + " " + std::to_string(updates) : "");
           const bool linked = H->idLinked();
-          add(NETWORK, S_NETWORK, I_NETWORK, 3, linked ? "" : T(S_SIGN_IN));
+          const std::string me = players ? players->names[players->active] : "";
+          add(NETWORK, S_NETWORK, ui::kId, linked ? me : T(S_SIGN_IN));
           if (linked) {
             const int unread = H->unread();
-            add(FRIENDS, S_FRIENDS, I_FRIENDS, 14, "");
-            add(CHAT, S_CHAT, I_CHAT, 10, unread ? std::to_string(unread) + " " + T(S_UNREAD) : "");
-            if (L.compact && unread) v.back().title += " (" + std::to_string(unread) + ")";
+            add(FRIENDS, S_FRIENDS, ui::kFriends, T(S_FRIENDS_TEXT));
+            add(CHAT, S_CHAT, ui::kChat, T(S_CHAT_TEXT), unread ? std::string(T(S_UNREAD)) + " " + std::to_string(unread) : "");
+            v.back().mark = unread > 0;
           }
-          add(SETTINGS, S_SETTINGS, I_SETTINGS, 13,
-              H->update().state == UpdateInfo::AVAILABLE ? std::string(T(S_UPDATE_BADGE)) : std::string());
-          if (auto *p = H->profiles()) add(PLAYERS, S_PLAYERS, I_PLAYER, 11, p->names[p->active]);
+          const UpdateInfo update = H->update();
+          const bool newer = update.state == UpdateInfo::AVAILABLE;
+          add(SETTINGS, S_SETTINGS, ui::kSettings, std::string(T(S_VERSION)) + " " + update.current, newer ? T(S_UPDATE_BADGE) : "");
+          v.back().mark = newer;
+          if (players) add(PLAYERS, S_PLAYERS, ui::kPlayer, me);
           for (size_t i = 0; want >= 0 && i < tags.size(); i++)
             if (tags[i] == want) sel = int(i);
           want = -1;
           return v;
         },
-        sel, false, true);
+        sel);
     if (!H->launchRequest().empty()) return H->launchRequest();
     if (r < 0) continue;
-    want = tags[r];
+    want = tags[size_t(r)];
     const std::string id = want == CONTINUE ? last.id : openCard(want);
     if (!H->launchRequest().empty()) return H->launchRequest();
     if (id.empty()) continue;
@@ -1480,28 +647,15 @@ std::string home() {
 
 }  // namespace
 
-int localMinutes(int64_t unix_time, int language) {
-  const time_t timestamp = time_t(unix_time);
-  tm utc{};
-  if (unix_time <= 0 || !gmtime_r(&timestamp, &utc)) return -1;
-  int hour = utc.tm_hour;
-  if (language == ARC_LANG_UK) {
-    // Kyiv starts/ends daylight saving at 01:00 UTC on the last Sunday
-    // in March/October, respectively.
-    const bool afterTransition = utc.tm_mday - utc.tm_wday + 7 > 31 && (utc.tm_wday != 0 || utc.tm_hour >= 1);
-    const bool summer = (utc.tm_mon > 2 && utc.tm_mon < 9) ||
-                        (utc.tm_mon == 2 && afterTransition) || (utc.tm_mon == 9 && !afterTransition);
-    hour = (hour + (summer ? 3 : 2)) % 24;
-  }
-  return hour * 60 + utc.tm_min;
-}
-
 std::string run(const ArcSys *sys, LauncherHost &host) {
-  L.font = nullptr;
-  S = sys;
-  H = &host;
-  setupLook();
-  if (!H->setting("lang_set")) firstRun();
+  open(sys, host);
+  if (!H->setting("lang_set")) {
+    const std::string app = welcome();
+    if (!app.empty()) {
+      g_opened = NETWORK;
+      return app;
+    }
+  }
   if (auto *p = H->profiles(); p && p->chooseAtBoot) {
     p->chooseAtBoot = false;
     if (p->count > 1) choosePlayer(*p);
@@ -1511,8 +665,10 @@ std::string run(const ArcSys *sys, LauncherHost &host) {
     notice("Arclet", msg);
     H->clearMessage();
   }
-  if (H->offerStorageFormat()) formatStorage();
-  if (H->offerCardFormat()) formatCard();
+  // Another firmware's data in the internal storage: no saves until it is formatted.
+  if (H->offerStorageFormat())
+    offerFormat(S_STORAGE, S_STORAGE_ASK, S_STORAGE_READY, S_STORAGE_FAILED, &LauncherHost::formatStorage);
+  if (H->offerCardFormat()) offerFormat(S_CARD, S_CARD_ASK, S_CARD_READY, S_CARD_FAILED, &LauncherHost::formatCard);
   const auto update = H->update().state;
   if (update == UpdateInfo::DOWNLOADING || update == UpdateInfo::RESTARTING) installScreen();
   return home();
@@ -1548,21 +704,11 @@ void showBoot(const ArcSys *sys) {
   engine::gfxShutdown();
 }
 
-void beginText(const ArcSys *sys, LauncherHost &host) {
-  S = sys;
-  H = &host;
-  OX = OY = 0;
-  setupLook();
-}
+void beginText(const ArcSys *sys, LauncherHost &host) { open(sys, host); }
 
 void showText(const ArcSys *sys, LauncherHost &host, const char *title, const char *text) {
-  S = sys;
-  H = &host;
-  if (!L.font) setupLook();
-  S->gfx->clear(L.bg);
-  statusBar(title);
-  S->text->box(text, L.pad, L.bar_h + 4, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
-  S->gfx->end_frame();
+  if (!g_open) open(sys, host);
+  ui::working(title, text, -1);
 }
 
 bool confirmTest(const std::string &game,const std::string &pin) {
@@ -1596,9 +742,7 @@ void testDownloadFailed(const std::string &game, int status) {
 }
 
 int chooseCloud(const ArcSys *sys, LauncherHost &host, const std::string &id, const std::string &remote) {
-  S=sys;
-  H=&host;
-  setupLook();
+  open(sys, host);
   bool ua=lang()==ARC_LANG_UK;
   return dialog(id,(ua?"Дві версії. Хмара\n":"Two saves. Cloud\n")+remote+" UTC",
                 {T(S_BACK),ua?"Локальна":"Local",ua?"Хмара":"Cloud"},0);
@@ -1608,17 +752,12 @@ bool askOnline(const ArcSys *sys, LauncherHost &host, const std::string &title, 
   // HOME has already released its canvas; the permission prompt owns a fresh
   // temporary UI session and gives the memory back before the game is loaded.
   engine::beginGame();
-  S = sys;
-  H = &host;
-  OX = OY = 0;
-  setupLook();
+  open(sys, host);
   std::string h = hosts;
   for (auto &c : h)
     if (c == ',') c = '\n';
-  char b[200];
-  snprintf(b, sizeof b, T(S_NET_ASK), title.c_str());
   const bool allowed = engine::gfxActive() &&
-      dialog(title, std::string(b) + "\n" + h, {T(S_ALLOW), T(S_NOT_NOW)}, 0, true) == 0;
+      dialog(title, fmt(S_NET_ASK, title) + "\n" + h, {T(S_ALLOW), T(S_NOT_NOW)}, 0, true) == 0;
   engine::endGame();
   return allowed;
 }
@@ -1626,9 +765,7 @@ bool askOnline(const ArcSys *sys, LauncherHost &host, const std::string &title, 
 const char *uiText(int lang, int id) { return tr(lang, Str(id)); }
 
 bool prepareJavaRuntime(const ArcSys *sys, LauncherHost &host) {
-  S = sys;
-  H = &host;
-  setupLook();
+  open(sys, host);
   if (!H->appInstalled("j2me")) return !openSystemApp("j2me", "Java ME").empty();
 
   // An installed runtime is usable offline. Give Wi-Fi a chance to reconnect
@@ -1656,13 +793,9 @@ bool prepareJavaRuntime(const ArcSys *sys, LauncherHost &host) {
     }
     if (elapsed >= 10000) return true;
     S->core->next_frame();
-    if (!H->launchRequest().empty()) return false;
-    if (navigation() & ARC_BTN_B) return true;
-    S->gfx->clear(L.bg);
-    statusBar("Java ME");
-    S->text->use(S->text->font(L.font));
-    S->text->box(T(S_CHECKING), L.pad, L.h / 2, L.w - 2 * L.pad, L.fg, ARC_ALIGN_CENTER);
-    S->gfx->end_frame();
+    if (ui::closing()) return false;
+    if (ui::navigation() & ARC_BTN_B) return true;
+    ui::working("Java ME", T(S_CHECKING), -1, ui::hints(nullptr));
   }
   if (!update.id.empty() &&
       dialog("Java ME", fmt(S_UPDATE_AVAILABLE, update.version), {T(S_UPDATE_GAME), T(S_PLAY)}, 0) == 0) {

@@ -24,7 +24,7 @@ namespace arclet::sysapp {
 enum class Op : uint8_t {
   StorePage, StoreDetail, StoreInstall, StoreGameTargets, StoreInstallTo,
   WifiScan, WifiJoin, WifiForget,
-  SetLanguage, SetVolume, SetBrightness, SetTheme,
+  SetLanguage, SetVolume, SetBrightness, SetTheme, SetZone,
   NameAsk, NameChange,  // answered by Arclet Network: see name()
   PadPair, PadCancel, PadForget,
   UpdateCheck, UpdateInstall,
@@ -58,6 +58,7 @@ class AppBridge {
 
   struct Prefs {
     int language = 0, volume = 0, brightness = 0, theme = 0, themes = 0;
+    int zone = 0;
     const char *theme_name = "";
   };
   struct Info {

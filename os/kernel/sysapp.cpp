@@ -145,10 +145,10 @@ void settingsStatus(ArcSettings *out) {
   engine::CriticalGameCall guard;
   const auto p = bridge().prefs();
   *out = ArcSettings{uint8_t(p->language), uint8_t(p->volume), uint8_t(p->brightness), uint8_t(p->theme),
-                     uint8_t(p->themes), {}, p->theme_name};
+                     uint8_t(p->themes), 0, uint16_t(p->zone), p->theme_name};
 }
 void setSetting(uint32_t which, int value) {
-  static const Op ops[] = {Op::SetLanguage, Op::SetVolume, Op::SetBrightness, Op::SetTheme};
+  static const Op ops[] = {Op::SetLanguage, Op::SetVolume, Op::SetBrightness, Op::SetTheme, Op::SetZone};
   if (which < sizeof ops / sizeof ops[0]) request(ops[which], "", uint32_t(value));
 }
 void systemInfo(ArcSystemInfo *out) {

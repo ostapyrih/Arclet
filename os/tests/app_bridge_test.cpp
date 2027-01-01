@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <thread>
 
 using namespace arclet;
@@ -15,10 +16,6 @@ using namespace arclet::sysapp;
 using launcher::NetInfo;
 using launcher::StoreGame;
 using launcher::StoreInfo;
-
-namespace arclet::launcher {
-int localMinutes(int64_t t, int language) { return t <= 0 ? -1 : int(t / 60 % 1440) + language; }
-}
 
 namespace {
 std::atomic<bool> closing{false};
@@ -42,7 +39,7 @@ struct Host : launcher::LauncherHost {
   bool deleteSaves(const std::string &) override { assert(false); return false; }
   std::string message() override { assert(false); return ""; }
   void clearMessage() override { assert(false); }
-  int setting(const char *) override { mine(); return 1; }
+  int setting(const char *key) override { mine(); return strcmp(key, "tz") ? 1 : zones::kKyiv; }
   std::vector<std::string> log;
   void note(const std::string &s) { mine(); log.push_back(s); }
   void setSetting(const char *key, int value) override { note(std::string(key) + std::to_string(value)); }
@@ -320,7 +317,7 @@ int main() {
     Host host;
     together(bridge, host, ARC_PERM_STORE | ARC_PERM_WIFI, [&] {
       const auto s = bridge.state();
-      assert(s.battery == 100 && s.wifi == ARC_WIFI_OFF && s.language == 1 && s.clock == 61);
+      assert(s.battery == 100 && s.wifi == ARC_WIFI_OFF && s.language == 1 && s.clock == 180);
       for (uint32_t page = 1; page <= 200; ++page) {  // each read shows the page just asked for
         assert(bridge.post(Op::StorePage, "", "", page));
         const auto store = bridge.store();

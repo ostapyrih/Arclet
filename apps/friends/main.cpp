@@ -38,21 +38,35 @@ bool ask(ArcIdAnswer &answer, const char *action, const char *nick = "", const c
   return ui::ask(r, answer);
 }
 
-// ---------------- a list that comes in pages: rows before it, the items, "More"
+uint8_t presence(const char *status) {
+  return !strcmp(status, "online") || !strcmp(status, "playing") ? 11 : !strcmp(status, "away") || !strcmp(status, "dnd") ? 9 : 5;
+}
+
+// "Playing Snake", "Online", "Request".
+const char *doing(const ArcIdItem &item, char *out, size_t size) {
+  const char *what = label(*item.status ? item.status : item.state);
+  const bool game = !strcmp(item.status, "playing") && *item.game && !ui::look().compact;
+  snprintf(out, size, game ? "%s %s" : "%s", what, item.game);
+  return out;
+}
+
+// ---------------- a list that comes in pages: the items, "More", rows after it
 struct Page {
   ArcIdAnswer answer;
-  const char *const *before;  // labels above the items
-  int above;
-  bool games;                 // dates and games instead of people
+  const char *const *after;  // labels under the items
+  int below;
+  bool games;                // dates and games instead of people
+  int more() const { return answer.next ? int(answer.items) : -1; }
+  int rest() const { return int(answer.items) + (answer.next != 0); }  // where `after` starts
+
   static int count(void *p) {
     const auto &l = *static_cast<Page *>(p);
-    return l.above + int(l.answer.items) + (l.answer.next != 0) + 1;
+    return l.rest() + l.below;
   }
   static void row(void *p, int i, ui::Row &r) {
     const auto &l = *static_cast<Page *>(p);
     ArcIdItem item;
-    if (i < l.above) r.label = l.before[i], r.value = ">";
-    else if (api().id_item(uint32_t(i - l.above), &item)) {
+    if (i < int(l.answer.items) && api().id_item(uint32_t(i), &item)) {
       if (l.games) {
         // The date part of an ISO time; the SDK's printf has no precision for %s.
         const char *at = item.at ? item.at : "";
@@ -60,11 +74,30 @@ struct Page {
         for (; n < 10 && at[n]; ++n) r.text[n] = at[n];
         r.text[n] = 0;
         r.label = item.game, r.value = strlen(r.text) == 10 ? r.text + 5 : r.text;
-      } else {
-        r.label = item.nick, r.value = label(*item.status ? item.status : item.state);
+        return;
       }
-    } else if (l.answer.next && i == count(p) - 2) r.label = tr("More", "Далі");
-    else r.label = tr("Back", "Назад");
+      r.label = item.nick;
+      doing(item, r.text, sizeof r.text);
+      if (ui::look().compact) r.value = r.text;
+      else r.sub = r.text, r.dot = presence(item.status);
+      return;
+    }
+    r.more = true;
+    r.label = i == l.more() ? tr("More", "Далі") : l.after[i - l.rest()];
+  }
+  static void art(void *p, int i, int x, int y, int size) {
+    const auto &l = *static_cast<Page *>(p);
+    ArcIdItem item;
+    if (i < int(l.answer.items)) {
+      if (api().id_item(uint32_t(i), &item)) ui::avatar(item.avatar, item.nick, x, y, size);
+    } else {
+      ui::icon(i == l.more() ? ui::kFriends : i == l.rest() ? ui::kPlayer : ui::kId, x + 6, y + 7, 1, ui::look().dim);
+    }
+  }
+  int show(const char *title, int &selected) {
+    ui::List list{title, this, count, row, nullptr, nullptr, tr("Nothing here yet", "Тут поки порожньо")};
+    if (!games) list.tall = true, list.art = art, list.art_size = 24, list.verb = tr("profile", "профіль");
+    return ui::list(list, selected);
   }
 };
 
@@ -76,55 +109,22 @@ void inspect(const char *nick, const char *kind) {
     if (!ask(page.answer, kind, nick, "", cursor)) return;
     int selected = 0;
     for (;;) {
-      const int i = ui::list({label(kind), &page, Page::count, Page::row}, selected);
+      const int i = page.show(label(kind), selected);
+      if (i == ui::kBack) return;
+      if (i == page.more()) break;
       ArcIdItem item;
-      if (i != ui::kBack && api().id_item(uint32_t(i), &item)) {
-        ui::notice(nick, page.games ? item.game : item.nick);
-        continue;
-      }
-      if (i == ui::kBack || !page.answer.next || i != Page::count(&page) - 2) return;
-      cursor = page.answer.next;
-      break;
+      if (api().id_item(uint32_t(i), &item)) ui::notice(nick, page.games ? item.game : item.nick);
     }
+    cursor = page.answer.next;
   }
 }
 
 // ---------------- one person
 struct Person {
-  char nick[24], state[16], status[16], avatar[145], game[49];
+  char nick[24], state[16], status[16], avatar[145], doing[64];
+  const char *actions[8];
+  int count;
 };
-
-void portrait(const Person &p) {
-  const ArcSys &s = ui::system();
-  const auto &look = ui::look();
-  const bool drawn = strlen(p.avatar) == 144;
-  const int seed = strlen(p.avatar) == 1 ? p.avatar[0] - '0' : 0, scale = look.compact ? 3 : 7;
-  while (!ui::closing()) {
-    s.core->next_frame();
-    if ((ui::navigation() & (ARC_BTN_A | ARC_BTN_B)) || ui::touch().tap) return;
-    ui::frame(p.nick);
-    for (int y = 0; y < 12; y++) {
-      for (int x = 0; x < 12; x++) {
-        int color = 1;
-        if (drawn) {
-          const char c = p.avatar[y * 12 + x];
-          color = c <= '9' ? c - '0' : c - 'a' + 10;
-        } else if (x && x < 11 && y && y < 11 && (((x < 6 ? x : 11 - x) + 1) * 13 + (y + 1) * 7 + seed * 3) % 11 < 6) {
-          color = 8 + seed;
-        }
-        if (look.mono) color = color >= 6 ? 7 : 0;
-        s.gfx->fill_rect((look.w - 12 * scale) / 2 + x * scale, look.bar_h + y * scale, scale, scale, uint32_t(color));
-      }
-    }
-    char line[80], fitted[80];
-    snprintf(line, sizeof line, "%s %s", label(p.status), p.game);
-    s.text->use(s.text->font(look.small));
-    s.text->draw(ui::fit(line, look.w - 4, fitted, sizeof fitted), look.w / 2, look.h - look.small->h - 1, look.fg,
-                ARC_ALIGN_CENTER);
-    s.text->use(s.text->font(look.font));
-    s.gfx->end_frame();
-  }
-}
 
 // What can be done with this person, by how they are connected to the player.
 int actionsFor(const char *state, const char *out[8]) {
@@ -155,17 +155,27 @@ bool profile(const char *who) {
   snprintf(p.state, sizeof p.state, "%s", item.state);
   snprintf(p.status, sizeof p.status, "%s", item.status);
   snprintf(p.avatar, sizeof p.avatar, "%s", item.avatar);
-  snprintf(p.game, sizeof p.game, "%s", item.game);
-  portrait(p);
-  const char *actions[8], *labels[8];
-  const int n = actionsFor(p.state, actions);
+  doing(item, p.doing, sizeof p.doing);
+  p.count = actionsFor(p.state, p.actions);
+  ui::List list{tr("Profile", "Профіль"), &p, [](void *ctx) { return static_cast<Person *>(ctx)->count; },
+                [](void *ctx, int i, ui::Row &r) {
+                  r.label = label(static_cast<Person *>(ctx)->actions[i]), r.more = true;
+                }};
+  list.card = [](void *ctx, ui::Card &c) {
+    const Person &who = *static_cast<Person *>(ctx);
+    c.title = who.nick, c.line1 = who.doing, c.art = 24;
+    c.tone1 = presence(who.status) == 11 ? ui::kGood : ui::kPlain;
+  };
+  list.art = [](void *ctx, int i, int x, int y, int size) {
+    const Person &who = *static_cast<Person *>(ctx);
+    if (i < 0) ui::avatar(who.avatar, who.nick, x, y, size);
+  };
+  list.art_size = 0;
   int selected = 0;
   while (!ui::closing()) {
-    for (int i = 0; i < n; i++) labels[i] = label(actions[i]);
-    const int i = ui::choose(p.nick, labels, n, selected);
+    const int i = ui::list(list, selected);
     if (i == ui::kBack) return false;
-    selected = i;
-    const char *action = actions[i];
+    const char *action = p.actions[i];
     char value[145] = "";
     if (!strcmp(action, "chat")) {
       api().launch_with("chat", p.nick);
@@ -204,24 +214,24 @@ void run() {
   uint64_t cursor = 0;
   int selected = 0;
   while (!ui::closing()) {
-    const char *before[] = {tr("My profile", "Мій профіль"), tr("Find by nick", "Пошук за ніком")};
-    Page page = {{}, before, 2, false};
+    const char *after[] = {tr("Find by nick", "Пошук за ніком"), tr("My profile", "Мій профіль")};
+    Page page = {{}, after, 2, false};
     if (!ask(page.answer, "contacts", "", "", cursor)) return;
-    const int i = ui::list({title(), &page, Page::count, Page::row}, selected);
+    const int i = page.show(title(), selected);
     char nick[24] = "";
     ArcIdItem item;
-    if (i == 0) {
-      if (profile("")) return;
-    } else if (i == 1) {
+    if (i == ui::kBack) {
+      if (!cursor) return;
+      cursor = 0, selected = 0;  // from a later page: the first one
+    } else if (i == page.more()) {
+      cursor = page.answer.next, selected = 0;
+    } else if (i == page.rest()) {
       if (ui::keyboard(title(), tr("Nick", "Нік"), nick, 21) && *nick && profile(nick)) return;
-    } else if (i != ui::kBack && api().id_item(uint32_t(i - 2), &item)) {
+    } else if (i > page.rest()) {
+      if (profile("")) return;
+    } else if (api().id_item(uint32_t(i), &item)) {
       snprintf(nick, sizeof nick, "%s", item.nick);
       if (profile(nick)) return;
-    } else if (i != ui::kBack && page.answer.next && i == Page::count(&page) - 2) {
-      cursor = page.answer.next, selected = 2;
-    } else {
-      if (!cursor) return;
-      cursor = 0, selected = 0;  // "Back" from a later page: the first one
     }
   }
 }

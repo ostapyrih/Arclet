@@ -61,9 +61,9 @@ void tiles() {
     if (ui::navigation() & ARC_BTN_B) return;
     ui::frame("Tiles");
     const int size = L.compact ? 24 : 40, y = L.bar_h + 4;
-    ui::tile("tiny-dungeon", "Tiny Dungeon", nullptr, true, 4, y, size, false);
-    ui::tile("microcity", "MicroCity", icon, true, 8 + size, y, size, true);
-    ui::tile("ardubreakout", "ArduBreakout", nullptr, false, 12 + 2 * size, y, size, false);
+    ui::tile("tiny-dungeon", "Tiny Dungeon", nullptr, true, 4, y, size);
+    ui::tile("microcity", "MicroCity", icon, true, 8 + size, y, size);
+    ui::tile("ardubreakout", "ArduBreakout", nullptr, false, 12 + 2 * size, y, size);
     S->gfx->end_frame();
   }
 }

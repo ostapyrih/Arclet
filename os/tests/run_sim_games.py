@@ -113,15 +113,14 @@ r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "c
 ok = "store installed ardubreakout" in r.stdout
 print(f"{'ok  ' if ok else 'FAIL'} store app installs a game")
 fails += not ok
-# The compact catalog shows two cards. Page to the incompatible third game,
-# inspect it, return to the first, then select and install the second.
-open(script, "w").write("70 RIGHT\n72 -\n80 A\n82 -\n90 B\n92 -\n100 LEFT\n102 -\n"
-                        "110 DOWN\n112 -\n120 A\n122 -\n130 A\n132 -\n")
+# Inspect the third game, which does not fit this console, then install the second.
+open(script, "w").write("70 DOWN\n72 -\n80 DOWN\n82 -\n90 A\n92 -\n100 B\n102 -\n"
+                        "110 UP\n112 -\n120 A\n122 -\n130 A\n132 -\n")
 r = subprocess.run([os.path.join(ROOT, "build", "sim", "store"), "--display", "mono", "--lang", "uk",
                     "--frames", "210", "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
                    env=dict(env, ARCLET_SIM_LANG="1"))
 ok = r.returncode == 0 and "store installed snake" in r.stdout and "store install racer-s3" not in r.stdout
-print(f"{'ok  ' if ok else 'FAIL'} compact Store paging and installation")
+print(f"{'ok  ' if ok else 'FAIL'} compact Store: a game that does not fit, then another")
 fails += not ok
 # Controller requests an actual second payload; closing releases the browser page.
 open(script, "w").write("70 RIGHT\n72 -\n150 A\n152 -\n180 A\n182 -\n")
@@ -151,10 +150,10 @@ result = subprocess.run([os.path.join(ROOT, "build", "sim", "launcher"), "--disp
 ok = result.returncode == 0 and "[store] launcher timed out waiting for the catalog" in result.stdout
 print(f"{'ok  ' if ok else 'FAIL'} launcher times out when the Store catalog stalls")
 fails += not ok
-# Pick Ukrainian at first run, then open Settings; the launcher comes back to their card.
+# First run: Ukrainian, the network it has, the time zone, no account. Then open Settings; the launcher comes back to their card.
 script = os.path.join(tmp, "launcher_input.txt")
-first = "20 RIGHT\n22 -\n30 A\n32 -\n"
-to_settings = "50 RIGHT\n52 -\n56 RIGHT\n58 -\n62 RIGHT\n64 -\n70 A\n72 -\n"
+first_run = "".join(f"{20 + 8*i} {key}\n{22 + 8*i} -\n" for i, key in enumerate(
+    "DOWN A A A DOWN A RIGHT RIGHT RIGHT A - A".split()))
 for display in ("color", "mono"):
     def launcher(keys, frames, saves=tmp, **more):
         open(script, "w").write(keys)
@@ -162,14 +161,14 @@ for display in ("color", "mono"):
                                "--saves", saves, "--input", script], capture_output=True, text=True, timeout=60, cwd=ROOT,
                               env=dict(env, **more))
 
-    r = launcher(first + to_settings + "90 A\n92 -\n", 110)
-    ok = (all(x in r.stdout for x in ("setting lang = 1", "setting lang_set = 1"))
+    r = launcher(first_run, 130)
+    ok = (all(x in r.stdout for x in ("setting lang = 1", "setting tz = 328", "setting tz_set = 1", "setting lang_set = 1"))
           and r.stdout.count("[launcher] start settings") == 2)
     print(f"{'ok  ' if ok else 'FAIL'} launcher ({display})")
     fails += not ok
 
     # Settings do not start: Wi-Fi, the update and another try are still there.
-    keys = "RIGHT RIGHT RIGHT A A".split() + ["-"] * 8 + "UP A A".split()         # Wi-Fi: search, then Back
+    keys = "RIGHT RIGHT RIGHT A A".split() + ["-"] * 8 + ["B"]  # Wi-Fi: search, then back
     broken = "".join(f"{10 + 8*i} {key}\n{12 + 8*i} -\n" for i, key in enumerate(keys))
     r = launcher(broken, 110, ARCLET_SIM_LANG="0", ARCLET_SIM_BROKEN="settings")
     keys = "RIGHT RIGHT RIGHT A DOWN A".split() + ["-"] * 7 + ["A"]

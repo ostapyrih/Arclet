@@ -24,7 +24,7 @@ inline const ArcSys *g_sys;
 class SimHost : public LauncherHost {
  public:
   std::vector<std::pair<ArcManifest, uint32_t>> games;
-  std::map<std::string, int> s{{"lang", 0}, {"lang_set", 0}, {"volume", 7}, {"bright", 3}, {"theme", 0}};
+  std::map<std::string, int> s{{"lang", 0}, {"lang_set", 0}, {"tz", zones::kUtc}, {"tz_set", 0}, {"volume", 7}, {"bright", 3}, {"theme", 0}};
   std::string last, msg, saved = getenv("ARCLET_SIM_SAVED") ? getenv("ARCLET_SIM_SAVED") : "ardubreakout";
 
   SimHost() {
@@ -263,6 +263,8 @@ class SimHost : public LauncherHost {
     printf("[launcher] update install %s\n", u.version.c_str());
   }
   int gameCount() override { return int(games.size()); }
+  uint32_t library_revision = 0;
+  uint32_t gamesRevision() override { return library_revision; }
   GameEntry game(int i) override {
     const ArcManifest &m = games[size_t(i)].first;
     GameEntry e;
@@ -284,11 +286,13 @@ class SimHost : public LauncherHost {
     for (size_t i = 0; i < games.size(); i++)
       if (id == games[i].first.id) games.erase(games.begin() + long(i));
     printf("[launcher] delete game %s\n", id.c_str());
+    ++library_revision;
     return true;
   }
   bool deleteSaves(const std::string &id) override {
     printf("[launcher] delete saves of %s\n", id.c_str());
     if (id == saved) saved.clear();
+    ++library_revision;
     return true;
   }
   std::string message() override { return msg; }
@@ -311,7 +315,7 @@ class SimHost : public LauncherHost {
     return true;
   }
   void factoryReset() override {
-    s = {{"lang", 0}, {"lang_set", 0}, {"volume", 7}, {"bright", 3}, {"theme", 0}};
+    s = {{"lang", 0}, {"lang_set", 0}, {"tz", zones::kUtc}, {"tz_set", 0}, {"volume", 7}, {"bright", 3}, {"theme", 0}};
     last.clear();
     printf("[launcher] factory reset\n");
   }

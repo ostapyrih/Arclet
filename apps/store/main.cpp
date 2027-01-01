@@ -18,13 +18,6 @@ const ArcSystemApi &api() { return ui::api(); }
 
 const char *kStore() { return tr("Store", "Магазин"); }
 
-const char *stateText(const ArcStoreGame &g) {
-  if (g.missing[0]) return tr("Unavailable", "Недоступно");
-  if (g.state == ARC_GAME_INSTALLED) return tr("Installed", "Встановлено");
-  if (g.state == ARC_GAME_UPDATE) return tr("Update", "Оновити");
-  return tr("Install", "Встановити");
-}
-
 // The catalog's 16x16 RGB332 icon. False = none, or not a whole one.
 bool decodeIcon(const char *base64, uint8_t out[256]) {
   if (!base64 || !*base64) return false;
@@ -50,9 +43,9 @@ bool decodeIcon(const char *base64, uint8_t out[256]) {
   return n == 256;
 }
 
-void tile(const ArcStoreGame &g, int x, int y, int size, bool selected) {
+void tile(const ArcStoreGame &g, int x, int y, int size) {
   uint8_t icon[256];
-  ui::tile(g.id, g.title, decodeIcon(g.icon_base64, icon) ? icon : nullptr, !*g.missing, x, y, size, selected);
+  ui::tile(g.id, g.title, decodeIcon(g.icon_base64, icon) ? icon : nullptr, !*g.missing, x, y, size);
 }
 
 bool findGame(const char *id, ArcStoreGame &out) {
@@ -117,18 +110,11 @@ bool installScreen(const char *id, const char *title) {
       return false;
     }
     if (result == Result::Progress)
-      ui::working(tr("Installing", "Встановлюю"), title, st.progress, tr("B: Back", "B: Назад"));
+      ui::working(tr("Installing", "Встановлюю"), title, st.progress, ui::hints(nullptr));
     else
-      ui::working(kStore(), tr("Waiting to download...\nB: Back", "Чекаю на завантаження...\nB: Назад"), -1);
+      ui::working(kStore(), tr("Waiting to download...", "Чекаю на завантаження..."), -1, ui::hints(nullptr));
   }
   return false;
-}
-
-bool needWifi() {
-  const char *actions[] = {"Wi-Fi", tr("Back", "Назад")};
-  if (ui::dialog(kStore(), tr("Connect to Wi-Fi", "Підключи Wi-Fi"), actions, 2) != 0) return false;
-  ui::wifi();
-  return online();
 }
 
 bool gameDetail(const char *id, ArcStoreGame &g) {
@@ -149,139 +135,102 @@ bool gameDetail(const char *id, ArcStoreGame &g) {
   return false;
 }
 
-// ---- one game: tile, details, description, then Install / Update / Play / Back.
+// ---- one game
+struct Detail {
+  enum { GET, PLAY, ABOUT };
+  const char *id;
+  ArcStoreGame game;
+  bool there;
+  uint32_t checked;
+  int actions[3], count;
+} detail;
+
+int detailCount(void *) {
+  const uint32_t now = sys().core->millis();
+  ArcStoreGame &g = detail.game;
+  if (now - detail.checked >= 250) {
+    detail.checked = now;
+    const int status = online() ? api().store_detail_status(&g) : -1;
+    detail.there = status == 1 || (status == -2 && findGame(detail.id, g));
+  }
+  detail.count = 0;
+  if (!detail.there) return 0;
+  if (!*g.missing && g.state != ARC_GAME_INSTALLED) detail.actions[detail.count++] = Detail::GET;
+  if (!*g.missing && g.state != ARC_GAME_GET) detail.actions[detail.count++] = Detail::PLAY;
+  if (*g.description) detail.actions[detail.count++] = Detail::ABOUT;
+  return detail.count;
+}
+
+void detailRow(void *, int i, ui::Row &r) {
+  r.more = true;
+  switch (detail.actions[i]) {
+    case Detail::GET:
+      r.label = detail.game.state == ARC_GAME_UPDATE ? tr("Update", "Оновити") : tr("Install", "Встановити");
+      break;
+    case Detail::PLAY: r.label = tr("Play", "Грати"); break;
+    case Detail::ABOUT: r.label = tr("Description", "Опис"); break;
+  }
+}
+
+void detailCard(void *, ui::Card &c) {
+  const ArcStoreGame &g = detail.game;
+  if (!detail.there) return;
+  char size[16];
+  c.title = g.title, c.art = 32;
+  snprintf(c.text[0], sizeof c.text[0], "%s / %s", g.version, ui::sizeText(g.size, size, sizeof size));
+  c.line1 = c.text[0];
+  if (*g.missing) {
+    snprintf(c.text[1], sizeof c.text[1], "%s: %s", tr("Needs", "Потрібно"), g.missing);
+    c.line2 = c.text[1], c.tone2 = ui::kWarn;
+    if (ui::look().compact) c.line1 = c.line2;
+  } else {
+    snprintf(c.text[1], sizeof c.text[1], "%s%s%s", g.author, *g.author && *g.license ? " / " : "", g.license);
+    c.line2 = c.text[1];
+  }
+}
+
 void gameScreen(const char *id) {
-  enum { GET, PLAY, BACK };
-  int sel = 0;
-  ArcStoreGame g;
-  if (!gameDetail(id, g)) return;
-  uint32_t checked = sys().core->millis();
-  while (!ui::closing()) {
-    sys().core->next_frame();
-    if (sys().core->millis() - checked >= 250) {
-      checked = sys().core->millis();
-      if (!online()) return;
-      const int detail = api().store_detail_status(&g);
-      if (detail == -2 && !findGame(id, g)) return;
-      if (detail != 1 && detail != -2) return;
-    }
-    int acts[3], n = 0;
-    const char *names[3];
-    if (!g.missing[0] && g.state != ARC_GAME_INSTALLED)
-      acts[n] = GET, names[n++] = g.state == ARC_GAME_UPDATE ? tr("Update", "Оновити") : tr("Install", "Встановити");
-    if (!g.missing[0] && g.state != ARC_GAME_GET) acts[n] = PLAY, names[n++] = tr("Play", "Грати");
-    acts[n] = BACK, names[n++] = tr("Back", "Назад");
-    if (sel >= n) sel = n - 1;
-
-    const ui::Look &L = ui::look();
-    const int button = L.font->h + (L.compact ? 5 : 9), ay = L.h - button - 2;
-    // Room for the translated primary action ("Встановити").
-    const int primary = n == 1 ? L.w - 4 : (L.w - 4) / 2;
-    const int rest = n == 1 ? 0 : (L.w - 4 - primary) / (n - 1);
-
-    uint32_t nav = ui::navigation();
-    const ui::Touch &finger = ui::touch();
-    if (finger.on(0, ay - 4, L.w, L.h)) {
-      sel = finger.x < 2 + primary ? 0 : 1 + (finger.x - 2 - primary) / rest;
-      if (sel >= n) sel = n - 1;
-      if (finger.tap) nav |= ARC_BTN_A;
-    }
-    if (nav & (ARC_BTN_UP | ARC_BTN_LEFT)) sel = (sel + n - 1) % n;
-    if (nav & (ARC_BTN_DOWN | ARC_BTN_RIGHT)) sel = (sel + 1) % n;
-    if (nav & ARC_BTN_B) return;
-    if (nav & ARC_BTN_A) {
-      if (acts[sel] == BACK) return;
-      if (acts[sel] == PLAY) {
-        api().launch_after(g.id);
+  if (!gameDetail(id, detail.game)) return;
+  detail.id = id, detail.there = true, detail.checked = sys().core->millis();
+  ui::List list{kStore(), nullptr, detailCount, detailRow, nullptr, nullptr, ""};
+  list.card = detailCard, list.art_size = 0;
+  list.art = [](void *, int i, int x, int y, int size) {
+    if (i < 0 && detail.there) tile(detail.game, x, y, size);
+  };
+  int selected = 0;
+  for (;;) {
+    const int i = ui::list(list, selected);
+    if (i == ui::kBack) return;
+    char title[64];
+    snprintf(title, sizeof title, "%s", detail.game.title);
+    switch (detail.actions[i]) {
+      case Detail::PLAY:
+        api().launch_after(detail.game.id);
         sys().core->exit_to_launcher();
         return;
+      case Detail::ABOUT: {
+        static char text[512];
+        snprintf(text, sizeof text, "%s", detail.game.description);
+        ui::notice(title, text);
+        break;
       }
-      char title[64];
-      snprintf(title, sizeof title, "%s", g.title);
-      // Back or a timeout leaves the job running. Don't start a detail fetch behind it.
-      if (!installScreen(id, title)) return;
-      sel = 0;
-      if (!gameDetail(id, g)) return;
-      continue;
+      case Detail::GET:
+        // Back or a timeout leaves the job running. Don't start a detail fetch behind it.
+        if (!installScreen(id, title) || !gameDetail(id, detail.game)) return;
+        selected = 0;
+        break;
     }
-
-    const ArcSys &s = sys();
-    char buf[200], fitted[200];
-    ui::frame(kStore());
-    const int ts = L.compact ? 28 : 44, tx = L.compact ? 3 : 6, ty = L.bar_h + (L.compact ? 2 : 5);
-    tile(g, tx, ty, ts, false);
-    const int rx = tx + ts + (L.compact ? 5 : 8), rw = L.w - rx - 3;
-    s.text->use(s.text->font(L.font));
-    s.text->draw(ui::fit(g.title, rw, fitted, sizeof fitted), rx, ty, L.fg, ARC_ALIGN_LEFT);
-    s.text->use(s.text->font(L.small));
-    char size[16];
-    snprintf(buf, sizeof buf, "v%s  /  %s", g.version, ui::sizeText(g.size, size, sizeof size));
-    int line = ty + L.font->h + 2;
-    s.text->draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line, L.dim, ARC_ALIGN_LEFT);
-    line += L.small->h + 2;
-    if (*g.missing) snprintf(buf, sizeof buf, "%s: %s", tr("Needs", "Потрібно"), g.missing);
-    else snprintf(buf, sizeof buf, "%s", g.author);
-    s.text->draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line, *g.missing ? L.warn : L.dim, ARC_ALIGN_LEFT);
-    if (!L.compact) {
-      snprintf(buf, sizeof buf, "%s%s%s", g.genre, *g.genre && *g.license ? " / " : "", g.license);
-      s.text->draw(ui::fit(buf, rw, fitted, sizeof fitted), rx, line + L.small->h + 2, L.dim, ARC_ALIGN_LEFT);
-    }
-    s.text->use(s.text->font(L.font));
-    if (!L.compact && *g.description) {
-      const int y = ty + ts + 5;
-      const int step = L.font->h + L.font->line_gap;
-      const int box = (ay - y - 2) / step * step;
-      s.gfx->clip(0, y, L.w, box);
-      s.text->box(g.description, tx, y, L.w - 2 * tx, L.dim, ARC_ALIGN_LEFT);
-      s.gfx->clip(0, 0, 0, 0);
-    }
-    for (int i = 0; i < n; ++i) {
-      const int x = i ? 2 + primary + (i - 1) * rest : 2;
-      const int width = (i ? rest : primary) - 1;
-      if (L.mono && i != sel) ui::outline(x, ay, width, button, 3, 7, 0);
-      else ui::box(x, ay, width, button, 3, i == sel ? L.sel_bg : L.panel);
-      s.text->draw(ui::fit(names[i], width - 2, fitted, sizeof fitted), x + width / 2, ay + (button - L.font->h) / 2,
-                  i == sel ? L.sel_fg : L.fg, ARC_ALIGN_CENTER);
-    }
-    s.gfx->end_frame();
   }
 }
 
-// A row of the catalog: tile, title, state and size.
-void card(const ArcStoreGame &g, int y, int w, int h, bool on) {
-  const ui::Look &L = ui::look();
-  const ArcSys &s = sys();
-  const uint32_t fg = on ? L.sel_fg : L.fg;
-  const uint32_t sub = on ? fg : g.missing[0] ? L.warn : L.dim;
-  const int size = h - 6, x = size + 9;
-  if (on || !L.mono) ui::box(1, y, w - 2, h, 4, on ? L.sel_bg : L.panel);
-  tile(g, 4, y + 3, size, on);
-
-  const int top = y + (h - L.font->h - L.small->h - 2) / 2;
-  char fit[96], bytes[16];
-  s.text->use(s.text->font(L.font));
-  s.text->draw(ui::fit(g.title, w - x - 15, fit, sizeof fit), x, top, fg, ARC_ALIGN_LEFT);
-  s.text->use(s.text->font(L.small));
-  ui::sizeText(g.size, bytes, sizeof bytes);
-  const int sy = top + L.font->h + 2, right = w - 7;
-  s.text->draw(bytes, right, sy, sub, ARC_ALIGN_RIGHT);
-  s.text->draw(ui::fit(stateText(g), right - x - s.text->width(bytes) - 3, fit, sizeof fit), x, sy,
-              !on && g.state == ARC_GAME_UPDATE && !*g.missing ? L.accent : sub, ARC_ALIGN_LEFT);
-  if (on) {
-    const int mid = top + L.font->h / 2;
-    s.gfx->line(right - 3, mid - 3, right, mid, fg);
-    s.gfx->line(right, mid, right - 3, mid + 3, fg);
-  }
-  s.text->use(s.text->font(L.font));
-}
-
-// A finger on a list of cards: drags it, moves the cursor there. A tap is the A button.
-uint32_t pointed(int start, int pitch, int visible, int count, int &top, int &sel) {
-  ui::Touch &finger = ui::touch();
-  finger.scroll(pitch, visible, count, top, sel);
-  const int row = finger.row(start, pitch, visible, top, count);
-  if (row >= 0) sel = row;
-  return row >= 0 && finger.tap ? ARC_BTN_A : 0;
+// ---- rows of the catalog: picture, title, size and what the button will do
+void productRow(const ArcStoreGame &g, ui::Row &r) {
+  r.label = g.title;
+  r.sub = ui::sizeText(g.size, r.text, sizeof r.text);
+  r.badge = true;
+  if (*g.missing) r.value = tr("N/A", "Не для цієї"), r.badge = false, r.tone = ui::kWarn;
+  else if (g.state == ARC_GAME_INSTALLED) r.value = ui::look().compact ? tr("Owned", "Є") : tr("Installed", "Встановлено"), r.tone = ui::kGood;
+  else r.value = g.state == ARC_GAME_UPDATE ? tr("Update", "Оновити") : tr("Get", "Взяти");
 }
 
 // ---- Drivers: what lets this console run more (the 3D driver). A game that needs one
@@ -298,172 +247,128 @@ void driverScreen(const char *id) {
   snprintf(text, sizeof text, "v%s\n%s%s", d.version, *d.missing ? tr("Needs: ", "Потрібно: ") : "",
            *d.missing ? d.missing : d.description);
   const bool get = !*d.missing && d.state != ARC_GAME_INSTALLED;
-  const char *install[] = {d.state == ARC_GAME_UPDATE ? tr("Update", "Оновити") : tr("Install", "Встановити"),
-                           tr("Back", "Назад")};
-  const char *back[] = {tr("Back", "Назад")};
-  if (ui::dialog(title, text, get ? install : back, get ? 2 : 1) == 0 && get) installScreen(id, title);
+  const char *buttons[] = {tr("Back", "Назад"), d.state == ARC_GAME_UPDATE ? tr("Update", "Оновити") : tr("Install", "Встановити")};
+  if (ui::dialog(title, text, buttons, 1 + get, get) == 1) installScreen(id, title);
 }
 
 void drivers() {
-  const ui::Look &L = ui::look();
-  const ArcSys &s = sys();
-  int sel = 0, top = 0;
-  while (!ui::closing()) {
-    s.core->next_frame();
-    ArcStoreStatus st{};
-    api().store_status(&st);
-    const int count = int(st.drivers) + 1;  // the drivers, Back
-    const int start = L.bar_h + 1 + L.small->h + 3;
-    const int rows = (L.h - start) / (L.compact ? 22 : 33);
-    const int visible = rows > 0 ? rows : 1, pitch = (L.h - start) / visible;
-    uint32_t nav = ui::navigation();
-    if (nav & ARC_BTN_B) return;
-    if (sel >= count) sel = 0;
-    nav |= pointed(start, pitch, visible, count, top, sel);
-    if (nav & ARC_BTN_UP) sel = (sel + count - 1) % count;
-    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % count;
-    if (nav & ARC_BTN_A) {
-      if (sel == count - 1) return;
-      ArcStoreGame d;
-      if (api().store_driver(uint32_t(sel), &d)) {
-        char id[32];
-        snprintf(id, sizeof id, "%s", d.id);
-        driverScreen(id);
-      }
-      continue;
-    }
-    if (sel < top) top = sel;
-    if (sel >= top + visible) top = sel - visible + 1;
-    char fit[160];
-    ui::frame(tr("Drivers", "Драйвери"));
-    s.text->use(s.text->font(L.small));
-    const char *note = st.drivers ? tr("Games that need one install it too", "Гра, якій потрібен драйвер, встановить його сама")
-                                  : tr("No drivers for this console", "Для цієї консолі драйверів немає");
-    s.text->draw(ui::fit(note, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
-    s.text->use(s.text->font(L.font));
-    for (int i = top; i < count && i < top + visible; ++i) {
-      const int y = start + (i - top) * pitch, height = pitch - (L.compact ? 1 : 3);
-      ArcStoreGame d;
-      if (i < count - 1) {
-        if (api().store_driver(uint32_t(i), &d)) card(d, y, L.w, height, sel == i);
-      } else {
-        if (sel == i) ui::box(1, y, L.w - 2, height, 4, L.sel_bg);
-        s.text->draw(tr("Back", "Назад"), L.w / 2, y + (height - L.font->h) / 2, sel == i ? L.sel_fg : L.dim, ARC_ALIGN_CENTER);
-      }
-    }
-    s.gfx->end_frame();
+  ui::List list{tr("Drivers", "Драйвери"), nullptr,
+                [](void *) {
+                  ArcStoreStatus st{};
+                  api().store_status(&st);
+                  return int(st.drivers);
+                },
+                [](void *, int i, ui::Row &r) {
+                  ArcStoreGame d;
+                  if (api().store_driver(uint32_t(i), &d)) productRow(d, r);
+                },
+                nullptr, nullptr, tr("None for this console", "Для цієї консолі немає"), tr("details", "деталі")};
+  list.tall = true;
+  list.art = [](void *, int i, int x, int y, int size) {
+    ArcStoreGame d;
+    if (api().store_driver(uint32_t(i), &d)) tile(d, x, y, size);
+  };
+  int selected = 0;
+  for (;;) {
+    const int i = ui::list(list, selected);
+    if (i == ui::kBack) return;
+    ArcStoreGame d;
+    if (!api().store_driver(uint32_t(i), &d)) continue;
+    char id[32];
+    snprintf(id, sizeof id, "%s", d.id);
+    driverScreen(id);
   }
 }
 
-// A snapshot owns every string until the next store_status call: only visible games are
-// read, each frame.
-void catalog() {
-  const ui::Look &L = ui::look();
-  const ArcSys &s = sys();
-  int sel = 0, top = 0;
+// ---- the catalog, a page at a time; LEFT and RIGHT turn the page
+struct Catalog {
   ArcStoreStatus st{};
-  bool refresh = true;
-  uint32_t page = 1, pages = 1, last = 0;
-  while (!ui::closing()) {
-    s.core->next_frame();
-    uint32_t nav = ui::navigation();
-    if (nav & ARC_BTN_B) return;
-    if (refresh || st.state == ARC_STORE_LOADING || s.core->millis() - last >= 500) {
+  uint32_t page = 1, pages = 1;
+  int selected = 0;
+  bool online = false;
+  char title[48] = "", message[160] = "";
+
+  enum { WIFI, DRIVERS, REFRESH };
+  int extra(int row) const { return !online ? WIFI : row - int(st.count) ? REFRESH : DRIVERS; }
+
+  // A snapshot owns every string until the next store_status call: only visible games are
+  // read, each frame.
+  int update() {
+    api().store_status(&st);
+    if (bool(st.online) != online) {
+      online = st.online;
+      api().store_page(online ? 1 : 0);  // without a network nothing is kept or shown
+      selected = 0;
       api().store_status(&st);
-      if (!st.online) {
-        api().store_page(0);
-        if (!needWifi()) return;
-        api().store_page(1);
-        sel = top = 0;
-        continue;
-      }
-      uint32_t loaded = 0;
-      api().store_page_info(&loaded, &pages);
-      if (loaded && loaded != page && st.state == ARC_STORE_READY) sel = top = 0;
-      if (loaded) page = loaded;
-      last = s.core->millis();
-      refresh = false;
     }
-    const int games = int(st.count);
+    *message = 0;
+    snprintf(title, sizeof title, "%s", kStore());
+    if (!online) {
+      snprintf(message, sizeof message, "%s", tr("Connect to Wi-Fi to see the games.", "Підключи Wi-Fi, щоб побачити ігри."));
+      return 1;
+    }
+    uint32_t loaded = 0;
+    api().store_page_info(&loaded, &pages);
+    if (loaded && loaded != page && st.state == ARC_STORE_READY) selected = 0;
+    if (loaded) page = loaded;
+    if (pages > 1) snprintf(title, sizeof title, "%s  %u/%u", kStore(), unsigned(page), unsigned(pages));
     const bool loading = st.state == ARC_STORE_LOADING;
-    const int count = games + 2 * int(!loading) + 1;  // the games, Refresh, Drivers, Back
-    char msg[160] = {};
-    if (loading) snprintf(msg, sizeof msg, "%s", tr("Loading...", "Завантажую..."));
-    else if (st.error && *st.error) snprintf(msg, sizeof msg, "%s", st.error);
-    else if (st.state == ARC_STORE_FAILED) snprintf(msg, sizeof msg, "%s", tr("Store unavailable", "Магазин недоступний"));
-    else if (!games) snprintf(msg, sizeof msg, "%s", tr("No games yet", "Ігор поки немає"));
+    if (loading) snprintf(message, sizeof message, "%s", tr("Loading...", "Завантажую..."));
+    else if (st.error && *st.error) snprintf(message, sizeof message, "%s", st.error);
+    else if (st.state == ARC_STORE_FAILED) snprintf(message, sizeof message, "%s", tr("Store unavailable", "Магазин недоступний"));
+    else if (!st.count) snprintf(message, sizeof message, "%s", tr("No games yet", "Ігор поки немає"));
+    return int(st.count) + (loading ? 0 : 2);
+  }
+  static int count(void *p) { return static_cast<Catalog *>(p)->update(); }
+  static void row(void *p, int i, ui::Row &r) {
+    const Catalog &c = *static_cast<Catalog *>(p);
+    ArcStoreGame g;
+    if (c.online && i < int(c.st.count)) {
+      if (api().store_game(uint32_t(i), &g)) productRow(g, r);
+      return;
+    }
+    const int what = c.extra(i);
+    r.more = true;
+    r.label = what == WIFI ? "Wi-Fi" : what == DRIVERS ? tr("Drivers", "Драйвери") : tr("Refresh", "Оновити список");
+  }
+  static void art(void *p, int i, int x, int y, int size) {
+    const Catalog &c = *static_cast<Catalog *>(p);
+    ArcStoreGame g;
+    if (c.online && i < int(c.st.count)) {
+      if (api().store_game(uint32_t(i), &g)) tile(g, x, y, size);
+      return;
+    }
+    static const uint8_t icons[] = {ui::kWifi, ui::kSettings, ui::kStore};
+    ui::icon(icons[c.extra(i)], x + 2, y + 3, 1, ui::look().dim);
+  }
+  static void turn(void *p, int direction) {
+    const Catalog &c = *static_cast<Catalog *>(p);
+    const uint32_t to = c.page + uint32_t(direction);
+    if (c.online && c.st.state != ARC_STORE_LOADING && to >= 1 && to <= c.pages) api().store_page(to);
+  }
+} shelf;
 
-    const int start = L.bar_h + 1 + (*msg ? L.small->h + 3 : 0);
-    const int rows = (L.h - start) / (L.compact ? 22 : 33);
-    const int visible = rows > 0 ? rows : 1;
-    const int pitch = (L.h - start) / visible;
-    if (sel >= count) sel = 0;
-    nav |= pointed(start, pitch, visible, count, top, sel);
-    if (const int turn = ui::touch().columns(L.w / 3)) nav |= turn > 0 ? ARC_BTN_RIGHT : ARC_BTN_LEFT;
-    if (nav & ARC_BTN_UP) sel = (sel + count - 1) % count;
-    if (nav & ARC_BTN_DOWN) sel = (sel + 1) % count;
-    if (!loading && ((nav & ARC_BTN_LEFT && page > 1) || (nav & ARC_BTN_RIGHT && page < pages))) {
-      api().store_page(nav & ARC_BTN_LEFT ? page - 1 : page + 1);
-      refresh = true;
+void catalog() {
+  ui::List list{shelf.title, &shelf, Catalog::count, Catalog::row, nullptr,
+                [](void *p) -> const char * { return static_cast<Catalog *>(p)->message; }, "", tr("details", "деталі")};
+  list.tall = true, list.art = Catalog::art, list.turn = Catalog::turn;
+  for (;;) {
+    const int i = ui::list(list, shelf.selected);
+    if (i == ui::kBack) return;
+    ArcStoreGame g;
+    if (shelf.online && i < int(shelf.st.count)) {
+      if (!api().store_game(uint32_t(i), &g)) continue;
+      char id[32];
+      snprintf(id, sizeof id, "%s", g.id);
+      gameScreen(id);
+      api().store_detail("");
       continue;
     }
-    if (!loading && pages <= 1) {
-      if (nav & ARC_BTN_LEFT) sel = sel < visible ? 0 : sel - visible;
-      if (nav & ARC_BTN_RIGHT) sel = sel + visible < count ? sel + visible : count - 1;
+    switch (shelf.extra(i)) {
+      case Catalog::WIFI: ui::wifi(); break;
+      case Catalog::DRIVERS: drivers(); break;
+      case Catalog::REFRESH: shelf.selected = 0, api().store_refresh(); break;
     }
-    if (nav & ARC_BTN_A) {
-      if (sel == count - 1) return;
-      if (sel == games) {
-        sel = top = 0;
-        api().store_refresh();
-      } else if (sel == games + 1) {
-        drivers();
-      } else {
-        ArcStoreGame g;
-        if (api().store_game(uint32_t(sel), &g)) {
-          char id[32];
-          snprintf(id, sizeof id, "%s", g.id);
-          gameScreen(id);
-          api().store_detail("");
-        }
-      }
-      refresh = true;
-      continue;
-    }
-    if (top + visible > count) top = count > visible ? count - visible : 0;
-    if (sel < top) top = sel;
-    if (sel >= top + visible) top = sel - visible + 1;
-
-    char title[48], fit[160];
-    snprintf(title, sizeof title, "%s  %u/%u", kStore(), unsigned(page), unsigned(pages ? pages : 1));
-    ui::frame(sel < games ? title : kStore());
-    if (*msg) {
-      s.text->use(s.text->font(L.small));
-      s.text->draw(ui::fit(msg, L.w - 6, fit, sizeof fit), 3, L.bar_h + 1, L.dim, ARC_ALIGN_LEFT);
-      s.text->use(s.text->font(L.font));
-    }
-    const int width = L.w - (visible < count ? 4 : 0);
-    for (int i = top; i < count && i < top + visible; ++i) {
-      const int y = start + (i - top) * pitch;
-      const int height = pitch - (L.compact ? 1 : 3);
-      if (i < games) {
-        ArcStoreGame g;
-        if (api().store_game(uint32_t(i), &g)) card(g, y, width, height, sel == i);
-      } else {
-        if (sel == i) ui::box(1, y, width - 2, height, 4, L.sel_bg);
-        const char *label = i == count - 1 ? tr("Back", "Назад")
-                            : i == games ? tr("Refresh", "Оновити список") : tr("Drivers", "Драйвери");
-        s.text->draw(ui::fit(label, width - 8, fit, sizeof fit), width / 2, y + (height - L.font->h) / 2,
-                    sel == i ? L.sel_fg : L.dim, ARC_ALIGN_CENTER);
-      }
-    }
-    if (visible < count) {
-      const int track = L.h - start - 2;
-      int thumb = track * visible / count;
-      if (thumb < 4) thumb = 4;
-      s.gfx->fill_rect(L.w - 3, start + top * (track - thumb) / (count - visible), 2, thumb, L.accent);
-    }
-    s.gfx->end_frame();
   }
 }
 
@@ -476,8 +381,6 @@ extern "C" int game_main(const ArcSys *sys) {
     sys->core->log("store: not running as a system app\n");
     return -1;
   }
-  if (!store::online() && !store::needWifi()) return 0;
-  ui::api().store_page(1);
   store::catalog();
   ui::api().store_page(0);
   return 0;

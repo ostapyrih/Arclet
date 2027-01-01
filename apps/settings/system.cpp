@@ -10,7 +10,7 @@ Rows rows;
 char line[600];
 
 // ---------------- gamepad: the state line follows the radio live
-enum { PAIR, STOP, FORGET, BACK, CHECK, INSTALL, WIFI };
+enum { PAIR, STOP, FORGET, CHECK, INSTALL, NOTES, WIFI };
 ArcPadStatus pad;
 
 int padCount(void *) {
@@ -18,31 +18,30 @@ int padCount(void *) {
   rows.clear();
   rows.add(pad.pairing ? STOP : PAIR);
   if (pad.paired) rows.add(FORGET);
-  rows.add(BACK);
   return rows.count;
 }
 
 void actionRow(void *, int i, ui::Row &r) {
+  r.more = true;
   switch (rows.at(i)) {
     case PAIR: r.label = tr("Pair a gamepad", "Підключити геймпад"); break;
     case STOP: r.label = tr("Stop searching", "Зупинити пошук"); break;
     case FORGET: r.label = tr("Forget gamepad", "Забути геймпад"); break;
     case CHECK: r.label = tr("Check again", "Перевірити ще раз"); break;
-    case INSTALL: r.label = tr("Install", "Встановити"); break;
+    case INSTALL: r.label = tr("Install update", "Встановити"); break;
+    case NOTES: r.label = tr("Release notes", "Що нового"); break;
     case WIFI: r.label = "Wi-Fi"; break;
-    case BACK: r.label = kBackLabel(); break;
   }
 }
 
-const char *padMessage(void *) {
-  if (pad.connected) {
-    snprintf(line, sizeof line, tr("Connected: %s", "Підключено: %s"), *pad.name ? pad.name : tr("Gamepad", "Геймпад"));
-    return line;
-  }
-  if (pad.connecting) return tr("Connecting...", "Підключаюсь...");
-  if (pad.pairing) return tr("Looking for a gamepad...\nHold its pair button.", "Шукаю геймпад...\nЗатисни на ньому парування.");
-  return pad.paired ? tr("Turn on the paired gamepad.", "Увімкни підключений раніше геймпад.")
-                    : tr("No gamepad is paired.", "Геймпад не підключено.");
+void padCard(void *, ui::Card &c) {
+  c.icon = ui::kGames;
+  c.title = pad.connected && *pad.name ? pad.name : tr("Gamepad", "Геймпад");
+  c.tone1 = pad.connected ? ui::kGood : ui::kAccent;
+  if (pad.connected) c.line1 = tr("Connected", "Підключено");
+  else if (pad.connecting) c.line1 = tr("Connecting...", "Підключаюсь...");
+  else if (pad.pairing) c.line1 = tr("Hold its pair button", "Затисни парування");
+  else c.line1 = pad.paired ? tr("Turn it on", "Увімкни його") : tr("Not paired", "Не підключено"), c.tone1 = ui::kPlain;
 }
 
 // ---------------- system update
@@ -58,33 +57,26 @@ int updateCount(void *) {
   if (!online) rows.add(WIFI);
   else if (update.state == ARC_UPDATE_AVAILABLE) rows.add(INSTALL);
   else if (update.state != ARC_UPDATE_CHECKING) rows.add(CHECK);
-  rows.add(BACK);
+  if (update.state == ARC_UPDATE_AVAILABLE && *update.changes) rows.add(NOTES);
   return rows.count;
 }
 
-const char *updateMessage(void *) {
-  size_t n = size_t(snprintf(line, sizeof line, "%s %s\n", tr("System", "Система"), update.current));
-  if (n >= sizeof line) return line;
-  char *rest = line + n;
-  const size_t room = sizeof line - n;
-  if (!online && update.state != ARC_UPDATE_AVAILABLE) {
-    snprintf(rest, room, "%s", tr("Connect to Wi-Fi first.", "Спершу підключись до Wi-Fi."));
-    return line;
-  }
+void updateCard(void *, ui::Card &c) {
+  const char *version = update.current;
+  c.icon = ui::kUpdate;
+  c.line2 = online ? tr("Wi-Fi connected", "Wi-Fi підключено") : tr("Connect to Wi-Fi", "Підключи Wi-Fi");
+  c.tone2 = online ? ui::kGood : ui::kWarn;
   switch (update.state) {
-    case ARC_UPDATE_CHECKING: snprintf(rest, room, "%s", tr("Checking for updates...", "Шукаю оновлення...")); break;
-    case ARC_UPDATE_NONE: snprintf(rest, room, "%s", tr("The system is up to date.", "Система оновлена.")); break;
-    case ARC_UPDATE_AVAILABLE: {  // the mono screen has no room for the changes and the buttons
-      const bool changes = *update.changes && !ui::look().compact;
-      snprintf(rest, room, tr("Version %s is available.%s%s", "Доступна версія %s.%s%s"), update.version,
-               changes ? "\n" : "", changes ? update.changes : "");
-      break;
-    }
-    case ARC_UPDATE_FAILED:
-      snprintf(rest, room, "%s: %s", tr("Update failed", "Оновлення не вдалося"), update.error);
-      break;
+    case ARC_UPDATE_CHECKING: c.title = tr("Checking...", "Перевіряю..."); break;
+    case ARC_UPDATE_NONE: c.title = tr("Up to date", "Усе оновлено"); break;
+    case ARC_UPDATE_AVAILABLE: c.title = tr("Update ready", "Є оновлення"), version = update.version; break;
+    case ARC_UPDATE_FAILED: c.title = tr("Update failed", "Не вдалося"); break;
+    default: c.title = "Arclet OS";
   }
-  return line;
+  snprintf(c.text[0], sizeof c.text[0], "%s %s", version == update.version ? tr("New version", "Нова версія") : tr("Version", "Версія"),
+           version);
+  c.line1 = update.state == ARC_UPDATE_FAILED ? update.error : c.text[0];
+  if (ui::look().compact && !online) c.line1 = c.line2;
 }
 
 // A progress bar until the console restarts, or the download fails. HOME leaves the app;
@@ -107,7 +99,7 @@ void install() {
 }
 
 // ---------------- about: every line can be reached, so a 128x64 display scrolls through it
-enum { NAME, VERSION, DEVELOPER, BOARD, CHIP, FLASH, CARD, RAM, PSRAM, LICENSE, ABOUT_BACK };
+enum { NAME, VERSION, DEVELOPER, BOARD, CHIP, FLASH, CARD, RAM, PSRAM, LICENSE, ABOUT_ROWS };
 ArcSystemInfo info;
 ArcDevMode dev;
 
@@ -117,7 +109,7 @@ int aboutCount(void *) {
   api().system_info(&info);
   api().dev_mode(&dev);
   rows.clear();
-  for (int tag = NAME; tag <= ABOUT_BACK; tag++)
+  for (int tag = NAME; tag < ABOUT_ROWS; tag++)
     if ((tag != CARD || info.card_total) && (tag != DEVELOPER || dev.on) && (tag != PSRAM || info.psram_total)) rows.add(tag);
   return rows.count;
 }
@@ -125,12 +117,12 @@ int aboutCount(void *) {
 void aboutRow(void *, int i, ui::Row &r) {
   r.value = r.text;
   switch (rows.at(i)) {
-    case NAME: r.label = tr("Name", "Ім’я"), r.value = info.name; break;
+    case NAME: r.label = tr("Name", "Ім’я"), r.value = info.name, r.more = true; break;
     case VERSION:
       r.label = tr("System", "Система"), r.value = info.version;
       if (presses >= 2) snprintf(r.text, sizeof r.text, tr("%d more", "ще %d"), 5 - presses), r.value = r.text;
       break;
-    case DEVELOPER: r.label = tr("Developer", "Для розробників"), r.value = ">"; break;
+    case DEVELOPER: r.label = tr("Developer", "Для розробників"), r.value = nullptr, r.more = true; break;
     case BOARD: r.label = tr("Board", "Плата"), r.value = info.board; break;
     case CHIP: r.label = tr("Chip", "Чип"), r.value = info.chip; break;
     case FLASH:
@@ -142,7 +134,6 @@ void aboutRow(void *, int i, ui::Row &r) {
     case RAM: r.label = tr("Free int. RAM", "Вільна SRAM"), ui::sizeText(info.ram_free, r.text, sizeof r.text); break;
     case PSRAM: r.label = tr("Free PSRAM", "Вільна PSRAM"), ui::sizeText(info.psram_free, r.text, sizeof r.text); break;
     case LICENSE: r.label = tr("Open source: GPL-3.0", "Вільне ПЗ: GPL-3.0"), r.value = nullptr; break;
-    case ABOUT_BACK: r.label = kBackLabel(), r.value = nullptr; break;
   }
 }
 
@@ -156,17 +147,11 @@ void enableDeveloper() {
   ui::notice(devTitle(), tr("Developer mode is on. Connect USB to Studio.", "Режим увімкнено. Підключай USB до Studio."));
 }
 
-enum { DEV_OFF, DEV_BACK };
 int devCount(void *) {
   api().dev_mode(&dev);
-  rows.clear();
-  if (dev.on && !dev.fixed) rows.add(DEV_OFF);
-  rows.add(DEV_BACK);
-  return rows.count;
+  return dev.on && !dev.fixed;
 }
-void devRow(void *, int i, ui::Row &r) {
-  r.label = rows.at(i) == DEV_OFF ? tr("Turn it off", "Вимкнути режим") : kBackLabel();
-}
+void devRow(void *, int, ui::Row &r) { r.label = tr("Turn it off", "Вимкнути режим"), r.more = true; }
 const char *devMessage(void *) {
   char size[24];
   ui::sizeText(dev.bytes, size, sizeof size);
@@ -179,7 +164,7 @@ void developerScreen() {
   int selected = 0;
   for (;;) {
     const int choice = ui::list({devTitle(), nullptr, devCount, devRow, nullptr, devMessage}, selected);
-    if (choice == ui::kBack || rows.at(choice) != DEV_OFF) return;
+    if (choice == ui::kBack) return;
     snprintf(line, sizeof line, tr("Erase games: %u, drivers: %u and their saves?", "Стерти ігор: %u, драйверів: %u та їхні збереження?"),
              unsigned(dev.games), unsigned(dev.drivers));
     if (!ui::confirm(devTitle(), line)) continue;
@@ -233,7 +218,7 @@ void gamepadScreen() {
   const char *title = tr("Gamepad", "Геймпад");
   int selected = 0;
   for (;;) {
-    const int choice = ui::list({title, nullptr, padCount, actionRow, nullptr, padMessage}, selected);
+    const int choice = ui::list({title, nullptr, padCount, actionRow, nullptr, nullptr, "", nullptr, padCard}, selected);
     if (choice == ui::kBack) return;
     switch (rows.at(choice)) {
       case PAIR: api().pad_command(ARC_PAD_PAIR); break;
@@ -243,7 +228,6 @@ void gamepadScreen() {
                                   "Забути геймпад?\nЙого треба буде підключити знову.")))
           api().pad_command(ARC_PAD_FORGET);
         break;
-      case BACK: return;
     }
   }
 }
@@ -253,13 +237,18 @@ void updateScreen() {
   updateCount(nullptr);
   if (online && update.state != ARC_UPDATE_AVAILABLE && update.state != ARC_UPDATE_CHECKING) api().update_check();
   for (;;) {
-    const int choice = ui::list({updateTitle(), nullptr, updateCount, actionRow, nullptr, updateMessage}, selected);
+    const int choice = ui::list({updateTitle(), nullptr, updateCount, actionRow, nullptr, nullptr, "", nullptr, updateCard}, selected);
     if (choice == ui::kBack) return;
     switch (rows.at(choice)) {
       case CHECK: api().update_check(); break;
       case INSTALL: install(); break;
+      case NOTES: {
+        char notes[512];  // the next status takes the kernel's copy away
+        snprintf(notes, sizeof notes, "%s", update.changes);
+        ui::notice(tr("Release notes", "Що нового"), notes);
+        break;
+      }
       case WIFI: ui::wifi(); break;
-      case BACK: return;
     }
   }
 }
@@ -270,7 +259,7 @@ void aboutScreen() {
   presses = 0;
   for (;;) {
     const int choice = ui::list({tr("About", "Про систему"), nullptr, aboutCount, aboutRow}, selected);
-    if (choice == ui::kBack || rows.at(choice) == ABOUT_BACK) return;
+    if (choice == ui::kBack) return;
     const int tag = rows.at(choice);
     presses = tag == VERSION && !dev.on ? presses + 1 : 0;
     if (presses >= 5) presses = 0, enableDeveloper();

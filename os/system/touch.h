@@ -1,5 +1,5 @@
 // A finger on the touch panel, as the system's screens see it: taps and drags, once per
-// frame. The launcher and arc::ui each keep one; system apps get arc::ui's (ui::touch()).
+// frame. arc::ui keeps one for every system screen (ui::touch()).
 // Part of the ABI between the firmware and system apps (ui_api.h): only append.
 #pragma once
 #include <stdint.h>

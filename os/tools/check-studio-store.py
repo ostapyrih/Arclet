@@ -125,7 +125,7 @@ def check(console, out, names):
     console.wait("[net] connected to")
     console.wait("stage=sntp_ready", "[net] time from Arclet Network")
     time.sleep(3)
-    console.press("A", 3)  # the language of a new console
+    console.press("AAADA", 3)  # a new console: language, Wi-Fi, time zone, no Arclet ID
     console.shot(out, "home")
     console.press("RA", 3)
     console.shot(out, "get-store")
@@ -162,8 +162,9 @@ def check(console, out, names):
 def check_uploads(console, out, revision, names):
     packages = {name: published(revision, name, "esp32") for name in names}
     console.wait("[studio] ready ")
+    console.wait("[net] connected to")
     time.sleep(3)
-    console.press("A", 3)  # the language of a new console
+    console.press("AAADA", 3)  # a new console: language, Wi-Fi, time zone, no Arclet ID
     for name, data in packages.items():
         console.send(f"T{len(data)}\n")
         for offset in range(0, len(data), 256):

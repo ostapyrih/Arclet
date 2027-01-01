@@ -209,8 +209,16 @@ struct PlayerHost : SimHost {
     return true;
   }
   // ARCLET_SIM_ICONS: every game has a picture.
-  std::vector<uint8_t> gameIcon(const std::string &) override {
-    if (!getenv("ARCLET_SIM_ICONS")) return {};
+  // ARCLET_SIM_ICONS=<folder>: the 256 bytes in <folder>/<id> instead.
+  std::vector<uint8_t> gameIcon(const std::string &id) override {
+    const char *icons = getenv("ARCLET_SIM_ICONS");
+    if (!icons) return {};
+    std::vector<uint8_t> own(256);
+    if (FILE *f = fopen((std::string(icons) + "/" + id).c_str(), "rb")) {
+      const bool whole = fread(own.data(), 1, own.size(), f) == own.size();
+      fclose(f);
+      if (whole) return own;
+    }
     std::vector<uint8_t> icon(256);
     for (int i = 0; i < 256; i++) icon[size_t(i)] = i % 16 < 8 ? 0xFC : i / 16 < 8 ? 0x03 : 0;
     return icon;

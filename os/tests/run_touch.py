@@ -53,13 +53,20 @@ check("a drag, a value by its arrows, back up", said[2:],
 s = ui().tap(*row(4)).wait(6).snap().tap(20, 112).tap(50, 112).tap(230, 225).tap(290, 225)
 check("password by finger", run(s.tap(*BACK), "keyboard")[0][2:], ["chose 4", "password 1 'q'", "done, closing 0"])
 
-# Games: open a row, Play; drag the list by three rows.
+# Games: a tap on a cover opens it, then Play; drag the covers by one row.
 many = library(*[(f"Game {chr(65 + i)} of many", []) for i in range(30)])
 games = lambda: Script("games", "[launcher] ")  # noqa: E731
-check("a game, Play", run(games().snap().tap(*row(1, 240)).wait(6).snap().tap(80, 145), "game", ARCLET_SIM_GAMES=many)[0],
+COVER = 76  # from one to the next
+
+
+def cover(column, line):
+    return 46 + column * COVER, 66 + line * COVER
+
+
+check("a game, Play", run(games().snap().tap(*cover(1, 0)).wait(6).snap().tap(80, 145), "game", ARCLET_SIM_GAMES=many)[0],
       ["next: game-1"])
-s = games().drag(240, 180, 240, 180 - 3 * ROW).wait(20).snap().tap(*row(0, 240)).wait(6).tap(80, 145)
-check("the list follows the finger", run(s, "games-drag", ARCLET_SIM_GAMES=many)[0], ["next: game-3"])
+s = games().drag(240, 180, 240, 180 - COVER - 8).wait(30).snap().tap(*cover(2, 1)).wait(6).tap(80, 145)
+check("the covers follow the finger", run(s, "games-drag", ARCLET_SIM_GAMES=many)[0], ["next: game-10"])
 
 check("no touch panel: a finger does nothing", run(ui().tap(*row(2)).tap(*BACK).press("B"), "none", touch=False)[0][2:],
       ["done, closing 0"])

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "system/covers.h"
 #include "system/ui.h"
 
 namespace games {
@@ -143,53 +144,155 @@ bool gamePage(int index) {
   }
 }
 
-// ---------------- the library: a list, next to the cover of the chosen game
-char heading[32];
-
-int count(void *selected) {
-  library.refresh();
-  const int sel = *static_cast<int *>(selected);
-  library.need(sel > 5 ? sel - 5 : 0, sel + 6);  // whatever part of the list is in sight
-  snprintf(heading, sizeof heading, library.count ? "%s  %d/%d" : "%s", gamesTitle(), sel + 1, library.count);
-  return library.count;
-}
-
-void row(void *, int i, ui::Row &r) {
-  ArcGame g;
-  if (!api().game(uint32_t(i), &g)) return;  // not while a long jump still loads
-  r.label = g.title;
-  if (*g.missing) r.value = "!", r.tone = ui::kWarn;
-}
-
-void cover(void *, int selected) {
+// ---------------- the library: covers, the chosen one grows
+// Its name, and what there is to know about it.
+void caption(const ArcGame &g, int y, uint32_t frame) {
   const ui::Look &look = ui::look();
-  const int x = look.pad, y = look.bar_h + 4, w = 57, h = look.h - look.foot_h - 4 - y;
-  ArcGame g;
-  ui::outline(x, y, w, h, 1, look.accent, look.panel);
-  if (!api().game(uint32_t(selected), &g)) return;
-  gameTile(uint32_t(selected), g, x + 4, y + 4, 48);
-  char fitted[kTitle];
+  const bool lacks = *g.missing != 0;
+  char line[kTitle], fitted[kTitle];
+  if (look.compact) {
+    ui::runningText(g.title, 2, y, look.w - 4, look.fg, frame);
+    return;
+  }
+  char size[24];
+  if (lacks) snprintf(line, sizeof line, "%s: %s", tr("Needs", "Потрібно"), g.missing);
+  else snprintf(line, sizeof line, "%s%s%s", g.author, *g.author ? " / " : "", ui::sizeText(g.size, size, sizeof size));
+  ui::runningText(g.title, look.pad, y, look.w - 2 * look.pad, look.fg, frame);
   const auto &draw = *sys().text;
   draw.use(draw.font(look.small));
-  ui::fit(g.title, w - 6, fitted, sizeof fitted);
+  ui::fit(line, look.w - 2 * look.pad, fitted, sizeof fitted);
   draw.use(draw.font(look.font));
-  ui::small(fitted, x + w / 2, y + h - 22, look.fg, ARC_ALIGN_CENTER);
-  draw.use(draw.font(look.small));
-  ui::fit(*g.missing ? g.missing : tr("Ready", "Готова"), w - 6, fitted, sizeof fitted);
-  draw.use(draw.font(look.font));
-  ui::small(fitted, x + w / 2, y + h - 11, *g.missing ? look.warn : look.good, ARC_ALIGN_CENTER);
+  ui::small(fitted, look.w / 2, y + look.font->h + 1, lacks ? look.warn : look.dim, ARC_ALIGN_CENTER);
 }
 
-void run() {
-  int selected = 0;
-  count(&selected);
-  ui::List list{heading, &selected, count, row, nullptr, nullptr, tr("No games", "Немає ігор"), tr("details", "деталі")};
-  for (;;) {
-    const bool panel = library.count > 0;
-    list.left = panel ? ui::look().pad + 61 : 0, list.side = panel ? cover : nullptr;
-    const int i = ui::list(list, selected);
-    if (i == ui::kBack || gamePage(i)) return;
-    count(&selected);
+int heading(char *out, size_t size, int selected) {
+  return snprintf(out, size, library.count ? "%s  %d/%d" : "%s", gamesTitle(), selected + 1, library.count);
+}
+
+void emptyLibrary() {
+  ui::frame(gamesTitle());
+  sys().text->box(tr("No games yet.\nThe Store has some.", "Ігор ще немає.\nВони є в Магазині."), ui::look().pad,
+                  ui::look().h / 2 - ui::look().font->h, ui::look().w - 2 * ui::look().pad, ui::look().dim, ARC_ALIGN_CENTER);
+  ui::footer(ui::hints(nullptr));
+  sys().gfx->end_frame();
+}
+
+void cover(void *, int i, int x, int y, int size) {
+  ArcGame g;
+  if (api().game(uint32_t(i), &g)) gameTile(uint32_t(i), g, x, y, size);  // not while a long jump still loads
+}
+
+// A row of covers on a small screen.
+void shelf() {
+  const ui::Look &look = ui::look();
+  static ui::Shelf row;
+  int sel = 0;
+  char title[48];
+  while (!ui::closing()) {
+    sys().core->next_frame();
+    library.refresh();
+    const int n = library.count, middle = look.bar_h + ui::Shelf::big() / 2;
+    uint32_t nav = ui::navigation();
+    if (nav & ARC_BTN_B) return;
+    if (!n) { emptyLibrary(); continue; }
+    if (sel >= n) sel = n - 1;
+    const int step = row.move(nav, middle);
+    if (step && sel + step >= 0 && sel + step < n) sel += step;
+    else if (step) sel = step < 0 ? (sel ? 0 : n - 1) : (sel < n - 1 ? n - 1 : 0);
+    library.need(sel > 4 ? sel - 4 : 0, sel + 5);
+    if (nav & ARC_BTN_A) {
+      if (gamePage(sel)) return;
+      continue;
+    }
+    heading(title, sizeof title, sel);
+    ui::frame(title);
+    row.draw(sel, n, middle, nullptr, cover);
+    ArcGame g;
+    if (api().game(uint32_t(sel), &g)) caption(g, middle + ui::Shelf::big() / 2, row.still);
+    ui::footer(ui::hints(tr("details", "деталі")));
+    sys().gfx->end_frame();
+  }
+}
+
+// Two rows of four where there is room; the rest scrolls.
+void grid() {
+  const ui::Look &look = ui::look();
+  constexpr int kCols = 4, kRows = 2, kTile = 32, kGrown = 40, kPitch = 38, kCaption = 20;
+  const int x0 = (look.w - (kCols * kPitch - (kPitch - kTile))) / 2, y0 = look.bar_h + 3;
+  const int end = ui::bottom() - kCaption;  // of the covers
+  int sel = 0, last = -1;
+  float scroll = 0, grown = 0, shrunk = 0;  // in rows; 0..1 of the chosen cover and of the one before
+  uint32_t still = 0;
+  char title[48];
+  while (!ui::closing()) {
+    sys().core->next_frame();
+    library.refresh();
+    const int n = library.count, was = sel;
+    uint32_t nav = ui::navigation();
+    if (nav & ARC_BTN_B) return;
+    if (!n) { emptyLibrary(); continue; }
+    if (sel >= n) sel = n - 1;
+    ui::Touch &finger = ui::touch();
+    // The view follows the cursor's row, so a drag moves both.
+    const int rows = (n - 1) / kCols + 1;
+    int first = sel / kCols >= kRows ? sel / kCols - kRows + 1 : 0, row = sel / kCols;
+    if (finger.scroll(kPitch, kRows, rows, first, row)) {
+      sel = (first + kRows - 1) * kCols + sel % kCols;
+      if (sel >= n) sel = n - 1;
+    }
+    const int under = finger.row(y0, kPitch, kRows, int(scroll + 0.5f), rows), column = (finger.x - x0 + 3) / kPitch;
+    if (finger.tap && under >= 0 && finger.x >= x0 - 3 && column < kCols && under * kCols + column < n) {
+      sel = under * kCols + column;
+      nav |= ARC_BTN_A;
+    }
+    if (nav & ARC_BTN_RIGHT) sel = (sel + 1) % n;
+    if (nav & ARC_BTN_LEFT) sel = (sel + n - 1) % n;
+    if (nav & ARC_BTN_DOWN) sel = sel / kCols < rows - 1 ? (sel + kCols < n ? sel + kCols : n - 1) : sel % kCols;
+    if (nav & ARC_BTN_UP) {
+      sel = sel >= kCols ? sel - kCols : (rows - 1) * kCols + sel % kCols;
+      if (sel >= n) sel = n - 1;
+    }
+    if (nav & ARC_BTN_A) {
+      library.need(sel, sel + 1);
+      if (gamePage(sel)) return;
+      continue;
+    }
+    if (sel != was) last = was, shrunk = grown, grown = 0, still = 0;
+    row = sel / kCols;
+    scroll = ui::approach(scroll, float(row >= kRows ? row - kRows + 1 : 0), 0.2f);
+    grown = ui::approach(grown, 1, 0.25f), shrunk = ui::approach(shrunk, 0, 0.25f), still++;
+    const int from = int(scroll) * kCols;
+    library.need(from, from + kCols * (kRows + 1));
+
+    heading(title, sizeof title, sel);
+    ui::frame(title);
+    sys().gfx->clip(0, look.bar_h, look.w, end - look.bar_h);
+    const auto place = [&](int i, float growth) {
+      const int side = kTile + int(float(kGrown - kTile) * growth + 0.5f);
+      int x = x0 + i % kCols * kPitch - (side - kTile) / 2;
+      int y = y0 + int((float(i / kCols) - scroll) * kPitch + 0.5f) - (side - kTile) / 2;
+      if (growth > 0) {  // a large one stays whole at the edges
+        if (x < 3) x = 3;
+        if (x + side > look.w - 4) x = look.w - 4 - side;
+        if (float(i / kCols) >= scroll - 0.5f && y < look.bar_h + 3) y = look.bar_h + 3;
+        if (i == sel && y + side > end - 2) y = end - 2 - side;
+      }
+      if (i == sel) ui::coverRing(x, y, side);
+      cover(nullptr, i, x, y, side);
+    };
+    for (int i = from; i < from + kCols * (kRows + 1) && i < n; i++)
+      if (i != sel && i != last) place(i, 0);
+    if (last >= from && last < n && last != sel) place(last, shrunk);
+    place(sel, grown);
+    sys().gfx->clip(0, 0, 0, 0);
+    if (rows > kRows) {
+      const int track = end - look.bar_h, thumb = track * kRows / rows > 4 ? track * kRows / rows : 4;
+      ui::box(look.w - 2, look.bar_h + int(scroll * float(track - thumb) / float(rows - kRows)), 2, thumb, 0, look.accent);
+    }
+    ArcGame g;
+    if (api().game(uint32_t(sel), &g)) caption(g, end + 1, still);
+    ui::footer(ui::hints(tr("details", "деталі")));
+    sys().gfx->end_frame();
   }
 }
 
@@ -199,6 +302,7 @@ void run() {
 extern "C" int game_main(const ArcSys *sys) {
   if (!arc::ui::begin(sys)) return -1;
   if (arc::ui::api().hdr.size < sizeof(ArcSystemApi)) return -1;
-  games::run();
+  if (arc::ui::look().compact) games::shelf();
+  else games::grid();
   return 0;
 }

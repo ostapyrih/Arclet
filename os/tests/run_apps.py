@@ -44,25 +44,28 @@ few = library(("Short", []), ("A game with quite a long title", []), ("Tetris", 
 for display in ("color", "mono"):
     # ---------------- Games
     for lang in ("en", "uk"):
-        s = open_("games").snap().press("DOWN").snap().press("A").snap().press("B DOWN A").snap().press("A").snap()
+        s = open_("games").snap().press("RIGHT").snap().press("A").snap().press("B RIGHT A").snap().press("A").snap()
         check(f"{display}: a game without its buttons does not start ({lang})",
               run(s, "games", display, lang=lang, ARCLET_SIM_GAMES=few)[0], [])
     check(f"{display}: Play starts the game",
-          run(open_("games").press("DOWN A A"), "play", display, ARCLET_SIM_GAMES=few)[0], ["next: game-1"])
+          run(open_("games").press("RIGHT A A"), "play", display, ARCLET_SIM_GAMES=few)[0], ["next: game-1"])
     s = open_("games").press("A").snap().press("DOWN A").snap().press("RIGHT A").wait(10).snap().press("A").snap().press("RIGHT A")
     said, pictures = run(s.wait(5).snap().press("A A"), "erase", display, ARCLET_SIM_GAMES=few, ARCLET_SIM_SAVED="game-0")
     check(f"{display}: erase saves, delete, play the next one", said,
           ["delete saves of game-0", "delete game game-0", "next: game-1"])
-    s = open_("games").press("UP").wait(4).snap().press("A A")
+    s = open_("games").press("LEFT").wait(4).snap().press("A A")
     check(f"{display}: the end of a long library", run(s, "many", display, ARCLET_SIM_GAMES=many)[0], ["next: game-29"])
-    s = open_("games").press("DOWN " * 17 + "UP UP").snap().press("A A")
+    s = open_("games").press("RIGHT " * 17 + "LEFT LEFT").snap().press("A A")
     check(f"{display}: and its middle", run(s, "middle", display, ARCLET_SIM_GAMES=many)[0], ["next: game-15"])
     look = lambda name, **env: run(open_("games").snap().press("A").snap(), name, display, ARCLET_SIM_GAMES=few, **env)[1]
     plain, icons = look("plain"), look("icons", ARCLET_SIM_ICONS="1")
     badged = look("java-badge", ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="game-0")
     assert badged[1] != icons[1]
-    if display == "color":  # a small screen has room for names only
-        assert plain[0] != icons[0] and plain[1] != icons[1] and badged[0] != icons[0]
+    assert plain[0] != icons[0] and badged[0] != icons[0]
+    if display == "color":  # four in a row, UP and DOWN between the rows
+        assert plain[1] != icons[1]
+        s = open_("games").press("DOWN DOWN RIGHT UP").snap().press("A A")
+        check("color: rows of covers", run(s, "rows", display, ARCLET_SIM_GAMES=many)[0], ["next: game-5"])
     assert look("no-java-badge", ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="nonexistent") == icons
     run(open_("games").snap().press("A B"), "none", display)
 

@@ -59,7 +59,7 @@ def switch(console, out, on, cards):
     console.wait("[launcher] start settings", timeout=30)
     console.wait("loaded in", timeout=60)
     time.sleep(3)
-    console.press("UUUA", .5)
+    console.press("UUA", .5)
     time.sleep(1)
     console.shot(out, f"about-{'off' if on else 'on'}")
     console.press("DAAAAA" if on else "DDAA", .5)
@@ -72,8 +72,9 @@ def switch(console, out, on, cards):
 def check(console, out, game, system, key):
     ident = "dev.online-clock"
     console.wait("[dev] off")
-    time.sleep(15)
-    console.press("A", 3)
+    console.wait("[net] connected to")
+    time.sleep(3)
+    console.press("AAADA", 3)  # a new console: language, Wi-Fi, time zone, no Arclet ID
     console.shot(out, "home")
     console.send("T100\n")
     time.sleep(3)

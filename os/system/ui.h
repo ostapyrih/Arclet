@@ -39,7 +39,7 @@ const Look &look();
 // 12x10 pictures, see icons.cpp.
 enum Icon : uint8_t {
   kNoIcon, kPlay, kGames, kStore, kId, kFriends, kChat, kSettings, kPlayer, kWifi, kVolume, kSun, kTheme, kLanguage,
-  kClock, kUpdate, kStorage, kCard, kInfo, kReset, kIcons
+  kClock, kUpdate, kStorage, kCard, kInfo, kReset, kAward, kPen, kIcons
 };
 constexpr int kIconW = 12, kIconH = 10;
 enum Tone : uint8_t { kPlain, kGood, kAccent, kWarn };

@@ -99,7 +99,7 @@ void install() {
 }
 
 // ---------------- about: every line can be reached, so a 128x64 display scrolls through it
-enum { NAME, VERSION, DEVELOPER, BOARD, CHIP, FLASH, CARD, RAM, PSRAM, LICENSE, ABOUT_ROWS };
+enum { NAME, VERSION, DEVELOPER, BOARD, CHIP, RAM, PSRAM, LICENSE, RESET, ABOUT_ROWS };
 ArcSystemInfo info;
 ArcDevMode dev;
 
@@ -110,7 +110,7 @@ int aboutCount(void *) {
   api().dev_mode(&dev);
   rows.clear();
   for (int tag = NAME; tag < ABOUT_ROWS; tag++)
-    if ((tag != CARD || info.card_total) && (tag != DEVELOPER || dev.on) && (tag != PSRAM || info.psram_total)) rows.add(tag);
+    if ((tag != DEVELOPER || dev.on) && (tag != PSRAM || info.psram_total)) rows.add(tag);
   return rows.count;
 }
 
@@ -125,15 +125,10 @@ void aboutRow(void *, int i, ui::Row &r) {
     case DEVELOPER: r.label = tr("Developer", "Для розробників"), r.value = nullptr, r.more = true; break;
     case BOARD: r.label = tr("Board", "Плата"), r.value = info.board; break;
     case CHIP: r.label = tr("Chip", "Чип"), r.value = info.chip; break;
-    case FLASH:
-      r.label = "Flash";
-      if (info.flash_total) usedText(info.flash_used, info.flash_total, r.text, sizeof r.text);
-      else r.value = info.storage_pending ? "..." : "-";
-      break;
-    case CARD: r.label = "SD", usedText(info.card_used, info.card_total, r.text, sizeof r.text); break;
     case RAM: r.label = tr("Free int. RAM", "Вільна SRAM"), ui::sizeText(info.ram_free, r.text, sizeof r.text); break;
     case PSRAM: r.label = tr("Free PSRAM", "Вільна PSRAM"), ui::sizeText(info.psram_free, r.text, sizeof r.text); break;
     case LICENSE: r.label = tr("Open source: GPL-3.0", "Вільне ПЗ: GPL-3.0"), r.value = nullptr; break;
+    case RESET: r.label = tr("Factory reset", "Скинути все"), r.value = nullptr, r.more = true; break;
   }
 }
 
@@ -212,6 +207,14 @@ void rename() {
   }
 }
 
+bool reset() {
+  const char *title = tr("Factory reset", "Скинути все");
+  if (!ui::confirm(title, tr("Reset all settings\nand delete saves?", "Скинути налаштування\nі стерти збереження?")))
+    return false;
+  ui::working(title, tr("One moment...", "Зачекай..."), -1);
+  return api().factory_reset() != 0;
+}
+
 }  // namespace
 
 void gamepadScreen() {
@@ -253,18 +256,18 @@ void updateScreen() {
   }
 }
 
-void aboutScreen() {
-  api().storage_measure();
+bool aboutScreen() {
   int selected = 0;
   presses = 0;
   for (;;) {
     const int choice = ui::list({tr("About", "Про систему"), nullptr, aboutCount, aboutRow}, selected);
-    if (choice == ui::kBack) return;
+    if (choice == ui::kBack) return false;
     const int tag = rows.at(choice);
     presses = tag == VERSION && !dev.on ? presses + 1 : 0;
     if (presses >= 5) presses = 0, enableDeveloper();
     if (tag == NAME) rename();
     if (tag == DEVELOPER) developerScreen();
+    if (tag == RESET && reset()) return true;
   }
 }
 

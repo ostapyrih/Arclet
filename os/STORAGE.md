@@ -1,12 +1,15 @@
 # Arclet storage
 
-Settings → Storage shows the space used on Flash and SD. Choose Games, Apps
-(including the Java ME runtime) or Saves, then an item to move or delete.
+Settings → Storage shows the console's memory and the SD card as two tanks with
+what fills them: games, apps (including the Java ME runtime), saves, and in grey
+everything else. Open a kind of files to move or delete one of them.
 Removing a package keeps its saves. Games and apps are shared. Saves shows
 only the current player's files, including those for uninstalled games.
 Built-ins are part of the firmware and cannot be moved.
 
-Defaults selects Flash or SD independently for each category. Existing files
+The Store puts a new package on the SD card while it has room, else in Flash.
+**New files** there, shown with a card, chooses where new saves go, and where
+games sent from the website go (or that the console asks). Existing files
 stay where they are on update. Moves require a mounted destination, space for
 the copy and 8 KiB of headroom. The console compares the files before removing
 the source. Keep power connected during transfers. If both copies exist, check

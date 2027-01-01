@@ -1,8 +1,10 @@
-// Players (spec 6.5): who plays, their names and achievements, deleting a profile.
+// Players (spec 6.5): who plays, a shelf of faces. The active player has a page of their own:
+// achievements, Arclet ID, the name, deleting the profile.
 #include <stdio.h>
 #include <string.h>
 
 #include "system/ask.h"
+#include "system/covers.h"
 
 namespace players {
 namespace {
@@ -12,47 +14,34 @@ using ui::tr;
 const ArcSystemApi &api() { return ui::api(); }
 const char *title() { return tr("Players", "Гравці"); }
 
-enum { PLAYER = 0, ADD = ARC_PLAYERS_MAX, AWARDS, ACCOUNT, RENAME, ERASE, TAGS };  // PLAYER + slot
 struct {
   ArcPlayers now;
-  uint8_t tags[TAGS];
+  uint8_t slots[ARC_PLAYERS_MAX + 1];  // the last one may be kAdd
   int count;
 } menu;
+constexpr uint8_t kAdd = ARC_PLAYERS_MAX;
 
 bool linked(int slot) { return menu.now.linked >> slot & 1; }
 const char *active() { return menu.now.names[menu.now.active]; }
 
-int count(void *) {
+void load() {
   api().players(&menu.now);
   menu.count = 0;
   for (int i = 0; i < int(ARC_PLAYERS_MAX); i++)
-    if (*menu.now.names[i]) menu.tags[menu.count++] = uint8_t(PLAYER + i);
-  for (int tag = ADD; tag < TAGS; tag++)
-    if (tag != ADD || menu.now.count < ARC_PLAYERS_MAX) menu.tags[menu.count++] = uint8_t(tag);
-  return menu.count;
-}
-
-void row(void *, int i, ui::Row &r) {
-  const int tag = menu.tags[i];
-  r.more = tag >= ADD;
-  switch (tag) {
-    case ADD: r.label = tr("Add player", "Додати гравця"); break;
-    case ACCOUNT: r.label = "Arclet ID"; break;
-    case RENAME: r.label = tr("Rename", "Змінити ім’я"); break;
-    case AWARDS: r.label = tr("Achievements", "Досягнення"); break;
-    case ERASE: r.label = tr("Delete profile", "Видалити профіль"); break;
-    default:
-      r.label = menu.now.names[tag];
-      if (tag == menu.now.active) r.value = tr("Active", "Активний"), r.tone = ui::kGood;
-      else r.value = linked(tag) ? "ID" : tr("Local", "Локальний");
-  }
+    if (*menu.now.names[i]) menu.slots[menu.count++] = uint8_t(i);
+  if (menu.now.count < ARC_PLAYERS_MAX) menu.slots[menu.count++] = kAdd;
 }
 
 void picture(void *, int i, int x, int y, int size) {
-  const int tag = menu.tags[i];
-  static const uint8_t icons[] = {ui::kPlayer, ui::kPlay, ui::kId, ui::kSettings, ui::kReset};
-  if (tag >= ADD) ui::icon(icons[tag - ADD], x, y + 1, 1, ui::look().dim);
-  else ui::avatar("", menu.now.names[tag], x, y, size);
+  const int slot = menu.slots[i];
+  if (slot != kAdd) return ui::face(menu.now.names[slot], x, y, size);
+  const ui::Look &l = ui::look();
+  const auto &gfx = *ui::system().gfx;
+  const int arm = size / 4, thick = size / 12 + 1;
+  if (l.mono) ui::outline(x, y, size, size, 1, l.fg, l.bg);
+  else gfx.fill_rect(x, y, size, size, l.panel);
+  gfx.fill_rect(x + size / 2 - arm, y + (size - thick) / 2, 2 * arm, thick, l.accent);
+  gfx.fill_rect(x + (size - thick) / 2, y + size / 2 - arm, thick, 2 * arm, l.accent);
 }
 
 // True = saved.
@@ -220,35 +209,91 @@ bool erase() {
   return false;
 }
 
-void run() {
-  count(nullptr);
+// ---------------- the active player's page. True: the player is gone.
+bool profile(const ui::Spot &from) {
+  enum { AWARDS, ACCOUNT, NAME, ERASE, ACTIONS };
+  static ui::GamePage view;
+  static ui::Face face;
+  const ui::Action actions[ACTIONS] = {{tr("Awards", "Нагороди"), ui::kAward},
+                                       {"Arclet ID", ui::kId},
+                                       {tr("Rename", "Змінити ім’я"), ui::kPen},
+                                       {tr("Delete profile", "Видалити"), ui::kReset}};
+  face.person = true, face.glow = ui::look().accent;
+  int earned = 0;
+  const int all = int(api().awards_load());
+  ArcAward award;
+  for (int i = 0; i < all; i++) earned += api().award(uint32_t(i), &award) && award.progress >= award.goal;
+  view.begin(from);
   int selected = 0;
-  while (menu.tags[selected] != menu.now.active) ++selected;
-  ui::List list{title(), nullptr, count, row};
-  list.art = picture, list.art_size = 12;
-  for (;;) {
-    const int i = ui::list(list, selected);
-    if (i == ui::kBack) return;
-    switch (const int tag = menu.tags[i]) {
-      case ADD:
-        if (typeName(true)) return;
-        break;
-      case ACCOUNT: return api().launch_with("arclet-id", "");
-      case RENAME:
-        if (linked(menu.now.active)) {
-          ui::notice(active(), tr("This name comes from\nArclet ID.", "Це ім’я\nз Arclet ID."));
-        } else {
-          typeName(false);
-        }
-        break;
-      case AWARDS: awardsScreen(); break;
-      case ERASE:
-        if (erase()) return;
-        break;
-      default:
-        api().player_select(uint32_t(tag));
-        return;  // to the home screen of this player
+  while (!ui::closing()) {
+    ui::system().core->next_frame();
+    load();
+    snprintf(face.title, sizeof face.title, "%s", active());
+    const bool signedIn = linked(menu.now.active);
+    snprintf(face.line[0], sizeof face.line[0], "%s", signedIn ? "Arclet ID" : tr("On this console", "Лише на консолі"));
+    face.tone[0] = signedIn ? ui::kGood : ui::kPlain;
+    snprintf(face.line[1], sizeof face.line[1], tr("Achievements: %d", "Досягнень: %d"), earned);
+    uint32_t nav = ui::navigation();
+    if (nav & ARC_BTN_B) return false;
+    view.move(nav, ACTIONS, selected);
+    if (!(nav & ARC_BTN_A)) {
+      view.draw(tr("Player", "Гравець"), face, actions, ACTIONS, selected);
+      continue;
     }
+    switch (selected) {
+      case AWARDS: awardsScreen(); break;
+      case ACCOUNT: api().launch_with("arclet-id", ""); return true;
+      case NAME:
+        if (signedIn) ui::notice(active(), tr("This name comes from\nArclet ID.", "Це ім’я\nз Arclet ID."));
+        else typeName(false);
+        break;
+      case ERASE:
+        if (erase()) return true;
+        break;
+    }
+  }
+  return false;
+}
+
+void run() {
+  const ui::Look &l = ui::look();
+  ui::Shelf shelf;
+  load();
+  int selected = 0;
+  while (menu.slots[selected] != menu.now.active) ++selected;
+  shelf.jump(selected);
+  const int big = ui::Shelf::big(), middle = l.bar_h + big / 2 + (l.compact ? 1 : 8);
+  while (!ui::closing()) {
+    ui::system().core->next_frame();
+    load();
+    uint32_t nav = ui::navigation();
+    if (nav & ARC_BTN_B) return;
+    selected += shelf.move(nav, middle);
+    if (selected >= menu.count) selected = menu.count - 1;
+    if (selected < 0) selected = 0;
+    const int slot = menu.slots[selected];
+    if (nav & ARC_BTN_A) {
+      if (slot == kAdd) {
+        if (typeName(true)) return;
+      } else if (slot != menu.now.active) {
+        api().player_select(uint32_t(slot));
+        return;  // to the home screen of this player
+      } else if (profile({(l.w - big) / 2, middle - big / 2, big})) {
+        return;
+      }
+      continue;
+    }
+    ui::frame(title());
+    if (!l.mono) ui::glowLines(l.bar_h, big + 14, slot == menu.now.active ? l.accent : 13);
+    shelf.draw(selected, menu.count, middle, nullptr, picture);
+    const int y = middle + big / 2 + (l.compact ? 0 : 10);
+    const bool now = slot == menu.now.active;
+    ui::system().text->draw(slot == kAdd ? tr("New player", "Новий гравець") : menu.now.names[slot], l.w / 2, y, l.fg, ARC_ALIGN_CENTER);
+    if (!l.compact && slot != kAdd)
+      ui::small(now ? tr("Playing now", "Зараз грає") : linked(slot) ? "Arclet ID" : tr("On this console", "Лише на консолі"), l.w / 2,
+                y + 13, now ? l.good : l.dim, ARC_ALIGN_CENTER);
+    ui::footer(ui::hints(slot == kAdd ? tr("add", "додати") : now ? tr("profile", "профіль") : tr("play", "грати")));
+    ui::system().gfx->end_frame();
   }
 }
 

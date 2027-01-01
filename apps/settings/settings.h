@@ -12,12 +12,11 @@ namespace ui = arc::ui;
 void gamepadScreen();
 void updateScreen();
 void storageScreen();
-void aboutScreen();
+bool aboutScreen();  // true: everything was erased, and the console starts again
 
 inline const ArcSystemApi &api() { return ui::api(); }
 inline const char *tr(const char *en, const char *uk) { return ui::tr(en, uk); }
 
-const char *usedText(uint64_t used, uint64_t total, char *out, size_t n);     // "12/960 KB"
 
 // A list whose rows come and go: add() them in order, ask at() which one was chosen.
 struct Rows {

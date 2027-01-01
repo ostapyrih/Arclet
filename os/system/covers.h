@@ -134,12 +134,19 @@ struct Spot {
   int x, y, size;
 };
 
-// What is known about the game; a copy, as the strings of the API do not last.
+// A player's face in a place of this size: it grows in steps of 12 pixels.
+inline void face(const char *name, int x, int y, int size) {
+  const int side = size / 12 * 12, edge = (size - side) / 2;
+  if (!look().mono) system().gfx->fill_rect(x, y, size, size, look().panel);
+  avatar("", name, x + edge, y + edge, side);
+}
+
+// What is known about the game, or the player; a copy, as the strings of the API do not last.
 struct Face {
   char id[64] = "", title[96] = "", line[3][56] = {"", "", ""};
   uint8_t tone[3] = {kPlain, kPlain, kPlain};
   uint8_t icon[256];
-  bool drawn = false, playable = true;
+  bool drawn = false, playable = true, person = false;
   uint32_t glow = 12;
 
   void picture(const uint8_t *from) {
@@ -147,7 +154,10 @@ struct Face {
     for (int i = 0; from && i < 256; i++) icon[i] = from[i];
     glow = glowOf(from);
   }
-  void cover(int x, int y, int size) const { tile(id, title, drawn ? icon : nullptr, playable, x, y, size); }
+  void cover(int x, int y, int size) const {
+    if (person) face(title, x, y, size);
+    else tile(id, title, drawn ? icon : nullptr, playable, x, y, size);
+  }
 };
 
 struct Action {

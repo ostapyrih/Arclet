@@ -59,7 +59,7 @@ def switch(console, out, on, cards):
     console.wait("[launcher] start settings", timeout=30)
     console.wait("loaded in", timeout=60)
     time.sleep(3)
-    console.press("UUA", .5)
+    console.press("LA", .5)  # the last of six places
     time.sleep(1)
     console.shot(out, f"about-{'off' if on else 'on'}")
     console.press("DAAAAA" if on else "DDAA", .5)

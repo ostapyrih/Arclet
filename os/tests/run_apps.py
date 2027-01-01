@@ -69,21 +69,22 @@ for display in ("color", "mono"):
     assert look("no-java-badge", ARCLET_SIM_ICONS="1", ARCLET_SIM_JAVA_GAME="nonexistent") == icons
     run(open_("games").snap().press("A B"), "none", display)
 
-    # ---------------- Players: rows are the profiles, Add, Achievements, Arclet ID, Rename, Delete
+    # ---------------- Players: a shelf of them and Add; the active one's page has
+    # Achievements, Arclet ID, Rename, Delete
     saves = tempfile.mkdtemp(dir=tmp)
-    s = open_("players").snap().press("DOWN A").type("w")
+    s = open_("players").snap().press("RIGHT A").type("w")
     check(f"{display}: a new player", run(s, "players", display, saves=saves)[0], ["player 2 w"])
-    s = open_("players").press("DOWN " * 5 + "A").type("qq").wait(10).snap().press("UP UP UP UP A")
+    s = open_("players").press("A RIGHT RIGHT A").type("qq").wait(10).snap().press("B RIGHT A")
     check(f"{display}: rename, then choose the other", run(s, "rename", display, saves=saves)[0], ["player 2 w"])
-    s = open_("players").press("DOWN " * 5 + "A").type("w").wait(10).snap().press("A")
+    s = open_("players").press("A RIGHT RIGHT A").type("w").wait(10).snap().press("A")
     check(f"{display}: a name that is taken", run(s, "taken", display, saves=saves)[0], [])
-    s = open_("players").press("UP A").wait(5).snap().press("RIGHT A")
+    s = open_("players").press("A LEFT A").wait(5).snap().press("RIGHT A")
     check(f"{display}: delete a profile", run(s, "delete", display, saves=saves)[0], ["player 1 erased"])
-    s = open_("players").press("DOWN DOWN DOWN A")
+    s = open_("players").press("A RIGHT A")
     check(f"{display}: on to Arclet ID", run(s, "account", display)[0], ["next: arclet-id"])
-    s = open_("players").press("DOWN DOWN A").wait(5).snap().press("A").snap().press("A B B")
+    s = open_("players").press("A A").wait(5).snap().press("A").snap().press("A B B")
     run(s, "awards", display, ARCLET_SIM_AWARDS="1")
-    art = open_("players").press("DOWN DOWN A").wait(6).press("A").wait(10).snap()
+    art = open_("players").press("A A").wait(6).press("A").wait(10).snap()
     art.press("B DOWN A").wait(10).snap().press("B B B")
     said, pics = run(art, "award-art", display, ARCLET_SIM_AWARDS="1", **signed)
     check(f"{display}: ask for at most one native icon per selected award", said,
@@ -92,12 +93,12 @@ for display in ("color", "mono"):
     assert pics[0] != pics[1]
 
     # A profile named by Arclet ID keeps that name until it signs out.
-    s = open_("players").snap().press("DOWN DOWN DOWN DOWN A").wait(5).snap().press("A B")
+    s = open_("players").snap().press("A RIGHT RIGHT A").wait(5).snap().press("A B")
     check(f"{display}: no renaming with Arclet ID", run(s, "linked", display, **signed)[0], [])
-    s = open_("players").press("UP A").wait(30).snap().press("RIGHT A").wait(30)
+    s = open_("players").press("A LEFT A").wait(30).snap().press("RIGHT A").wait(30)
     check(f"{display}: an account is detached first", run(s, "detach", display, **signed)[0],
           ["detach, new owner ''", "player 1 erased"])
-    s = open_("players").press("UP A").wait(30).snap().press("A B")
+    s = open_("players").press("A LEFT A").wait(30).snap().press("A B")
     check(f"{display}: and nothing is erased when it cannot be",
           run(s, "detach-offline", display, ARCLET_SIM_ID="Andrii", ARCLET_SIM_WIFI="off")[0], [])
 

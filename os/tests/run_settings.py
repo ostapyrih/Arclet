@@ -26,22 +26,22 @@ def Script():
 
 DOWN = "DOWN "
 for display in ("color", "mono"):
-    # The colour menu has one more row: the theme.
-    rows = ["wifi", "volume", "brightness", "update", "storage", "language", "zone"] + ["theme"] * (display == "color") + [
-        "gamepad", "about", "reset"]
-
+    # Six places: a row of them on mono, two rows of three on colour; LEFT and RIGHT pass through all.
     def go(row):
-        i = rows.index(row)
-        return Script().press(DOWN * i if i < 8 else "UP " * (len(rows) - i))
+        place, inside = dict(wifi=(0, 0), gamepad=(0, 1), sound=(1, None), storage=(2, None), language=(3, None), zone=(3, 1),
+                             update=(4, None), about=(5, None))[row]
+        script = Script().press("RIGHT " * place if place < 4 else "LEFT " * (6 - place))
+        return script if inside is None else script.press("A " + DOWN * inside)
 
-    s = Script().press("DOWN RIGHT LEFT LEFT DOWN A A LEFT" + " DOWN" * 3).snap().press("RIGHT").wait(6).snap().press("A")
+    s = Script().snap().press("DOWN " * 2 + "UP UP RIGHT A RIGHT LEFT LEFT DOWN A A LEFT")
     if display == "color":
-        s.press("DOWN DOWN LEFT")
-    said, pictures = run(s.press("B"), display, "menu")
+        s.press("DOWN LEFT")
+    s.press("B RIGHT RIGHT A").snap().press("RIGHT").wait(6).snap().press("A")
+    said, pictures = run(s.press("B B"), display, "menu")
     check(f"{display}: volume, brightness, language, theme", said,
-          ["setting volume = 8", "setting volume = 7", "setting volume = 6", "setting bright = 4", "setting bright = 3",
-           "setting lang = 1", "setting lang = 0"] + ["setting theme = 2"] * (display == "color"))
-    assert pictures[0] != pictures[1]  # the menu itself switched to Ukrainian
+          ["setting volume = 8", "setting volume = 7", "setting volume = 6", "setting bright = 4", "setting bright = 3"] +
+          ["setting theme = 2"] * (display == "color") + ["setting lang = 1", "setting lang = 0"])
+    assert pictures[1] != pictures[2]  # the menu itself switched to Ukrainian
     s = go("zone").press("A").snap().press("DOWN A").wait(6).snap().press("B")
     check(f"{display}: time zone", run(s, display, "zone")[0], ["setting tz = 320", "setting tz_set = 1"])
 
@@ -72,25 +72,18 @@ for display in ("color", "mono"):
     s = go("update").press("A").snap().press("A").wait(60).press("B").press("B B")
     check(f"{display}: update without Wi-Fi opens it", run(s, display, "update-offline", ARCLET_SIM_WIFI="off")[0], ["wifi scan"])
 
-    # Storage: move a save to the card, delete it; new games go to the card; format.
-    s = go("storage").press("A").snap().press(DOWN * 2 + "A").wait(4).snap().press("A").snap().press("A").wait(4)
+    # Storage: the kinds of files, where new ones go, erasing the card. Move a save to the card, delete it.
+    s = go("storage").press("A").wait(6).snap().press(DOWN * 2 + "A").wait(4).snap().press("A").snap().press("A").wait(4)
     s.press("A DOWN A").wait(6).press("RIGHT A").wait(4).snap().press("B")
-    s.press("DOWN A").snap().press("A").snap().press("A DOWN A").wait(4).snap().press("B").press("DOWN A").wait(6)
-    s.press("RIGHT A").wait(6).snap().press("A B B B")
+    s.press(DOWN * 2 + "A").wait(6).press("RIGHT A").wait(6).snap().press("A B B")
     check(f"{display}: storage", run(s, display, "storage")[0],
-          ["moved ardubreakout.sav SD=1", "delete saves of ardubreakout", "game storage policy 1", "card formatted"])
-
-    # Open Defaults twice; Ask is retained, B cancels, Apps and Saves still use
-    # their existing Flash/SD toggles. Finally select Flash from saved Ask.
-    s = go("storage").press("A").press(DOWN * 3 + "A A A DOWN DOWN A").snap()
-    s.press("A B B").press("A").snap().press("A DOWN A").snap()
-    s.press("DOWN A DOWN A B B B B")
-    check(f"{display}: Games defaults persist, cancel is neutral and Apps/Saves are independent",
-          run(s, display, "game-policy")[0], ["game storage policy 2", "game storage policy 0",
-                                             "default 1 SD=1", "default 2 SD=1"])
-    s = go("storage").press("A").press(DOWN * 3 + "A A A A").snap().press("B B B B")
-    check(f"{display}: explicitly reselecting a conflicted Games default resolves it",
-          run(s, display, "game-policy-conflict", ARCLET_SIM_GAME_STORAGE="conflict")[0], ["game storage policy 0"])
+          ["moved ardubreakout.sav SD=1", "delete saves of ardubreakout", "card formatted"])
+    s = go("storage").press("A").press(DOWN * 3 + "A").snap().press("RIGHT DOWN LEFT").snap().press("RIGHT A").snap().press("B B B")
+    check(f"{display}: where new progress and games of the website go",
+          run(s, display, "new-files")[0], ["default 2 SD=1", "game storage policy 2", "game storage policy 0", "game storage policy 1"])
+    s = go("storage").press("A").snap().press(DOWN * 3 + "A DOWN").snap().press("A").snap().press("B B B")
+    check(f"{display}: the first press confirms a choice the website contradicts",
+          run(s, display, "conflict", ARCLET_SIM_GAME_STORAGE="conflict")[0], ["game storage policy 0"])
 
     s = go("about").press("A").wait(4).snap().press("A").wait(30).press("B " * 8 + "A " + "UP UP " + "LEFT A").wait(30).snap()
     s.press("A B B")
@@ -110,10 +103,10 @@ for display in ("color", "mono"):
     s.press("A B B")
     check(f"{display}: turning it off says what goes", run(s, display, "dev-off", ARCLET_SIM_DEV="1")[0], ["developer mode off"])
 
-    s = go("reset").press("A").wait(6).snap().press("A").press("A").wait(6).press("RIGHT A")
+    s = go("about").press("A").wait(4).press("UP A").wait(6).snap().press("A").press("A").wait(6).press("RIGHT A")
     check(f"{display}: factory reset asks first, then leaves", run(s, display, "reset")[0], ["factory reset"])
 
 # Nothing is granted: every screen opens, nothing happens.
-s = Script().press("A").wait(60).press("B DOWN RIGHT DOWN RIGHT DOWN A A B DOWN A A B B DOWN RIGHT DOWN A DOWN A B").press("B B B")
+s = Script().press("A").wait(60).press("B RIGHT A RIGHT DOWN RIGHT B RIGHT A A B DOWN A B B RIGHT A RIGHT DOWN A B B RIGHT A A B B RIGHT A A B B")
 said, _ = run(s, "mono", ARCLET_SIM_PERMISSIONS="0")
 check("no permissions: nothing reaches the kernel", said, [])

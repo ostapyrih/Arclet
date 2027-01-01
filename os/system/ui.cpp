@@ -424,7 +424,7 @@ int ask(const char *title, const char *message, const char *const *buttons, int 
 int list(const List &v, int &sel) {
   int top = 0, rows = 0, rows_y = 0, pitch = L.row_h, value_x = L.w;
   const bool tall = v.tall && !L.compact;
-  const int left = L.compact ? L.pad : v.left ? v.left : L.pad;
+  const int left = v.left ? v.left : L.pad;
   while (!closing()) {
     S->core->next_frame();
     if (closing()) break;
@@ -509,7 +509,7 @@ int list(const List &v, int &sel) {
     if (sel >= top + rows) top = sel - rows + 1;
     top = clamp(top, 0, n > rows ? n - rows : 0);
     if (!n) S->text->box(v.empty, L.pad, y + 6, L.w - 2 * L.pad, L.dim, ARC_ALIGN_CENTER);
-    if (v.side && !L.compact) v.side(v.ctx, sel);
+    if (v.side) v.side(v.ctx, sel);
     value_x = L.w;
     adjusts = false;
     bool usable = false;

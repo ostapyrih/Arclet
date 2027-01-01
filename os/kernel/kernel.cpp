@@ -68,9 +68,6 @@ std::string g_studioDigest;
 bool g_studioFiles = false;
 bool g_studioLocal = false;  // Studio answers the services of the game that starts next
 
-const char *kButtonNames[16] = {"UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y",
-                                "L1", "R1", "L2", "R2", "START", "SELECT", "L3", "R3"};
-
 std::string missingText(const ArcManifest &m) {
   const loader::Fit f = loader::fitManifest(m, caps::console());
   if (f.misfit == loader::Misfit::None) return "";
